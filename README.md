@@ -16,10 +16,13 @@ The binary lands at `.build/debug/speechtest`.
 ## Commands
 
 ```sh
-# Text-to-speech (AVSpeechSynthesizer)
-speechtest voices --lang en                       # list voices
-speechtest speak "Hello there" --rate 0.5         # speak through the speakers
-speechtest speak "Round trip" --out /tmp/tts.caf  # render to an audio file instead
+# Text-to-speech
+speechtest speak "Hello there"                    # Kokoro (local MLX model, default)
+speechtest speak "Hello" --voice bf_emma          # Kokoro's British voice
+speechtest speak "Hello" --engine qwen            # Qwen3-TTS (expressive; --instruct for style)
+speechtest speak "Hello" --engine apple           # AVSpeechSynthesizer (best female system voice)
+speechtest voices --lang en                       # list Apple system voices
+speechtest speak "Round trip" --out /tmp/tts.caf --engine apple  # render to a file
 
 # Speech recognition — audio file
 speechtest transcribe /tmp/tts.caf                # modern API (default)
@@ -40,10 +43,29 @@ speechtest listen --api classic --locale en-US
 | On-device | Optional (`requiresOnDeviceRecognition`) | Always; model auto-downloaded via `AssetInventory` |
 | Permission | Requires Speech Recognition authorization | No speech authorization needed (mic only, for live use) |
 
-Text-to-speech uses `AVSpeechSynthesizer` / `AVSpeechUtterance` /
-`AVSpeechSynthesisVoice` from AVFoundation. `speak --out` uses
-`synthesizer.write(_:toBufferCallback:)` to capture the rendered PCM buffers
-into a file instead of playing them.
+## Text-to-speech engines
+
+- **kokoro** (default) — Kokoro-82M on Apple's MLX via `mlx-audio` in `.venv`.
+  Small (~350 MB), fast, very smooth narrator prosody. Voices are prefixed by
+  accent/gender: `af_heart`, `af_bella` (American female), `bf_emma`,
+  `bf_isabella` (British female), `am_adam` (American male), …
+- **qwen** — Qwen3-TTS 1.7B (CustomVoice, 6-bit) on MLX. More expressive;
+  speakers include `vivian`, `serena`; `--instruct "..."` steers emotion/style
+  (a calm-narrator instruction is applied by default).
+- **apple** — `AVSpeechSynthesizer` / `AVSpeechUtterance` from AVFoundation.
+  Defaults to the best installed female system voice (premium > enhanced >
+  compact; download better ones in System Settings → Accessibility → Spoken
+  Content). `speak --out` uses `synthesizer.write(_:toBufferCallback:)` to
+  capture the PCM buffers into a file instead of playing them.
+
+Local-engine setup (one-time):
+
+```sh
+uv venv .venv
+uv pip install -p .venv/bin/python mlx-audio 'misaki[en]'
+```
+
+Models download from Hugging Face into `~/.cache/huggingface` on first use.
 
 ## Permissions (important for CLI tools)
 

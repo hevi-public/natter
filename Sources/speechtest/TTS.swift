@@ -29,6 +29,20 @@ func runSpeak(_ args: [String]) async throws {
         throw CLIError("speak: missing text argument")
     }
 
+    // Default engine: Kokoro (local MLX model) — the user's current favorite.
+    // Use --engine apple for AVSpeechSynthesizer, --engine qwen for Qwen3-TTS.
+    let engineName = opts.named["engine"] ?? "kokoro"
+    if engineName != "apple" {
+        try await LocalTTS.speak(
+            engineName: engineName,
+            text: text,
+            voice: opts.named["voice"],
+            instruct: opts.named["instruct"],
+            outPath: opts.named["out"]
+        )
+        return
+    }
+
     let utterance = AVSpeechUtterance(string: text)
     if let voiceID = opts.named["voice"] {
         guard let voice = AVSpeechSynthesisVoice(identifier: voiceID) else {

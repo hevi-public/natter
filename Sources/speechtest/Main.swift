@@ -41,8 +41,11 @@ struct SpeechTest {
           speechtest voices [--lang en]
               List available text-to-speech voices.
 
-          speechtest speak <text> [--voice <identifier>] [--rate 0.5] [--pitch 1.0] [--out file.caf]
-              Speak text aloud (AVSpeechSynthesizer), or render it to an audio file with --out.
+          speechtest speak <text> [--engine kokoro|qwen|apple] [--voice <name>] [--out <file>]
+              Speak text aloud, or render it to an audio file with --out.
+                kokoro = Kokoro-82M on MLX (default); voices: af_heart, bf_emma (British), …
+                qwen   = Qwen3-TTS on MLX; voices: vivian, serena, …; --instruct for style
+                apple  = AVSpeechSynthesizer; also --rate 0.5, --pitch 1.0
 
           speechtest transcribe <audio-file> [--api classic|modern] [--locale en-US]
               Transcribe an audio file.
