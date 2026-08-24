@@ -14,7 +14,12 @@ func runChat(_ args: [String]) async throws {
     let opts = Options(args)
     let engineName = opts.named["engine"] ?? "kokoro"
     let ttsVoice = opts.named["voice"]
-    let pauseSeconds = opts.named["pause"].flatMap(Double.init) ?? 4.0
+    // Short pause = eager send; a false trigger mid-thought is repaired by the
+    // continuation logic below instead of making the user wait out a long pause.
+    let pauseSeconds = opts.named["pause"].flatMap(Double.init) ?? 0.8
+    // Speech within this window of a send — while the reply is under two
+    // sentences — is treated as a continuation of the same thought.
+    let newThoughtSeconds = opts.named["new-thought"].flatMap(Double.init) ?? 4.0
 
     try await ensureMicrophoneAuthorization()
 
@@ -236,7 +241,7 @@ func runChat(_ args: [String]) async throws {
     }
 
     print("chat ready (tts: \(engineName), streaming claude session, echo cancellation: \(echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"))")
-    print("speak when ready; pause \(String(format: "%.0f", pauseSeconds))s or press Space to send; talk over the bot to interrupt; Return to quit\n")
+    print("speak when ready; pause \(String(format: "%.1f", pauseSeconds))s (or Space) to send — keep talking to continue your thought; talk over the bot to interrupt; Return to quit\n")
 
     var finals: [String] = []
     var volatileText = ""
@@ -245,6 +250,9 @@ func runChat(_ args: [String]) async throws {
     var inTurn = false
     var turnEpoch = 0
     var replyBuffer = ""
+    var lastSentUtterance = ""
+    var turnStartedAt = Date.distantPast
+    var turnSentenceCount = 0
     // Without echo cancellation, transcripts of the bot's own voice keep
     // arriving for a while after playback ends (recognition lags the audio).
     var echoCooldownUntil = Date.distantPast
@@ -268,7 +276,27 @@ func runChat(_ args: [String]) async throws {
             claude.interrupt()
             inTurn = false
         }
+        lastSentUtterance = ""
         print("\n[interrupted]")
+    }
+
+    /// The user resumed talking right after an eager send, before the reply
+    /// got anywhere — they weren't done. Cancel the reply and put the sent
+    /// fragment back so their continuing speech extends it into one utterance.
+    func isContinuation() -> Bool {
+        inTurn
+            && !lastSentUtterance.isEmpty
+            && turnSentenceCount < 2
+            && Date().timeIntervalSince(turnStartedAt) < newThoughtSeconds
+    }
+
+    func continueUtterance() {
+        interruptPlayback()
+        claude.interrupt()
+        inTurn = false
+        finals = [lastSentUtterance]
+        lastSentUtterance = ""
+        print("\n[continuing]")
     }
 
     func takeUtterance() -> String? {
@@ -287,6 +315,9 @@ func runChat(_ args: [String]) async throws {
         inTurn = true
         turnEpoch = epoch.current()
         replyBuffer = ""
+        lastSentUtterance = utterance
+        turnStartedAt = Date()
+        turnSentenceCount = 0
         claude.send(utterance)
     }
 
@@ -298,16 +329,17 @@ func runChat(_ args: [String]) async throws {
                 volatileText = ""
                 continue
             }
-            // Barge-in only when audio is actually playing. Speech while
-            // Claude is still thinking is the user finishing their thought —
-            // accumulate it instead of cancelling the turn.
-            if speaking {
-                // Without echo cancellation the bot hears its own voice, so
-                // barge-in would immediately self-trigger — ignore the mic
-                // while the bot is talking in that mode. Short fragments are
-                // ignored as echo/noise.
-                guard echoCancellation, text.count >= 4 else { continue }
-                bargeIn()
+            if speaking || inTurn {
+                // Without echo cancellation the bot hears its own voice while
+                // audio plays — ignore the mic in that mode. Short fragments
+                // are ignored as echo/noise everywhere.
+                if speaking, !echoCancellation { continue }
+                guard text.count >= 4 else { continue }
+                if isContinuation() {
+                    continueUtterance()
+                } else {
+                    bargeIn()
+                }
             }
             lastActivity = Date()
             if isFinal {
@@ -333,7 +365,11 @@ func runChat(_ args: [String]) async throws {
                     loudBufferCount += 1
                     if loudBufferCount >= 4 {  // ~350ms of sustained sound
                         loudBufferCount = 0
-                        bargeIn()
+                        if isContinuation() {
+                            continueUtterance()
+                        } else {
+                            bargeIn()
+                        }
                     }
                 } else if loudBufferCount > 0 {
                     loudBufferCount -= 1
@@ -358,7 +394,10 @@ func runChat(_ args: [String]) async throws {
             if inTurn, epoch.current() == turnEpoch {
                 let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
                 replyBuffer = ""
-                if !rest.isEmpty { sentenceBuilder.yield((cleanForSpeech(rest), turnEpoch)) }
+                if !rest.isEmpty {
+                    sentenceBuilder.yield((cleanForSpeech(rest), turnEpoch))
+                    turnSentenceCount += 1
+                }
             }
 
         case .claudeToolUse(let name):
@@ -375,6 +414,7 @@ func runChat(_ args: [String]) async throws {
             replyBuffer += text
             for sentence in extractSentences(from: &replyBuffer) {
                 sentenceBuilder.yield((cleanForSpeech(sentence), turnEpoch))
+                turnSentenceCount += 1
             }
 
         case .claudeTurnDone(let isError, let message):
@@ -389,6 +429,7 @@ func runChat(_ args: [String]) async throws {
             }
             inTurn = false
             replyBuffer = ""
+            lastSentUtterance = ""
             lastActivity = Date()
 
         case .claudeReady:
