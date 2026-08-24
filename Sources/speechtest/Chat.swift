@@ -39,6 +39,25 @@ func runChat(_ args: [String]) async throws {
         }
     }
 
+    // All state changes flow through one event stream consumed by a single
+    // loop below — no shared mutable state across tasks.
+    enum Event {
+        case transcript(text: String, isFinal: Bool)
+        case micLevel(Float)
+        case tick
+        case forceSend
+        case claudeReady(session: String)
+        case claudeDelta(String)
+        case claudeBlockDone
+        case claudeToolUse(name: String)
+        case claudeTurnDone(isError: Bool, message: String?)
+        case claudeFailed(String)
+        case spokenStart
+        case spokenEnd
+        case quit
+    }
+    let (events, eventBuilder) = AsyncStream<Event>.makeStream()
+
     let (inputSequence, inputBuilder) = AsyncStream<AnalyzerInput>.makeStream()
     // With voice processing enabled the input node delivers a multichannel
     // format (processed mic + echo-reference channels). Channel 0 is the
@@ -63,6 +82,18 @@ func runChat(_ args: [String]) async throws {
         mono.frameLength = buffer.frameLength
         memcpy(mono.floatChannelData![0], src[0], Int(buffer.frameLength) * MemoryLayout<Float>.size)
 
+        // Cheap mic level estimate (sampled, not full RMS) for fast barge-in:
+        // recognition takes over a second, energy shows up in ~100ms.
+        var levelAccumulator: Float = 0
+        let frames = Int(mono.frameLength)
+        let samples = mono.floatChannelData![0]
+        var sampleCount = 0
+        for i in stride(from: 0, to: frames, by: 16) {
+            levelAccumulator += abs(samples[i])
+            sampleCount += 1
+        }
+        eventBuilder.yield(.micLevel(levelAccumulator / Float(max(sampleCount, 1))))
+
         let ratio = analyzerFormat.sampleRate / micFormat.sampleRate
         let capacity = AVAudioFrameCount(Double(mono.frameLength) * ratio) + 16
         guard let converted = AVAudioPCMBuffer(pcmFormat: analyzerFormat, frameCapacity: capacity) else { return }
@@ -85,24 +116,6 @@ func runChat(_ args: [String]) async throws {
     audio.prepare()
     try audio.start()
     try await analyzer.start(inputSequence: inputSequence)
-
-    // All state changes flow through one event stream consumed by a single
-    // loop below — no shared mutable state across tasks.
-    enum Event {
-        case transcript(text: String, isFinal: Bool)
-        case tick
-        case forceSend
-        case claudeReady(session: String)
-        case claudeDelta(String)
-        case claudeBlockDone
-        case claudeToolUse(name: String)
-        case claudeTurnDone(isError: Bool, message: String?)
-        case claudeFailed(String)
-        case spokenStart
-        case spokenEnd
-        case quit
-    }
-    let (events, eventBuilder) = AsyncStream<Event>.makeStream()
 
     // Interruption epoch: bumping it invalidates every queued/playing sentence.
     let epoch = Epoch()
@@ -226,11 +239,26 @@ func runChat(_ args: [String]) async throws {
     // arriving for a while after playback ends (recognition lags the audio).
     var echoCooldownUntil = Date.distantPast
 
+    // Noise floor tracked while the bot is silent; used by the fast
+    // energy-based barge-in below.
+    var noiseFloor: Float = 0.005
+    var loudBufferCount = 0
+    let vadEnabled = opts.named["vad"] != "off"
+
     func interruptPlayback() {
         _ = epoch.bump()
         player.stop()
         speaking = false
         replyBuffer = ""
+    }
+
+    func bargeIn() {
+        interruptPlayback()
+        if inTurn {
+            claude.interrupt()
+            inTurn = false
+        }
+        print("\n[interrupted]")
     }
 
     func takeUtterance() -> String? {
@@ -269,12 +297,7 @@ func runChat(_ args: [String]) async throws {
                 // while the bot is talking in that mode. Short fragments are
                 // ignored as echo/noise.
                 guard echoCancellation, text.count >= 4 else { continue }
-                interruptPlayback()
-                if inTurn {
-                    claude.interrupt()
-                    inTurn = false
-                }
-                print("\n[interrupted]")
+                bargeIn()
             }
             lastActivity = Date()
             if isFinal {
@@ -285,6 +308,26 @@ func runChat(_ args: [String]) async throws {
             }
             if !inTurn {
                 printPartial(volatileText.isEmpty ? finals.joined(separator: " ") : volatileText)
+            }
+
+        case .micLevel(let level):
+            if !speaking {
+                // Slow-moving average of ambient level while the bot is quiet.
+                noiseFloor = noiseFloor * 0.95 + level * 0.05
+                loudBufferCount = 0
+            } else if vadEnabled, echoCancellation {
+                // Fast barge-in: sustained energy well above the noise floor
+                // while the bot talks means the user is speaking — stop now
+                // instead of waiting ~1.5s for the recognizer to produce text.
+                if level > max(noiseFloor * 6, 0.006) {
+                    loudBufferCount += 1
+                    if loudBufferCount >= 4 {  // ~350ms of sustained sound
+                        loudBufferCount = 0
+                        bargeIn()
+                    }
+                } else if loudBufferCount > 0 {
+                    loudBufferCount -= 1
+                }
             }
 
         case .tick:
