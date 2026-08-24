@@ -27,21 +27,41 @@ func runChat(_ args: [String]) async throws {
     audio.attach(player)
     audio.connect(player, to: audio.mainMixerNode, format: nil)
 
-    var echoCancellation = true
-    do {
-        try input.setVoiceProcessingEnabled(true)
-    } catch {
-        echoCancellation = false
+    var echoCancellation = opts.named["aec"] != "off"
+    if echoCancellation {
+        do {
+            try input.setVoiceProcessingEnabled(true)
+        } catch {
+            echoCancellation = false
+        }
     }
 
     let (inputSequence, inputBuilder) = AsyncStream<AnalyzerInput>.makeStream()
+    // With voice processing enabled the input node delivers a multichannel
+    // format (processed mic + echo-reference channels). Channel 0 is the
+    // processed mic signal — extract it to mono before resampling, otherwise
+    // the downmix across reference channels turns speech into near-silence.
     let micFormat = input.outputFormat(forBus: 0)
-    guard let converter = AVAudioConverter(from: micFormat, to: analyzerFormat) else {
+    guard micFormat.commonFormat == .pcmFormatFloat32,
+          let monoFormat = AVAudioFormat(
+              commonFormat: .pcmFormatFloat32,
+              sampleRate: micFormat.sampleRate,
+              channels: 1,
+              interleaved: false
+          ),
+          let converter = AVAudioConverter(from: monoFormat, to: analyzerFormat)
+    else {
         throw CLIError("cannot convert \(micFormat) to \(analyzerFormat)")
     }
     input.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
+        guard let src = buffer.floatChannelData, buffer.frameLength > 0,
+              let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength)
+        else { return }
+        mono.frameLength = buffer.frameLength
+        memcpy(mono.floatChannelData![0], src[0], Int(buffer.frameLength) * MemoryLayout<Float>.size)
+
         let ratio = analyzerFormat.sampleRate / micFormat.sampleRate
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
+        let capacity = AVAudioFrameCount(Double(mono.frameLength) * ratio) + 16
         guard let converted = AVAudioPCMBuffer(pcmFormat: analyzerFormat, frameCapacity: capacity) else { return }
         var fed = false
         var convError: NSError?
@@ -52,7 +72,7 @@ func runChat(_ args: [String]) async throws {
             }
             fed = true
             outStatus.pointee = .haveData
-            return buffer
+            return mono
         }
         if convError == nil, converted.frameLength > 0 {
             inputBuilder.yield(AnalyzerInput(buffer: converted))
@@ -113,6 +133,10 @@ func runChat(_ args: [String]) async throws {
         switch event {
         case .transcript(let text, let isFinal):
             if speaking {
+                // Without echo cancellation the bot hears its own voice, so
+                // barge-in would immediately self-trigger — ignore the mic
+                // while speaking in that mode.
+                guard echoCancellation else { continue }
                 // Barge-in: real speech while the bot is talking cuts it off.
                 // Short fragments are ignored as echo/noise.
                 guard text.count >= 4 else { continue }

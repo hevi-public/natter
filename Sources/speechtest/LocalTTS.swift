@@ -57,7 +57,7 @@ enum LocalTTS {
         if let effectiveInstruct {
             args += ["--instruct", effectiveInstruct]
         }
-        try run(python, args)
+        try run(python, args, quiet: true)
 
         let wavs = try FileManager.default.contentsOfDirectory(at: outDir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "wav" }
@@ -89,10 +89,14 @@ enum LocalTTS {
         throw CLIError(".venv/bin/python not found — run from the project root, or: uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]'")
     }
 
-    private static func run(_ launchPath: String, _ args: [String]) throws {
+    private static func run(_ launchPath: String, _ args: [String], quiet: Bool = false) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: launchPath)
         process.arguments = args
+        if quiet {
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+        }
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
