@@ -120,9 +120,27 @@ func classicListen(localeID: String?) async throws {
 }
 
 /// Rewrites the current terminal line with the latest partial transcript.
+/// Clips to the terminal width so the line never wraps — a wrapped line can't
+/// be cleared with \r and leaves stale copies of itself on screen.
 func printPartial(_ text: String) {
-    let width = 100
-    let clipped = text.count > width ? "…" + text.suffix(width - 1) : text
+    let width = max(terminalWidth() - 1, 20)
+    let flat = text.replacingOccurrences(of: "\n", with: " ")
+    let clipped = flat.count > width ? "…" + flat.suffix(width - 1) : flat
     print("\r\u{1B}[2K\(clipped)", terminator: "")
     fflush(stdout)
+}
+
+/// Prints a finalized transcript segment as a permanent line, replacing any
+/// partial text currently on the line.
+func printFinalSegment(_ text: String) {
+    print("\r\u{1B}[2K\(text)")
+    fflush(stdout)
+}
+
+func terminalWidth() -> Int {
+    var ws = winsize()
+    if ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0, ws.ws_col > 0 {
+        return Int(ws.ws_col)
+    }
+    return 80
 }

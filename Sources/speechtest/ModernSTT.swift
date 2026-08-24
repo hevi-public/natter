@@ -112,18 +112,20 @@ func modernListen(localeID: String?) async throws {
         try? await analyzer.finalizeAndFinishThroughEndOfInput()
     }
 
+    // Finalized segments are printed once, permanently; only the in-progress
+    // (volatile) text is rewritten in place on the current line.
     var finalPieces: [String] = []
-    var volatilePiece = ""
     for try await result in transcriber.results {
-        let text = String(result.text.characters)
+        let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
         if result.isFinal {
-            finalPieces.append(text)
-            volatilePiece = ""
+            if !text.isEmpty {
+                finalPieces.append(text)
+                printFinalSegment(text)
+            }
         } else {
-            volatilePiece = text
+            printPartial(text)
         }
-        printPartial((finalPieces.joined(separator: " ") + " " + volatilePiece).trimmingCharacters(in: .whitespaces))
     }
     stopTask.cancel()
-    print("\nfinal: \(finalPieces.joined(separator: " ").trimmingCharacters(in: .whitespaces))")
+    print("\r\u{1B}[2K\nfull transcript: \(finalPieces.joined(separator: " "))")
 }
