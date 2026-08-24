@@ -14,6 +14,7 @@ func runChat(_ args: [String]) async throws {
     let opts = Options(args)
     let engineName = opts.named["engine"] ?? "kokoro"
     let ttsVoice = opts.named["voice"]
+    let pauseSeconds = opts.named["pause"].flatMap(Double.init) ?? 4.0
 
     try await ensureMicrophoneAuthorization()
 
@@ -90,8 +91,11 @@ func runChat(_ args: [String]) async throws {
     enum Event {
         case transcript(text: String, isFinal: Bool)
         case tick
+        case forceSend
         case claudeReady(session: String)
         case claudeDelta(String)
+        case claudeBlockDone
+        case claudeToolUse(name: String)
         case claudeTurnDone(isError: Bool, message: String?)
         case claudeFailed(String)
         case spokenStart
@@ -109,6 +113,8 @@ func runChat(_ args: [String]) async throws {
             switch streamEvent {
             case .ready(let session): eventBuilder.yield(.claudeReady(session: session))
             case .delta(let text): eventBuilder.yield(.claudeDelta(text))
+            case .blockDone: eventBuilder.yield(.claudeBlockDone)
+            case .toolUse(let name): eventBuilder.yield(.claudeToolUse(name: name))
             case .turnDone(let isError, let message): eventBuilder.yield(.claudeTurnDone(isError: isError, message: message))
             case .died(let reason): eventBuilder.yield(.claudeFailed(reason))
             }
@@ -174,15 +180,40 @@ func runChat(_ args: [String]) async throws {
             eventBuilder.yield(.tick)
         }
     }
-    let quitTask = Task.detached {
-        _ = readLine()
-        eventBuilder.yield(.quit)
+    // Raw terminal mode so single keypresses arrive immediately:
+    // Space = send the current utterance now, Return/q = quit.
+    var savedTermios = termios()
+    let interactiveTTY = isatty(STDIN_FILENO) == 1
+    if interactiveTTY {
+        tcgetattr(STDIN_FILENO, &savedTermios)
+        var raw = savedTermios
+        raw.c_lflag &= ~tcflag_t(ECHO | ICANON)
+        raw.c_cc.16 = 1  // VMIN: deliver every byte
+        raw.c_cc.17 = 0  // VTIME: no read timeout
+        tcsetattr(STDIN_FILENO, TCSANOW, &raw)
+    }
+    let keyTask = Task.detached {
+        var byte: UInt8 = 0
+        while true {
+            let count = read(STDIN_FILENO, &byte, 1)
+            guard count > 0 else {
+                eventBuilder.yield(.quit)
+                return
+            }
+            switch byte {
+            case 0x20:
+                eventBuilder.yield(.forceSend)
+            case 0x0A, 0x0D, UInt8(ascii: "q"):
+                eventBuilder.yield(.quit)
+                return
+            default:
+                break
+            }
+        }
     }
 
     print("chat ready (tts: \(engineName), streaming claude session, echo cancellation: \(echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"))")
-    print("speak when ready; talk over the bot to interrupt; press Return to quit\n")
-
-    let pauseSeconds = opts.named["pause"].flatMap(Double.init) ?? 2.0
+    print("speak when ready; pause \(String(format: "%.0f", pauseSeconds))s or press Space to send; talk over the bot to interrupt; Return to quit\n")
 
     var finals: [String] = []
     var volatileText = ""
@@ -200,6 +231,25 @@ func runChat(_ args: [String]) async throws {
         player.stop()
         speaking = false
         replyBuffer = ""
+    }
+
+    func takeUtterance() -> String? {
+        var utterance = finals.joined(separator: " ")
+        if !volatileText.isEmpty { utterance += " " + volatileText }
+        utterance = utterance.trimmingCharacters(in: .whitespaces)
+        finals.removeAll()
+        volatileText = ""
+        return utterance.isEmpty ? nil : utterance
+    }
+
+    func sendUtterance(_ utterance: String) {
+        printFinalSegment("you: \(utterance)")
+        print("claude: ", terminator: "")
+        fflush(stdout)
+        inTurn = true
+        turnEpoch = epoch.current()
+        replyBuffer = ""
+        claude.send(utterance)
     }
 
     for await event in events {
@@ -244,21 +294,25 @@ func runChat(_ args: [String]) async throws {
             // already finalized, longer if volatile text is still hanging.
             let ready = (!finals.isEmpty && volatileText.isEmpty && idle > pauseSeconds)
                 || ((!finals.isEmpty || !volatileText.isEmpty) && idle > pauseSeconds * 2)
-            guard ready else { continue }
-            var utterance = finals.joined(separator: " ")
-            if !volatileText.isEmpty { utterance += " " + volatileText }
-            utterance = utterance.trimmingCharacters(in: .whitespaces)
-            finals.removeAll()
-            volatileText = ""
-            guard !utterance.isEmpty else { continue }
+            guard ready, let utterance = takeUtterance() else { continue }
+            sendUtterance(utterance)
 
-            printFinalSegment("you: \(utterance)")
-            print("claude: ", terminator: "")
-            fflush(stdout)
-            inTurn = true
-            turnEpoch = epoch.current()
-            replyBuffer = ""
-            claude.send(utterance)
+        case .forceSend:
+            guard !inTurn, !speaking, let utterance = takeUtterance() else { continue }
+            sendUtterance(utterance)
+
+        case .claudeBlockDone:
+            if inTurn, epoch.current() == turnEpoch {
+                let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                replyBuffer = ""
+                if !rest.isEmpty { sentenceBuilder.yield((cleanForSpeech(rest), turnEpoch)) }
+            }
+
+        case .claudeToolUse(let name):
+            if inTurn {
+                print("\n[\(name)…] ", terminator: "")
+                fflush(stdout)
+            }
 
         case .claudeDelta(let text):
             guard inTurn else { continue }
@@ -315,7 +369,10 @@ func runChat(_ args: [String]) async throws {
             genWorkerTask.cancel()
             playWorkerTask.cancel()
             tickerTask.cancel()
-            quitTask.cancel()
+            keyTask.cancel()
+            if interactiveTTY {
+                tcsetattr(STDIN_FILENO, TCSANOW, &savedTermios)
+            }
             print("\nbye")
             return
         }
@@ -354,6 +411,8 @@ private final class ClaudeStream {
     enum StreamEvent {
         case ready(session: String)
         case delta(String)
+        case blockDone
+        case toolUse(name: String)
         case turnDone(isError: Bool, message: String?)
         case died(String)
     }
@@ -408,12 +467,27 @@ private final class ClaudeStream {
                 builder.yield(.ready(session: session))
             }
         case "stream_event":
-            if let event = json["event"] as? [String: Any],
-               event["type"] as? String == "content_block_delta",
-               let delta = event["delta"] as? [String: Any],
-               delta["type"] as? String == "text_delta",
-               let text = delta["text"] as? String {
-                builder.yield(.delta(text))
+            guard let event = json["event"] as? [String: Any] else { break }
+            switch event["type"] as? String {
+            case "content_block_delta":
+                if let delta = event["delta"] as? [String: Any],
+                   delta["type"] as? String == "text_delta",
+                   let text = delta["text"] as? String {
+                    builder.yield(.delta(text))
+                }
+            case "content_block_stop":
+                // A text block can end mid-turn (e.g. before tool use); flush
+                // so its trailing sentence gets spoken without waiting for
+                // the whole turn.
+                builder.yield(.blockDone)
+            case "content_block_start":
+                if let block = event["content_block"] as? [String: Any],
+                   block["type"] as? String == "tool_use",
+                   let name = block["name"] as? String {
+                    builder.yield(.toolUse(name: name))
+                }
+            default:
+                break
             }
         case "result":
             builder.yield(.turnDone(
