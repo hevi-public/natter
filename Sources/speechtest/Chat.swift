@@ -2,12 +2,14 @@ import AVFoundation
 import Foundation
 import Speech
 
-/// Interruptible voice conversation:
-///   mic → SpeechAnalyzer → claude -p → TTS → speakers
+/// Interruptible voice conversation with a persistent, streaming Claude session:
+///   mic → SpeechAnalyzer → claude (stream-json) → sentence-chunked TTS → speakers
 ///
-/// The TTS reply plays through the same AVAudioEngine that captures the mic,
-/// with voice processing (echo cancellation) enabled, so speech recognition
-/// keeps running while the bot talks — start speaking to interrupt it.
+/// One `claude` process lives for the whole conversation (context carries over).
+/// Reply text streams in as deltas; each completed sentence is synthesized while
+/// the previous one is still playing, so speech starts before the reply is done.
+/// The TTS plays through the same AVAudioEngine that captures the mic, with
+/// voice processing (echo cancellation) enabled — talk over the bot to interrupt.
 func runChat(_ args: [String]) async throws {
     let opts = Options(args)
     let engineName = opts.named["engine"] ?? "kokoro"
@@ -88,21 +90,83 @@ func runChat(_ args: [String]) async throws {
     enum Event {
         case transcript(text: String, isFinal: Bool)
         case tick
-        case playbackDone
+        case claudeReady(session: String)
+        case claudeDelta(String)
+        case claudeTurnDone(isError: Bool, message: String?)
+        case claudeFailed(String)
+        case spokenStart
+        case spokenEnd
         case quit
     }
     let (events, eventBuilder) = AsyncStream<Event>.makeStream()
 
-    let transcriptTask = Task {
-        do {
-            for try await result in transcriber.results {
-                let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
-                eventBuilder.yield(.transcript(text: text, isFinal: result.isFinal))
+    // Interruption epoch: bumping it invalidates every queued/playing sentence.
+    let epoch = Epoch()
+
+    let claude = try ClaudeStream()
+    let claudePumpTask = Task {
+        for await streamEvent in claude.events {
+            switch streamEvent {
+            case .ready(let session): eventBuilder.yield(.claudeReady(session: session))
+            case .delta(let text): eventBuilder.yield(.claudeDelta(text))
+            case .turnDone(let isError, let message): eventBuilder.yield(.claudeTurnDone(isError: isError, message: message))
+            case .died(let reason): eventBuilder.yield(.claudeFailed(reason))
             }
-        } catch {
-            fputs("\ntranscriber error: \(error.localizedDescription)\n", stderr)
-            eventBuilder.yield(.quit)
         }
+    }
+
+    // TTS pipeline: sentences → (generate wav) → wavs → (play). Two stages so
+    // the next sentence is synthesized while the current one is still playing.
+    let (sentences, sentenceBuilder) = AsyncStream<(String, Int)>.makeStream()
+    let (wavs, wavBuilder) = AsyncStream<(URL, Int)>.makeStream()
+
+    let genWorkerTask = Task {
+        for await (sentence, sentenceEpoch) in sentences {
+            guard sentenceEpoch == epoch.current() else { continue }
+            guard let wav = try? await generateReplyAudio(engineName: engineName, text: sentence, voice: ttsVoice) else {
+                fputs("\n[tts failed for: \(sentence.prefix(40))…]\n", stderr)
+                continue
+            }
+            if sentenceEpoch == epoch.current() {
+                wavBuilder.yield((wav, sentenceEpoch))
+            } else {
+                try? FileManager.default.removeItem(at: wav)
+            }
+        }
+        wavBuilder.finish()
+    }
+
+    let playWorkerTask = Task {
+        var lastFormat: AVAudioFormat?
+        for await (wav, wavEpoch) in wavs {
+            defer { try? FileManager.default.removeItem(at: wav) }
+            guard wavEpoch == epoch.current() else { continue }
+            guard let file = try? AVAudioFile(forReading: wav) else { continue }
+            if lastFormat != file.processingFormat {
+                audio.disconnectNodeOutput(player)
+                audio.connect(player, to: audio.mainMixerNode, format: file.processingFormat)
+                lastFormat = file.processingFormat
+            }
+            eventBuilder.yield(.spokenStart)
+            player.scheduleFile(file, at: nil, completionHandler: nil)
+            player.play()
+            // Wait out the file's duration rather than trusting completion
+            // callbacks (which are unreliable across stop()), checking for
+            // interruption as we go.
+            var remaining = Double(file.length) / file.processingFormat.sampleRate
+            while remaining > 0, wavEpoch == epoch.current() {
+                try? await Task.sleep(for: .milliseconds(100))
+                remaining -= 0.1
+            }
+            eventBuilder.yield(.spokenEnd)
+        }
+    }
+
+    let transcriptTask = startTranscriptPump(transcriber) { text, isFinal in
+        eventBuilder.yield(.transcript(text: text, isFinal: isFinal))
+    } onError: { message in
+        fputs("\ntranscriber error: \(message)\n", stderr)
+        eventBuilder.yield(.quit)
     }
     let tickerTask = Task {
         while !Task.isCancelled {
@@ -115,33 +179,48 @@ func runChat(_ args: [String]) async throws {
         eventBuilder.yield(.quit)
     }
 
-    print("chat ready (tts: \(engineName), echo cancellation: \(echoCancellation ? "on" : "OFF — use headphones or the bot hears itself"))")
+    print("chat ready (tts: \(engineName), streaming claude session, echo cancellation: \(echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"))")
     print("speak when ready; talk over the bot to interrupt; press Return to quit\n")
+
+    let pauseSeconds = opts.named["pause"].flatMap(Double.init) ?? 1.5
 
     var finals: [String] = []
     var volatileText = ""
     var lastActivity = Date()
     var speaking = false
-    var claudeSession: String?
+    var inTurn = false
+    var turnEpoch = 0
+    var replyBuffer = ""
+    var announcedSession = false
+    // Without echo cancellation, transcripts of the bot's own voice keep
+    // arriving for a while after playback ends (recognition lags the audio).
+    var echoCooldownUntil = Date.distantPast
 
-    func stopPlayback() {
+    func interruptPlayback() {
+        _ = epoch.bump()
         player.stop()
         speaking = false
+        replyBuffer = ""
     }
 
     for await event in events {
         switch event {
         case .transcript(let text, let isFinal):
-            if speaking {
+            if !echoCancellation, Date() < echoCooldownUntil {
+                finals.removeAll()
+                volatileText = ""
+                continue
+            }
+            if speaking || inTurn {
                 // Without echo cancellation the bot hears its own voice, so
                 // barge-in would immediately self-trigger — ignore the mic
-                // while speaking in that mode.
+                // while the bot is talking in that mode.
                 guard echoCancellation else { continue }
-                // Barge-in: real speech while the bot is talking cuts it off.
                 // Short fragments are ignored as echo/noise.
                 guard text.count >= 4 else { continue }
-                stopPlayback()
-                print("[interrupted]")
+                interruptPlayback()
+                if inTurn { claude.interrupt() }
+                print("\n[interrupted]")
             }
             lastActivity = Date()
             if isFinal {
@@ -150,15 +229,17 @@ func runChat(_ args: [String]) async throws {
             } else {
                 volatileText = text
             }
-            printPartial(volatileText.isEmpty ? finals.joined(separator: " ") : volatileText)
+            if !inTurn {
+                printPartial(volatileText.isEmpty ? finals.joined(separator: " ") : volatileText)
+            }
 
         case .tick:
-            guard !speaking else { continue }
+            guard !speaking, !inTurn else { continue }
             let idle = Date().timeIntervalSince(lastActivity)
             // A pause finalizes the utterance: short pause when the recognizer
             // already finalized, longer if volatile text is still hanging.
-            let ready = (!finals.isEmpty && volatileText.isEmpty && idle > 1.2)
-                || ((!finals.isEmpty || !volatileText.isEmpty) && idle > 2.5)
+            let ready = (!finals.isEmpty && volatileText.isEmpty && idle > pauseSeconds)
+                || ((!finals.isEmpty || !volatileText.isEmpty) && idle > pauseSeconds * 2)
             guard ready else { continue }
             var utterance = finals.joined(separator: " ")
             if !volatileText.isEmpty { utterance += " " + volatileText }
@@ -168,38 +249,68 @@ func runChat(_ args: [String]) async throws {
             guard !utterance.isEmpty else { continue }
 
             printFinalSegment("you: \(utterance)")
-            printPartial("claude is thinking…")
-            do {
-                let (reply, session) = try await askClaude(utterance, resume: claudeSession)
-                claudeSession = session
-                printFinalSegment("claude: \(reply)")
-                printPartial("generating speech…")
-                let wav = try await generateReplyAudio(engineName: engineName, text: reply, voice: ttsVoice)
-                printPartial("")
-                let file = try AVAudioFile(forReading: wav)
-                audio.disconnectNodeOutput(player)
-                audio.connect(player, to: audio.mainMixerNode, format: file.processingFormat)
-                speaking = true
-                lastActivity = Date()
-                player.scheduleFile(file, at: nil, completionCallbackType: .dataPlayedBack) { _ in
-                    try? FileManager.default.removeItem(at: wav)
-                    eventBuilder.yield(.playbackDone)
-                }
-                player.play()
-            } catch {
-                printFinalSegment("error: \(error.localizedDescription)")
+            print("claude: ", terminator: "")
+            fflush(stdout)
+            inTurn = true
+            turnEpoch = epoch.current()
+            replyBuffer = ""
+            claude.send(utterance)
+
+        case .claudeDelta(let text):
+            guard inTurn else { continue }
+            print(text, terminator: "")
+            fflush(stdout)
+            guard epoch.current() == turnEpoch else { continue }
+            replyBuffer += text
+            for sentence in extractSentences(from: &replyBuffer) {
+                sentenceBuilder.yield((cleanForSpeech(sentence), turnEpoch))
             }
 
-        case .playbackDone:
-            speaking = false
+        case .claudeTurnDone(let isError, let message):
+            if inTurn {
+                print("")
+                if isError {
+                    printFinalSegment("claude error: \(message ?? "unknown")")
+                } else if epoch.current() == turnEpoch {
+                    let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !rest.isEmpty { sentenceBuilder.yield((cleanForSpeech(rest), turnEpoch)) }
+                }
+            }
+            inTurn = false
+            replyBuffer = ""
             lastActivity = Date()
 
+        case .claudeReady(let session):
+            if !announcedSession {
+                announcedSession = true
+                print("[claude session \(session.prefix(8))]")
+            }
+
+        case .claudeFailed(let reason):
+            printFinalSegment("claude process died: \(reason)")
+            eventBuilder.yield(.quit)
+
+        case .spokenStart:
+            speaking = true
+
+        case .spokenEnd:
+            speaking = false
+            lastActivity = Date()
+            if !echoCancellation {
+                echoCooldownUntil = Date().addingTimeInterval(2.0)
+            }
+
         case .quit:
-            stopPlayback()
+            interruptPlayback()
             input.removeTap(onBus: 0)
             audio.stop()
             inputBuilder.finish()
+            sentenceBuilder.finish()
+            claude.shutdown()
             transcriptTask.cancel()
+            claudePumpTask.cancel()
+            genWorkerTask.cancel()
+            playWorkerTask.cancel()
             tickerTask.cancel()
             quitTask.cancel()
             print("\nbye")
@@ -208,35 +319,186 @@ func runChat(_ args: [String]) async throws {
     }
 }
 
-// MARK: - claude -p bridge
+// MARK: - transcript pump
+
+private func startTranscriptPump(
+    _ transcriber: SpeechTranscriber,
+    into yield: @escaping (String, Bool) -> Void,
+    onError: @escaping (String) -> Void
+) -> Task<Void, Never> {
+    Task {
+        do {
+            for try await result in transcriber.results {
+                let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
+                yield(text, result.isFinal)
+            }
+        } catch {
+            onError(error.localizedDescription)
+        }
+    }
+}
+
+// MARK: - streaming claude session
 
 private let voiceSystemPrompt = """
 You are in a spoken voice conversation. Reply in one to three short sentences \
 of plain conversational text. No markdown, no lists, no code blocks, no emoji.
 """
 
-/// Sends one user turn to `claude -p` and returns (reply, sessionID).
-/// Passing the previous sessionID resumes the conversation so Claude keeps context.
-private func askClaude(_ text: String, resume sessionID: String?) async throws -> (String, String?) {
-    var args = ["claude", "-p", "--output-format", "json", "--append-system-prompt", voiceSystemPrompt]
-    if let sessionID {
-        args += ["--resume", sessionID]
+/// A persistent `claude -p` process speaking stream-json over stdin/stdout.
+/// One instance = one conversation; context carries across turns.
+private final class ClaudeStream {
+    enum StreamEvent {
+        case ready(session: String)
+        case delta(String)
+        case turnDone(isError: Bool, message: String?)
+        case died(String)
     }
-    args.append(text)
 
-    let output = try await runCapturing("/usr/bin/env", args)
-    guard let data = output.data(using: .utf8),
-          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    else {
-        throw CLIError("claude returned unparseable output: \(output.prefix(200))")
+    let events: AsyncStream<StreamEvent>
+    private let eventsBuilder: AsyncStream<StreamEvent>.Continuation
+    private let process = Process()
+    private let stdinPipe = Pipe()
+    private let stdoutPipe = Pipe()
+
+    init() throws {
+        (events, eventsBuilder) = AsyncStream<StreamEvent>.makeStream()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = [
+            "claude", "-p",
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            "--include-partial-messages",
+            "--verbose",
+            "--append-system-prompt", voiceSystemPrompt,
+        ]
+        process.standardInput = stdinPipe
+        process.standardOutput = stdoutPipe
+        process.standardError = FileHandle.nullDevice
+
+        var buffer = Data()
+        let builder = eventsBuilder
+        stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            buffer.append(data)
+            while let newline = buffer.firstIndex(of: 0x0A) {
+                let line = Data(buffer[buffer.startIndex..<newline])
+                buffer = Data(buffer[buffer.index(after: newline)...])
+                ClaudeStream.parse(line: line, into: builder)
+            }
+        }
+        process.terminationHandler = { process in
+            builder.yield(.died("exit status \(process.terminationStatus)"))
+        }
+        try process.run()
     }
-    if let isError = json["is_error"] as? Bool, isError {
-        throw CLIError("claude error: \((json["result"] as? String) ?? output.prefix(200).description)")
+
+    private static func parse(line: Data, into builder: AsyncStream<StreamEvent>.Continuation) {
+        guard !line.isEmpty,
+              let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let type = json["type"] as? String
+        else { return }
+        switch type {
+        case "system":
+            if json["subtype"] as? String == "init", let session = json["session_id"] as? String {
+                builder.yield(.ready(session: session))
+            }
+        case "stream_event":
+            if let event = json["event"] as? [String: Any],
+               event["type"] as? String == "content_block_delta",
+               let delta = event["delta"] as? [String: Any],
+               delta["type"] as? String == "text_delta",
+               let text = delta["text"] as? String {
+                builder.yield(.delta(text))
+            }
+        case "result":
+            builder.yield(.turnDone(
+                isError: json["is_error"] as? Bool ?? false,
+                message: json["result"] as? String
+            ))
+        default:
+            break
+        }
     }
-    guard let reply = json["result"] as? String, !reply.isEmpty else {
-        throw CLIError("claude returned an empty reply")
+
+    func send(_ text: String) {
+        write([
+            "type": "user",
+            "message": ["role": "user", "content": [["type": "text", "text": text]]],
+        ])
     }
-    return (reply, json["session_id"] as? String)
+
+    /// Asks Claude to stop generating the current turn (used on barge-in).
+    func interrupt() {
+        write([
+            "type": "control_request",
+            "request_id": UUID().uuidString,
+            "request": ["subtype": "interrupt"],
+        ])
+    }
+
+    private func write(_ object: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        stdinPipe.fileHandleForWriting.write(data)
+        stdinPipe.fileHandleForWriting.write(Data([0x0A]))
+    }
+
+    func shutdown() {
+        stdoutPipe.fileHandleForReading.readabilityHandler = nil
+        try? stdinPipe.fileHandleForWriting.close()
+        process.terminate()
+    }
+}
+
+// MARK: - helpers
+
+/// Thread-safe interruption counter shared between the event loop and workers.
+private final class Epoch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func current() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+    func bump() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        value += 1
+        return value
+    }
+}
+
+/// Removes complete sentences from the front of the buffer and returns them.
+/// A sentence ends at . ! ? followed by whitespace (so "3.5" survives), or at
+/// a newline. Trailing text without a terminator stays in the buffer.
+private func extractSentences(from buffer: inout String) -> [String] {
+    var sentences: [String] = []
+    var index = buffer.startIndex
+    while index < buffer.endIndex {
+        let char = buffer[index]
+        let next = buffer.index(after: index)
+        let isEnd = char == "\n"
+            || (".!?".contains(char) && next < buffer.endIndex && buffer[next].isWhitespace)
+        if isEnd {
+            let sentence = String(buffer[..<next]).trimmingCharacters(in: .whitespacesAndNewlines)
+            buffer.removeSubrange(buffer.startIndex..<next)
+            index = buffer.startIndex
+            if !sentence.isEmpty { sentences.append(sentence) }
+        } else {
+            index = next
+        }
+    }
+    return sentences
+}
+
+/// Strips characters that TTS engines tend to read out loud or stumble on.
+private func cleanForSpeech(_ text: String) -> String {
+    text.replacingOccurrences(of: "*", with: "")
+        .replacingOccurrences(of: "`", with: "")
+        .replacingOccurrences(of: "#", with: "")
+        .trimmingCharacters(in: .whitespaces)
 }
 
 private func generateReplyAudio(engineName: String, text: String, voice: String?) async throws -> URL {
@@ -244,32 +506,4 @@ private func generateReplyAudio(engineName: String, text: String, voice: String?
         return try await appleGenerateWav(text: text, voiceID: voice)
     }
     return try await LocalTTS.generateWav(engineName: engineName, text: text, voice: voice, instruct: nil)
-}
-
-/// Runs a process and returns stdout, without blocking the cooperative thread pool.
-private func runCapturing(_ launchPath: String, _ args: [String]) async throws -> String {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: launchPath)
-    process.arguments = args
-    let stdout = Pipe()
-    process.standardOutput = stdout
-    process.standardError = FileHandle.nullDevice
-
-    let data: Data = try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global().async {
-            do {
-                try process.run()
-                let data = stdout.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                guard process.terminationStatus == 0 else {
-                    continuation.resume(throwing: CLIError("\(args.first ?? launchPath) exited with status \(process.terminationStatus)"))
-                    return
-                }
-                continuation.resume(returning: data)
-            } catch {
-                continuation.resume(throwing: error)
-            }
-        }
-    }
-    return String(decoding: data, as: UTF8.self)
 }
