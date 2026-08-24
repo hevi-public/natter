@@ -182,7 +182,7 @@ func runChat(_ args: [String]) async throws {
     print("chat ready (tts: \(engineName), streaming claude session, echo cancellation: \(echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"))")
     print("speak when ready; talk over the bot to interrupt; press Return to quit\n")
 
-    let pauseSeconds = opts.named["pause"].flatMap(Double.init) ?? 1.5
+    let pauseSeconds = opts.named["pause"].flatMap(Double.init) ?? 2.0
 
     var finals: [String] = []
     var volatileText = ""
@@ -191,7 +191,6 @@ func runChat(_ args: [String]) async throws {
     var inTurn = false
     var turnEpoch = 0
     var replyBuffer = ""
-    var announcedSession = false
     // Without echo cancellation, transcripts of the bot's own voice keep
     // arriving for a while after playback ends (recognition lags the audio).
     var echoCooldownUntil = Date.distantPast
@@ -211,15 +210,20 @@ func runChat(_ args: [String]) async throws {
                 volatileText = ""
                 continue
             }
-            if speaking || inTurn {
+            // Barge-in only when audio is actually playing. Speech while
+            // Claude is still thinking is the user finishing their thought —
+            // accumulate it instead of cancelling the turn.
+            if speaking {
                 // Without echo cancellation the bot hears its own voice, so
                 // barge-in would immediately self-trigger — ignore the mic
-                // while the bot is talking in that mode.
-                guard echoCancellation else { continue }
-                // Short fragments are ignored as echo/noise.
-                guard text.count >= 4 else { continue }
+                // while the bot is talking in that mode. Short fragments are
+                // ignored as echo/noise.
+                guard echoCancellation, text.count >= 4 else { continue }
                 interruptPlayback()
-                if inTurn { claude.interrupt() }
+                if inTurn {
+                    claude.interrupt()
+                    inTurn = false
+                }
                 print("\n[interrupted]")
             }
             lastActivity = Date()
@@ -270,7 +274,7 @@ func runChat(_ args: [String]) async throws {
             if inTurn {
                 print("")
                 if isError {
-                    printFinalSegment("claude error: \(message ?? "unknown")")
+                    printFinalSegment("claude error: \(message ?? "(turn aborted)")")
                 } else if epoch.current() == turnEpoch {
                     let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !rest.isEmpty { sentenceBuilder.yield((cleanForSpeech(rest), turnEpoch)) }
@@ -280,11 +284,10 @@ func runChat(_ args: [String]) async throws {
             replyBuffer = ""
             lastActivity = Date()
 
-        case .claudeReady(let session):
-            if !announcedSession {
-                announcedSession = true
-                print("[claude session \(session.prefix(8))]")
-            }
+        case .claudeReady:
+            // The init event can arrive mid-turn and garble the streamed
+            // reply text, so the session start isn't printed.
+            break
 
         case .claudeFailed(let reason):
             printFinalSegment("claude process died: \(reason)")
