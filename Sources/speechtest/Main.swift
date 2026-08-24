@@ -19,6 +19,8 @@ struct SpeechTest {
                 try await runTranscribe(args)
             case "listen":
                 try await runListen(args)
+            case "chat":
+                try await runChat(args)
             case "help", "-h", "--help":
                 printUsage()
             default:
@@ -54,6 +56,10 @@ struct SpeechTest {
 
           speechtest listen [--api classic|modern] [--locale en-US]
               Live microphone transcription. Press Return to stop.
+
+          speechtest chat [--engine kokoro|qwen|apple] [--voice <name>] [--locale en-US]
+              Voice conversation with Claude (via claude -p). Speak, pause, and
+              Claude answers aloud; talk over it to interrupt. Return to quit.
 
         EXAMPLES:
           speechtest speak "Hello from Apple speech synthesis"

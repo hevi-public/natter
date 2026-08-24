@@ -70,6 +70,20 @@ func runSpeak(_ args: [String]) async throws {
     }
 }
 
+/// Renders text to a temp audio file with AVSpeechSynthesizer; caller deletes it.
+func appleGenerateWav(text: String, voiceID: String?) async throws -> URL {
+    let utterance = AVSpeechUtterance(string: text)
+    if let voiceID, let voice = AVSpeechSynthesisVoice(identifier: voiceID) {
+        utterance.voice = voice
+    } else if let voice = bestFemaleVoice() {
+        utterance.voice = voice
+    }
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("speechtest-reply-\(UUID().uuidString).caf")
+    try await renderToFile(utterance, url: url)
+    return url
+}
+
 /// Best installed female voice: premium > enhanced > compact, preferring en-US.
 /// Skips the Eloquence and novelty voice families. Automatically picks up
 /// higher-quality voices once they are downloaded in System Settings

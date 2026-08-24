@@ -5,7 +5,7 @@ import Speech
 // MARK: - SpeechAnalyzer / SpeechTranscriber (macOS 26+)
 
 /// Makes sure the on-device model for the locale is installed, downloading it if needed.
-private func makeTranscriber(localeID: String?, volatileResults: Bool) async throws -> SpeechTranscriber {
+func makeTranscriber(localeID: String?, volatileResults: Bool) async throws -> SpeechTranscriber {
     let locale = localeID.map(Locale.init(identifier:)) ?? Locale.current
 
     let supported = await SpeechTranscriber.supportedLocales

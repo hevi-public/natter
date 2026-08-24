@@ -19,8 +19,22 @@ enum LocalTTS {
     ]
 
     static func speak(engineName: String, text: String, voice: String?, instruct: String?, outPath: String?) async throws {
+        let wav = try await generateWav(engineName: engineName, text: text, voice: voice, instruct: instruct)
+        defer { try? FileManager.default.removeItem(at: wav) }
+        if let outPath {
+            let dest = URL(fileURLWithPath: outPath)
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.copyItem(at: wav, to: dest)
+            print("wrote \(dest.path)")
+        } else {
+            try run("/usr/bin/afplay", [wav.path])
+        }
+    }
+
+    /// Generates speech to a temp wav file and returns its URL; caller deletes it.
+    static func generateWav(engineName: String, text: String, voice: String?, instruct: String?) async throws -> URL {
         guard let engine = engines[engineName] else {
-            throw CLIError("speak: unknown --engine '\(engineName)' (use apple, qwen, or kokoro)")
+            throw CLIError("unknown engine '\(engineName)' (use apple, qwen, or kokoro)")
         }
         let python = try findPython()
         let outDir = FileManager.default.temporaryDirectory
@@ -51,15 +65,10 @@ enum LocalTTS {
         guard let wav = wavs.first else {
             throw CLIError("\(engineName): generation produced no audio (run with --engine apple as fallback)")
         }
-
-        if let outPath {
-            let dest = URL(fileURLWithPath: outPath)
-            try? FileManager.default.removeItem(at: dest)
-            try FileManager.default.moveItem(at: wav, to: dest)
-            print("wrote \(dest.path)")
-        } else {
-            try run("/usr/bin/afplay", [wav.path])
-        }
+        let stable = FileManager.default.temporaryDirectory
+            .appendingPathComponent("speechtest-reply-\(UUID().uuidString).wav")
+        try FileManager.default.moveItem(at: wav, to: stable)
+        return stable
     }
 
     /// The venv lives next to Package.swift; walk up from the binary so the

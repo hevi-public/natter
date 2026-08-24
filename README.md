@@ -31,6 +31,10 @@ speechtest transcribe /tmp/tts.caf --api classic  # classic API
 # Speech recognition — live microphone (press Return to stop)
 speechtest listen                                 # modern API
 speechtest listen --api classic --locale en-US
+
+# Voice conversation with Claude (needs the claude CLI on PATH)
+speechtest chat                                   # speak, pause, Claude answers aloud
+speechtest chat --engine qwen --voice serena      # different TTS voice
 ```
 
 ## The APIs being compared
@@ -66,6 +70,23 @@ uv pip install -p .venv/bin/python mlx-audio 'misaki[en]'
 ```
 
 Models download from Hugging Face into `~/.cache/huggingface` on first use.
+
+## Voice chat architecture
+
+`chat` wires the pieces into an interruptible loop:
+
+```
+mic ─→ AVAudioEngine (voice processing = echo cancellation)
+          ─→ SpeechAnalyzer (volatile + final results, always listening)
+              ─ pause detected → utterance → claude -p --resume <session>
+                  ─→ reply → TTS engine → wav → AVAudioPlayerNode (same engine)
+```
+
+Because playback goes through the same engine that captures the mic, the
+system echo canceller strips the bot's own voice from the input — so the
+recognizer keeps running while Claude talks, and speech from you cuts the
+playback off (barge-in). Claude keeps conversation context via
+`claude -p --output-format json --resume <session_id>`.
 
 ## Permissions (important for CLI tools)
 
