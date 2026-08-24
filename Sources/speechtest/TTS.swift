@@ -35,6 +35,10 @@ func runSpeak(_ args: [String]) async throws {
             throw CLIError("speak: unknown voice identifier '\(voiceID)' (see: speechtest voices)")
         }
         utterance.voice = voice
+    } else if let voice = bestFemaleVoice() {
+        utterance.voice = voice
+        let quality = ["", "default", "enhanced", "premium"][voice.quality.rawValue]
+        print("voice: \(voice.name) (\(voice.language), \(quality)) — override with --voice")
     }
     if let rate = opts.named["rate"].flatMap(Float.init) {
         utterance.rate = rate  // 0.0–1.0, default ~0.5
@@ -50,6 +54,28 @@ func runSpeak(_ args: [String]) async throws {
     } else {
         try await speakAloud(utterance)
     }
+}
+
+/// Best installed female voice: premium > enhanced > compact, preferring en-US.
+/// Skips the Eloquence and novelty voice families. Automatically picks up
+/// higher-quality voices once they are downloaded in System Settings
+/// (Accessibility > Spoken Content > System Voice > Manage Voices…).
+func bestFemaleVoice(languagePrefix: String = "en") -> AVSpeechSynthesisVoice? {
+    let candidates = AVSpeechSynthesisVoice.speechVoices().filter {
+        $0.language.hasPrefix(languagePrefix)
+            && $0.gender == .female
+            && $0.identifier.hasPrefix("com.apple.voice.")
+    }
+    func rank(_ v: AVSpeechSynthesisVoice) -> (Int, Int) {
+        let quality: Int
+        switch v.quality {
+        case .premium: quality = 3
+        case .enhanced: quality = 2
+        default: quality = 1
+        }
+        return (quality, v.language == "en-US" ? 1 : 0)
+    }
+    return candidates.max { rank($0) < rank($1) }
 }
 
 /// Speaks through the default audio output and waits for completion.
