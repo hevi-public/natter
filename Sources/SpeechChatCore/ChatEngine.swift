@@ -14,7 +14,32 @@ public struct ChatConfig: Sendable {
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
     public var resumeSessionID: String? = nil     // resume an existing claude session
+    public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
+    public var capability: CapabilityLevel = .readOnly
     public init() {}
+}
+
+/// How much the conversation's claude session may do. Enforcement happens in
+/// Claude Code's own permission engine via the launch arguments — never by
+/// trusting the model.
+public enum CapabilityLevel: String, Sendable, Codable, CaseIterable, Identifiable {
+    /// Anything needing permission (edits, shell, web) is auto-denied;
+    /// read-only tools work inside the workspace only. (claude -p default)
+    case readOnly = "read-only"
+    /// File edits inside the workspace are auto-approved; shell still denied.
+    case editWorkspace = "edit"
+    /// Edits plus shell commands, sandboxed at the OS level where supported.
+    case fullAgent = "full"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .readOnly: return "Read-only"
+        case .editWorkspace: return "Edit workspace"
+        case .fullAgent: return "Full agent"
+        }
+    }
 }
 
 public enum ChatStatus: Sendable, Equatable {
@@ -300,7 +325,11 @@ public final class ChatEngine: ObservableObject {
         // spawning the claude/TTS subprocesses.
         try checkStillStarting(gen)
 
-        let claude = try ClaudeStream(resumeSessionID: config.resumeSessionID)
+        let claude = try ClaudeStream(
+            resumeSessionID: config.resumeSessionID,
+            workspaceDirectory: config.workspaceDirectory,
+            capability: config.capability
+        )
         self.claude = claude
         // Persistent TTS process: model loads once (overlapping chat startup),
         // then each sentence costs only generation time instead of a full

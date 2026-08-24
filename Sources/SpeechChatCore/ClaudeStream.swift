@@ -23,13 +23,18 @@ final class ClaudeStream {
     private let stdinPipe = Pipe()
     private let stdoutPipe = Pipe()
 
-    init(resumeSessionID: String? = nil) throws {
+    init(
+        resumeSessionID: String? = nil,
+        workspaceDirectory: String? = nil,
+        capability: CapabilityLevel = .readOnly
+    ) throws {
         (events, eventsBuilder) = AsyncStream<StreamEvent>.makeStream()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         var arguments = ["claude", "-p"]
         if let resumeSessionID {
             arguments += ["--resume", resumeSessionID]
         }
+        arguments += ClaudeStream.capabilityArguments(capability)
         arguments += [
             "--input-format", "stream-json",
             "--output-format", "stream-json",
@@ -38,6 +43,15 @@ final class ClaudeStream {
             "--append-system-prompt", voiceSystemPrompt,
         ]
         process.arguments = arguments
+        if let workspaceDirectory {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: workspaceDirectory, isDirectory: &isDirectory),
+                  isDirectory.boolValue
+            else {
+                throw CLIError("workspace directory does not exist: \(workspaceDirectory)")
+            }
+            process.currentDirectoryURL = URL(fileURLWithPath: workspaceDirectory)
+        }
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = FileHandle.nullDevice
@@ -58,6 +72,36 @@ final class ClaudeStream {
             builder.yield(.died("exit status \(process.terminationStatus)"))
         }
         try process.run()
+    }
+
+    /// Maps a capability level to claude launch flags. Enforcement is done by
+    /// Claude Code's permission engine, not by prompt instructions.
+    /// (Sandbox flags for .fullAgent are centralized here so the OS-sandbox
+    /// configuration has exactly one place to live.)
+    static func capabilityArguments(_ capability: CapabilityLevel) -> [String] {
+        switch capability {
+        case .readOnly:
+            // claude -p's default: every permission-needing tool call is denied.
+            return []
+        case .editWorkspace:
+            // Auto-approve file edits inside the working directory only;
+            // shell/web still denied.
+            return ["--permission-mode", "acceptEdits"]
+        case .fullAgent:
+            // Shell commands run inside the macOS Seatbelt sandbox: write
+            // scope is the working directory + session temp dir, and
+            // allowUnsandboxedCommands:false forbids escaping to an
+            // unsandboxed shell. Destructive rm is belt-and-braces denied.
+            let sandboxSettings = """
+            {"sandbox":{"enabled":true,"allowUnsandboxedCommands":false}}
+            """
+            return [
+                "--permission-mode", "acceptEdits",
+                "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep",
+                "--disallowedTools", "Bash(rm -rf *)",
+                "--settings", sandboxSettings,
+            ]
+        }
     }
 
     private static func parse(line: Data, into builder: AsyncStream<StreamEvent>.Continuation) {

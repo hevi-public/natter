@@ -56,6 +56,33 @@ struct SettingsSheet: View {
                     Toggle("Echo cancellation", isOn: $draft.echoCancellation)
                     Toggle("Energy-based barge-in", isOn: $draft.energyBargeIn)
                 }
+
+                Section {
+                    HStack {
+                        Text(workspaceLabel)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .foregroundStyle(draft.workspaceDirectory == nil ? .secondary : .primary)
+                        Spacer()
+                        if draft.workspaceDirectory != nil {
+                            Button("Clear") { draft.workspaceDirectory = nil }
+                                .buttonStyle(.borderless)
+                        }
+                        Button("Choose…") { chooseWorkspace() }
+                    }
+                    Picker("Capability", selection: $draft.capability) {
+                        ForEach(CapabilityLevel.allCases) { level in
+                            Text(level.displayName).tag(level)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Claude's reach")
+                } footer: {
+                    Text(capabilityFootnote)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             .formStyle(.grouped)
 
@@ -73,7 +100,7 @@ struct SettingsSheet: View {
             }
             .padding()
         }
-        .frame(width: 420, height: 460)
+        .frame(width: 440, height: 600)
     }
 
     private var voiceBinding: Binding<String> {
@@ -81,5 +108,32 @@ struct SettingsSheet: View {
             get: { draft.ttsVoice ?? "" },
             set: { draft.ttsVoice = $0.isEmpty ? nil : $0 }
         )
+    }
+
+    private var workspaceLabel: String {
+        draft.workspaceDirectory.map { ($0 as NSString).abbreviatingWithTildeInPath }
+            ?? "Workspace: launch directory"
+    }
+
+    private var capabilityFootnote: String {
+        switch draft.capability {
+        case .readOnly:
+            return "Claude can read files in the workspace but cannot change anything or run commands."
+        case .editWorkspace:
+            return "Claude can edit files inside the workspace folder. Shell commands and everything outside stay blocked."
+        case .fullAgent:
+            return "Claude can edit files and run shell commands in the workspace. Use only in folders you trust it with."
+        }
+    }
+
+    private func chooseWorkspace() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Use as Workspace"
+        if panel.runModal() == .OK, let url = panel.url {
+            draft.workspaceDirectory = url.path
+        }
     }
 }

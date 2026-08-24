@@ -16,6 +16,9 @@ struct ConversationConfigSnapshot: Codable, Equatable {
     var newThoughtSeconds: Double
     var echoCancellation: Bool
     var energyBargeIn: Bool
+    // Optional so conversations saved before these fields existed still decode.
+    var workspaceDirectory: String?
+    var capability: CapabilityLevel?
 
     init(_ config: ChatConfig) {
         ttsEngine = config.ttsEngine
@@ -25,6 +28,8 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         newThoughtSeconds = config.newThoughtSeconds
         echoCancellation = config.echoCancellation
         energyBargeIn = config.energyBargeIn
+        workspaceDirectory = config.workspaceDirectory
+        capability = config.capability
     }
 
     /// Rebuilds a `ChatConfig` from this snapshot. `resumeSessionID` is left
@@ -38,6 +43,8 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         config.newThoughtSeconds = newThoughtSeconds
         config.echoCancellation = echoCancellation
         config.energyBargeIn = energyBargeIn
+        config.workspaceDirectory = workspaceDirectory
+        config.capability = capability ?? .readOnly
         return config
     }
 }

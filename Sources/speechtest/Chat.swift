@@ -24,6 +24,13 @@ func runChat(_ args: [String]) async throws {
     }
     config.echoCancellation = opts.named["aec"] != "off"
     config.energyBargeIn = opts.named["vad"] != "off"
+    config.workspaceDirectory = opts.named["workspace"]
+    if let capability = opts.named["capability"] {
+        guard let level = CapabilityLevel(rawValue: capability) else {
+            throw CLIError("unknown --capability '\(capability)' (read-only | edit | full)")
+        }
+        config.capability = level
+    }
     config.resumeSessionID = opts.named["resume"]
     try await runChatLoop(config: config)
 }

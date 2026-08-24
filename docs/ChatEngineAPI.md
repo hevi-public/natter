@@ -15,7 +15,16 @@ public struct ChatConfig: Sendable {
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
     public var resumeSessionID: String? = nil     // resume an existing claude session
+    public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
+    public var capability: CapabilityLevel = .readOnly
     public init()
+}
+
+public enum CapabilityLevel: String, Sendable, Codable, CaseIterable, Identifiable {
+    case readOnly = "read-only"   // permission-needing tools auto-denied (claude -p default)
+    case editWorkspace = "edit"   // --permission-mode acceptEdits (workspace-scoped edits)
+    case fullAgent = "full"       // + Bash under macOS Seatbelt sandbox
+                                  //   (--settings sandbox.enabled, allowUnsandboxedCommands:false)
 }
 
 public enum ChatStatus: Sendable, Equatable {
