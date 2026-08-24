@@ -1,0 +1,94 @@
+import Foundation
+
+@main
+struct SpeechTest {
+    static func main() async {
+        var args = Array(CommandLine.arguments.dropFirst())
+        guard !args.isEmpty else {
+            printUsage()
+            exit(64)
+        }
+        let command = args.removeFirst()
+        do {
+            switch command {
+            case "voices":
+                listVoices()
+            case "speak":
+                try await runSpeak(args)
+            case "transcribe":
+                try await runTranscribe(args)
+            case "listen":
+                try await runListen(args)
+            case "help", "-h", "--help":
+                printUsage()
+            default:
+                fputs("unknown command: \(command)\n\n", stderr)
+                printUsage()
+                exit(64)
+            }
+        } catch {
+            fputs("error: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+        exit(0)
+    }
+
+    static func printUsage() {
+        print("""
+        speechtest — playground for Apple speech APIs (TTS + STT)
+
+        USAGE:
+          speechtest voices [--lang en]
+              List available text-to-speech voices.
+
+          speechtest speak <text> [--voice <identifier>] [--rate 0.5] [--pitch 1.0] [--out file.caf]
+              Speak text aloud (AVSpeechSynthesizer), or render it to an audio file with --out.
+
+          speechtest transcribe <audio-file> [--api classic|modern] [--locale en-US]
+              Transcribe an audio file.
+                classic = SFSpeechRecognizer (SFSpeechURLRecognitionRequest)
+                modern  = SpeechAnalyzer/SpeechTranscriber (macOS 26, default)
+
+          speechtest listen [--api classic|modern] [--locale en-US]
+              Live microphone transcription. Press Return to stop.
+
+        EXAMPLES:
+          speechtest speak "Hello from Apple speech synthesis"
+          speechtest speak "Round trip test" --out /tmp/tts.caf
+          speechtest transcribe /tmp/tts.caf --api modern
+          speechtest listen --api classic
+        """)
+    }
+}
+
+/// Pulls `--name value` options and positional arguments out of an argument list.
+struct Options {
+    var positional: [String] = []
+    var named: [String: String] = [:]
+
+    init(_ args: [String]) {
+        var i = 0
+        while i < args.count {
+            let a = args[i]
+            if a.hasPrefix("--") {
+                let key = String(a.dropFirst(2))
+                if i + 1 < args.count {
+                    named[key] = args[i + 1]
+                    i += 2
+                } else {
+                    named[key] = ""
+                    i += 1
+                }
+            } else {
+                positional.append(a)
+                i += 1
+            }
+        }
+    }
+}
+
+struct CLIError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}

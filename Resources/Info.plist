@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>local.speechtest.cli</string>
+	<key>CFBundleName</key>
+	<string>speechtest</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>speechtest transcribes audio to test Apple speech recognition APIs.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>speechtest captures microphone audio for live transcription tests.</string>
+</dict>
+</plist>
