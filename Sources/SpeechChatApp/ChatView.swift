@@ -7,6 +7,7 @@ struct ChatView: View {
 
     @State private var draftText = ""
     @State private var showingSettings = false
+    @State private var isPinnedToBottom = true
     @FocusState private var draftFieldFocused: Bool
 
     var body: some View {
@@ -15,18 +16,20 @@ struct ChatView: View {
 
             if !engine.partialText.isEmpty {
                 Text(engine.partialText)
+                    .font(.callout)
                     .italic()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.head)
                     .padding(.top, 6)
+                    .transition(.opacity)
             }
 
             statusRow
-                .padding(.top, 6)
+                .padding(.top, 8)
 
             Divider()
-                .padding(.vertical, 8)
+                .padding(.vertical, 10)
 
             controlsRow
         }
@@ -41,7 +44,7 @@ struct ChatView: View {
             }
         }
         .sheet(isPresented: $showingSettings) {
-            SettingsSheet(config: model.config) { newConfig in
+            SettingsSheet(config: model.effectiveConfig) { newConfig in
                 model.apply(config: newConfig)
             }
         }
@@ -50,88 +53,193 @@ struct ChatView: View {
     // MARK: - Transcript
 
     private var transcriptScrollView: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(engine.transcript) { turn in
-                        turnRow(turn)
-                            .id(turn.id)
+        GeometryReader { outer in
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(engine.transcript) { turn in
+                            turnRow(turn, maxBubbleWidth: outer.size.width * 0.65)
+                                .id(turn.id)
+                                .transition(.asymmetric(
+                                    insertion: .move(edge: .bottom).combined(with: .opacity),
+                                    removal: .opacity
+                                ))
+                        }
+                    }
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.hidden)
+                // Animate only structural changes (turns added/removed), not
+                // every streamed text delta — keying on the full transcript
+                // restarted a 0.25s layout animation on each delta while a
+                // reply streamed, which is visible jank.
+                .animation(.snappy(duration: 0.25), value: engine.transcript.map(\.id))
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y >= geometry.contentSize.height - geometry.containerSize.height - 60
+                } action: { _, nearBottom in
+                    isPinnedToBottom = nearBottom
+                }
+                .onChange(of: engine.transcript) { oldValue, newValue in
+                    guard let last = newValue.last, isPinnedToBottom else { return }
+                    if oldValue.map(\.id) != newValue.map(\.id) {
+                        // A turn was added/removed: animate the scroll to it.
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            scrollProxy.scrollTo(last.id, anchor: .bottom)
+                        }
+                    } else {
+                        // Streaming delta in an existing turn: keep pinned to
+                        // the bottom, but without spinning up (and repeatedly
+                        // restarting) a scroll animation per delta.
+                        scrollProxy.scrollTo(last.id, anchor: .bottom)
                     }
                 }
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .onChange(of: engine.transcript) { _, newValue in
-                guard let last = newValue.last else { return }
-                withAnimation(.easeOut(duration: 0.15)) {
-                    proxy.scrollTo(last.id, anchor: .bottom)
+                .onAppear {
+                    guard let last = engine.transcript.last else { return }
+                    scrollProxy.scrollTo(last.id, anchor: .bottom)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if !isPinnedToBottom && !engine.transcript.isEmpty {
+                        jumpToBottomButton(scrollProxy: scrollProxy)
+                            .padding(10)
+                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    }
                 }
             }
         }
     }
 
+    private func jumpToBottomButton(scrollProxy: ScrollViewProxy) -> some View {
+        Button {
+            guard let last = engine.transcript.last else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                scrollProxy.scrollTo(last.id, anchor: .bottom)
+            }
+            isPinnedToBottom = true
+        } label: {
+            Image(systemName: "arrow.down")
+                .font(.callout.weight(.semibold))
+                .frame(width: 30, height: 30)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+    }
+
     @ViewBuilder
-    private func turnRow(_ turn: ChatTurn) -> some View {
+    private func turnRow(_ turn: ChatTurn, maxBubbleWidth: CGFloat) -> some View {
         switch turn.role {
         case .user:
             HStack {
-                Spacer(minLength: 48)
-                bubble(turn.text, tint: true)
+                Spacer(minLength: 32)
+                bubble(turn.text, style: .user)
+                    .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
             }
         case .assistant:
             HStack {
-                bubble(turn.text, tint: false)
-                Spacer(minLength: 48)
+                bubble(turn.text, style: .assistant)
+                    .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+                Spacer(minLength: 32)
             }
         case .notice:
             HStack {
                 Spacer()
-                Text(turn.text)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                noticeLabel(turn.text)
                 Spacer()
             }
         }
     }
 
-    private func bubble(_ text: String, tint: Bool) -> some View {
+    private enum BubbleStyle { case user, assistant }
+
+    private func bubble(_ text: String, style: BubbleStyle) -> some View {
         Text(text)
-            .foregroundStyle(tint ? .white : .primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .font(.body)
+            .foregroundStyle(style == .user ? .white : .primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .background {
-                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-                if tint {
-                    shape.fill(Color.accentColor)
-                } else {
+                let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                switch style {
+                case .user:
+                    shape.fill(
+                        LinearGradient(
+                            colors: [Color.accentColor, Color.accentColor.opacity(0.78)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                case .assistant:
                     shape.fill(.regularMaterial)
                 }
             }
             .textSelection(.enabled)
     }
 
+    private func noticeLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(.thinMaterial, in: Capsule())
+    }
+
     // MARK: - Status
 
     private var statusRow: some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 8, height: 8)
-            Text(statusLabel)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        HStack {
+            statusCapsule
             Spacer()
         }
     }
 
-    private var statusColor: Color {
+    private var statusCapsule: some View {
+        HStack(spacing: 6) {
+            statusIcon
+            Text(statusLabel)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .foregroundStyle(statusForeground)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .glassEffect(statusGlass, in: Capsule())
+    }
+
+    @ViewBuilder
+    private var statusIcon: some View {
         switch engine.status {
-        case .idle: return .secondary
-        case .starting: return .yellow
-        case .listening: return .green
-        case .thinking: return .orange
-        case .speaking: return .blue
+        case .idle:
+            Image(systemName: "moon.zzz")
+        case .starting, .thinking:
+            ProgressView()
+                .controlSize(.small)
+        case .listening:
+            Image(systemName: "waveform")
+                .symbolEffect(.variableColor.iterative, options: .repeating)
+        case .speaking:
+            Image(systemName: "waveform.circle.fill")
+                .symbolEffect(.pulse, options: .repeating)
+        case .failed:
+            Image(systemName: "exclamationmark.triangle.fill")
+        }
+    }
+
+    private var statusForeground: Color {
+        switch engine.status {
         case .failed: return .red
+        default: return .secondary
+        }
+    }
+
+    private var statusGlass: Glass {
+        switch engine.status {
+        case .failed: return .regular.tint(.red.opacity(0.35))
+        case .listening: return .regular.tint(.green.opacity(0.25))
+        case .speaking: return .regular.tint(.blue.opacity(0.25))
+        default: return .regular
         }
     }
 
@@ -163,51 +271,77 @@ struct ChatView: View {
     }
 
     private var controlsRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button {
-                    if isRunning {
-                        model.stop()
-                    } else {
-                        model.start()
+        VStack(alignment: .leading, spacing: 10) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        if isRunning {
+                            model.stop()
+                        } else {
+                            model.start()
+                        }
+                    } label: {
+                        Label(isRunning ? "Stop" : "Start", systemImage: isRunning ? "stop.fill" : "play.fill")
                     }
-                } label: {
-                    Label(isRunning ? "Stop" : "Start", systemImage: isRunning ? "stop.fill" : "play.fill")
-                }
+                    .buttonStyle(.glass)
+                    .tint(isRunning ? .red : .accentColor)
 
-                Button {
-                    engine.sendNow()
-                } label: {
-                    Label("Send Now", systemImage: "arrow.up.circle")
-                }
-                // No shortcut while the text field is focused — a bare-Space
-                // keyEquivalent would otherwise fire instead of typing a space.
-                .keyboardShortcut(draftFieldFocused ? nil : KeyboardShortcut(.space, modifiers: []))
-                .disabled(!isRunning)
+                    Button {
+                        engine.sendNow()
+                    } label: {
+                        Label("Send Now", systemImage: "arrow.up.circle")
+                    }
+                    // No shortcut while the text field is focused — a bare-Space
+                    // keyEquivalent would otherwise fire instead of typing a space.
+                    .keyboardShortcut(draftFieldFocused ? nil : KeyboardShortcut(.space, modifiers: []))
+                    .buttonStyle(.glass)
+                    .disabled(!isRunning)
 
-                Button {
-                    engine.interrupt()
-                } label: {
-                    Label("Interrupt", systemImage: "hand.raised.fill")
-                }
-                .disabled(!canInterrupt)
+                    Button {
+                        engine.interrupt()
+                    } label: {
+                        Label("Interrupt", systemImage: "hand.raised.fill")
+                    }
+                    .buttonStyle(.glass)
+                    .tint(.orange)
+                    .disabled(!canInterrupt)
 
-                Spacer()
+                    Spacer()
+                }
             }
 
-            HStack(spacing: 8) {
-                TextField("Type a message…", text: $draftText)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($draftFieldFocused)
-                    .onSubmit(sendTyped)
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    TextField("Message", text: $draftText, prompt: inputPrompt)
+                        .textFieldStyle(.plain)
+                        .font(.body)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .focused($draftFieldFocused)
+                        .onSubmit(sendTyped)
 
-                Button {
-                    sendTyped()
-                } label: {
-                    Image(systemName: "paperplane.fill")
+                    Button {
+                        sendTyped()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 34, height: 34)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.circle)
+                    .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+        }
+    }
+
+    private var inputPrompt: Text {
+        switch engine.status {
+        case .listening: return Text("Listening… or type a message")
+        case .speaking: return Text("Speaking… type to interrupt")
+        case .thinking: return Text("Thinking… type a message")
+        default: return Text("Type a message…")
         }
     }
 
@@ -216,5 +350,81 @@ struct ChatView: View {
         guard !trimmed.isEmpty else { return }
         engine.sendText(trimmed)
         draftText = ""
+    }
+}
+
+// MARK: - Sidebar
+
+/// The `NavigationSplitView` sidebar: list of conversations, newest-updated
+/// first, with a toolbar button to start a new chat and a context menu to
+/// delete one. Selection drives `AppModel`, which swaps the live engine.
+struct ConversationSidebarView: View {
+    @EnvironmentObject private var model: AppModel
+
+    private var selection: Binding<UUID?> {
+        Binding(
+            get: { model.selectedConversationID },
+            set: { model.select($0) }
+        )
+    }
+
+    var body: some View {
+        List(selection: selection) {
+            ForEach(model.sortedConversations) { conversation in
+                ConversationRow(conversation: conversation)
+                    .tag(conversation.id)
+                    .contextMenu {
+                        Button("Delete", role: .destructive) {
+                            model.delete(conversation.id)
+                        }
+                    }
+            }
+        }
+        .listStyle(.sidebar)
+        .navigationTitle("Conversations")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    model.newConversation()
+                } label: {
+                    Label("New Chat", systemImage: "square.and.pencil")
+                }
+                .buttonStyle(.glassProminent)
+            }
+        }
+        .frame(minWidth: 240)
+    }
+}
+
+private struct ConversationRow: View {
+    let conversation: Conversation
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(conversation.displayTitle)
+                    .font(.body)
+                    .lineLimit(1)
+                Text(conversation.updatedAt, format: .relative(presentation: .named))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: "bubble.left.and.bubble.right.fill")
+                .foregroundStyle(.secondary)
+                .imageScale(.medium)
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+/// Shown in the detail column when no conversation is selected.
+struct EmptyConversationView: View {
+    var body: some View {
+        ContentUnavailableView(
+            "No Conversation Selected",
+            systemImage: "bubble.left.and.bubble.right",
+            description: Text("Select a conversation, or start a new one.")
+        )
     }
 }

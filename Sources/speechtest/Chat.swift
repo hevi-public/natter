@@ -24,6 +24,7 @@ func runChat(_ args: [String]) async throws {
     }
     config.echoCancellation = opts.named["aec"] != "off"
     config.energyBargeIn = opts.named["vad"] != "off"
+    config.resumeSessionID = opts.named["resume"]
     try await runChatLoop(config: config)
 }
 

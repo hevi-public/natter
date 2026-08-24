@@ -13,6 +13,7 @@ public struct ChatConfig: Sendable {
     public var newThoughtSeconds: Double = 4.0    // continuation window after a send
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
+    public var resumeSessionID: String? = nil     // resume an existing claude session
     public init() {}
 }
 
@@ -25,12 +26,18 @@ public enum ChatStatus: Sendable, Equatable {
     case failed(String)
 }
 
-public struct ChatTurn: Identifiable, Sendable, Equatable {
-    public enum Role: Sendable { case user, assistant, notice }
+public struct ChatTurn: Identifiable, Sendable, Equatable, Codable {
+    public enum Role: String, Sendable, Codable { case user, assistant, notice }
     public let id: UUID
     public let role: Role
     public var text: String       // assistant turns grow as deltas stream in
     public var isComplete: Bool
+    public init(id: UUID, role: Role, text: String, isComplete: Bool) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.isComplete = isComplete
+    }
 }
 
 // MARK: - engine
@@ -52,10 +59,23 @@ public final class ChatEngine: ObservableObject {
     @Published public private(set) var transcript: [ChatTurn] = []
     @Published public private(set) var partialText: String = ""
 
+    /// The claude session id backing this conversation — published once the
+    /// session's init event arrives (same id when resuming). Persist it and
+    /// pass it back via ChatConfig.resumeSessionID to continue a conversation
+    /// in a later launch.
+    @Published public private(set) var claudeSessionID: String?
+
     private let config: ChatConfig
 
-    public init(config: ChatConfig) {
+    /// `restoredTranscript` pre-populates `transcript` for display; it is not
+    /// re-sent to claude (the resumed session already has the history).
+    public init(config: ChatConfig, restoredTranscript: [ChatTurn] = []) {
         self.config = config
+        self.transcript = restoredTranscript.map { turn in
+            var complete = turn
+            complete.isComplete = true
+            return complete
+        }
     }
 
     // MARK: events
@@ -280,7 +300,7 @@ public final class ChatEngine: ObservableObject {
         // spawning the claude/TTS subprocesses.
         try checkStillStarting(gen)
 
-        let claude = try ClaudeStream()
+        let claude = try ClaudeStream(resumeSessionID: config.resumeSessionID)
         self.claude = claude
         // Persistent TTS process: model loads once (overlapping chat startup),
         // then each sentence costs only generation time instead of a full
@@ -579,9 +599,10 @@ public final class ChatEngine: ObservableObject {
             lastActivity = Date()
             if running, !speaking { status = .listening }
 
-        case .claudeReady:
-            // The session id isn't surfaced anywhere yet.
-            break
+        case .claudeReady(let session):
+            // Arrives on every init event: resume keeps the same id, a fresh
+            // session delivers a new one.
+            claudeSessionID = session
 
         case .claudeFailed(let reason):
             failAndStop("claude process died: \(reason)")

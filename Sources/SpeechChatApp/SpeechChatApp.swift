@@ -1,8 +1,23 @@
 import SwiftUI
 import AppKit
 
+/// App delegate whose sole job is cleanup at quit: stop the live engine (which
+/// shuts down the persistent `claude -p` and TTS worker subprocesses — nothing
+/// else does this on the Cmd+Q path) and flush any debounced store write so
+/// the final transcript/session id isn't lost. The model reference is wired
+/// in from the SwiftUI scene once it appears.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: AppModel?
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model?.prepareForTermination()
+    }
+}
+
 @main
 struct SpeechChatApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel()
 
     init() {
@@ -16,12 +31,27 @@ struct SpeechChatApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ChatView(engine: model.engine)
+            NavigationSplitView {
+                ConversationSidebarView()
+                    .environmentObject(model)
+            } detail: {
+                Group {
+                    if let engine = model.engine {
+                        ChatView(engine: engine)
+                            .id(model.selectedConversationID)
+                    } else {
+                        EmptyConversationView()
+                    }
+                }
                 .environmentObject(model)
-                .frame(minWidth: 700, minHeight: 500)
-                .onAppear { NSApplication.shared.activate() }
+            }
+            .frame(minWidth: 900, minHeight: 520)
+            .onAppear {
+                NSApplication.shared.activate()
+                appDelegate.model = model
+            }
         }
-        .defaultSize(width: 700, height: 500)
+        .defaultSize(width: 900, height: 560)
         .windowResizability(.contentSize)
     }
 }

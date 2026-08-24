@@ -1,33 +1,215 @@
 import Foundation
+import Combine
 import SpeechChatCore
 
-/// Owns the single `ChatEngine` instance for the app. Recreates the engine
-/// whenever settings are applied, since `ChatConfig` is only consumed at
-/// `ChatEngine.init`.
+/// Owns the conversation list and the single live `ChatEngine` for whichever
+/// conversation is currently selected. Switching selection stops the old
+/// engine and creates a new one, resuming the claude session (if any) and
+/// pre-populating the transcript from what was persisted.
 @MainActor
 final class AppModel: ObservableObject {
-    @Published private(set) var engine: ChatEngine
+    @Published private(set) var conversations: [Conversation] = []
+    @Published private(set) var selectedConversationID: UUID?
+    @Published private(set) var engine: ChatEngine?
+
+    /// Base config used for brand-new conversations and as the settings
+    /// sheet's starting point; conversations with their own `configSnapshot`
+    /// override it when their engine is created.
     @Published private(set) var config: ChatConfig
+
+    private let store: ChatStore
+    private var transcriptSink: AnyCancellable?
+    private var sessionIDSink: AnyCancellable?
+
+    /// Suppresses the store-write that a freshly-bound `$transcript` sink
+    /// fires immediately (Combine replays the current value to a new
+    /// subscriber) so restoring a conversation doesn't re-save it right away.
+    private var isRestoring = false
+
+    /// Conversations for display, most recently updated first.
+    var sortedConversations: [Conversation] {
+        conversations.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// The config the settings sheet should present: the selected
+    /// conversation's own `configSnapshot` when it has one (i.e. what its
+    /// engine is actually running with), otherwise the base config. Using the
+    /// bare `config` here would show stale values after switching to a
+    /// conversation with per-chat settings — and Apply would then silently
+    /// overwrite them.
+    var effectiveConfig: ChatConfig {
+        guard let id = selectedConversationID,
+              let convo = conversations.first(where: { $0.id == id }),
+              let snapshot = convo.configSnapshot else {
+            return config
+        }
+        return snapshot.makeConfig()
+    }
 
     init(config: ChatConfig = ChatConfig()) {
         self.config = config
-        self.engine = ChatEngine(config: config)
+        let store = ChatStore()
+        self.store = store
+
+        var loaded = store.load()
+        if loaded.isEmpty {
+            loaded = [Conversation()]
+        }
+        self.conversations = loaded
+
+        let initial = loaded[0]
+        selectedConversationID = initial.id
+        let newEngine = ChatEngine(config: Self.engineConfig(for: initial, base: config), restoredTranscript: initial.turns)
+        engine = newEngine
+
+        isRestoring = true
+        bindEngine(to: initial.id)
+        isRestoring = false
+
+        store.scheduleSave(conversations)
     }
 
+    // MARK: - Engine lifecycle
+
     func start() {
-        let current = engine
-        Task { await current.start() }
+        guard let engine else { return }
+        Task { await engine.start() }
     }
 
     func stop() {
-        engine.stop()
+        engine?.stop()
+    }
+
+    /// Cleanup at app quit: stops the engine (shutting down the persistent
+    /// claude/TTS subprocesses so they aren't orphaned) and flushes any
+    /// debounced store write so the last transcript/session-id update isn't
+    /// lost to the ~1s save window. Called from
+    /// `AppDelegate.applicationWillTerminate`.
+    func prepareForTermination() {
+        engine?.stop()
+        store.saveNow(conversations)
     }
 
     /// Stops the current engine and replaces it with a fresh one built from
-    /// `newConfig`. Called from the settings sheet's Apply action.
+    /// `newConfig`, preserving the selected conversation's session/transcript.
+    /// Called from the settings sheet's Apply action.
     func apply(config newConfig: ChatConfig) {
-        engine.stop()
         config = newConfig
-        engine = ChatEngine(config: newConfig)
+
+        guard let id = selectedConversationID,
+              let convo = conversations.first(where: { $0.id == id }) else {
+            return
+        }
+
+        transcriptSink?.cancel()
+        sessionIDSink?.cancel()
+        engine?.stop()
+
+        var cfg = newConfig
+        cfg.resumeSessionID = convo.claudeSessionID
+        let newEngine = ChatEngine(config: cfg, restoredTranscript: convo.turns)
+        engine = newEngine
+
+        isRestoring = true
+        bindEngine(to: id)
+        isRestoring = false
+
+        updateConversation(id) { $0.configSnapshot = ConversationConfigSnapshot(newConfig) }
+    }
+
+    // MARK: - Conversation management
+
+    /// Creates a new empty conversation and selects it (engine gets no
+    /// resumeSessionID, so claude starts a fresh session).
+    func newConversation() {
+        let convo = Conversation()
+        conversations.insert(convo, at: 0)
+        store.scheduleSave(conversations)
+        select(convo.id)
+    }
+
+    /// Selects a conversation (or clears the selection when `id` is `nil` or
+    /// unknown), discarding the old engine and creating a new one resumed
+    /// from the conversation's stored session id and transcript.
+    func select(_ id: UUID?) {
+        guard id != selectedConversationID else { return }
+
+        transcriptSink?.cancel()
+        sessionIDSink?.cancel()
+        engine?.stop()
+
+        guard let id, let convo = conversations.first(where: { $0.id == id }) else {
+            engine = nil
+            selectedConversationID = nil
+            return
+        }
+
+        let newEngine = ChatEngine(config: Self.engineConfig(for: convo, base: config), restoredTranscript: convo.turns)
+        engine = newEngine
+        selectedConversationID = id
+
+        isRestoring = true
+        bindEngine(to: id)
+        isRestoring = false
+    }
+
+    /// Deletes a conversation, stopping its engine first if it's the
+    /// selected one, then falls back to another conversation if available.
+    func delete(_ id: UUID) {
+        if id == selectedConversationID {
+            transcriptSink?.cancel()
+            sessionIDSink?.cancel()
+            engine?.stop()
+            engine = nil
+            selectedConversationID = nil
+        }
+
+        conversations.removeAll { $0.id == id }
+        store.scheduleSave(conversations)
+
+        if selectedConversationID == nil, let next = sortedConversations.first {
+            select(next.id)
+        }
+    }
+
+    // MARK: - Engine <-> store binding
+
+    private func bindEngine(to conversationID: UUID) {
+        guard let engine else { return }
+
+        transcriptSink = engine.$transcript
+            .sink { [weak self] turns in
+                guard let self, !self.isRestoring else { return }
+                self.updateConversation(conversationID) { convo in
+                    convo.turns = turns
+                    convo.updatedAt = Date()
+                    if convo.title.isEmpty,
+                       let firstUser = turns.first(where: { $0.role == .user }) {
+                        let trimmed = firstUser.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            convo.title = String(trimmed.prefix(40))
+                        }
+                    }
+                }
+            }
+
+        sessionIDSink = engine.$claudeSessionID
+            .compactMap { $0 }
+            .sink { [weak self] sessionID in
+                guard let self else { return }
+                self.updateConversation(conversationID) { $0.claudeSessionID = sessionID }
+            }
+    }
+
+    private func updateConversation(_ id: UUID, mutate: (inout Conversation) -> Void) {
+        guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        mutate(&conversations[index])
+        store.scheduleSave(conversations)
+    }
+
+    private static func engineConfig(for conversation: Conversation, base: ChatConfig) -> ChatConfig {
+        var cfg = conversation.configSnapshot?.makeConfig() ?? base
+        cfg.resumeSessionID = conversation.claudeSessionID
+        return cfg
     }
 }

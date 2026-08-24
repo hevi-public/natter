@@ -23,17 +23,21 @@ final class ClaudeStream {
     private let stdinPipe = Pipe()
     private let stdoutPipe = Pipe()
 
-    init() throws {
+    init(resumeSessionID: String? = nil) throws {
         (events, eventsBuilder) = AsyncStream<StreamEvent>.makeStream()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = [
-            "claude", "-p",
+        var arguments = ["claude", "-p"]
+        if let resumeSessionID {
+            arguments += ["--resume", resumeSessionID]
+        }
+        arguments += [
             "--input-format", "stream-json",
             "--output-format", "stream-json",
             "--include-partial-messages",
             "--verbose",
             "--append-system-prompt", voiceSystemPrompt,
         ]
+        process.arguments = arguments
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = FileHandle.nullDevice
