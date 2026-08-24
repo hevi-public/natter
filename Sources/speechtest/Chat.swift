@@ -256,6 +256,7 @@ func runChat(_ args: [String]) async throws {
     // The you:/claude: lines print only once the reply actually starts, so a
     // send that gets cancelled by a continuation leaves no trace on screen.
     var turnHeaderPrinted = false
+    var forceSendArmed = false
     // Without echo cancellation, transcripts of the bot's own voice keep
     // arriving for a while after playback ends (recognition lags the audio).
     var echoCooldownUntil = Date.distantPast
@@ -304,12 +305,12 @@ func runChat(_ args: [String]) async throws {
         if turnHeaderPrinted { print("\n[continuing]") }
     }
 
+    // Only finalized text is ever sent. Volatile text is display-only: the
+    // recognizer will re-deliver that same audio as a final shortly after,
+    // so sending it would duplicate the words when a continuation merges.
     func takeUtterance() -> String? {
-        var utterance = finals.joined(separator: " ")
-        if !volatileText.isEmpty { utterance += " " + volatileText }
-        utterance = utterance.trimmingCharacters(in: .whitespaces)
+        let utterance = finals.joined(separator: " ").trimmingCharacters(in: .whitespaces)
         finals.removeAll()
-        volatileText = ""
         return utterance.isEmpty ? nil : utterance
     }
 
@@ -321,6 +322,7 @@ func runChat(_ args: [String]) async throws {
         turnStartedAt = Date()
         turnSentenceCount = 0
         turnHeaderPrinted = false
+        forceSendArmed = false
         claude.send(utterance)
     }
 
@@ -362,6 +364,11 @@ func runChat(_ args: [String]) async throws {
             if !inTurn {
                 printPartial(volatileText.isEmpty ? finals.joined(separator: " ") : volatileText)
             }
+            if forceSendArmed, !inTurn, !speaking, volatileText.isEmpty,
+               let utterance = takeUtterance() {
+                forceSendArmed = false
+                sendUtterance(utterance)
+            }
 
         case .micLevel(let level):
             if !speaking {
@@ -390,16 +397,25 @@ func runChat(_ args: [String]) async throws {
         case .tick:
             guard !speaking, !inTurn else { continue }
             let idle = Date().timeIntervalSince(lastActivity)
-            // A pause finalizes the utterance: short pause when the recognizer
-            // already finalized, longer if volatile text is still hanging.
-            let ready = (!finals.isEmpty && volatileText.isEmpty && idle > pauseSeconds)
-                || ((!finals.isEmpty || !volatileText.isEmpty) && idle > pauseSeconds * 2)
+            // Safety valve: if the recognizer leaves text volatile through a
+            // long silence, promote it ourselves rather than stalling forever.
+            if !volatileText.isEmpty, idle > max(pauseSeconds * 4, 3.0) {
+                finals.append(volatileText)
+                volatileText = ""
+            }
+            let ready = !finals.isEmpty && volatileText.isEmpty && idle > pauseSeconds
             guard ready, let utterance = takeUtterance() else { continue }
             sendUtterance(utterance)
 
         case .forceSend:
-            guard !inTurn, !speaking, let utterance = takeUtterance() else { continue }
-            sendUtterance(utterance)
+            guard !inTurn, !speaking else { continue }
+            if volatileText.isEmpty, let utterance = takeUtterance() {
+                sendUtterance(utterance)
+            } else {
+                // The tail of the speech hasn't finalized yet — fire the send
+                // the moment it does.
+                forceSendArmed = true
+            }
 
         case .claudeBlockDone:
             if inTurn, epoch.current() == turnEpoch {
