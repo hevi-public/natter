@@ -14,6 +14,7 @@ public struct ChatConfig: Sendable {
     public var newThoughtSeconds: Double = 4.0    // continuation window after a send
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
+    public var resumeSessionID: String? = nil     // resume an existing claude session
     public init()
 }
 
@@ -26,12 +27,13 @@ public enum ChatStatus: Sendable, Equatable {
     case failed(String)
 }
 
-public struct ChatTurn: Identifiable, Sendable, Equatable {
-    public enum Role: Sendable { case user, assistant, notice }
+public struct ChatTurn: Identifiable, Sendable, Equatable, Codable {
+    public enum Role: String, Sendable, Codable { case user, assistant, notice }
     public let id: UUID
     public let role: Role
     public var text: String       // assistant turns grow as deltas stream in
     public var isComplete: Bool
+    public init(id: UUID, role: Role, text: String, isComplete: Bool)
 }
 
 @MainActor
@@ -40,7 +42,15 @@ public final class ChatEngine: ObservableObject {
     @Published public private(set) var transcript: [ChatTurn]
     @Published public private(set) var partialText: String   // live user speech, display-only
 
-    public init(config: ChatConfig)
+    /// The claude session id backing this conversation — published once the
+    /// session's init event arrives (same id when resuming). Persist it and
+    /// pass it back via ChatConfig.resumeSessionID to continue a conversation
+    /// in a later launch.
+    @Published public private(set) var claudeSessionID: String?
+
+    /// `restoredTranscript` pre-populates `transcript` for display; it is not
+    /// re-sent to claude (the resumed session already has the history).
+    public init(config: ChatConfig, restoredTranscript: [ChatTurn] = [])
 
     /// Requests mic permission, starts STT/TTS/claude, begins listening.
     public func start() async
@@ -79,7 +89,9 @@ public final class ChatEngine: ObservableObject {
    completion callbacks. `AVAudioPlayerNode.scheduleFile` must be called with
    `completionHandler: nil` explicitly (the async overload traps otherwise).
 6. **claude stream-json:** persistent `claude -p --input-format stream-json
-   --output-format stream-json --include-partial-messages --verbose` process;
+   --output-format stream-json --include-partial-messages --verbose` process
+   (append `--resume <id>` when ChatConfig.resumeSessionID is set — verified
+   to keep context and the same session id);
    text deltas feed sentence-chunked TTS (flush on content_block_stop and at
    result); `control_request` subtype `interrupt` on cancel; tool_use block
    starts surface as a `notice` turn "[<tool name>…]".
