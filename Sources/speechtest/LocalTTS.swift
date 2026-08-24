@@ -73,7 +73,23 @@ enum LocalTTS {
 
     /// The venv lives next to Package.swift; walk up from the binary so the
     /// tool also works when invoked from another directory.
-    private static func findPython() throws -> String {
+    static func findPython() throws -> String {
+        guard let path = locate(".venv/bin/python", executable: true) else {
+            throw CLIError(".venv/bin/python not found — run from the project root, or: uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile")
+        }
+        return path
+    }
+
+    /// Finds a file from the project's Resources directory with the same
+    /// walk-up search as findPython.
+    static func findResource(_ name: String) throws -> String {
+        guard let path = locate("Resources/\(name)", executable: false) else {
+            throw CLIError("Resources/\(name) not found — run from the project root")
+        }
+        return path
+    }
+
+    private static func locate(_ relativePath: String, executable: Bool) -> String? {
         var candidates = [URL(fileURLWithPath: FileManager.default.currentDirectoryPath)]
         var dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
         for _ in 0..<5 {
@@ -81,12 +97,13 @@ enum LocalTTS {
             dir.deleteLastPathComponent()
         }
         for base in candidates {
-            let python = base.appendingPathComponent(".venv/bin/python")
-            if FileManager.default.isExecutableFile(atPath: python.path) {
-                return python.path
-            }
+            let url = base.appendingPathComponent(relativePath)
+            let found = executable
+                ? FileManager.default.isExecutableFile(atPath: url.path)
+                : FileManager.default.fileExists(atPath: url.path)
+            if found { return url.path }
         }
-        throw CLIError(".venv/bin/python not found — run from the project root, or: uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]'")
+        return nil
     }
 
     private static func run(_ launchPath: String, _ args: [String], quiet: Bool = false) throws {

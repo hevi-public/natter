@@ -121,6 +121,10 @@ func runChat(_ args: [String]) async throws {
     let epoch = Epoch()
 
     let claude = try ClaudeStream()
+    // Persistent TTS process: model loads once (overlapping chat startup),
+    // then each sentence costs only generation time instead of a full
+    // process spawn + model load.
+    let ttsWorker: TTSWorker? = engineName == "apple" ? nil : try TTSWorker(engineName: engineName)
     let claudePumpTask = Task {
         for await streamEvent in claude.events {
             switch streamEvent {
@@ -142,7 +146,13 @@ func runChat(_ args: [String]) async throws {
     let genWorkerTask = Task {
         for await (sentence, sentenceEpoch) in sentences {
             guard sentenceEpoch == epoch.current() else { continue }
-            guard let wav = try? await generateReplyAudio(engineName: engineName, text: sentence, voice: ttsVoice) else {
+            let generated: URL?
+            if let ttsWorker {
+                generated = try? await ttsWorker.generate(text: sentence, voice: ttsVoice)
+            } else {
+                generated = try? await appleGenerateWav(text: sentence, voiceID: ttsVoice)
+            }
+            guard let wav = generated else {
                 fputs("\n[tts failed for: \(sentence.prefix(40))…]\n", stderr)
                 continue
             }
@@ -407,6 +417,7 @@ func runChat(_ args: [String]) async throws {
             inputBuilder.finish()
             sentenceBuilder.finish()
             claude.shutdown()
+            ttsWorker?.shutdown()
             transcriptTask.cancel()
             claudePumpTask.cancel()
             genWorkerTask.cancel()
@@ -621,9 +632,3 @@ private func cleanForSpeech(_ text: String) -> String {
         .trimmingCharacters(in: .whitespaces)
 }
 
-private func generateReplyAudio(engineName: String, text: String, voice: String?) async throws -> URL {
-    if engineName == "apple" {
-        return try await appleGenerateWav(text: text, voiceID: voice)
-    }
-    return try await LocalTTS.generateWav(engineName: engineName, text: text, voice: voice, instruct: nil)
-}
