@@ -253,6 +253,9 @@ func runChat(_ args: [String]) async throws {
     var lastSentUtterance = ""
     var turnStartedAt = Date.distantPast
     var turnSentenceCount = 0
+    // The you:/claude: lines print only once the reply actually starts, so a
+    // send that gets cancelled by a continuation leaves no trace on screen.
+    var turnHeaderPrinted = false
     // Without echo cancellation, transcripts of the bot's own voice keep
     // arriving for a while after playback ends (recognition lags the audio).
     var echoCooldownUntil = Date.distantPast
@@ -296,7 +299,9 @@ func runChat(_ args: [String]) async throws {
         inTurn = false
         finals = [lastSentUtterance]
         lastSentUtterance = ""
-        print("\n[continuing]")
+        // Only mark the seam if the reply had already started printing;
+        // an invisible cancel stays invisible.
+        if turnHeaderPrinted { print("\n[continuing]") }
     }
 
     func takeUtterance() -> String? {
@@ -309,16 +314,22 @@ func runChat(_ args: [String]) async throws {
     }
 
     func sendUtterance(_ utterance: String) {
-        printFinalSegment("you: \(utterance)")
-        print("claude: ", terminator: "")
-        fflush(stdout)
         inTurn = true
         turnEpoch = epoch.current()
         replyBuffer = ""
         lastSentUtterance = utterance
         turnStartedAt = Date()
         turnSentenceCount = 0
+        turnHeaderPrinted = false
         claude.send(utterance)
+    }
+
+    func printTurnHeaderIfNeeded() {
+        guard !turnHeaderPrinted else { return }
+        turnHeaderPrinted = true
+        printFinalSegment("you: \(lastSentUtterance)")
+        print("claude: ", terminator: "")
+        fflush(stdout)
     }
 
     for await event in events {
@@ -402,12 +413,14 @@ func runChat(_ args: [String]) async throws {
 
         case .claudeToolUse(let name):
             if inTurn {
+                printTurnHeaderIfNeeded()
                 print("\n[\(name)…] ", terminator: "")
                 fflush(stdout)
             }
 
         case .claudeDelta(let text):
             guard inTurn else { continue }
+            printTurnHeaderIfNeeded()
             print(text, terminator: "")
             fflush(stdout)
             guard epoch.current() == turnEpoch else { continue }
@@ -419,8 +432,9 @@ func runChat(_ args: [String]) async throws {
 
         case .claudeTurnDone(let isError, let message):
             if inTurn {
-                print("")
+                if turnHeaderPrinted { print("") }
                 if isError {
+                    printTurnHeaderIfNeeded()
                     printFinalSegment("claude error: \(message ?? "(turn aborted)")")
                 } else if epoch.current() == turnEpoch {
                     let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
