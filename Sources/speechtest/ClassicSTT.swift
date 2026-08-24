@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Speech
+import SpeechChatCore
 
 // MARK: - authorization
 
@@ -10,13 +11,6 @@ func ensureSpeechAuthorization() async throws {
     }
     guard status == .authorized else {
         throw CLIError("speech recognition not authorized (status \(status.rawValue)) — check System Settings > Privacy & Security > Speech Recognition")
-    }
-}
-
-func ensureMicrophoneAuthorization() async throws {
-    let granted = await AVCaptureDevice.requestAccess(for: .audio)
-    guard granted else {
-        throw CLIError("microphone access denied — check System Settings > Privacy & Security > Microphone")
     }
 }
 

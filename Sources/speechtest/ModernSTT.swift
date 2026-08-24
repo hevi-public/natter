@@ -1,36 +1,11 @@
 import AVFoundation
 import Foundation
 import Speech
+import SpeechChatCore
 
 // MARK: - SpeechAnalyzer / SpeechTranscriber (macOS 26+)
-
-/// Makes sure the on-device model for the locale is installed, downloading it if needed.
-func makeTranscriber(localeID: String?, volatileResults: Bool) async throws -> SpeechTranscriber {
-    let locale = localeID.map(Locale.init(identifier:)) ?? Locale.current
-
-    let supported = await SpeechTranscriber.supportedLocales
-    guard supported.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) else {
-        let list = supported.map { $0.identifier(.bcp47) }.sorted().joined(separator: ", ")
-        throw CLIError("locale \(locale.identifier) not supported by SpeechTranscriber. Supported: \(list)")
-    }
-
-    let transcriber = SpeechTranscriber(
-        locale: locale,
-        transcriptionOptions: [],
-        reportingOptions: volatileResults ? [.volatileResults] : [],
-        attributeOptions: []
-    )
-
-    let installed = await SpeechTranscriber.installedLocales
-    if !installed.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) {
-        print("[modern] downloading speech model for \(locale.identifier(.bcp47))…")
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-            try await request.downloadAndInstall()
-        }
-        print("[modern] model installed")
-    }
-    return transcriber
-}
+//
+// makeTranscriber and ensureMicrophoneAuthorization live in SpeechChatCore.
 
 // MARK: - file transcription
 

@@ -1,0 +1,76 @@
+import AVFoundation
+import Foundation
+
+// MARK: - AVSpeechSynthesizer helpers
+
+/// Renders text to a temp audio file with AVSpeechSynthesizer; caller deletes it.
+func appleGenerateWav(text: String, voiceID: String?) async throws -> URL {
+    let utterance = AVSpeechUtterance(string: text)
+    if let voiceID, let voice = AVSpeechSynthesisVoice(identifier: voiceID) {
+        utterance.voice = voice
+    } else if let voice = bestFemaleVoice() {
+        utterance.voice = voice
+    }
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("speechtest-reply-\(UUID().uuidString).caf")
+    try await renderToFile(utterance, url: url)
+    return url
+}
+
+/// Best installed female voice: premium > enhanced > compact, preferring en-US.
+/// Skips the Eloquence and novelty voice families. Automatically picks up
+/// higher-quality voices once they are downloaded in System Settings
+/// (Accessibility > Spoken Content > System Voice > Manage Voices…).
+public func bestFemaleVoice(languagePrefix: String = "en") -> AVSpeechSynthesisVoice? {
+    let candidates = AVSpeechSynthesisVoice.speechVoices().filter {
+        $0.language.hasPrefix(languagePrefix)
+            && $0.gender == .female
+            && $0.identifier.hasPrefix("com.apple.voice.")
+    }
+    func rank(_ v: AVSpeechSynthesisVoice) -> (Int, Int) {
+        let quality: Int
+        switch v.quality {
+        case .premium: quality = 3
+        case .enhanced: quality = 2
+        default: quality = 1
+        }
+        return (quality, v.language == "en-US" ? 1 : 0)
+    }
+    return candidates.max { rank($0) < rank($1) }
+}
+
+/// Renders the utterance to an audio file instead of the speakers.
+public func renderToFile(_ utterance: AVSpeechUtterance, url: URL) async throws {
+    let synthesizer = AVSpeechSynthesizer()
+    try? FileManager.default.removeItem(at: url)
+
+    var audioFile: AVAudioFile?
+    var writeError: Error?
+    var finished = false
+
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        synthesizer.write(utterance) { buffer in
+            guard let pcm = buffer as? AVAudioPCMBuffer, !finished else { return }
+            if pcm.frameLength == 0 {
+                // Zero-length buffer signals the end of synthesis (may arrive more than once).
+                finished = true
+                if let writeError {
+                    continuation.resume(throwing: writeError)
+                } else if audioFile == nil {
+                    continuation.resume(throwing: CLIError("speak: synthesizer produced no audio"))
+                } else {
+                    continuation.resume()
+                }
+                return
+            }
+            do {
+                if audioFile == nil {
+                    audioFile = try AVAudioFile(forWriting: url, settings: pcm.format.settings)
+                }
+                try audioFile?.write(from: pcm)
+            } catch {
+                if writeError == nil { writeError = error }
+            }
+        }
+    }
+}

@@ -1,4 +1,5 @@
 import Foundation
+import SpeechChatCore
 
 func runTranscribe(_ args: [String]) async throws {
     let opts = Options(args)

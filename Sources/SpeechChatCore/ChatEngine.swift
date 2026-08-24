@@ -1,0 +1,703 @@
+import AVFoundation
+import Combine
+import Foundation
+import Speech
+
+// MARK: - public contract types (see docs/ChatEngineAPI.md)
+
+public struct ChatConfig: Sendable {
+    public var ttsEngine: String = "kokoro"      // "kokoro" | "qwen" | "apple"
+    public var ttsVoice: String? = nil            // engine-specific voice name
+    public var localeID: String? = nil            // STT locale, nil = current
+    public var pauseSeconds: Double = 0.8         // silence that ends an utterance
+    public var newThoughtSeconds: Double = 4.0    // continuation window after a send
+    public var echoCancellation: Bool = true      // voice processing on the input node
+    public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
+    public init() {}
+}
+
+public enum ChatStatus: Sendable, Equatable {
+    case idle          // engine not started or stopped
+    case starting      // permissions, model warmup, claude launch
+    case listening     // waiting for / accumulating user speech
+    case thinking      // utterance sent, reply not yet audible
+    case speaking      // reply audio playing
+    case failed(String)
+}
+
+public struct ChatTurn: Identifiable, Sendable, Equatable {
+    public enum Role: Sendable { case user, assistant, notice }
+    public let id: UUID
+    public let role: Role
+    public var text: String       // assistant turns grow as deltas stream in
+    public var isComplete: Bool
+}
+
+// MARK: - engine
+
+/// The voice-conversation pipeline as one observable object:
+///   mic → SpeechAnalyzer → claude (stream-json) → sentence-chunked TTS → speakers
+///
+/// One `claude` process lives for the whole conversation (context carries over).
+/// Reply text streams in as deltas; each completed sentence is synthesized while
+/// the previous one is still playing, so speech starts before the reply is done.
+/// The TTS plays through the same AVAudioEngine that captures the mic, with
+/// voice processing (echo cancellation) enabled — talk over the bot to interrupt.
+///
+/// All state changes flow through one event stream consumed by a single
+/// MainActor loop — no shared mutable state across tasks.
+@MainActor
+public final class ChatEngine: ObservableObject {
+    @Published public private(set) var status: ChatStatus = .idle
+    @Published public private(set) var transcript: [ChatTurn] = []
+    @Published public private(set) var partialText: String = ""
+
+    private let config: ChatConfig
+
+    public init(config: ChatConfig) {
+        self.config = config
+    }
+
+    // MARK: events
+
+    private enum Event {
+        case transcript(text: String, isFinal: Bool)
+        case micLevel(Float)
+        case tick
+        case forceSend
+        case manualInterrupt
+        case userText(String)
+        case claudeReady(session: String)
+        case claudeDelta(String)
+        case claudeBlockDone
+        case claudeToolUse(name: String)
+        case claudeTurnDone(isError: Bool, message: String?)
+        case claudeFailed(String)
+        case sttFailed(String)
+        case spokenStart
+        case spokenEnd
+    }
+
+    // MARK: pipeline objects (nil while stopped)
+
+    private var running = false
+    /// Bumped by every start() and stopInternal(). Lets code that resumes after
+    /// an await (startPipeline's setup steps, the event-loop task) detect that
+    /// the pipeline it belongs to has been stopped or superseded in the
+    /// meantime, so an in-flight start can never wire up a mic tap or the
+    /// claude/TTS subprocesses on an engine that was already stopped.
+    private var generation = 0
+    private var audio: AVAudioEngine?
+    private var player: AVAudioPlayerNode?
+    private var analyzer: SpeechAnalyzer?
+    private var claude: ClaudeStream?
+    private var ttsWorker: TTSWorker?
+    private var eventBuilder: AsyncStream<Event>.Continuation?
+    private var inputBuilder: AsyncStream<AnalyzerInput>.Continuation?
+    private var sentenceBuilder: AsyncStream<(String, Int)>.Continuation?
+    private var tasks: [Task<Void, Never>] = []
+    /// Interruption epoch: bumping it invalidates every queued/playing sentence.
+    private let epoch = Epoch()
+    private var aecActive = false
+
+    // MARK: conversation state (mutated only from the event loop / MainActor)
+
+    private var finals: [String] = []
+    private var volatileText = ""
+    private var lastActivity = Date()
+    private var speaking = false
+    private var inTurn = false
+    private var turnEpoch = 0
+    private var replyBuffer = ""
+    private var lastSentUtterance = ""
+    private var turnStartedAt = Date.distantPast
+    private var turnSentenceCount = 0
+    // Turns are appended to the transcript only once the reply actually
+    // starts, so a send that gets cancelled by a continuation leaves no trace.
+    private var turnsAppended = false
+    private var currentAssistantTurnID: UUID?
+    private var forceSendArmed = false
+    // Without echo cancellation, transcripts of the bot's own voice keep
+    // arriving for a while after playback ends (recognition lags the audio).
+    private var echoCooldownUntil = Date.distantPast
+    // Noise floor tracked while the bot is silent; used by fast energy barge-in.
+    private var noiseFloor: Float = 0.005
+    private var loudBufferCount = 0
+
+    // MARK: lifecycle
+
+    /// Requests mic permission, starts STT/TTS/claude, begins listening.
+    public func start() async {
+        guard !running else { return }
+        running = true
+        generation &+= 1
+        let gen = generation
+        status = .starting
+        do {
+            try await startPipeline(generation: gen)
+            if running, generation == gen { status = .listening }
+        } catch is StartAborted {
+            // stop() ran while startPipeline() was suspended; stopInternal()
+            // already tore down everything that had been wired up and set the
+            // status — nothing more to do here.
+        } catch {
+            if running, generation == gen {
+                stopInternal()
+                status = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Tears everything down; safe to call more than once.
+    public func stop() {
+        if running { stopInternal() }
+        status = .idle
+    }
+
+    /// Space-equivalent: send accumulated speech now (arms if not yet finalized).
+    public func sendNow() {
+        eventBuilder?.yield(.forceSend)
+    }
+
+    /// Manual barge-in: stop playback and cancel the in-flight reply.
+    public func interrupt() {
+        eventBuilder?.yield(.manualInterrupt)
+    }
+
+    /// Send a typed message (bypasses STT) — used by the app's text field.
+    public func sendText(_ text: String) {
+        eventBuilder?.yield(.userText(text))
+    }
+
+    // MARK: pipeline setup
+
+    private struct StartAborted: Error {}
+
+    /// stop() (or a newer start) may run while startPipeline() is suspended at
+    /// an await. Every resume must re-check before touching `self` or creating
+    /// more resources, otherwise the aborted start would finish wiring up a
+    /// live mic tap plus the claude/TTS subprocesses that nothing ever tears
+    /// down again.
+    private func checkStillStarting(_ gen: Int) throws {
+        guard running, generation == gen else { throw StartAborted() }
+    }
+
+    private func startPipeline(generation gen: Int) async throws {
+        try await ensureMicrophoneAuthorization()
+        try checkStillStarting(gen)
+
+        let transcriber = try await makeTranscriber(localeID: config.localeID, volatileResults: true)
+        try checkStillStarting(gen)
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        guard let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw CLIError("no compatible audio format for SpeechTranscriber")
+        }
+        try checkStillStarting(gen)
+        self.analyzer = analyzer
+
+        let audio = AVAudioEngine()
+        let input = audio.inputNode
+        let player = AVAudioPlayerNode()
+        audio.attach(player)
+        audio.connect(player, to: audio.mainMixerNode, format: nil)
+        self.audio = audio
+        self.player = player
+
+        var aec = config.echoCancellation
+        if aec {
+            do {
+                try input.setVoiceProcessingEnabled(true)
+            } catch {
+                aec = false
+            }
+        }
+        aecActive = aec
+
+        let (events, eventBuilder) = AsyncStream<Event>.makeStream()
+        self.eventBuilder = eventBuilder
+        let (inputSequence, inputBuilder) = AsyncStream<AnalyzerInput>.makeStream()
+        self.inputBuilder = inputBuilder
+
+        // With voice processing enabled the input node delivers a multichannel
+        // format (processed mic + echo-reference channels). Channel 0 is the
+        // processed mic signal — extract it to mono before resampling, otherwise
+        // the downmix across reference channels turns speech into near-silence.
+        let micFormat = input.outputFormat(forBus: 0)
+        guard micFormat.commonFormat == .pcmFormatFloat32,
+              let monoFormat = AVAudioFormat(
+                  commonFormat: .pcmFormatFloat32,
+                  sampleRate: micFormat.sampleRate,
+                  channels: 1,
+                  interleaved: false
+              ),
+              let converter = AVAudioConverter(from: monoFormat, to: analyzerFormat)
+        else {
+            throw CLIError("cannot convert \(micFormat) to \(analyzerFormat)")
+        }
+        input.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
+            guard let src = buffer.floatChannelData, buffer.frameLength > 0,
+                  let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength)
+            else { return }
+            mono.frameLength = buffer.frameLength
+            memcpy(mono.floatChannelData![0], src[0], Int(buffer.frameLength) * MemoryLayout<Float>.size)
+
+            // Cheap mic level estimate (sampled, not full RMS) for fast barge-in:
+            // recognition takes over a second, energy shows up in ~100ms.
+            var levelAccumulator: Float = 0
+            let frames = Int(mono.frameLength)
+            let samples = mono.floatChannelData![0]
+            var sampleCount = 0
+            for i in stride(from: 0, to: frames, by: 16) {
+                levelAccumulator += abs(samples[i])
+                sampleCount += 1
+            }
+            eventBuilder.yield(.micLevel(levelAccumulator / Float(max(sampleCount, 1))))
+
+            let ratio = analyzerFormat.sampleRate / micFormat.sampleRate
+            let capacity = AVAudioFrameCount(Double(mono.frameLength) * ratio) + 16
+            guard let converted = AVAudioPCMBuffer(pcmFormat: analyzerFormat, frameCapacity: capacity) else { return }
+            var fed = false
+            var convError: NSError?
+            converter.convert(to: converted, error: &convError) { _, outStatus in
+                if fed {
+                    outStatus.pointee = .noDataNow
+                    return nil
+                }
+                fed = true
+                outStatus.pointee = .haveData
+                return mono
+            }
+            if convError == nil, converted.frameLength > 0 {
+                inputBuilder.yield(AnalyzerInput(buffer: converted))
+            }
+        }
+
+        audio.prepare()
+        try audio.start()
+        try await analyzer.start(inputSequence: inputSequence)
+        // If stop() ran during the await above it already removed the tap,
+        // stopped the audio engine, and finished the streams — abort before
+        // spawning the claude/TTS subprocesses.
+        try checkStillStarting(gen)
+
+        let claude = try ClaudeStream()
+        self.claude = claude
+        // Persistent TTS process: model loads once (overlapping chat startup),
+        // then each sentence costs only generation time instead of a full
+        // process spawn + model load.
+        let ttsWorker: TTSWorker? = config.ttsEngine == "apple" ? nil : try TTSWorker(engineName: config.ttsEngine)
+        self.ttsWorker = ttsWorker
+
+        tasks.append(Task.detached {
+            for await streamEvent in claude.events {
+                switch streamEvent {
+                case .ready(let session): eventBuilder.yield(.claudeReady(session: session))
+                case .delta(let text): eventBuilder.yield(.claudeDelta(text))
+                case .blockDone: eventBuilder.yield(.claudeBlockDone)
+                case .toolUse(let name): eventBuilder.yield(.claudeToolUse(name: name))
+                case .turnDone(let isError, let message): eventBuilder.yield(.claudeTurnDone(isError: isError, message: message))
+                case .died(let reason): eventBuilder.yield(.claudeFailed(reason))
+                }
+            }
+        })
+
+        // TTS pipeline: sentences → (generate wav) → wavs → (play). Two stages
+        // so the next sentence is synthesized while the current one plays.
+        let (sentences, sentenceBuilder) = AsyncStream<(String, Int)>.makeStream()
+        let (wavs, wavBuilder) = AsyncStream<(URL, Int)>.makeStream()
+        self.sentenceBuilder = sentenceBuilder
+
+        let epoch = self.epoch
+        let ttsVoice = config.ttsVoice
+        tasks.append(Task.detached {
+            for await (sentence, sentenceEpoch) in sentences {
+                guard sentenceEpoch == epoch.current() else { continue }
+                let generated: URL?
+                if let ttsWorker {
+                    generated = try? await ttsWorker.generate(text: sentence, voice: ttsVoice)
+                } else {
+                    generated = try? await appleGenerateWav(text: sentence, voiceID: ttsVoice)
+                }
+                guard let wav = generated else { continue }
+                if sentenceEpoch == epoch.current() {
+                    wavBuilder.yield((wav, sentenceEpoch))
+                } else {
+                    try? FileManager.default.removeItem(at: wav)
+                }
+            }
+            wavBuilder.finish()
+        })
+
+        tasks.append(Task.detached {
+            var lastFormat: AVAudioFormat?
+            for await (wav, wavEpoch) in wavs {
+                defer { try? FileManager.default.removeItem(at: wav) }
+                guard wavEpoch == epoch.current() else { continue }
+                guard let file = try? AVAudioFile(forReading: wav) else { continue }
+                if lastFormat != file.processingFormat {
+                    audio.disconnectNodeOutput(player)
+                    audio.connect(player, to: audio.mainMixerNode, format: file.processingFormat)
+                    lastFormat = file.processingFormat
+                }
+                eventBuilder.yield(.spokenStart)
+                player.scheduleFile(file, at: nil, completionHandler: nil)
+                player.play()
+                // Wait out the file's duration rather than trusting completion
+                // callbacks (which are unreliable across stop()), checking for
+                // interruption as we go.
+                var remaining = Double(file.length) / file.processingFormat.sampleRate
+                while remaining > 0, wavEpoch == epoch.current() {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    remaining -= 0.1
+                }
+                eventBuilder.yield(.spokenEnd)
+            }
+        })
+
+        tasks.append(Task.detached {
+            do {
+                for try await result in transcriber.results {
+                    let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
+                    eventBuilder.yield(.transcript(text: text, isFinal: result.isFinal))
+                }
+            } catch {
+                eventBuilder.yield(.sttFailed(error.localizedDescription))
+            }
+        })
+
+        tasks.append(Task.detached {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                eventBuilder.yield(.tick)
+            }
+        })
+
+        // Event loop: consumes the merged stream on the MainActor so every
+        // state mutation and @Published update happens in one place. Events
+        // already buffered in the stream when stopInternal() finishes it are
+        // still delivered afterward — the generation check drops them so a
+        // stale transcript/tick can't repopulate state cleared by the stop
+        // (and then get auto-sent into the next session).
+        tasks.append(Task { [weak self] in
+            for await event in events {
+                guard let self, self.running, self.generation == gen else { break }
+                self.handle(event)
+            }
+        })
+    }
+
+    private func stopInternal() {
+        running = false
+        generation &+= 1
+        _ = epoch.bump()
+        player?.stop()
+        if let audio {
+            audio.inputNode.removeTap(onBus: 0)
+            audio.stop()
+        }
+        inputBuilder?.finish()
+        sentenceBuilder?.finish()
+        eventBuilder?.finish()
+        claude?.shutdown()
+        ttsWorker?.shutdown()
+        for task in tasks { task.cancel() }
+        tasks.removeAll()
+        inputBuilder = nil
+        sentenceBuilder = nil
+        eventBuilder = nil
+        claude = nil
+        ttsWorker = nil
+        player = nil
+        audio = nil
+        analyzer = nil
+        markAssistantTurnComplete()
+        speaking = false
+        inTurn = false
+        finals.removeAll()
+        volatileText = ""
+        replyBuffer = ""
+        lastSentUtterance = ""
+        forceSendArmed = false
+        partialText = ""
+    }
+
+    // MARK: event handling
+
+    private func handle(_ event: Event) {
+        switch event {
+        case .transcript(let text, let isFinal):
+            if !aecActive, Date() < echoCooldownUntil {
+                finals.removeAll()
+                volatileText = ""
+                return
+            }
+            if speaking || inTurn {
+                // Without echo cancellation the bot hears its own voice while
+                // audio plays — ignore the mic in that mode. Short fragments
+                // are ignored as echo/noise everywhere.
+                if speaking, !aecActive { return }
+                guard text.count >= 4 else { return }
+                if isContinuation() {
+                    continueUtterance()
+                } else {
+                    bargeIn()
+                }
+            }
+            lastActivity = Date()
+            if isFinal {
+                if !text.isEmpty { finals.append(text) }
+                volatileText = ""
+            } else {
+                volatileText = text
+            }
+            if !inTurn {
+                partialText = volatileText.isEmpty ? finals.joined(separator: " ") : volatileText
+            }
+            if forceSendArmed, !inTurn, !speaking, volatileText.isEmpty,
+               let utterance = takeUtterance() {
+                forceSendArmed = false
+                sendUtterance(utterance)
+            }
+
+        case .micLevel(let level):
+            if !speaking {
+                // Slow-moving average of ambient level while the bot is quiet.
+                noiseFloor = noiseFloor * 0.95 + level * 0.05
+                loudBufferCount = 0
+            } else if config.energyBargeIn, aecActive {
+                // Fast barge-in: sustained energy well above the noise floor
+                // while the bot talks means the user is speaking — stop now
+                // instead of waiting ~1.5s for the recognizer to produce text.
+                if level > max(noiseFloor * 6, 0.006) {
+                    loudBufferCount += 1
+                    if loudBufferCount >= 4 {  // ~350ms of sustained sound
+                        loudBufferCount = 0
+                        if isContinuation() {
+                            continueUtterance()
+                        } else {
+                            bargeIn()
+                        }
+                    }
+                } else if loudBufferCount > 0 {
+                    loudBufferCount -= 1
+                }
+            }
+
+        case .tick:
+            guard !speaking, !inTurn else { return }
+            let idle = Date().timeIntervalSince(lastActivity)
+            // Safety valve: if the recognizer leaves text volatile through a
+            // long silence, promote it ourselves rather than stalling forever.
+            if !volatileText.isEmpty, idle > max(config.pauseSeconds * 4, 3.0) {
+                finals.append(volatileText)
+                volatileText = ""
+            }
+            let ready = !finals.isEmpty && volatileText.isEmpty && idle > config.pauseSeconds
+            guard ready, let utterance = takeUtterance() else { return }
+            sendUtterance(utterance)
+
+        case .forceSend:
+            guard !inTurn, !speaking else { return }
+            if volatileText.isEmpty, let utterance = takeUtterance() {
+                sendUtterance(utterance)
+            } else {
+                // The tail of the speech hasn't finalized yet — fire the send
+                // the moment it does.
+                forceSendArmed = true
+            }
+
+        case .manualInterrupt:
+            guard speaking || inTurn else { return }
+            bargeIn()
+
+        case .userText(let text):
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            // Typed text feeds the same send path as finalized speech: it
+            // merges with any pending finals, and repairs an eager send the
+            // same way resumed speech would.
+            if speaking || inTurn {
+                if isContinuation() {
+                    continueUtterance()
+                } else {
+                    bargeIn()
+                }
+            }
+            volatileText = ""
+            finals.append(trimmed)
+            if let utterance = takeUtterance() {
+                sendUtterance(utterance)
+            }
+
+        case .claudeBlockDone:
+            if inTurn, epoch.current() == turnEpoch {
+                let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                replyBuffer = ""
+                if !rest.isEmpty {
+                    sentenceBuilder?.yield((cleanForSpeech(rest), turnEpoch))
+                    turnSentenceCount += 1
+                }
+            }
+
+        case .claudeToolUse(let name):
+            if inTurn {
+                appendTurnsIfNeeded()
+                appendNotice("[\(name)…]")
+            }
+
+        case .claudeDelta(let text):
+            guard inTurn else { return }
+            appendTurnsIfNeeded()
+            if let id = currentAssistantTurnID,
+               let index = transcript.firstIndex(where: { $0.id == id }) {
+                transcript[index].text += text
+            }
+            guard epoch.current() == turnEpoch else { return }
+            replyBuffer += text
+            for sentence in extractSentences(from: &replyBuffer) {
+                sentenceBuilder?.yield((cleanForSpeech(sentence), turnEpoch))
+                turnSentenceCount += 1
+            }
+
+        case .claudeTurnDone(let isError, let message):
+            if inTurn {
+                if isError {
+                    appendTurnsIfNeeded()
+                    markAssistantTurnComplete()
+                    appendNotice("claude error: \(message ?? "(turn aborted)")")
+                } else {
+                    if epoch.current() == turnEpoch {
+                        let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !rest.isEmpty { sentenceBuilder?.yield((cleanForSpeech(rest), turnEpoch)) }
+                    }
+                    markAssistantTurnComplete()
+                }
+            }
+            inTurn = false
+            replyBuffer = ""
+            lastSentUtterance = ""
+            lastActivity = Date()
+            if running, !speaking { status = .listening }
+
+        case .claudeReady:
+            // The session id isn't surfaced anywhere yet.
+            break
+
+        case .claudeFailed(let reason):
+            failAndStop("claude process died: \(reason)")
+
+        case .sttFailed(let message):
+            failAndStop("transcriber error: \(message)")
+
+        case .spokenStart:
+            speaking = true
+            if running { status = .speaking }
+
+        case .spokenEnd:
+            speaking = false
+            lastActivity = Date()
+            if !aecActive {
+                echoCooldownUntil = Date().addingTimeInterval(2.0)
+            }
+            if running { status = inTurn ? .thinking : .listening }
+        }
+    }
+
+    // MARK: conversation helpers (ported from the CLI event loop)
+
+    private func interruptPlayback() {
+        _ = epoch.bump()
+        player?.stop()
+        speaking = false
+        replyBuffer = ""
+    }
+
+    private func bargeIn() {
+        interruptPlayback()
+        if inTurn {
+            claude?.interrupt()
+            inTurn = false
+        }
+        lastSentUtterance = ""
+        markAssistantTurnComplete()
+        appendNotice("[interrupted]")
+        if running { status = .listening }
+    }
+
+    /// The user resumed talking right after an eager send, before the reply
+    /// got anywhere — they weren't done. Cancel the reply and put the sent
+    /// fragment back so their continuing speech extends it into one utterance.
+    private func isContinuation() -> Bool {
+        inTurn
+            && !lastSentUtterance.isEmpty
+            && turnSentenceCount < 2
+            && Date().timeIntervalSince(turnStartedAt) < config.newThoughtSeconds
+    }
+
+    private func continueUtterance() {
+        interruptPlayback()
+        claude?.interrupt()
+        inTurn = false
+        finals = [lastSentUtterance]
+        lastSentUtterance = ""
+        // Only mark the seam if the reply had already surfaced in the
+        // transcript; an invisible cancel stays invisible.
+        let hadVisibleReply = turnsAppended
+        markAssistantTurnComplete()
+        if hadVisibleReply { appendNotice("[continuing]") }
+        if running { status = .listening }
+    }
+
+    // Only finalized text is ever sent. Volatile text is display-only: the
+    // recognizer will re-deliver that same audio as a final shortly after,
+    // so sending it would duplicate the words when a continuation merges.
+    private func takeUtterance() -> String? {
+        let utterance = finals.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        finals.removeAll()
+        return utterance.isEmpty ? nil : utterance
+    }
+
+    private func sendUtterance(_ utterance: String) {
+        inTurn = true
+        turnEpoch = epoch.current()
+        replyBuffer = ""
+        lastSentUtterance = utterance
+        turnStartedAt = Date()
+        turnSentenceCount = 0
+        turnsAppended = false
+        currentAssistantTurnID = nil
+        forceSendArmed = false
+        partialText = ""
+        if running { status = .thinking }
+        claude?.send(utterance)
+    }
+
+    /// Appends the user turn and an empty assistant turn the first time the
+    /// reply produces output — mirroring the CLI's deferred you:/claude:
+    /// header, so a send cancelled by a continuation never appears.
+    private func appendTurnsIfNeeded() {
+        guard !turnsAppended else { return }
+        turnsAppended = true
+        transcript.append(ChatTurn(id: UUID(), role: .user, text: lastSentUtterance, isComplete: true))
+        let assistantID = UUID()
+        currentAssistantTurnID = assistantID
+        transcript.append(ChatTurn(id: assistantID, role: .assistant, text: "", isComplete: false))
+    }
+
+    private func markAssistantTurnComplete() {
+        if let id = currentAssistantTurnID,
+           let index = transcript.firstIndex(where: { $0.id == id }) {
+            transcript[index].isComplete = true
+        }
+        currentAssistantTurnID = nil
+    }
+
+    private func appendNotice(_ text: String) {
+        transcript.append(ChatTurn(id: UUID(), role: .notice, text: text, isComplete: true))
+    }
+
+    private func failAndStop(_ message: String) {
+        stopInternal()
+        status = .failed(message)
+    }
+}

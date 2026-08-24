@@ -3,7 +3,7 @@ import Foundation
 /// Local neural TTS via MLX models (mlx-audio in the project venv).
 /// Heavier than AVSpeechSynthesizer (one-time model load + generation time)
 /// but much more natural sounding.
-enum LocalTTS {
+public enum LocalTTS {
     struct Engine {
         let model: String
         let defaultVoice: String
@@ -18,7 +18,7 @@ enum LocalTTS {
         "kokoro": Engine(model: "mlx-community/Kokoro-82M-bf16", defaultVoice: "af_heart"),
     ]
 
-    static func speak(engineName: String, text: String, voice: String?, instruct: String?, outPath: String?) async throws {
+    public static func speak(engineName: String, text: String, voice: String?, instruct: String?, outPath: String?) async throws {
         let wav = try await generateWav(engineName: engineName, text: text, voice: voice, instruct: instruct)
         defer { try? FileManager.default.removeItem(at: wav) }
         if let outPath {
