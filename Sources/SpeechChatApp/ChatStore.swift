@@ -19,6 +19,7 @@ struct ConversationConfigSnapshot: Codable, Equatable {
     // Optional so conversations saved before these fields existed still decode.
     var workspaceDirectory: String?
     var capability: CapabilityLevel?
+    var privateFolders: [String]?
 
     init(_ config: ChatConfig) {
         ttsEngine = config.ttsEngine
@@ -30,6 +31,7 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         energyBargeIn = config.energyBargeIn
         workspaceDirectory = config.workspaceDirectory
         capability = config.capability
+        privateFolders = config.privateFolders
     }
 
     /// Rebuilds a `ChatConfig` from this snapshot. `resumeSessionID` is left
@@ -45,6 +47,7 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         config.energyBargeIn = energyBargeIn
         config.workspaceDirectory = workspaceDirectory
         config.capability = capability ?? .readOnly
+        config.privateFolders = privateFolders ?? ChatConfig.defaultPrivateFolders
         return config
     }
 }

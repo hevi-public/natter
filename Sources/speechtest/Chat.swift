@@ -31,6 +31,12 @@ func runChat(_ args: [String]) async throws {
         }
         config.capability = level
     }
+    // Comma-separated override for the never-readable folders; "none" disables.
+    if let privates = opts.named["private-folders"] {
+        config.privateFolders = privates == "none"
+            ? []
+            : privates.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
     config.resumeSessionID = opts.named["resume"]
     try await runChatLoop(config: config)
 }

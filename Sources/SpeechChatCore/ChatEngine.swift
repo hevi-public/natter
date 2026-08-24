@@ -16,7 +16,25 @@ public struct ChatConfig: Sendable {
     public var resumeSessionID: String? = nil     // resume an existing claude session
     public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
     public var capability: CapabilityLevel = .readOnly
+    /// Folders the claude session may never read, at any capability level.
+    /// Enforced via permission deny rules (Read tool) and, for the full-agent
+    /// level, additionally via the OS sandbox's denyRead (shell commands).
+    public var privateFolders: [String] = ChatConfig.defaultPrivateFolders
     public init() {}
+
+    public static let defaultPrivateFolders: [String] = [
+        "~/Documents",
+        "~/Desktop",
+        "~/Downloads",
+        "~/Pictures",
+        "~/Library",
+        "~/.ssh",
+        "~/.aws",
+        "~/.gnupg",
+        "~/.kube",
+        "~/.zsh_history",
+        "~/.bash_history",
+    ]
 }
 
 /// How much the conversation's claude session may do. Enforcement happens in
@@ -328,7 +346,8 @@ public final class ChatEngine: ObservableObject {
         let claude = try ClaudeStream(
             resumeSessionID: config.resumeSessionID,
             workspaceDirectory: config.workspaceDirectory,
-            capability: config.capability
+            capability: config.capability,
+            privateFolders: config.privateFolders
         )
         self.claude = claude
         // Persistent TTS process: model loads once (overlapping chat startup),

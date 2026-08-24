@@ -76,6 +76,16 @@ struct SettingsSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    DisclosureGroup("Private folders (\(draft.privateFolders.count)) — never readable") {
+                        TextEditor(text: privateFoldersBinding)
+                            .font(.system(.caption, design: .monospaced))
+                            .frame(height: 96)
+                        Button("Reset to defaults") {
+                            draft.privateFolders = ChatConfig.defaultPrivateFolders
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                    }
                 } header: {
                     Text("Claude's reach")
                 } footer: {
@@ -107,6 +117,18 @@ struct SettingsSheet: View {
         Binding(
             get: { draft.ttsVoice ?? "" },
             set: { draft.ttsVoice = $0.isEmpty ? nil : $0 }
+        )
+    }
+
+    private var privateFoldersBinding: Binding<String> {
+        Binding(
+            get: { draft.privateFolders.joined(separator: "\n") },
+            set: {
+                draft.privateFolders = $0
+                    .split(separator: "\n")
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+            }
         )
     }
 

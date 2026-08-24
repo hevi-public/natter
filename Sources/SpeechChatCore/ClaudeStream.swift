@@ -26,7 +26,8 @@ final class ClaudeStream {
     init(
         resumeSessionID: String? = nil,
         workspaceDirectory: String? = nil,
-        capability: CapabilityLevel = .readOnly
+        capability: CapabilityLevel = .readOnly,
+        privateFolders: [String] = ChatConfig.defaultPrivateFolders
     ) throws {
         (events, eventsBuilder) = AsyncStream<StreamEvent>.makeStream()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -34,7 +35,11 @@ final class ClaudeStream {
         if let resumeSessionID {
             arguments += ["--resume", resumeSessionID]
         }
-        arguments += ClaudeStream.capabilityArguments(capability)
+        arguments += ClaudeStream.restrictionArguments(
+            capability: capability,
+            privateFolders: privateFolders,
+            workspaceDirectory: workspaceDirectory
+        )
         arguments += [
             "--input-format", "stream-json",
             "--output-format", "stream-json",
@@ -74,34 +79,70 @@ final class ClaudeStream {
         try process.run()
     }
 
-    /// Maps a capability level to claude launch flags. Enforcement is done by
-    /// Claude Code's permission engine, not by prompt instructions.
-    /// (Sandbox flags for .fullAgent are centralized here so the OS-sandbox
-    /// configuration has exactly one place to live.)
-    static func capabilityArguments(_ capability: CapabilityLevel) -> [String] {
+    /// Maps a capability level + private-folder list to claude launch flags.
+    /// Enforcement is done by Claude Code's permission engine and the macOS
+    /// Seatbelt sandbox, not by prompt instructions. All restriction flags
+    /// live in this one function.
+    static func restrictionArguments(
+        capability: CapabilityLevel,
+        privateFolders: [String],
+        workspaceDirectory: String?
+    ) -> [String] {
+        var arguments: [String] = []
         switch capability {
         case .readOnly:
             // claude -p's default: every permission-needing tool call is denied.
-            return []
+            break
         case .editWorkspace:
             // Auto-approve file edits inside the working directory only;
             // shell/web still denied.
-            return ["--permission-mode", "acceptEdits"]
+            arguments += ["--permission-mode", "acceptEdits"]
         case .fullAgent:
             // Shell commands run inside the macOS Seatbelt sandbox: write
             // scope is the working directory + session temp dir, and
             // allowUnsandboxedCommands:false forbids escaping to an
             // unsandboxed shell. Destructive rm is belt-and-braces denied.
-            let sandboxSettings = """
-            {"sandbox":{"enabled":true,"allowUnsandboxedCommands":false}}
-            """
-            return [
+            arguments += [
                 "--permission-mode", "acceptEdits",
                 "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep",
                 "--disallowedTools", "Bash(rm -rf *)",
-                "--settings", sandboxSettings,
             ]
         }
+
+        // Private folders: denied for reading at every level. A workspace
+        // located inside a private folder wins — that folder is skipped so
+        // the conversation isn't locked out of its own files.
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let workspace = workspaceDirectory.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        var denyPaths: [String] = []
+        for folder in privateFolders {
+            var path = folder.hasPrefix("~") ? home + folder.dropFirst() : folder
+            path = URL(fileURLWithPath: path).standardizedFileURL.path
+            if let workspace, workspace == path || workspace.hasPrefix(path + "/") { continue }
+            denyPaths.append(path)
+        }
+
+        var settings: [String: Any] = [:]
+        if !denyPaths.isEmpty {
+            // "Read(//abs/path/**)" — the double slash marks an absolute
+            // pattern in Claude Code's permission-rule syntax. Both the exact
+            // path and its subtree are denied so single files (~/.zsh_history)
+            // are covered too.
+            settings["permissions"] = ["deny": denyPaths.flatMap { ["Read(/\($0))", "Read(/\($0)/**)"] }]
+        }
+        if capability == .fullAgent {
+            var sandbox: [String: Any] = ["enabled": true, "allowUnsandboxedCommands": false]
+            if !denyPaths.isEmpty {
+                sandbox["filesystem"] = ["denyRead": denyPaths]
+            }
+            settings["sandbox"] = sandbox
+        }
+        if !settings.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: settings),
+           let json = String(data: data, encoding: .utf8) {
+            arguments += ["--settings", json]
+        }
+        return arguments
     }
 
     private static func parse(line: Data, into builder: AsyncStream<StreamEvent>.Continuation) {
