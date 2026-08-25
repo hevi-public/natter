@@ -494,6 +494,13 @@ public final class ChatEngine: ObservableObject {
         eventBuilder?.yield(.micToggle)
     }
 
+    /// App-layer components (the event-loop waker) drop their diagnostics
+    /// into the same flight recorder, keeping freeze forensics on one
+    /// timeline. Callable from the MainActor only.
+    public func noteExternal(_ line: String) {
+        log("app  \(line)")
+    }
+
     /// Recognized-but-unsent speech (finalized segments plus the volatile
     /// tail) — what an engine swap would otherwise destroy. nil when empty.
     public var pendingSpeechText: String? {

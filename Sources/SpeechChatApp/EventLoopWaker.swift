@@ -1,28 +1,32 @@
 import AppKit
+import CoreGraphics
 import Foundation
 
 /// THE STANDING FIX for the freeze family — active in every run mode.
 ///
 /// While a conversation runs, posts a synthetic application-defined NSEvent
-/// 4×/s from a dedicated thread. Field evidence: macOS suppresses this
-/// process's runloop wakeups until a REAL input event arrives —
-/// transcription advanced exactly one word per keypress, timers and queued
-/// MainActor jobs sat frozen 12–54s, and CFRunLoopWakeUp did not help
-/// because the app parks in nextEventMatchingMask waiting on the event
-/// port specifically. A posted NSEvent is the documented wake for that
-/// wait — it is how Firefox wakes the native loop for off-thread work
+/// 4×/s from a dedicated thread: macOS suppresses this process's runloop
+/// wakeups until input arrives (field: transcription advanced one word per
+/// keypress; timers and queued MainActor jobs frozen 12–54s). Posting
+/// NSEvents is how Firefox wakes the native loop for off-thread work
 /// (Mozilla bug 1690687).
 ///
-/// The "bundled apps get normal event-loop treatment" theory was FALSIFIED
-/// in the field: a proper .app showed the identical signature (`tick
-/// consumer lag 6.8s (produced but not handled)` burst-drained on a
-/// keypress), so the guard that disabled this inside bundles is gone.
-/// Why macOS suppresses even the bundled app remains unowned (suspects:
-/// occluded-window App Nap overriding the latency-critical assertion; the
-/// macOS 26 AppKit UpdateCycle) — with the waker active, suppression
-/// windows are capped at 250ms and the question is academic.
+/// Field round 2: in-process NSEvents helped but did not fully cure it —
+/// consumer lag still hit seconds, and the user found that SLOW Send-Now
+/// presses did nothing while RAPID presses drained the backlog. Real input
+/// is WindowServer-routed and carries scheduling importance that
+/// in-process posts do not. So the waker now measures its own delivery
+/// (ChatView's event monitor counts our events back in) and ESCALATES to
+/// WindowServer-routed CGEvents posted to our own pid — the closest
+/// synthetic equivalent of the user's rapid clicking — whenever posts go
+/// undelivered for 2s. Delivery stats land in the flight recorder
+/// ("app waker: posted=… received=… cgEscalations=…") via onStats.
 @MainActor
 final class EventLoopWaker {
+    /// Subtype marking OUR synthetic events, so the receive counter never
+    /// counts anything else.
+    static let wakerEventSubtype: Int16 = 0x5741  // "WA"
+
     private final class Flag: @unchecked Sendable {
         private let lock = NSLock()
         private var value = false
@@ -38,28 +42,79 @@ final class EventLoopWaker {
         }
     }
 
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        func bump() {
+            lock.lock()
+            value += 1
+            lock.unlock()
+        }
+        func read() -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return value
+        }
+    }
+
     private var flag: Flag?
+    private let received = Counter()
+    /// Called off-main with a stats line roughly every 10s while running.
+    var onStats: (@Sendable (String) -> Void)?
+
+    /// ChatView's local event monitor calls this for every delivered event
+    /// carrying `wakerEventSubtype` — the proof our posts reach the loop.
+    func noteReceived() {
+        received.bump()
+    }
 
     func start() {
         guard flag == nil else { return }
         let flag = Flag()
         flag.set(true)
         self.flag = flag
+        let received = self.received
+        let onStats = self.onStats
+        let pid = pid_t(ProcessInfo.processInfo.processIdentifier)
         let thread = Thread {
+            var posted = 0
+            var escalations = 0
+            var lastStats = Date()
             while flag.get() {
                 Thread.sleep(forTimeInterval: 0.25)
-                guard let event = NSEvent.otherEvent(
+                if let event = NSEvent.otherEvent(
                     with: .applicationDefined,
                     location: .zero,
                     modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime,
                     windowNumber: 0,
                     context: nil,
-                    subtype: 0,
-                    data1: 0,
+                    subtype: EventLoopWaker.wakerEventSubtype,
+                    data1: posted,
                     data2: 0
-                ) else { continue }
-                NSApp?.postEvent(event, atStart: false)
+                ) {
+                    NSApp?.postEvent(event, atStart: false)
+                    posted += 1
+                }
+                // >8 posts undelivered ≈ 2s of the loop ignoring in-process
+                // events: escalate with a WindowServer-routed event, which
+                // carries the real-input treatment (the user's rapid Send
+                // presses, synthesized).
+                if posted - received.read() > 8 {
+                    escalations += 1
+                    if let cg = CGEvent(
+                        mouseEventSource: nil,
+                        mouseType: .mouseMoved,
+                        mouseCursorPosition: CGPoint(x: 0, y: 0),
+                        mouseButton: .left
+                    ) {
+                        cg.postToPid(pid)
+                    }
+                }
+                if Date().timeIntervalSince(lastStats) > 10 {
+                    lastStats = Date()
+                    onStats?("waker: posted=\(posted) received=\(received.read()) cgEscalations=\(escalations)")
+                }
             }
         }
         thread.name = "EventLoopWaker"

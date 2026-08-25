@@ -67,8 +67,17 @@ struct ChatView: View {
     /// gesture — SwiftUI keyboard shortcuts fire on key-down only.
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
-            handleSpaceKey(event)
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .applicationDefined]) { event in
+            // Waker delivery proof: count our own synthetic events as they
+            // arrive through the loop (see EventLoopWaker).
+            if event.type == .applicationDefined {
+                if event.subtype.rawValue == EventLoopWaker.wakerEventSubtype {
+                    model.noteWakerReceived()
+                    return nil  // consumed; nothing else wants these
+                }
+                return event
+            }
+            return handleSpaceKey(event)
         }
     }
 

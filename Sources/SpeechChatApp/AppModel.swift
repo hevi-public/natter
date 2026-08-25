@@ -87,8 +87,18 @@ final class AppModel: ObservableObject {
         if currentMicMode != .open {
             stemControl.activate { [weak self] in self?.engine?.micToggle() }
         }
+        // Waker delivery stats land in the engine's flight recorder so the
+        // freeze forensics stay on one timeline.
+        waker.onStats = { line in
+            Task { @MainActor [weak self] in self?.engine?.noteExternal(line) }
+        }
         waker.start()
         Task { await engine.start() }
+    }
+
+    /// ChatView's event monitor proves waker-event delivery through here.
+    func noteWakerReceived() {
+        waker.noteReceived()
     }
 
     func stop() {
