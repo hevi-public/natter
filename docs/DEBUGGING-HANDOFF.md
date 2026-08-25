@@ -245,6 +245,22 @@ trace now logs `darwin-bg clamp: before=… after=…` each start — check that
 line first in any future stall report, and verify with
 `ps -o pri -p <pid>` (should be ~30+, not 4).
 
+**Round 7 — the clamp fix didn't hold either; current theory: runloop
+wakeup suppression.** A healthy-priority (PRI 97, clamp clear) session
+still froze 12.3s. The invariant across ALL freezes: the process resumes
+exactly at user input (keypresses; the user's "when I pressed Send Now it
+quickly finished"). Mid-freeze samples: whole process parked, main thread
+in _DPSBlockUntilNextEventMatchingListInMode → mach_msg. Reading: an
+unbundled GUI binary's runloop wakeups (timers, queued MainActor jobs) get
+suppressed until a real input event arrives. Fix attempt (e301f38): the
+ticker is a dedicated raw Thread that yields the tick AND calls
+CFRunLoopWakeUp(CFRunLoopGetMain()) every 250ms; ticks carry a produced
+timestamp and the handler logs "tick consumer lag Ns" — producer-dead vs
+consumer-dead is now directly measured. IF FREEZES PERSIST: the next
+escalation is packaging a real .app bundle (Info.plist, proper activation)
+instead of running a bare SwiftPM executable as a GUI app — macOS treats
+unbundled GUI processes exotically, and this whole family may be that.
+
 Same trace, second kill: `CONTINUE via=energy lvl=0.0079 floor=0.0010`
 right after each reply started — the bot's own playback residue (0.008)
 sits ~8x ABOVE this user's speech level (0.001), so energy barge-in
