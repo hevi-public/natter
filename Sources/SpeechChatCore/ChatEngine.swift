@@ -188,13 +188,15 @@ public final class ChatEngine: ObservableObject {
     private var turnsAppended = false
     private var currentAssistantTurnID: UUID?
     private var currentUserTurnID: UUID?
-    private var forceSendArmed = false
     // Without echo cancellation, transcripts of the bot's own voice keep
     // arriving for a while after playback ends (recognition lags the audio).
     private var echoCooldownUntil = Date.distantPast
     // Noise floor tracked while the bot is silent; used by fast energy barge-in.
     private var noiseFloor: Float = 0.005
     private var loudBufferCount = 0
+    /// Last time mic energy exceeded the voice threshold (while not speaking);
+    /// the audio-level end-of-speech signal.
+    private var lastVoiceAt = Date.distantPast
 
     // MARK: debug log
     //
@@ -661,7 +663,6 @@ public final class ChatEngine: ObservableObject {
         replyBuffer = ""
         lastSentUtterance = ""
         lastSentFinals.removeAll()
-        forceSendArmed = false
         partialText = ""
     }
 
@@ -721,16 +722,22 @@ public final class ChatEngine: ObservableObject {
                 if !volatileText.isEmpty { pieces.append(volatileText) }
                 partialText = pieces.joined(separator: " ")
             }
-            if forceSendArmed, !inTurn, !speaking, volatileText.isEmpty,
-               let taken = takeUtterance() {
-                forceSendArmed = false
-                sendUtterance(taken.utterance, segments: taken.segments)
-            }
 
         case .micLevel(let level):
             if !speaking {
-                // Slow-moving average of ambient level while the bot is quiet.
-                noiseFloor = noiseFloor * 0.95 + level * 0.05
+                // Slow-moving average of ambient level while the bot is quiet —
+                // but only from quiet buffers, so sustained speech doesn't get
+                // absorbed into the floor.
+                if level < max(noiseFloor * 2, 0.004) {
+                    noiseFloor = noiseFloor * 0.95 + level * 0.05
+                }
+                // Voice-activity timestamp: the audio-level silence signal for
+                // endpointing. The recognizer can flood identical volatiles at
+                // ~70Hz (seen in the field), so "text stopped changing" is not
+                // a reliable end-of-speech signal — the mic going quiet is.
+                if level > max(noiseFloor * 3, 0.004) {
+                    lastVoiceAt = Date()
+                }
                 loudBufferCount = 0
             } else if config.energyBargeIn, aecActive {
                 // Fast barge-in: sustained energy well above the noise floor
@@ -756,33 +763,43 @@ public final class ChatEngine: ObservableObject {
             // and shows the accumulation state even when nothing else logs.
             tickCount += 1
             if tickCount % 40 == 0 {
-                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1) idle=\(String(format: "%.1f", Date().timeIntervalSince(lastActivity)))]")
+                let vIdle = lastVoiceAt == Date.distantPast ? -1 : Date().timeIntervalSince(lastVoiceAt)
+                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1) tIdle=\(String(format: "%.1f", Date().timeIntervalSince(lastActivity))) vIdle=\(String(format: "%.1f", vIdle)) floor=\(String(format: "%.4f", noiseFloor))]")
             }
             guard !speaking, !inTurn else { return }
-            let idle = Date().timeIntervalSince(lastActivity)
-            // Safety valve: if the recognizer leaves text volatile through a
-            // long silence, promote it ourselves rather than stalling forever.
-            if !volatileText.isEmpty, idle > max(config.pauseSeconds * 4, 3.0) {
-                // Through the dedup gate, NOT a raw append: a stalled volatile
-                // usually re-covers audio the previous segment already holds
-                // (field trace showed raw promotion welding the duplicate in).
-                log("PROMOTE stalled volatile: \(String(volatileText.prefix(60)))")
+            // End-of-speech = EITHER silence signal exceeding the pause:
+            //  - voiceIdle: mic energy quiet (immune to recognizer volatile
+            //    floods that re-emit text at ~70Hz and would starve any
+            //    text-settled timer)
+            //  - textIdle:  recognizer text settled (immune to steady
+            //    non-speech room noise keeping energy up)
+            // Until the detector has tripped once this session, the voice
+            // signal is "no information" (0), not "silent forever" — else a
+            // soft speaker below threshold would get sent mid-sentence.
+            let voiceIdle = lastVoiceAt == Date.distantPast
+                ? 0 : Date().timeIntervalSince(lastVoiceAt)
+            let textIdle = Date().timeIntervalSince(lastActivity)
+            guard max(voiceIdle, textIdle) > requiredPauseSeconds() else { return }
+            if !volatileText.isEmpty {
+                // Promote the hanging volatile through the dedup gate (a raw
+                // append here welded duplicates in, per the field trace).
+                log("PROMOTE volatile at endpoint: \(String(volatileText.prefix(60)))")
                 appendFinalDeduped(volatileText)
                 volatileText = ""
             }
-            let ready = !finals.isEmpty && volatileText.isEmpty && idle > requiredPauseSeconds()
-            guard ready, let taken = takeUtterance() else { return }
+            guard let taken = takeUtterance() else { return }
             sendUtterance(taken.utterance, segments: taken.segments)
 
         case .forceSend:
             guard !inTurn, !speaking else { return }
-            if volatileText.isEmpty, let taken = takeUtterance() {
-                sendUtterance(taken.utterance, segments: taken.segments)
-            } else {
-                // The tail of the speech hasn't finalized yet — fire the send
-                // the moment it does.
-                forceSendArmed = true
+            // Explicit gesture: send everything now, volatile included —
+            // through the dedup gate, without waiting for finalization.
+            if !volatileText.isEmpty {
+                appendFinalDeduped(volatileText)
+                volatileText = ""
             }
+            guard let taken = takeUtterance() else { return }
+            sendUtterance(taken.utterance, segments: taken.segments)
 
         case .manualInterrupt:
             guard speaking || inTurn else { return }
@@ -1002,7 +1019,6 @@ public final class ChatEngine: ObservableObject {
         turnSentenceCount = 0
         turnsAppended = false
         currentAssistantTurnID = nil
-        forceSendArmed = false
         partialText = ""
         // The user's bubble appears the moment the send happens; a
         // continuation that cancels this send removes it again (unless the
