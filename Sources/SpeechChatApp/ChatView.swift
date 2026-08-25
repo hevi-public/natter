@@ -393,7 +393,8 @@ struct ChatView: View {
     /// Aliases understood by `claude --model`; "" means no flag, i.e. the
     /// user's Claude Code default model.
     private static let modelChoices: [(name: String, alias: String)] = [
-        ("Default", ""),
+        ("Default", ""),          // no --model flag → ~/.claude/settings.json "model"
+        ("Fable 5", "fable"),
         ("Opus", "opus"),
         ("Sonnet", "sonnet"),
         ("Haiku", "haiku"),
