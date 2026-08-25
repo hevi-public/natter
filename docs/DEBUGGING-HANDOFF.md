@@ -304,6 +304,27 @@ academic while the waker runs; if anyone resumes it: suspects are
 occluded-window App Nap overriding beginActivity, and the macOS 26
 AppKit UpdateCycle.
 
+**Round 11 (2026-08-26, the decision) — every waker variant exhausted; the
+MainActor is unsalvageable for engine work; ACTOR REFACTOR is the path.**
+The complete elimination chain, all field-measured on the bundled app:
+v2 NSEvent poke (unbundled) seemed to cure it once, then: v3 delivery
+counting proved the event pump dequeues our events 4×/s THROUGH a 26.5s
+MainActor freeze (received≈posted, so "the app is asleep" is false — only
+MainActor JOBS starve); v4 WindowServer-routed CG input events 4×/s → 17.2s
+freeze anyway; v5 `needsDisplay` per probe (synthesizing a press's
+display-dirtying consequence) → still frozen. Only real user presses drain
+it, one queued job per press ("one word per press"). The cooperative pool
+(ticker thread, STT pump, claude pump, waker thread) stayed alive through
+every single freeze all night. Also learned the hard way: `open` does not
+relaunch a running app — three fix builds once sat unused for 20 minutes
+of misread field reports; `make-app.sh` now auto-quits the old instance.
+User hypothesis "PTT/toggle state leaks into open mic" checked and
+acquitted (freezes predate mic modes; lag lines locate the starvation in
+the OS scheduler). NEXT SESSION: execute
+[ACTOR-REFACTOR-PLAN.md](ACTOR-REFACTOR-PLAN.md) — move ChatEngine onto
+its own actor (cooperative pool), UI via a coalescing EngineViewModel;
+success metric = the `tick consumer lag` / `EVENT LOOP STALL` lines vanish.
+
 Same trace, second kill: `CONTINUE via=energy lvl=0.0079 floor=0.0010`
 right after each reply started — the bot's own playback residue (0.008)
 sits ~8x ABOVE this user's speech level (0.001), so energy barge-in
