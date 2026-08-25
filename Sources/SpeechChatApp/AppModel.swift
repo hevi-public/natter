@@ -144,7 +144,7 @@ final class AppModel: ObservableObject {
 
         var cfg = newConfig
         cfg.resumeSessionID = convo.claudeSessionID
-        let newEngine = ChatEngine(config: cfg, restoredTranscript: convo.turns)
+        let newEngine = ChatEngine(config: Self.withDefaultWorkspace(cfg), restoredTranscript: convo.turns)
         if let pendingSpeech { newEngine.restorePendingSpeech(pendingSpeech) }
         engine = newEngine
         currentMicMode = cfg.micMode
@@ -269,6 +269,31 @@ final class AppModel: ObservableObject {
     private static func engineConfig(for conversation: Conversation, base: ChatConfig) -> ChatConfig {
         var cfg = conversation.configSnapshot?.makeConfig() ?? base
         cfg.resumeSessionID = conversation.claudeSessionID
+        return withDefaultWorkspace(cfg)
+    }
+
+    /// The claude subprocess keys its session store to its working
+    /// directory. `swift run` sessions inherited the project root; the
+    /// BUNDLED app launched via `open` starts at "/" — resuming any
+    /// existing conversation there died instantly ("exit status 1" a
+    /// second after start, field report). When the user hasn't chosen a
+    /// workspace, pin claude's cwd to the project root (walk up from the
+    /// executable, past dist/SpeechChat.app, to Package.swift), falling
+    /// back to the user's home. Applied to the ENGINE's config only —
+    /// the stored per-chat snapshot still shows "no workspace chosen".
+    static func withDefaultWorkspace(_ config: ChatConfig) -> ChatConfig {
+        guard config.workspaceDirectory == nil else { return config }
+        var cfg = config
+        var dir = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
+            .deletingLastPathComponent()
+        for _ in 0..<6 {
+            if FileManager.default.fileExists(atPath: dir.appendingPathComponent("Package.swift").path) {
+                cfg.workspaceDirectory = dir.path
+                return cfg
+            }
+            dir.deleteLastPathComponent()
+        }
+        cfg.workspaceDirectory = NSHomeDirectory()
         return cfg
     }
 }

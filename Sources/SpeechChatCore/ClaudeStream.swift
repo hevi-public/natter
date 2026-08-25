@@ -17,6 +17,30 @@ something fails, say the essence of the error in one sentence, not the full \
 text.
 """
 
+/// Rolling tail of the subprocess's stderr, kept so a dying claude can say
+/// WHY in the failure report instead of a bare exit status (a bundled app
+/// launch died with "exit status 1" and no clue — the reason was on the
+/// discarded stderr).
+private final class TailBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    func append(_ chunk: Data) {
+        lock.lock()
+        data.append(chunk)
+        if data.count > 600 { data = data.suffix(600) }
+        lock.unlock()
+    }
+
+    func snapshot() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " | ") ?? ""
+    }
+}
+
 /// A persistent `claude -p` process speaking stream-json over stdin/stdout.
 /// One instance = one conversation; context carries across turns.
 final class ClaudeStream {
@@ -34,6 +58,7 @@ final class ClaudeStream {
     private let process = Process()
     private let stdinPipe = Pipe()
     private let stdoutPipe = Pipe()
+    private let stderrPipe = Pipe()
 
     init(
         model: String? = nil,
@@ -93,7 +118,13 @@ final class ClaudeStream {
         }
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
-        process.standardError = FileHandle.nullDevice
+        process.standardError = stderrPipe
+        let stderrTail = TailBuffer()
+        stderrPipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            stderrTail.append(data)
+        }
 
         var buffer = Data()
         let builder = eventsBuilder
@@ -108,7 +139,8 @@ final class ClaudeStream {
             }
         }
         process.terminationHandler = { process in
-            builder.yield(.died("exit status \(process.terminationStatus)"))
+            let tail = stderrTail.snapshot()
+            builder.yield(.died("exit status \(process.terminationStatus)\(tail.isEmpty ? "" : " — \(tail)")"))
         }
         try process.run()
     }
@@ -261,6 +293,7 @@ final class ClaudeStream {
 
     func shutdown() {
         stdoutPipe.fileHandleForReading.readabilityHandler = nil
+        stderrPipe.fileHandleForReading.readabilityHandler = nil
         try? stdinPipe.fileHandleForWriting.close()
         process.terminate()
     }
