@@ -45,5 +45,24 @@ if [[ -z "$SIGN_ID" ]]; then SIGN_ID="-"; fi
 codesign --force --sign "$SIGN_ID" "$APP"
 codesign --verify --deep "$APP"
 
+# `open` on an already-running app only FOREGROUNDS the old instance — it
+# does not relaunch. (Field trap: three consecutive fix builds sat unused
+# while a 20-minute-old process kept being "reopened".) Quit any running
+# instance gracefully (Cmd+Q path — cleans up the claude/TTS subprocesses),
+# with a kill fallback.
+BIN_PATTERN="dist/SpeechChat.app/Contents/MacOS/SpeechChat"
+if pgrep -f "$BIN_PATTERN" >/dev/null; then
+  echo "quitting the running SpeechChat instance…"
+  osascript -e 'tell application "SpeechChat" to quit' 2>/dev/null || true
+  for _ in {1..15}; do
+    pgrep -f "$BIN_PATTERN" >/dev/null || break
+    sleep 0.2
+  done
+  if pgrep -f "$BIN_PATTERN" >/dev/null; then
+    pkill -f "$BIN_PATTERN" || true
+    sleep 0.5
+  fi
+fi
+
 echo "built $APP (config=$CONFIG, sign=$SIGN_ID)"
-echo "launch: open $APP"
+echo "launch: open $APP   (this will now really be this build)"
