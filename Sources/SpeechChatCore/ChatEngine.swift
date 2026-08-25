@@ -191,6 +191,72 @@ public final class ChatEngine: ObservableObject {
     private var noiseFloor: Float = 0.005
     private var loudBufferCount = 0
 
+    // MARK: debug log
+    //
+    // Every meaningful event and state transition, one compact line each, so
+    // intermittent field bugs ("it stopped hearing me") can be diagnosed from
+    // a real trace instead of guesses. Rotates at ~2MB on engine start.
+
+    private var debugLogHandle: FileHandle?
+    private let startedAt = Date()
+
+    private func openDebugLog() {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SpeechChat", isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let url = base.appendingPathComponent("engine-debug.log")
+        if let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int,
+           size > 2_000_000 {
+            try? FileManager.default.removeItem(at: url)
+        }
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+        }
+        debugLogHandle = try? FileHandle(forWritingTo: url)
+        _ = try? debugLogHandle?.seekToEnd()
+        log("=== engine start capability=\(config.capability.rawValue) tts=\(config.ttsEngine) aecRequested=\(config.echoCancellation)")
+    }
+
+    private func log(_ line: String) {
+        guard let handle = debugLogHandle else { return }
+        let stamp = String(format: "%8.2f", Date().timeIntervalSince(startedAt))
+        handle.write(Data("\(stamp) \(line)\n".utf8))
+    }
+
+    /// One line per meaningful event. High-frequency noise (mic levels, ticks,
+    /// per-token deltas) is skipped; state context rides along where it helps.
+    private func logEvent(_ event: Event) {
+        guard debugLogHandle != nil else { return }
+        switch event {
+        case .micLevel, .tick, .claudeDelta:
+            break
+        case .transcript(let text, let isFinal):
+            log("stt \(isFinal ? "FINAL" : "vol  ") [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count)] \(String(text.prefix(70)))")
+        case .forceSend:
+            log("key  forceSend")
+        case .manualInterrupt:
+            log("key  manualInterrupt")
+        case .userText(let text):
+            log("text \(String(text.prefix(60)))")
+        case .claudeReady(let session):
+            log("clde ready \(session.prefix(8))")
+        case .claudeBlockDone:
+            log("clde blockDone")
+        case .claudeToolUse(let name):
+            log("clde tool \(name)")
+        case .claudeTurnDone(let isError, _):
+            log("clde turnDone err=\(isError)")
+        case .claudeFailed(let reason):
+            log("clde FAILED \(reason)")
+        case .sttFailed(let reason):
+            log("stt  FAILED \(reason)")
+        case .spokenStart:
+            log("play start")
+        case .spokenEnd:
+            log("play end")
+        }
+    }
+
     // MARK: lifecycle
 
     /// Requests mic permission, starts STT/TTS/claude, begins listening.
@@ -200,6 +266,7 @@ public final class ChatEngine: ObservableObject {
         generation &+= 1
         let gen = generation
         status = .starting
+        openDebugLog()
         do {
             try await startPipeline(generation: gen)
             if running, generation == gen { status = .listening }
@@ -473,6 +540,9 @@ public final class ChatEngine: ObservableObject {
                     let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
                     eventBuilder.yield(.transcript(text: text, isFinal: result.isFinal))
                 }
+                // The results sequence ending mid-session means transcription
+                // is dead — surface it instead of going silently deaf.
+                eventBuilder.yield(.sttFailed("transcription stream ended unexpectedly"))
             } catch {
                 eventBuilder.yield(.sttFailed(error.localizedDescription))
             }
@@ -500,6 +570,9 @@ public final class ChatEngine: ObservableObject {
     }
 
     private func stopInternal() {
+        log("=== engine stop")
+        try? debugLogHandle?.close()
+        debugLogHandle = nil
         running = false
         generation &+= 1
         _ = epoch.bump()
@@ -538,6 +611,7 @@ public final class ChatEngine: ObservableObject {
     // MARK: event handling
 
     private func handle(_ event: Event) {
+        logEvent(event)
         switch event {
         case .transcript(let text, let isFinal):
             if !aecActive, Date() < echoCooldownUntil {
@@ -749,6 +823,7 @@ public final class ChatEngine: ObservableObject {
     }
 
     private func bargeIn() {
+        log("BARGE-IN [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)]")
         interruptPlayback()
         if inTurn {
             claude?.interrupt()
@@ -772,6 +847,7 @@ public final class ChatEngine: ObservableObject {
     }
 
     private func continueUtterance() {
+        log("CONTINUE [restoring \(lastSentFinals.count) segments]")
         interruptPlayback()
         claude?.interrupt()
         inTurn = false
@@ -808,11 +884,13 @@ public final class ChatEngine: ObservableObject {
         guard !text.isEmpty else { return config.pauseSeconds }
         if text.hasSuffix(",") { return min(config.pauseSeconds * 3, 2.5) }
         let stripped = text.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?…"))
+        // Connectives and fillers only. Common words that legitimately end
+        // sentences ("that", "is", "the", …) must NOT be here — they delayed
+        // every send for speakers whose sentences end plainly.
         let danglers = [
             "and", "but", "or", "so", "because", "like", "uh", "um", "eh",
-            "you know", "i mean", "kind of", "sort of", "then", "also",
-            "with", "to", "of", "for", "the", "a", "an", "that", "this",
-            "is", "are", "was", "if", "when", "could you", "can you",
+            "you know", "i mean", "kind of", "sort of", "also",
+            "if", "when", "could you", "can you",
         ]
         if danglers.contains(where: { stripped == $0 || stripped.hasSuffix(" " + $0) }) {
             return min(config.pauseSeconds * 3, 2.5)
@@ -834,6 +912,7 @@ public final class ChatEngine: ObservableObject {
     }
 
     private func sendUtterance(_ utterance: String, segments: [String]) {
+        log("SEND \(String(utterance.prefix(80)))")
         inTurn = true
         turnEpoch = epoch.current()
         replyBuffer = ""
