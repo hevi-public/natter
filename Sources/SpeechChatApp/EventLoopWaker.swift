@@ -55,6 +55,11 @@ final class EventLoopWaker {
             defer { lock.unlock() }
             return value
         }
+        func reset() {
+            lock.lock()
+            value = 0
+            lock.unlock()
+        }
     }
 
     private var flag: Flag?
@@ -73,6 +78,11 @@ final class EventLoopWaker {
         let flag = Flag()
         flag.set(true)
         self.flag = flag
+        // Per-session alignment with the thread-local `posted` counter — the
+        // carryover from earlier sessions made posted-received hugely
+        // negative and kept the CG escalation dormant through real freezes
+        // (field stats: received=170 vs posted=40, cgEscalations=0).
+        received.reset()
         let received = self.received
         let onStats = self.onStats
         let pid = pid_t(ProcessInfo.processInfo.processIdentifier)
@@ -96,24 +106,28 @@ final class EventLoopWaker {
                     NSApp?.postEvent(event, atStart: false)
                     posted += 1
                 }
-                // >8 posts undelivered ≈ 2s of the loop ignoring in-process
-                // events: escalate with a WindowServer-routed event, which
-                // carries the real-input treatment (the user's rapid Send
-                // presses, synthesized).
-                if posted - received.read() > 8 {
+                // The WindowServer-routed, input-shaped event is the PRIMARY
+                // medicine, posted every beat: field stats proved the pump
+                // dequeues in-process NSEvents even mid-freeze while
+                // MainActor jobs starve — consistent with macOS 26 draining
+                // MainActor work on input/display update cycles. Real input
+                // (the user's rapid Send presses) always cured it; this is
+                // that input, synthesized 4×/s at a fixed offscreen point.
+                if let cg = CGEvent(
+                    mouseEventSource: nil,
+                    mouseType: .mouseMoved,
+                    mouseCursorPosition: CGPoint(x: 0, y: 0),
+                    mouseButton: .left
+                ) {
+                    cg.postToPid(pid)
+                }
+                // Pump-death metric only (rare mode: even NSEvents ignored).
+                if posted - received.read() > 4 {
                     escalations += 1
-                    if let cg = CGEvent(
-                        mouseEventSource: nil,
-                        mouseType: .mouseMoved,
-                        mouseCursorPosition: CGPoint(x: 0, y: 0),
-                        mouseButton: .left
-                    ) {
-                        cg.postToPid(pid)
-                    }
                 }
                 if Date().timeIntervalSince(lastStats) > 10 {
                     lastStats = Date()
-                    onStats?("waker: posted=\(posted) received=\(received.read()) cgEscalations=\(escalations)")
+                    onStats?("waker: posted=\(posted) received=\(received.read()) pumpGaps=\(escalations)")
                 }
             }
         }
