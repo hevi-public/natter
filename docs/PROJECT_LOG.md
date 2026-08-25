@@ -1,0 +1,108 @@
+# Project log & roadmap
+
+A running record of what this project became and where it's headed.
+Started 2026-08-24 as "a test project for Apple speech APIs"; two days later it
+is a voice-driven Claude Code client with a sandboxed coding mode.
+
+## What exists today
+
+### The stack
+
+```
+mic ─ AVAudioEngine (voice processing / AEC, device-change recovery)
+   ─ SpeechAnalyzer/SpeechTranscriber (on-device, macOS 26 API)
+      ─ turn-taking: eager send (0.8s pause) + continuation repair
+         + barge-in (mic energy ~350ms, transcript backstop)
+         ─ claude -p (persistent stream-json session, resumable, per-chat
+            model / workspace / capability / private-folder restrictions)
+            ─ sentence-chunked TTS (persistent Kokoro MLX worker ~170ms/sentence)
+               ─ AVAudioPlayerNode (fixed-format, same engine → AEC works)
+```
+
+### Deliverables
+
+- **`speechtest` CLI** — `voices`, `speak` (Kokoro/Qwen3-TTS/Apple engines),
+  `transcribe` + `listen` (classic SFSpeechRecognizer and modern
+  SpeechAnalyzer side by side), `chat` (full voice conversation, all flags).
+- **SpeechChatApp** — SwiftUI macOS app (SwiftPM executable, no signing
+  needed): multi-conversation sidebar, persisted transcripts, resumable
+  claude sessions, Liquid Glass design, live partial line, quick controls
+  (model / capability / workspace), settings sheet, auditory cues.
+- **`SpeechChatCore`** — shared engine library behind both, governed by
+  [ChatEngineAPI.md](ChatEngineAPI.md) (the contract that let parallel
+  workflow agents build against each other without drift).
+
+### Security model (all enforced below the model, all adversarially tested)
+
+Per conversation: pinned **workspace** directory; **capability level**
+(read-only / edit-workspace / full-agent-with-Seatbelt-sandboxed-shell);
+**private folders** deny list (Documents, Desktop, .ssh, … at every level;
+sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
+
+### Battle scars worth remembering
+
+- Voice processing gives a **9-channel mic format** — extract channel 0 or
+  speech becomes silence.
+- **Never rewire a running AVAudioEngine** (killed the mic tap; fixed-format
+  player + per-file conversion instead). Found and fixed *by the app's own
+  full-agent session* — the project's first self-repair.
+- **Device changes (earphones!) stop the engine silently** — handle
+  `AVAudioEngineConfigurationChange`, reinstall the tap, restart.
+- **The recognizer re-emits audio it already finalized** — with punctuation,
+  casing, and word-level drift. Every text path must go through the fuzzy
+  dedup gate (4+ identical leading words = re-emission); the last dup hid in
+  the stalled-volatile promotion for three fix generations.
+- Send only **finalized** STT text; volatile text is display-only.
+- `claude -p` inherits the configured default model
+  (`~/.claude/settings.json` → claude-fable-5 here) — headless ≠ downgraded.
+- The **engine-debug.log flight recorder** (~/Library/Application
+  Support/SpeechChat/) ended the guessing: both remaining field bugs were
+  diagnosed from traces, not theories.
+
+## Deliberately disabled / deferred
+
+- **Smart pause** (linguistic endpointing): code kept behind
+  `ChatEngine.smartPauseEnabled = false` — disabled at the user's request
+  2026-08-25 while stall bugs were being chased. Candidate to re-enable.
+- **Speaker filtering**: the mic hears the whole room (Rain World deaths
+  included). Push-to-talk rejected; voice fingerprinting is the plan of
+  record *only if* noisy-environment use becomes real. Quiet room assumed.
+
+## Plan forward (rough priority)
+
+1. **Live with it** — daily use of voice coding in full-agent mode; the
+   flight recorder catches what field use surfaces. Keep coding chats
+   one-task-per-conversation for cost hygiene.
+2. **iPhone / iPad clients** — thin native SwiftUI clients over a LAN
+   WebSocket server mode in SpeechChatCore (no Tailscale at work; native
+   apps have no HTTPS-mic restriction). Mac Mini runs claude + TTS; devices
+   do mic + playback (+ on-device STT on the M1 iPad Air). Free Apple ID
+   suffices for sideloading; watch for MDM cert blocks on managed devices.
+3. **Re-evaluate smart pause** with the stall bugs gone — possibly as a
+   per-chat toggle with a trimmed dangler list.
+4. **Copilot as a second backend** behind the ClaudeStream-style wrapper —
+   research its allowlist/trust flags at integration time.
+5. **If TTS latency itches again**: raw-PCM handoff from the worker, or a
+   streaming-synthesis model (Marvis-class) for mid-sentence audio start.
+6. **If the room gets loud**: voice-fingerprint speaker filtering.
+
+## Session log
+
+- **2026-08-24** — CLI scaffold; both STT APIs + TTS round-trip verified.
+  Premium voices. Live transcript display fixes. Local MLX TTS (Qwen3-TTS,
+  then Kokoro as default). `chat` v1 (per-turn claude -p), then streaming
+  rewrite (persistent stream-json, sentence-chunked TTS, barge-in).
+  Continuation repair + eager send. Persistent TTS worker (~20× faster).
+  claude-session bridge Q&A: caching, costs, licensing.
+- **2026-08-25 (workflows)** — Workflow 1 (11 agents): SpeechChatCore
+  extraction + SwiftUI app; 5 review findings fixed. Workflow 2 (11 agents):
+  multi-chat + resumable sessions + Liquid Glass; 4 findings fixed
+  (orphaned subprocesses, lost saves, stale settings, scroll jank).
+- **2026-08-25 (security + voice coding)** — capability levels, workspace
+  pinning, Seatbelt sandbox, private folders; all verified adversarially.
+  Full-agent voice coding shipped and E2E-tested by voice. The app then
+  **debugged itself** (audio rewiring bug) via its own voice session.
+- **2026-08-25 (bug hunt)** — audit of in-app agent's contributions (model
+  picker, smart pause, UI fixes); flight recorder added; device-change
+  stall root-caused and fixed; smart pause disabled per user; duplication
+  eliminated at the true source; auditory cues (sent / failure / recovery).

@@ -1,7 +1,9 @@
 # speechtest
 
 A macOS command-line playground for Apple's speech APIs — text-to-speech and two
-generations of speech recognition, side by side.
+generations of speech recognition, side by side — that grew into a voice-driven
+Claude Code client (`SpeechChatApp`) with a sandboxed coding mode. History and
+roadmap: [docs/PROJECT_LOG.md](docs/PROJECT_LOG.md).
 
 Requires macOS 26 (Tahoe) and Xcode 26.
 
