@@ -229,6 +229,22 @@ stalled. Fix (860d4b1): the engine holds a
 start to stop. If any stall EVER reappears with the token held, the
 per-round-4 suspects (TTS worker reuse, analyzer starvation) come back.
 
+**Round 6 correction — App Nap was WRONG; the real mechanism is a Darwin
+background clamp inherited from `swift run`.** The activity-token build
+still stalled 24-54s. An external watcher (log quiet >4s + CPU) ran
+`sample` on the app MID-FREEZE: every thread parked (main runloop in
+mach_msg, workqueue threads waiting on the kernel, zero inference), while
+the user's ongoing speech still got recognized — complete but delivered in
+bursts (the realtime audio tap is too cheap to show in samples; recognition
+continues out of process). Live `ps` showed **PRI 4** (deep background;
+normal ~31) — the whole process was throttled. This also explains the
+cleanest split in all the data: direct-binary headless runs NEVER stalled;
+every `swift run` app session did. Fix (746220b):
+`setpriority(PRIO_DARWIN_PROCESS, 0, 0)` at app init and engine start; the
+trace now logs `darwin-bg clamp: before=… after=…` each start — check that
+line first in any future stall report, and verify with
+`ps -o pri -p <pid>` (should be ~30+, not 4).
+
 Same trace, second kill: `CONTINUE via=energy lvl=0.0079 floor=0.0010`
 right after each reply started — the bot's own playback residue (0.008)
 sits ~8x ABOVE this user's speech level (0.001), so energy barge-in
