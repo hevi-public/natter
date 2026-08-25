@@ -267,7 +267,14 @@ public final class ChatEngine: ObservableObject {
         let input = audio.inputNode
         let player = AVAudioPlayerNode()
         audio.attach(player)
-        audio.connect(player, to: audio.mainMixerNode, format: nil)
+        // Fixed playback format for the whole session. Reconnecting the player
+        // per-file while the engine runs with voice processing enabled can
+        // kill the mic input path, so wavs are converted to this format
+        // instead of the graph being rewired to match them.
+        guard let playbackFormat = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1) else {
+            throw CLIError("cannot create playback format")
+        }
+        audio.connect(player, to: audio.mainMixerNode, format: playbackFormat)
         self.audio = audio
         self.player = player
 
@@ -402,23 +409,17 @@ public final class ChatEngine: ObservableObject {
         })
 
         tasks.append(Task.detached {
-            var lastFormat: AVAudioFormat?
             for await (wav, wavEpoch) in wavs {
                 defer { try? FileManager.default.removeItem(at: wav) }
                 guard wavEpoch == epoch.current() else { continue }
-                guard let file = try? AVAudioFile(forReading: wav) else { continue }
-                if lastFormat != file.processingFormat {
-                    audio.disconnectNodeOutput(player)
-                    audio.connect(player, to: audio.mainMixerNode, format: file.processingFormat)
-                    lastFormat = file.processingFormat
-                }
+                guard let buffer = convertWavToBuffer(at: wav, format: playbackFormat) else { continue }
                 eventBuilder.yield(.spokenStart)
-                player.scheduleFile(file, at: nil, completionHandler: nil)
+                player.scheduleBuffer(buffer, completionHandler: nil)
                 player.play()
-                // Wait out the file's duration rather than trusting completion
+                // Wait out the buffer's duration rather than trusting completion
                 // callbacks (which are unreliable across stop()), checking for
                 // interruption as we go.
-                var remaining = Double(file.length) / file.processingFormat.sampleRate
+                var remaining = Double(buffer.frameLength) / playbackFormat.sampleRate
                 while remaining > 0, wavEpoch == epoch.current() {
                     try? await Task.sleep(for: .milliseconds(100))
                     remaining -= 0.1
@@ -797,4 +798,34 @@ public final class ChatEngine: ObservableObject {
         stopInternal()
         status = .failed(message)
     }
+}
+
+/// Reads a wav file fully and converts it to `format` so it can be scheduled
+/// on a player whose connection format never changes after engine start.
+private func convertWavToBuffer(at url: URL, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    guard let file = try? AVAudioFile(forReading: url), file.length > 0,
+          let source = AVAudioPCMBuffer(
+              pcmFormat: file.processingFormat,
+              frameCapacity: AVAudioFrameCount(file.length)
+          ),
+          (try? file.read(into: source)) != nil
+    else { return nil }
+    if file.processingFormat == format { return source }
+    guard let converter = AVAudioConverter(from: file.processingFormat, to: format) else { return nil }
+    let ratio = format.sampleRate / file.processingFormat.sampleRate
+    let capacity = AVAudioFrameCount(Double(source.frameLength) * ratio) + 16
+    guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
+    var fed = false
+    var convError: NSError?
+    converter.convert(to: converted, error: &convError) { _, outStatus in
+        if fed {
+            outStatus.pointee = .endOfStream
+            return nil
+        }
+        fed = true
+        outStatus.pointee = .haveData
+        return source
+    }
+    guard convError == nil, converted.frameLength > 0 else { return nil }
+    return converted
 }
