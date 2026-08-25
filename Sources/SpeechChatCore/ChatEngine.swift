@@ -378,6 +378,13 @@ public final class ChatEngine: ObservableObject {
             options: [.userInitiated, .latencyCritical],
             reason: "live voice conversation"
         )
+        // Belt and suspenders with the app-level fix: clear any inherited
+        // Darwin background clamp (observed via `swift run`: whole process
+        // at PRI 4 → all queues frozen for tens of seconds under load) and
+        // record the before/after state in the trace.
+        let clampBefore = getpriority(PRIO_DARWIN_PROCESS, 0)
+        setpriority(PRIO_DARWIN_PROCESS, 0, 0)
+        log("darwin-bg clamp: before=\(clampBefore) after=\(getpriority(PRIO_DARWIN_PROCESS, 0))")
         // Push-to-talk / toggle sessions start with the mic gated shut — the
         // user opens it per utterance. Open mode listens from the start.
         micArmed = config.micMode == .open

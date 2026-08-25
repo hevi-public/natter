@@ -27,6 +27,13 @@ struct SpeechChatApp: App {
         // so go through NSApplication.shared (which instantiates it).
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
+        // `swift run` can also hand the process an inherited Darwin
+        // BACKGROUND clamp: the whole app then runs at priority ~4 (normal
+        // is ~31), and under system load its timers, task pool, and queues
+        // freeze for tens of seconds at a time (field samples: every thread
+        // parked mid-conversation, `ps` PRI 4). A process may clear the
+        // clamp on itself; harmless when none is set.
+        setpriority(PRIO_DARWIN_PROCESS, 0, 0)
     }
 
     var body: some Scene {
