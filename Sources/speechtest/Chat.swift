@@ -26,6 +26,7 @@ func runChat(_ args: [String]) async throws {
     config.energyBargeIn = opts.named["vad"] != "off"
     config.workspaceDirectory = opts.named["workspace"]
     config.model = opts.named["model"]  // opus | sonnet | haiku, nil = CLI default
+    config.auditoryCues = opts.named["cues"] != "off"
     if let capability = opts.named["capability"] {
         guard let level = CapabilityLevel(rawValue: capability) else {
             throw CLIError("unknown --capability '\(capability)' (read-only | edit | full)")

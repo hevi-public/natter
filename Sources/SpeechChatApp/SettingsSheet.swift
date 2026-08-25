@@ -57,6 +57,10 @@ struct SettingsSheet: View {
                     Toggle("Energy-based barge-in", isOn: $draft.energyBargeIn)
                 }
 
+                Section("Feedback") {
+                    Toggle("Auditory cues (sent / failure / mic recovery)", isOn: $draft.auditoryCues)
+                }
+
                 Section {
                     HStack {
                         Text(workspaceLabel)

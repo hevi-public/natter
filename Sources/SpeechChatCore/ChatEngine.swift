@@ -14,6 +14,7 @@ public struct ChatConfig: Sendable {
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
     public var model: String? = nil               // claude model alias, nil = CLI default
+    public var auditoryCues: Bool = true          // soft sounds for sent/failure/recovery
     public var resumeSessionID: String? = nil     // resume an existing claude session
     public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
     public var capability: CapabilityLevel = .readOnly
@@ -317,8 +318,11 @@ public final class ChatEngine: ObservableObject {
               lastWords[common] == newWords[common] {
             common += 1
         }
-        let substantial = common >= min(3, lastWords.count)
-            && common * 2 >= lastWords.count
+        // 4+ identical leading words (or the whole previous segment, when it
+        // is shorter than that) means re-emitted audio, not new speech —
+        // re-recognition can diverge later in the segment ("a qu text" vs
+        // "a context"), so no requirement on how much of the segment matches.
+        let substantial = common >= 4 || (common == lastWords.count && common >= 1)
         if substantial, newWords.count >= lastWords.count {
             finals[finals.count - 1] = text          // extended / re-worded re-emission
         } else if substantial || Self.dedupNormalize(last).hasSuffix(Self.dedupNormalize(text)) {
@@ -611,6 +615,7 @@ public final class ChatEngine: ObservableObject {
             audio.prepare()
             try audio.start()
             log("audio restarted after config change (rate=\(audio.inputNode.outputFormat(forBus: 0).sampleRate))")
+            if config.auditoryCues { Earcons.play(.recovered) }
         } catch {
             log("audio restart FAILED: \(error.localizedDescription)")
             failAndStop("audio device changed and restart failed: \(error.localizedDescription)")
@@ -758,7 +763,11 @@ public final class ChatEngine: ObservableObject {
             // Safety valve: if the recognizer leaves text volatile through a
             // long silence, promote it ourselves rather than stalling forever.
             if !volatileText.isEmpty, idle > max(config.pauseSeconds * 4, 3.0) {
-                finals.append(volatileText)
+                // Through the dedup gate, NOT a raw append: a stalled volatile
+                // usually re-covers audio the previous segment already holds
+                // (field trace showed raw promotion welding the duplicate in).
+                log("PROMOTE stalled volatile: \(String(volatileText.prefix(60)))")
+                appendFinalDeduped(volatileText)
                 volatileText = ""
             }
             let ready = !finals.isEmpty && volatileText.isEmpty && idle > requiredPauseSeconds()
@@ -983,6 +992,7 @@ public final class ChatEngine: ObservableObject {
 
     private func sendUtterance(_ utterance: String, segments: [String]) {
         log("SEND \(String(utterance.prefix(80)))")
+        if config.auditoryCues { Earcons.play(.sent) }
         inTurn = true
         turnEpoch = epoch.current()
         replyBuffer = ""
@@ -1028,6 +1038,7 @@ public final class ChatEngine: ObservableObject {
     }
 
     private func failAndStop(_ message: String) {
+        if config.auditoryCues { Earcons.play(.failure) }
         stopInternal()
         status = .failed(message)
     }

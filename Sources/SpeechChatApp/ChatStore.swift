@@ -21,6 +21,7 @@ struct ConversationConfigSnapshot: Codable, Equatable {
     var capability: CapabilityLevel?
     var privateFolders: [String]?
     var model: String?
+    var auditoryCues: Bool?
 
     init(_ config: ChatConfig) {
         ttsEngine = config.ttsEngine
@@ -34,6 +35,7 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         capability = config.capability
         privateFolders = config.privateFolders
         model = config.model
+        auditoryCues = config.auditoryCues
     }
 
     /// Rebuilds a `ChatConfig` from this snapshot. `resumeSessionID` is left
@@ -51,6 +53,7 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         config.capability = capability ?? .readOnly
         config.privateFolders = privateFolders ?? ChatConfig.defaultPrivateFolders
         config.model = model
+        config.auditoryCues = auditoryCues ?? true
         return config
     }
 }
