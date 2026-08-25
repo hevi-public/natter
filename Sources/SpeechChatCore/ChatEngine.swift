@@ -138,6 +138,7 @@ public final class ChatEngine: ObservableObject {
         case claudeTurnDone(isError: Bool, message: String?)
         case claudeFailed(String)
         case sttFailed(String)
+        case audioConfigChanged
         case spokenStart
         case spokenEnd
     }
@@ -163,6 +164,9 @@ public final class ChatEngine: ObservableObject {
     /// Interruption epoch: bumping it invalidates every queued/playing sentence.
     private let epoch = Epoch()
     private var aecActive = false
+    private var analyzerFormat: AVAudioFormat?
+    private var configChangeObserver: (any NSObjectProtocol)?
+    private var tickCount = 0
 
     // MARK: conversation state (mutated only from the event loop / MainActor)
 
@@ -250,6 +254,8 @@ public final class ChatEngine: ObservableObject {
             log("clde FAILED \(reason)")
         case .sttFailed(let reason):
             log("stt  FAILED \(reason)")
+        case .audioConfigChanged:
+            log("AUDIO CONFIG CHANGED (device/route switch)")
         case .spokenStart:
             log("play start")
         case .spokenEnd:
@@ -397,59 +403,20 @@ public final class ChatEngine: ObservableObject {
         self.eventBuilder = eventBuilder
         let (inputSequence, inputBuilder) = AsyncStream<AnalyzerInput>.makeStream()
         self.inputBuilder = inputBuilder
+        self.analyzerFormat = analyzerFormat
 
-        // With voice processing enabled the input node delivers a multichannel
-        // format (processed mic + echo-reference channels). Channel 0 is the
-        // processed mic signal — extract it to mono before resampling, otherwise
-        // the downmix across reference channels turns speech into near-silence.
-        let micFormat = input.outputFormat(forBus: 0)
-        guard micFormat.commonFormat == .pcmFormatFloat32,
-              let monoFormat = AVAudioFormat(
-                  commonFormat: .pcmFormatFloat32,
-                  sampleRate: micFormat.sampleRate,
-                  channels: 1,
-                  interleaved: false
-              ),
-              let converter = AVAudioConverter(from: monoFormat, to: analyzerFormat)
-        else {
-            throw CLIError("cannot convert \(micFormat) to \(analyzerFormat)")
-        }
-        input.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
-            guard let src = buffer.floatChannelData, buffer.frameLength > 0,
-                  let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength)
-            else { return }
-            mono.frameLength = buffer.frameLength
-            memcpy(mono.floatChannelData![0], src[0], Int(buffer.frameLength) * MemoryLayout<Float>.size)
+        try installMicTap(on: audio)
 
-            // Cheap mic level estimate (sampled, not full RMS) for fast barge-in:
-            // recognition takes over a second, energy shows up in ~100ms.
-            var levelAccumulator: Float = 0
-            let frames = Int(mono.frameLength)
-            let samples = mono.floatChannelData![0]
-            var sampleCount = 0
-            for i in stride(from: 0, to: frames, by: 16) {
-                levelAccumulator += abs(samples[i])
-                sampleCount += 1
-            }
-            eventBuilder.yield(.micLevel(levelAccumulator / Float(max(sampleCount, 1))))
-
-            let ratio = analyzerFormat.sampleRate / micFormat.sampleRate
-            let capacity = AVAudioFrameCount(Double(mono.frameLength) * ratio) + 16
-            guard let converted = AVAudioPCMBuffer(pcmFormat: analyzerFormat, frameCapacity: capacity) else { return }
-            var fed = false
-            var convError: NSError?
-            converter.convert(to: converted, error: &convError) { _, outStatus in
-                if fed {
-                    outStatus.pointee = .noDataNow
-                    return nil
-                }
-                fed = true
-                outStatus.pointee = .haveData
-                return mono
-            }
-            if convError == nil, converted.frameLength > 0 {
-                inputBuilder.yield(AnalyzerInput(buffer: converted))
-            }
+        // A default-device change (earphones in/out, AirPods connecting)
+        // stops the engine and can change the input format — without handling
+        // this, the mic dies silently mid-conversation and transcription
+        // simply halts (observed in the field via the debug log).
+        configChangeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: audio,
+            queue: nil
+        ) { _ in
+            eventBuilder.yield(.audioConfigChanged)
         }
 
         audio.prepare()
@@ -569,10 +536,95 @@ public final class ChatEngine: ObservableObject {
         })
     }
 
+    /// Installs (or reinstalls) the mic tap for the input node's CURRENT
+    /// format. Called at startup and again after an audio configuration
+    /// change, when the format may differ.
+    private func installMicTap(on audio: AVAudioEngine) throws {
+        guard let analyzerFormat, let eventBuilder, let inputBuilder else {
+            throw CLIError("installMicTap called before pipeline setup")
+        }
+        let input = audio.inputNode
+        input.removeTap(onBus: 0)
+        // With voice processing enabled the input node delivers a multichannel
+        // format (processed mic + echo-reference channels). Channel 0 is the
+        // processed mic signal — extract it to mono before resampling, otherwise
+        // the downmix across reference channels turns speech into near-silence.
+        let micFormat = input.outputFormat(forBus: 0)
+        guard micFormat.commonFormat == .pcmFormatFloat32,
+              micFormat.sampleRate > 0,
+              let monoFormat = AVAudioFormat(
+                  commonFormat: .pcmFormatFloat32,
+                  sampleRate: micFormat.sampleRate,
+                  channels: 1,
+                  interleaved: false
+              ),
+              let converter = AVAudioConverter(from: monoFormat, to: analyzerFormat)
+        else {
+            throw CLIError("cannot convert \(micFormat) to \(analyzerFormat)")
+        }
+        input.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
+            guard let src = buffer.floatChannelData, buffer.frameLength > 0,
+                  let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength)
+            else { return }
+            mono.frameLength = buffer.frameLength
+            memcpy(mono.floatChannelData![0], src[0], Int(buffer.frameLength) * MemoryLayout<Float>.size)
+
+            // Cheap mic level estimate (sampled, not full RMS) for fast barge-in:
+            // recognition takes over a second, energy shows up in ~100ms.
+            var levelAccumulator: Float = 0
+            let frames = Int(mono.frameLength)
+            let samples = mono.floatChannelData![0]
+            var sampleCount = 0
+            for i in stride(from: 0, to: frames, by: 16) {
+                levelAccumulator += abs(samples[i])
+                sampleCount += 1
+            }
+            eventBuilder.yield(.micLevel(levelAccumulator / Float(max(sampleCount, 1))))
+
+            let ratio = analyzerFormat.sampleRate / micFormat.sampleRate
+            let capacity = AVAudioFrameCount(Double(mono.frameLength) * ratio) + 16
+            guard let converted = AVAudioPCMBuffer(pcmFormat: analyzerFormat, frameCapacity: capacity) else { return }
+            var fed = false
+            var convError: NSError?
+            converter.convert(to: converted, error: &convError) { _, outStatus in
+                if fed {
+                    outStatus.pointee = .noDataNow
+                    return nil
+                }
+                fed = true
+                outStatus.pointee = .haveData
+                return mono
+            }
+            if convError == nil, converted.frameLength > 0 {
+                inputBuilder.yield(AnalyzerInput(buffer: converted))
+            }
+        }
+    }
+
+    /// The engine stopped itself because the audio device configuration
+    /// changed. Reinstall the tap for the (possibly new) input format and
+    /// restart — the analyzer keeps consuming the same input stream.
+    private func handleAudioConfigChange() {
+        guard running, let audio else { return }
+        do {
+            try installMicTap(on: audio)
+            audio.prepare()
+            try audio.start()
+            log("audio restarted after config change (rate=\(audio.inputNode.outputFormat(forBus: 0).sampleRate))")
+        } catch {
+            log("audio restart FAILED: \(error.localizedDescription)")
+            failAndStop("audio device changed and restart failed: \(error.localizedDescription)")
+        }
+    }
+
     private func stopInternal() {
         log("=== engine stop")
         try? debugLogHandle?.close()
         debugLogHandle = nil
+        if let configChangeObserver {
+            NotificationCenter.default.removeObserver(configChangeObserver)
+            self.configChangeObserver = nil
+        }
         running = false
         generation &+= 1
         _ = epoch.bump()
@@ -638,7 +690,10 @@ public final class ChatEngine: ObservableObject {
             // Empty volatile updates (background noise the recognizer decides
             // isn't words) must not reset the silence timer, or a noisy room
             // keeps postponing the send forever.
-            if !text.isEmpty { lastActivity = Date() }
+            // Only *changed* text counts as activity: some recognizer states
+            // re-emit an identical volatile periodically, which must not keep
+            // postponing the send forever.
+            if !text.isEmpty, isFinal || text != volatileText { lastActivity = Date() }
             if isFinal {
                 if !text.isEmpty {
                     // The recognizer sometimes re-emits finals covering audio
@@ -692,6 +747,12 @@ public final class ChatEngine: ObservableObject {
             }
 
         case .tick:
+            // Heartbeat (~10s): proves in traces that the event loop is alive
+            // and shows the accumulation state even when nothing else logs.
+            tickCount += 1
+            if tickCount % 40 == 0 {
+                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1) idle=\(String(format: "%.1f", Date().timeIntervalSince(lastActivity)))]")
+            }
             guard !speaking, !inTurn else { return }
             let idle = Date().timeIntervalSince(lastActivity)
             // Safety valve: if the recognizer leaves text volatile through a
@@ -799,6 +860,9 @@ public final class ChatEngine: ObservableObject {
         case .sttFailed(let message):
             failAndStop("transcriber error: \(message)")
 
+        case .audioConfigChanged:
+            handleAudioConfigChange()
+
         case .spokenStart:
             speaking = true
             if running { status = .speaking }
@@ -879,7 +943,13 @@ public final class ChatEngine: ObservableObject {
     /// ("and", "uh", "you know", a comma) means the speaker is collecting
     /// their thoughts, so wait much longer; no terminal punctuation waits a
     /// little longer; a completed sentence sends at the configured pause.
+    /// Smart pause DISABLED at the user's request (2026-08-25): the linguistic
+    /// endpointing delayed sends noticeably for their speaking style while the
+    /// transcription-stall bug was being chased. Flip to true to re-enable.
+    private static let smartPauseEnabled = false
+
     private func requiredPauseSeconds() -> Double {
+        guard Self.smartPauseEnabled else { return config.pauseSeconds }
         let text = finals.joined(separator: " ").trimmingCharacters(in: .whitespaces).lowercased()
         guard !text.isEmpty else { return config.pauseSeconds }
         if text.hasSuffix(",") { return min(config.pauseSeconds * 3, 2.5) }
