@@ -16,16 +16,17 @@ struct ChatView: View {
         VStack(alignment: .leading, spacing: 0) {
             transcriptScrollView
 
-            if !engine.partialText.isEmpty {
-                Text(engine.partialText)
-                    .font(.callout)
-                    .italic()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                    .padding(.top, 6)
-                    .transition(.opacity)
-            }
+            // Always-present slot: appearing/disappearing text must not resize
+            // the transcript above it (that visibly swallowed the bottom of
+            // the last reply and made the line flicker in and out).
+            Text(engine.partialText.isEmpty ? " " : engine.partialText)
+                .font(.callout)
+                .italic()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.head)
+                .padding(.top, 6)
+                .opacity(engine.partialText.isEmpty ? 0 : 1)
 
             statusRow
                 .padding(.top, 8)
@@ -77,10 +78,16 @@ struct ChatView: View {
                 // restarted a 0.25s layout animation on each delta while a
                 // reply streamed, which is visible jank.
                 .animation(.snappy(duration: 0.25), value: engine.transcript.map(\.id))
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.contentOffset.y >= geometry.contentSize.height - geometry.containerSize.height - 60
-                } action: { _, nearBottom in
-                    isPinnedToBottom = nearBottom
+                .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { oldGeometry, newGeometry in
+                    // Content growth (a streaming reply, a new bubble) moves
+                    // the bottom away from the viewport before the pin-scroll
+                    // catches up — if that height change were allowed to
+                    // unpin, the auto-follow would stop after the first
+                    // delta. Only user scrolling (height unchanged) may
+                    // change the pin.
+                    guard oldGeometry.contentSize.height == newGeometry.contentSize.height else { return }
+                    isPinnedToBottom = newGeometry.contentOffset.y
+                        >= newGeometry.contentSize.height - newGeometry.containerSize.height - 60
                 }
                 .onChange(of: engine.transcript) { oldValue, newValue in
                     guard let last = newValue.last, isPinnedToBottom else { return }
@@ -347,6 +354,16 @@ struct ChatView: View {
     /// the global defaults.
     private var quickConfigControls: some View {
         HStack(spacing: 8) {
+            Picker(selection: modelBinding) {
+                ForEach(ChatView.modelChoices, id: \.alias) { choice in
+                    Text(choice.name).tag(choice.alias)
+                }
+            } label: {
+                Label("Model", systemImage: "cpu")
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+
             Picker(selection: capabilityBinding) {
                 ForEach(CapabilityLevel.allCases) { level in
                     Text(level.displayName).tag(level)
@@ -371,6 +388,28 @@ struct ChatView: View {
                 model.applyToSelectedChat(cfg)
             }
         }
+    }
+
+    /// Aliases understood by `claude --model`; "" means no flag, i.e. the
+    /// user's Claude Code default model.
+    private static let modelChoices: [(name: String, alias: String)] = [
+        ("Default", ""),
+        ("Opus", "opus"),
+        ("Sonnet", "sonnet"),
+        ("Haiku", "haiku"),
+    ]
+
+    private var modelBinding: Binding<String> {
+        Binding(
+            get: { model.effectiveConfig.model ?? "" },
+            set: { newAlias in
+                var cfg = model.effectiveConfig
+                let newModel = newAlias.isEmpty ? nil : newAlias
+                guard cfg.model != newModel else { return }
+                cfg.model = newModel
+                model.applyToSelectedChat(cfg)
+            }
+        )
     }
 
     private var capabilityBinding: Binding<CapabilityLevel> {

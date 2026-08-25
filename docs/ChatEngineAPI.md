@@ -14,9 +14,11 @@ public struct ChatConfig: Sendable {
     public var newThoughtSeconds: Double = 4.0    // continuation window after a send
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
+    public var model: String? = nil               // claude model alias (opus|sonnet|haiku), nil = CLI default
     public var resumeSessionID: String? = nil     // resume an existing claude session
     public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
     public var capability: CapabilityLevel = .readOnly
+    public var privateFolders: [String]           // never-readable paths (defaults provided)
     public init()
 }
 

@@ -13,6 +13,7 @@ public struct ChatConfig: Sendable {
     public var newThoughtSeconds: Double = 4.0    // continuation window after a send
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
+    public var model: String? = nil               // claude model alias, nil = CLI default
     public var resumeSessionID: String? = nil     // resume an existing claude session
     public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
     public var capability: CapabilityLevel = .readOnly
@@ -173,12 +174,15 @@ public final class ChatEngine: ObservableObject {
     private var turnEpoch = 0
     private var replyBuffer = ""
     private var lastSentUtterance = ""
+    private var lastSentFinals: [String] = []
     private var turnStartedAt = Date.distantPast
     private var turnSentenceCount = 0
-    // Turns are appended to the transcript only once the reply actually
-    // starts, so a send that gets cancelled by a continuation leaves no trace.
+    // The user bubble is appended at send time (and withdrawn by an invisible
+    // continuation cancel); the assistant bubble only once the reply actually
+    // starts, so a cancelled send leaves no empty reply behind.
     private var turnsAppended = false
     private var currentAssistantTurnID: UUID?
+    private var currentUserTurnID: UUID?
     private var forceSendArmed = false
     // Without echo cancellation, transcripts of the bot's own voice keep
     // arriving for a while after playback ends (recognition lags the audio).
@@ -215,6 +219,40 @@ public final class ChatEngine: ObservableObject {
     /// Lowercased alphanumerics only, so "Hello.text," and "hello text" compare equal.
     static func dedupNormalize(_ text: String) -> String {
         String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+    }
+
+    private static func dedupWords(_ text: String) -> [String] {
+        text.lowercased()
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init)
+    }
+
+    /// Appends a finalized segment, treating a re-emission of the previous
+    /// segment as a replacement rather than a duplicate. A new final whose
+    /// leading words substantially match the previous segment (3+ words
+    /// covering at least half of it) is the recognizer re-delivering that
+    /// audio — extended or slightly re-worded — so it replaces the segment.
+    private func appendFinalDeduped(_ text: String) {
+        guard let last = finals.last else {
+            finals.append(text)
+            return
+        }
+        let lastWords = Self.dedupWords(last)
+        let newWords = Self.dedupWords(text)
+        var common = 0
+        while common < lastWords.count, common < newWords.count,
+              lastWords[common] == newWords[common] {
+            common += 1
+        }
+        let substantial = common >= min(3, lastWords.count)
+            && common * 2 >= lastWords.count
+        if substantial, newWords.count >= lastWords.count {
+            finals[finals.count - 1] = text          // extended / re-worded re-emission
+        } else if substantial || Self.dedupNormalize(last).hasSuffix(Self.dedupNormalize(text)) {
+            // shorter re-emission of audio the previous segment already covers
+        } else {
+            finals.append(text)
+        }
     }
 
     public func stop() {
@@ -356,6 +394,7 @@ public final class ChatEngine: ObservableObject {
         try checkStillStarting(gen)
 
         let claude = try ClaudeStream(
+            model: config.model,
             resumeSessionID: config.resumeSessionID,
             workspaceDirectory: config.workspaceDirectory,
             capability: config.capability,
@@ -491,6 +530,7 @@ public final class ChatEngine: ObservableObject {
         volatileText = ""
         replyBuffer = ""
         lastSentUtterance = ""
+        lastSentFinals.removeAll()
         forceSendArmed = false
         partialText = ""
     }
@@ -521,39 +561,36 @@ public final class ChatEngine: ObservableObject {
                     bargeIn()
                 }
             }
-            lastActivity = Date()
+            // Empty volatile updates (background noise the recognizer decides
+            // isn't words) must not reset the silence timer, or a noisy room
+            // keeps postponing the send forever.
+            if !text.isEmpty { lastActivity = Date() }
             if isFinal {
                 if !text.isEmpty {
                     // The recognizer sometimes re-emits finals covering audio
                     // it already finalized (speech continuing through a short
-                    // pause), with punctuation/capitalization differences.
-                    // Compare normalized: an extended re-emission replaces the
-                    // previous final; a subset re-emission is dropped.
-                    let newNorm = Self.dedupNormalize(text)
-                    if let last = finals.last {
-                        let lastNorm = Self.dedupNormalize(last)
-                        if newNorm.hasPrefix(lastNorm) {
-                            finals[finals.count - 1] = text
-                        } else if lastNorm.hasSuffix(newNorm) || lastNorm == newNorm {
-                            // already covered by the previous final
-                        } else {
-                            finals.append(text)
-                        }
-                    } else {
-                        finals.append(text)
-                    }
+                    // pause) — with punctuation, capitalization, and even
+                    // small word differences from re-recognition. Word-level
+                    // fuzzy matching decides whether the new final replaces
+                    // the previous segment or genuinely extends the utterance.
+                    appendFinalDeduped(text)
                 }
                 volatileText = ""
             } else {
                 volatileText = text
             }
             if !inTurn {
-                partialText = volatileText.isEmpty ? finals.joined(separator: " ") : volatileText
+                // Show everything accumulated so far (finalized segments plus
+                // the in-flight volatile tail), so a long multi-sentence
+                // utterance stays visible while it's being spoken.
+                var pieces = finals
+                if !volatileText.isEmpty { pieces.append(volatileText) }
+                partialText = pieces.joined(separator: " ")
             }
             if forceSendArmed, !inTurn, !speaking, volatileText.isEmpty,
-               let utterance = takeUtterance() {
+               let taken = takeUtterance() {
                 forceSendArmed = false
-                sendUtterance(utterance)
+                sendUtterance(taken.utterance, segments: taken.segments)
             }
 
         case .micLevel(let level):
@@ -589,14 +626,14 @@ public final class ChatEngine: ObservableObject {
                 finals.append(volatileText)
                 volatileText = ""
             }
-            let ready = !finals.isEmpty && volatileText.isEmpty && idle > config.pauseSeconds
-            guard ready, let utterance = takeUtterance() else { return }
-            sendUtterance(utterance)
+            let ready = !finals.isEmpty && volatileText.isEmpty && idle > requiredPauseSeconds()
+            guard ready, let taken = takeUtterance() else { return }
+            sendUtterance(taken.utterance, segments: taken.segments)
 
         case .forceSend:
             guard !inTurn, !speaking else { return }
-            if volatileText.isEmpty, let utterance = takeUtterance() {
-                sendUtterance(utterance)
+            if volatileText.isEmpty, let taken = takeUtterance() {
+                sendUtterance(taken.utterance, segments: taken.segments)
             } else {
                 // The tail of the speech hasn't finalized yet — fire the send
                 // the moment it does.
@@ -622,8 +659,8 @@ public final class ChatEngine: ObservableObject {
             }
             volatileText = ""
             finals.append(trimmed)
-            if let utterance = takeUtterance() {
-                sendUtterance(utterance)
+            if let taken = takeUtterance() {
+                sendUtterance(taken.utterance, segments: taken.segments)
             }
 
         case .claudeBlockDone:
@@ -673,6 +710,7 @@ public final class ChatEngine: ObservableObject {
             inTurn = false
             replyBuffer = ""
             lastSentUtterance = ""
+            lastSentFinals.removeAll()
             lastActivity = Date()
             if running, !speaking { status = .listening }
 
@@ -717,6 +755,7 @@ public final class ChatEngine: ObservableObject {
             inTurn = false
         }
         lastSentUtterance = ""
+        lastSentFinals.removeAll()
         markAssistantTurnComplete()
         appendNotice("[interrupted]")
         if running { status = .listening }
@@ -736,47 +775,92 @@ public final class ChatEngine: ObservableObject {
         interruptPlayback()
         claude?.interrupt()
         inTurn = false
-        finals = [lastSentUtterance]
+        // Restore the original finalized segments (not the joined string) so
+        // the recognizer's extended re-emission of the last segment still
+        // matches the dedup's prefix check instead of duplicating words.
+        finals = lastSentFinals.isEmpty ? [lastSentUtterance] : lastSentFinals
+        // Put the reclaimed words straight back on the preview line — waiting
+        // for the next transcript event leaves a visible flicker gap.
+        partialText = lastSentUtterance
         lastSentUtterance = ""
-        // Only mark the seam if the reply had already surfaced in the
-        // transcript; an invisible cancel stays invisible.
+        lastSentFinals.removeAll()
+        // The cancelled send's bubble always comes back out — its words are a
+        // prefix of the merged utterance that re-appears on the re-send, so
+        // leaving it would duplicate them. The seam only gets a notice if the
+        // reply had already surfaced in the transcript.
         let hadVisibleReply = turnsAppended
+        if let id = currentUserTurnID {
+            transcript.removeAll { $0.id == id }
+        }
+        currentUserTurnID = nil
         markAssistantTurnComplete()
         if hadVisibleReply { appendNotice("[continuing]") }
         if running { status = .listening }
     }
 
+    /// The silence needed before the accumulated speech is sent, scaled by how
+    /// finished the utterance sounds: a trailing connective or filler word
+    /// ("and", "uh", "you know", a comma) means the speaker is collecting
+    /// their thoughts, so wait much longer; no terminal punctuation waits a
+    /// little longer; a completed sentence sends at the configured pause.
+    private func requiredPauseSeconds() -> Double {
+        let text = finals.joined(separator: " ").trimmingCharacters(in: .whitespaces).lowercased()
+        guard !text.isEmpty else { return config.pauseSeconds }
+        if text.hasSuffix(",") { return min(config.pauseSeconds * 3, 2.5) }
+        let stripped = text.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?…"))
+        let danglers = [
+            "and", "but", "or", "so", "because", "like", "uh", "um", "eh",
+            "you know", "i mean", "kind of", "sort of", "then", "also",
+            "with", "to", "of", "for", "the", "a", "an", "that", "this",
+            "is", "are", "was", "if", "when", "could you", "can you",
+        ]
+        if danglers.contains(where: { stripped == $0 || stripped.hasSuffix(" " + $0) }) {
+            return min(config.pauseSeconds * 3, 2.5)
+        }
+        if text.hasSuffix(".") || text.hasSuffix("!") || text.hasSuffix("?") {
+            return config.pauseSeconds
+        }
+        return min(config.pauseSeconds * 2, 1.8)
+    }
+
     // Only finalized text is ever sent. Volatile text is display-only: the
     // recognizer will re-deliver that same audio as a final shortly after,
     // so sending it would duplicate the words when a continuation merges.
-    private func takeUtterance() -> String? {
-        let utterance = finals.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+    private func takeUtterance() -> (utterance: String, segments: [String])? {
+        let segments = finals
+        let utterance = segments.joined(separator: " ").trimmingCharacters(in: .whitespaces)
         finals.removeAll()
-        return utterance.isEmpty ? nil : utterance
+        return utterance.isEmpty ? nil : (utterance, segments)
     }
 
-    private func sendUtterance(_ utterance: String) {
+    private func sendUtterance(_ utterance: String, segments: [String]) {
         inTurn = true
         turnEpoch = epoch.current()
         replyBuffer = ""
         lastSentUtterance = utterance
+        lastSentFinals = segments
         turnStartedAt = Date()
         turnSentenceCount = 0
         turnsAppended = false
         currentAssistantTurnID = nil
         forceSendArmed = false
         partialText = ""
+        // The user's bubble appears the moment the send happens; a
+        // continuation that cancels this send removes it again (unless the
+        // reply had already surfaced, where the seam gets a notice instead).
+        let userID = UUID()
+        currentUserTurnID = userID
+        transcript.append(ChatTurn(id: userID, role: .user, text: utterance, isComplete: true))
         if running { status = .thinking }
         claude?.send(utterance)
     }
 
-    /// Appends the user turn and an empty assistant turn the first time the
-    /// reply produces output — mirroring the CLI's deferred you:/claude:
-    /// header, so a send cancelled by a continuation never appears.
+    /// Appends the empty assistant turn the first time the reply produces
+    /// output, so a turn that never answers (cancelled by a continuation)
+    /// leaves no empty bubble.
     private func appendTurnsIfNeeded() {
         guard !turnsAppended else { return }
         turnsAppended = true
-        transcript.append(ChatTurn(id: UUID(), role: .user, text: lastSentUtterance, isComplete: true))
         let assistantID = UUID()
         currentAssistantTurnID = assistantID
         transcript.append(ChatTurn(id: assistantID, role: .assistant, text: "", isComplete: false))

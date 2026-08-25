@@ -36,6 +36,7 @@ final class ClaudeStream {
     private let stdoutPipe = Pipe()
 
     init(
+        model: String? = nil,
         resumeSessionID: String? = nil,
         workspaceDirectory: String? = nil,
         capability: CapabilityLevel = .readOnly,
@@ -44,6 +45,9 @@ final class ClaudeStream {
         (events, eventsBuilder) = AsyncStream<StreamEvent>.makeStream()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         var arguments = ["claude", "-p"]
+        if let model {
+            arguments += ["--model", model]
+        }
         if let resumeSessionID {
             arguments += ["--resume", resumeSessionID]
         }

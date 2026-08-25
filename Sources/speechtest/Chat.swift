@@ -25,6 +25,7 @@ func runChat(_ args: [String]) async throws {
     config.echoCancellation = opts.named["aec"] != "off"
     config.energyBargeIn = opts.named["vad"] != "off"
     config.workspaceDirectory = opts.named["workspace"]
+    config.model = opts.named["model"]  // opus | sonnet | haiku, nil = CLI default
     if let capability = opts.named["capability"] {
         guard let level = CapabilityLevel(rawValue: capability) else {
             throw CLIError("unknown --capability '\(capability)' (read-only | edit | full)")
@@ -130,15 +131,16 @@ private final class TerminalChatRenderer {
     private var knownTurns: Set<UUID> = []
     private var printedChars: [UUID: Int] = [:]
     private var completedTurns: Set<UUID> = []
+    private var printedUserTurns: Set<UUID> = []
     /// True while the cursor sits at the end of an unterminated line
     /// (streaming claude text, a tool marker, or a partial transcript).
     private var midLine = false
 
     func render(_ turns: [ChatTurn]) {
-        for turn in turns {
+        for (index, turn) in turns.enumerated() {
             if !knownTurns.contains(turn.id) {
                 knownTurns.insert(turn.id)
-                renderNew(turn)
+                renderNew(turn, at: index, in: turns)
             } else if turn.role == .assistant {
                 renderGrowth(turn)
             }
@@ -157,18 +159,21 @@ private final class TerminalChatRenderer {
         midLine = true
     }
 
-    private func renderNew(_ turn: ChatTurn) {
+    private func renderNew(_ turn: ChatTurn, at index: Int, in turns: [ChatTurn]) {
         switch turn.role {
         case .user:
-            // \r-clears any partial line and replaces it with the final text.
-            printFinalSegment("you: \(turn.text)")
-            midLine = false
+            // Deferred: the engine may still withdraw this bubble if a
+            // continuation merges more speech into it, and a terminal can't
+            // unprint — so the you: line waits until the reply starts.
+            break
         case .assistant:
+            flushPendingUser(before: index, in: turns)
             print("claude: \(turn.text)", terminator: "")
             fflush(stdout)
             printedChars[turn.id] = turn.text.count
             midLine = true
         case .notice:
+            flushPendingUser(before: index, in: turns)
             endLine()
             if turn.text.hasSuffix("…]") {
                 // Tool marker: the reply keeps streaming on the same line.
@@ -178,6 +183,21 @@ private final class TerminalChatRenderer {
             } else {
                 print(turn.text)
             }
+        }
+    }
+
+    /// Prints the nearest preceding unprinted user turn — the you: line —
+    /// right before its reply's first output.
+    private func flushPendingUser(before index: Int, in turns: [ChatTurn]) {
+        for j in stride(from: index - 1, through: 0, by: -1) {
+            let turn = turns[j]
+            guard turn.role == .user else { continue }
+            if !printedUserTurns.contains(turn.id) {
+                printedUserTurns.insert(turn.id)
+                printFinalSegment("you: \(turn.text)")
+                midLine = false
+            }
+            break
         }
     }
 
