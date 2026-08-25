@@ -154,7 +154,7 @@ public final class ChatEngine: ObservableObject {
     private enum Event {
         case transcript(text: String, isFinal: Bool)
         case micLevel(Float)
-        case tick
+        case tick(produced: Date)
         case forceSend
         case manualInterrupt
         case micPress
@@ -196,7 +196,8 @@ public final class ChatEngine: ObservableObject {
     private var aecActive = false
     private var analyzerFormat: AVAudioFormat?
     private var configChangeObserver: (any NSObjectProtocol)?
-    private var tickTimer: DispatchSourceTimer?
+    /// Kill switch for the dedicated ticker thread (closed on stop).
+    private var tickerAlive = GateFlag(open: true)
     private var tickCount = 0
     /// App Nap / timer-coalescing suppression for the engine's lifetime.
     private var activityToken: NSObjectProtocol?
@@ -696,16 +697,26 @@ public final class ChatEngine: ObservableObject {
         })
 
         // The tick is the engine's spine (endpointing, gated flush, watchdog,
-        // heartbeat). As a cooperative-pool Task it was starved for 11-17s
-        // stretches under CPU load (kokoro model loads; field traces show
-        // sends firing 11.5s late and heartbeats vanishing) — a main-queue
-        // GCD timer keeps firing as long as the main thread runs, which the
-        // same traces prove it does (mic/transcript events kept flowing).
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
-        timer.setEventHandler { eventBuilder.yield(.tick) }
-        timer.resume()
-        tickTimer = timer
+        // heartbeat). Every hosted form of it froze in the field: a
+        // cooperative-pool Task starved under load, and a main-queue GCD
+        // timer went silent 12-54s in an unbundled GUI app whose runloop
+        // wakeups get SUPPRESSED until real user input arrives (the freezes
+        // ended exactly at the user's keypresses). So: a dedicated raw
+        // thread — immune to task scheduling, GCD, and timer coalescing —
+        // that emits the tick AND force-wakes the main runloop, delivering
+        // the same wake a keypress would. The produced timestamp lets the
+        // handler measure producer-to-consumer latency directly.
+        let alive = tickerAlive
+        let thread = Thread {
+            while alive.isOpen() {
+                Thread.sleep(forTimeInterval: 0.25)
+                eventBuilder.yield(.tick(produced: Date()))
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
+        }
+        thread.name = "ChatEngine.ticker"
+        thread.qualityOfService = .userInteractive
+        thread.start()
 
         // Event loop: consumes the merged stream on the MainActor so every
         // state mutation and @Published update happens in one place. Events
@@ -836,8 +847,8 @@ public final class ChatEngine: ObservableObject {
             }
         }
         log("=== engine stop")
-        tickTimer?.cancel()
-        tickTimer = nil
+        tickerAlive.set(false)
+        tickerAlive = GateFlag(open: true)  // fresh flag for the next start
         if let activityToken {
             ProcessInfo.processInfo.endActivity(activityToken)
             self.activityToken = nil
@@ -1065,11 +1076,17 @@ public final class ChatEngine: ObservableObject {
                 }
             }
 
-        case .tick:
+        case .tick(let produced):
             tickCount += 1
             // Event-loop latency watchdog: ticks are produced every 250ms, so
             // a big gap between handled ticks = the MainActor was blocked and
             // everything (transcripts, play ends, sends) queued behind it.
+            // The produced timestamp separates the failure modes exactly:
+            // consumer lag = ticks were made but sat unconsumed.
+            let consumerLag = Date().timeIntervalSince(produced)
+            if consumerLag > 1.0 {
+                log("tick consumer lag \(String(format: "%.1f", consumerLag))s (produced but not handled)")
+            }
             if lastTickAt != Date.distantPast {
                 let gap = Date().timeIntervalSince(lastTickAt)
                 if gap > 1.5 {
