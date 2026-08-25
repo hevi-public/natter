@@ -5,6 +5,61 @@ then read the flight recorder, then decide. The user's symptoms are real and
 reproducible; the architecture is sound; the open problem is **end-of-speech
 detection calibration**.
 
+## UPDATE (2026-08-25, follow-up session): calibration + arbitration shipped
+
+Steps 1 and 2 of the plan below are implemented (one commit, ChatEngine.swift):
+
+- **Endpoint is now AND-logic, not OR**: send requires `textIdle > pause`
+  AND the energy signal agreeing (`voiceIdle > pause`). A stuck-idle signal
+  (energy that never trips on a quiet mic) defers to the other instead of
+  firing the send; this kills the 60ms instant sends. Energy's veto has a
+  **trust horizon** (`voiceTrustSeconds` = 6.0): while the recognizer has
+  produced text within that window, threshold trips are corroborated as
+  speech and the veto holds — necessary because the recognizer delivers
+  volatiles in bursts with **3–4s freezes mid-speech** (v1 of this fix used
+  a flat 2s veto cap and re-broke exactly there: the cap overrode a correct
+  veto during a stall and sent mid-utterance three times in one test run).
+  Once no text has changed for the whole window, trips with no words to show
+  are presumed non-speech noise and the send is released — noise costs
+  bounded latency (≤6s), never starvation. Never-tripped / uninformative
+  energy = no veto (text-only).
+- **Per-session threshold calibration**: each volatile growth event
+  (normalized change) backfills the last ~1s of timestamped mic levels into
+  the speech reservoir (watermarked against double-harvesting) — backfill,
+  not a forward window, again because of the burst-freeze delivery; with
+  ≥60 samples the threshold becomes `max(sqrt(floor × speechMedian),
+  floor × 1.5)`, recomputed every tick. If the speech median is ≤ 2× floor,
+  energy is declared **uninformative** and endpointing runs on text idle
+  alone (self-heals if conditions change). Device change resets calibration.
+  Cold start on a quiet mic (first ~5s of speech, `mode=leg`) can still fire
+  eagerly through a false-quiet gap — continuation repairs it, and it goes
+  away once calibrated.
+- **Floor EMA fix**: quiet-buffer absorption is suppressed during the
+  recognizer-confirmed speech window — on this mic speech sat below the old
+  absolute 0.004 cutoff and was being absorbed *into* the floor.
+- **Volatile flood immunity for textIdle**: activity is now "normalized text
+  changed" (`dedupNormalize`), so identical/punctuation-wobble re-emissions
+  at 70Hz no longer reset the silence timer (the old exact-string compare
+  missed whitespace/punct variants).
+- **New trace vocabulary**: heartbeat gains `lvl50/lvl95` (percentiles of
+  ~12s of levels), `thr=<v>/<mode>` (mode: `cal`|`leg`|`off`), `trips` (since
+  last heartbeat), `spN` (speech samples). Every send is preceded by
+  `endpoint fire [tIdle=… vIdle=… thr=… via=…]` — `via=both` (both signals
+  quiet), `via=overrule` (energy still tripping but no words for
+  voiceTrustSeconds → presumed noise), `via=textonly` (energy uninformative);
+  `vIdle=inf` means energy never tripped. `CALIBRATE …` lines log threshold
+  locks/shifts and uninformative flips. Claude's own replies are a useful
+  cross-check: cancelled continuation sends stay in its session context, so
+  it can literally report how many partial cutoffs it saw.
+
+Headless A/B verified (normal vs `afplay -v 0.12` quiet playback) — see the
+log around those runs. **Still open**: user hasn't run a real session on the
+new build (must restart the app — the running process predates the build);
+their main chat still carries the `pauseSeconds 0.8` snapshot; energy
+barge-in (`floor*6, 0.006` while speaking) is still uncalibrated and likely
+never trips on their mic — recognizer-text barge-in covers it, just slower.
+Original analysis below, kept for context.
+
 ## Open symptoms (user reports, current build)
 
 1. **"Switches too quickly, then I interrupt"** — sends fire during thinking
@@ -130,13 +185,22 @@ logging level percentiles per heartbeat for the calibration work.
 
 ## Suggested next steps, in order
 
-1. Add mic-level statistics to the heartbeat (floor, p50/p95 of recent
-   levels, current threshold, trips/sec) — one session of the user talking
-   gives the calibration data.
-2. Implement per-session threshold calibration + signal-reliability
-   arbitration (design sketched above).
-3. Re-test the continuation feel; only then revisit pause values.
-4. If energy can't be made reliable on their hardware, consider using the
-   recognizer's own VAD-ish signal instead: SpeechAnalyzer volatile
-   *growth* (new words appended) as the "still speaking" indicator, with
-   flood filtering by normalized-text comparison.
+1. ~~Add mic-level statistics to the heartbeat~~ — DONE (see UPDATE above).
+2. ~~Per-session threshold calibration + signal-reliability arbitration~~ —
+   DONE (see UPDATE above).
+3. Get one real session from the user on the new build (app restart
+   required), then read the trace: check `CALIBRATE` lines, heartbeat
+   `lvl50/lvl95` vs `thr`, and each `endpoint fire` line. Key question: does
+   their speech produce a usable calibrated threshold (`mode=cal`, trips > 0
+   during talking), or does it land in `off` (text-only endpointing)?
+4. Re-test the continuation feel; only then revisit pause values. Their main
+   chat still stores `pauseSeconds 0.8` — bump via the settings slider or
+   start a fresh chat (new default 1.4).
+5. If calibration lands `mode=cal` reliably, consider calibrating the energy
+   barge-in threshold too (still `max(floor*6, 0.006)` — likely never trips
+   on their mic; text barge-in covers it, ~1.5s slower). Watch for AEC echo
+   residue false positives before lowering it.
+6. If energy stays uninformative on their hardware, the fallback remains:
+   SpeechAnalyzer volatile *growth* as the "still speaking" indicator —
+   half of this exists now (normalized-change detection feeds both
+   `lastActivity` and the speech-sampling window).

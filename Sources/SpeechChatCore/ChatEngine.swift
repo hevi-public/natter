@@ -201,6 +201,32 @@ public final class ChatEngine: ObservableObject {
     /// the audio-level end-of-speech signal.
     private var lastVoiceAt = Date.distantPast
 
+    // End-of-speech calibration state. The voice threshold is derived per
+    // session from levels observed while the recognizer confirms speech,
+    // because absolute constants fail: an earphone-class mic delivers speech
+    // below the old 0.004 minimum (field trace), so the energy signal read
+    // "silent" straight through an utterance.
+    /// Recent mic levels (~12s, timestamped) for the heartbeat's percentile
+    /// stats and for backfilling speech samples when volatile text grows.
+    private var recentLevels: [(at: Date, level: Float)] = []
+    /// Mic levels from just before recognizer-confirmed speech events — i.e.
+    /// while the user was demonstrably talking. Median = speech level.
+    private var speechLevels: [Float] = []
+    /// High-water mark of audio already harvested into `speechLevels`.
+    private var speechSampleWatermark = Date.distantPast
+    /// Volatile growth stamps this a little into the future; the noise-floor
+    /// EMA must not absorb buffers while the user is audibly talking.
+    private var speechSampleUntil = Date.distantPast
+    /// Geometric mean of noise floor and observed speech median; nil until
+    /// enough speech has been sampled (legacy absolute threshold applies).
+    private var calibratedThreshold: Float?
+    /// False when calibration finds speech indistinguishable from the floor
+    /// on this input — the energy signal then carries no endpoint weight.
+    private var energyInformative = true
+    /// Threshold crossings since the last heartbeat (rate diagnostic).
+    private var voiceTripCount = 0
+    private var lastLoggedThreshold: Float = -1
+
     // MARK: debug log
     //
     // Every meaningful event and state transition, one compact line each, so
@@ -620,6 +646,13 @@ public final class ChatEngine: ObservableObject {
             audio.prepare()
             try audio.start()
             log("audio restarted after config change (rate=\(audio.inputNode.outputFormat(forBus: 0).sampleRate))")
+            // A different input device measures differently — the collected
+            // speech samples and threshold no longer describe this mic.
+            speechLevels.removeAll()
+            calibratedThreshold = nil
+            energyInformative = true
+            lastLoggedThreshold = -1
+            log("calibration reset (input device changed)")
             if config.auditoryCues { Earcons.play(.recovered) }
         } catch {
             log("audio restart FAILED: \(error.localizedDescription)")
@@ -667,6 +700,15 @@ public final class ChatEngine: ObservableObject {
         lastSentUtterance = ""
         lastSentFinals.removeAll()
         partialText = ""
+        recentLevels.removeAll()
+        speechLevels.removeAll()
+        speechSampleUntil = .distantPast
+        speechSampleWatermark = .distantPast
+        calibratedThreshold = nil
+        energyInformative = true
+        voiceTripCount = 0
+        lastLoggedThreshold = -1
+        lastVoiceAt = .distantPast
     }
 
     // MARK: event handling
@@ -705,10 +747,28 @@ public final class ChatEngine: ObservableObject {
             // Empty volatile updates (background noise the recognizer decides
             // isn't words) must not reset the silence timer, or a noisy room
             // keeps postponing the send forever.
-            // Only *changed* text counts as activity: some recognizer states
-            // re-emit an identical volatile periodically, which must not keep
-            // postponing the send forever.
-            if !text.isEmpty, isFinal || text != volatileText { lastActivity = Date() }
+            // Only *changed* text counts as activity — compared normalized,
+            // because some recognizer states re-emit the same volatile with
+            // punctuation/whitespace wobble at up to ~70Hz (field trace),
+            // which must not keep postponing the send forever either.
+            if !text.isEmpty, isFinal || Self.dedupNormalize(text) != Self.dedupNormalize(volatileText) {
+                lastActivity = Date()
+                // Growing volatile text = the recognizer heard words in the
+                // last second or so (it lags the audio). Harvest that stretch
+                // of mic levels as speech samples for threshold calibration —
+                // backfilled from the ring, because the recognizer delivers
+                // volatiles in bursts with multi-second freezes mid-speech
+                // (field trace), so a forward-looking window starves.
+                if !isFinal {
+                    speechSampleUntil = Date().addingTimeInterval(0.5)
+                    let cutoff = max(speechSampleWatermark, Date().addingTimeInterval(-1.0))
+                    for entry in recentLevels where entry.at > cutoff {
+                        speechLevels.append(entry.level)
+                    }
+                    speechSampleWatermark = Date()
+                    if speechLevels.count > 400 { speechLevels.removeFirst(speechLevels.count - 400) }
+                }
+            }
             if isFinal {
                 if !text.isEmpty {
                     // The recognizer sometimes re-emits finals covering audio
@@ -734,18 +794,24 @@ public final class ChatEngine: ObservableObject {
 
         case .micLevel(let level):
             if !speaking {
+                recentLevels.append((Date(), level))
+                if recentLevels.count > 150 { recentLevels.removeFirst(recentLevels.count - 150) }
+                let inSpeech = Date() < speechSampleUntil
+                let threshold = currentVoiceThreshold()
                 // Slow-moving average of ambient level while the bot is quiet —
-                // but only from quiet buffers, so sustained speech doesn't get
-                // absorbed into the floor.
-                if level < max(noiseFloor * 2, 0.004) {
+                // only from quiet buffers, and never while the recognizer says
+                // the user is talking: on a quiet mic speech runs below any
+                // absolute constant and would get absorbed into the floor,
+                // dragging the calibrated threshold up after it.
+                if !inSpeech, level < max(noiseFloor * 2, threshold * 0.5) {
                     noiseFloor = noiseFloor * 0.95 + level * 0.05
                 }
                 // Voice-activity timestamp: the audio-level silence signal for
-                // endpointing. The recognizer can flood identical volatiles at
-                // ~70Hz (seen in the field), so "text stopped changing" is not
-                // a reliable end-of-speech signal — the mic going quiet is.
-                if level > max(noiseFloor * 3, 0.004) {
+                // endpointing (arbitrated against the text-settled signal in
+                // the tick case — neither signal alone is trustworthy).
+                if level > threshold {
                     lastVoiceAt = Date()
+                    voiceTripCount += 1
                 }
                 loudBufferCount = 0
             } else if config.energyBargeIn, aecActive {
@@ -768,27 +834,45 @@ public final class ChatEngine: ObservableObject {
             }
 
         case .tick:
-            // Heartbeat (~10s): proves in traces that the event loop is alive
-            // and shows the accumulation state even when nothing else logs.
             tickCount += 1
+            recalibrateVoiceThreshold()
+            // Heartbeat (~10s): proves in traces that the event loop is alive,
+            // and carries the mic-level stats calibration runs on (percentiles
+            // of recent levels, threshold and its mode, trips since the last
+            // heartbeat, speech samples collected).
             if tickCount % 40 == 0 {
-                let vIdle = lastVoiceAt == Date.distantPast ? -1 : Date().timeIntervalSince(lastVoiceAt)
-                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1) tIdle=\(String(format: "%.1f", Date().timeIntervalSince(lastActivity))) vIdle=\(String(format: "%.1f", vIdle)) floor=\(String(format: "%.4f", noiseFloor))]")
+                let vIdleStamp = lastVoiceAt == Date.distantPast ? -1 : Date().timeIntervalSince(lastVoiceAt)
+                let sorted = recentLevels.map(\.level).sorted()
+                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1) tIdle=\(String(format: "%.1f", Date().timeIntervalSince(lastActivity))) vIdle=\(String(format: "%.1f", vIdleStamp)) floor=\(fmt4(noiseFloor)) lvl50=\(fmt4(Self.percentile(sorted, 0.5))) lvl95=\(fmt4(Self.percentile(sorted, 0.95))) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) trips=\(voiceTripCount) spN=\(speechLevels.count)]")
+                voiceTripCount = 0
             }
             guard !speaking, !inTurn else { return }
-            // End-of-speech = EITHER silence signal exceeding the pause:
-            //  - voiceIdle: mic energy quiet (immune to recognizer volatile
-            //    floods that re-emit text at ~70Hz and would starve any
-            //    text-settled timer)
-            //  - textIdle:  recognizer text settled (immune to steady
-            //    non-speech room noise keeping energy up)
-            // Until the detector has tripped once this session, the voice
-            // signal is "no information" (0), not "silent forever" — else a
-            // soft speaker below threshold would get sent mid-sentence.
-            let voiceIdle = lastVoiceAt == Date.distantPast
-                ? 0 : Date().timeIntervalSince(lastVoiceAt)
+            // End-of-speech = BOTH silence signals agreeing, not either one.
+            // max() let whichever signal was stuck-idle fire the send: on a
+            // quiet mic the energy threshold never trips, voiceIdle grows
+            // straight through the utterance, and sends fired 60ms after a
+            // final (field trace). Requiring agreement makes a stuck-idle
+            // signal harmless — it simply defers to the other.
+            // Energy's veto has a horizon, though: while the recognizer has
+            // produced text recently, the sound energy hears is corroborated
+            // as speech and the veto holds through recognizer stalls (bursty
+            // volatile delivery freezes 3-4s mid-speech, field trace). Once
+            // NO text has changed for voiceTrustSeconds, whatever keeps
+            // tripping the threshold isn't producing words — presume
+            // non-speech room noise and release the send rather than hold
+            // accumulated finals hostage forever. Uninformative energy
+            // (never tripped, or flagged by calibration) never vetoes.
             let textIdle = Date().timeIntervalSince(lastActivity)
-            guard max(voiceIdle, textIdle) > requiredPauseSeconds() else { return }
+            let voiceIdle = lastVoiceAt == Date.distantPast
+                ? Double.infinity : Date().timeIntervalSince(lastVoiceAt)
+            let voiceQuiet = voiceIdle > requiredPauseSeconds()
+            let voiceOverruled = textIdle > Self.voiceTrustSeconds
+            guard textIdle > requiredPauseSeconds(),
+                  !energyInformative || voiceQuiet || voiceOverruled else { return }
+            guard !finals.isEmpty || !volatileText.isEmpty else { return }
+            let vStr = voiceIdle == .infinity ? "inf" : String(format: "%.2f", voiceIdle)
+            let via = !energyInformative ? "textonly" : (voiceQuiet ? "both" : "overrule")
+            log("endpoint fire [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) via=\(via)]")
             if !volatileText.isEmpty {
                 // Promote the hanging volatile through the dedup gate (a raw
                 // append here welded duplicates in, per the field trace).
@@ -913,6 +997,67 @@ public final class ChatEngine: ObservableObject {
             }
             if running { status = inTurn ? .thinking : .listening }
         }
+    }
+
+    // MARK: end-of-speech signal calibration
+
+    /// How long energy may veto the send after the last text change. Within
+    /// this window, threshold trips are treated as the user's voice (the
+    /// recognizer corroborated speech recently — it just delivers volatiles
+    /// in bursts with multi-second freezes). Beyond it, trips with no words
+    /// to show for them are presumed non-speech room noise, and the send is
+    /// released: noise costs bounded latency, never starvation (the "never
+    /// sends under game audio" field symptom).
+    private static let voiceTrustSeconds = 6.0
+
+    private func currentVoiceThreshold() -> Float {
+        calibratedThreshold ?? max(noiseFloor * 3, 0.004)
+    }
+
+    /// "cal" = calibrated from observed speech, "leg" = legacy absolute
+    /// formula (not enough speech sampled yet), "off" = energy declared
+    /// uninformative (speech indistinguishable from the floor on this input).
+    private func thresholdMode() -> String {
+        energyInformative ? (calibratedThreshold != nil ? "cal" : "leg") : "off"
+    }
+
+    /// Re-derives the voice threshold from observed speech levels: the
+    /// geometric mean of the noise floor and the speech median sits
+    /// proportionally between them however quiet the mic is. (The fixed
+    /// 0.004 minimum sat ABOVE this user's speech, so energy never tripped
+    /// while they talked.) When speech is indistinguishable from the floor,
+    /// the energy signal is declared uninformative and endpointing runs on
+    /// text idle alone until the picture changes.
+    private func recalibrateVoiceThreshold() {
+        guard speechLevels.count >= 60 else { return }
+        let median = speechLevels.sorted()[speechLevels.count / 2]
+        let informative = median > noiseFloor * 2
+        let flipped = informative != energyInformative
+        energyInformative = informative
+        guard informative else {
+            calibratedThreshold = nil
+            if flipped {
+                lastLoggedThreshold = -1
+                log("CALIBRATE energy uninformative (speechMedian=\(fmt4(median)) floor=\(fmt4(noiseFloor))) — text-idle endpointing only")
+            }
+            return
+        }
+        let threshold = max(sqrt(noiseFloor * median), noiseFloor * 1.5)
+        calibratedThreshold = threshold
+        if flipped || lastLoggedThreshold <= 0 || threshold > lastLoggedThreshold * 1.25
+            || threshold < lastLoggedThreshold * 0.8 {
+            lastLoggedThreshold = threshold
+            log("CALIBRATE thr=\(fmt4(threshold)) floor=\(fmt4(noiseFloor)) speechMedian=\(fmt4(median)) n=\(speechLevels.count)")
+        }
+    }
+
+    private static func percentile(_ sorted: [Float], _ p: Double) -> Float {
+        guard !sorted.isEmpty else { return 0 }
+        return sorted[min(sorted.count - 1, Int(Double(sorted.count) * p))]
+    }
+
+    private func fmt4(_ value: Float) -> String {
+        String(format: "%.4f", value)
     }
 
     // MARK: conversation helpers (ported from the CLI event loop)
