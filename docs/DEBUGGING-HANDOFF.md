@@ -216,6 +216,28 @@ across engine swaps (avoid per-switch model reloads), and profile whether
 SpeechAnalyzer inference itself gets starved (its results task is ours, but
 its internal work isn't).
 
+### Round 5 (same night): the stall mystery SOLVED — App Nap
+
+The next trace showed `EVENT LOOP STALL 43.9s` WITH the main-queue timer —
+a GCD main-queue timer can't be pool-starved, so the process itself was
+being throttled: **App Nap**. The app is a swift-run GUI app; occlude its
+window (the user reads the Claude terminal between tests) and macOS
+coalesces its timers and starves its queues — "works, but extremely
+slowly", exactly the field feel, and exactly why headless CLI runs never
+stalled. Fix (860d4b1): the engine holds a
+`ProcessInfo.beginActivity([.userInitiated, .latencyCritical])` token from
+start to stop. If any stall EVER reappears with the token held, the
+per-round-4 suspects (TTS worker reuse, analyzer starvation) come back.
+
+Same trace, second kill: `CONTINUE via=energy lvl=0.0079 floor=0.0010`
+right after each reply started — the bot's own playback residue (0.008)
+sits ~8x ABOVE this user's speech level (0.001), so energy barge-in
+(threshold max(floor*6, 0.006)) cancelled every reply into a re-send loop
+("same line came through four times", visible to claude itself). Energy
+barge-in now requires `energyInformative` (calibration had ALREADY flagged
+energy uninformative on this mic — it just wasn't consulted) and scales
+with the calibrated threshold (thr*4) where energy IS usable.
+
 ## The state machine (all in Sources/SpeechChatCore/ChatEngine.swift)
 
 Single MainActor event loop; events from detached pumps (mic tap, STT
