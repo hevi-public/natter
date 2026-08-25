@@ -129,11 +129,16 @@ final class AppModel: ObservableObject {
         transcriptSink?.cancel()
         sessionIDSink?.cancel()
         stemControl.deactivate()
+        // Recognized-but-unsent speech lives only in the engine; stop()
+        // destroys it. Carry it into the replacement engine so a mid-utterance
+        // settings tweak doesn't eat the user's words (audit finding).
+        let pendingSpeech = engine?.pendingSpeechText
         engine?.stop()
 
         var cfg = newConfig
         cfg.resumeSessionID = convo.claudeSessionID
         let newEngine = ChatEngine(config: cfg, restoredTranscript: convo.turns)
+        if let pendingSpeech { newEngine.restorePendingSpeech(pendingSpeech) }
         engine = newEngine
         currentMicMode = cfg.micMode
 
@@ -165,6 +170,18 @@ final class AppModel: ObservableObject {
 
         transcriptSink?.cancel()
         sessionIDSink?.cancel()
+        // Switching conversations can't carry unsent speech forward (it
+        // belongs to the OLD chat) — preserve it visibly there instead of
+        // silently destroying it (audit finding). After the sink cancel, so
+        // the stopping engine's last transcript write can't overwrite it.
+        if let pendingSpeech = engine?.pendingSpeechText, let oldID = selectedConversationID {
+            updateConversation(oldID) { convo in
+                convo.turns.append(ChatTurn(
+                    id: UUID(), role: .notice,
+                    text: "[unsent speech: \(pendingSpeech)]", isComplete: true
+                ))
+            }
+        }
         stemControl.deactivate()
         engine?.stop()
 

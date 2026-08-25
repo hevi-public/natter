@@ -142,6 +142,48 @@ arbitration, not another timer:
   for textIdle purposes (treat unchanged-normalized text as idle).
 - Only then combine: send when the *reliable* signals agree.
 
+### Round 3 (same evening): multi-agent audit + gated-mode overhaul
+
+A 15-agent mixed-model workflow (6 lens finders → dedupe/rank → adversarial
+Opus verifiers; 58 raw findings) confirmed 7 real bugs; all 7 fixed in one
+round. The composed story behind "toggle didn't take my last sentences":
+
+1. **Gate starved the recognizer** — a closed gate fed the analyzer NOTHING,
+   and SpeechTranscriber only finalizes when fed more audio; the 600ms grace
+   then sent a truncation. FIX: the gate now feeds **silence** (content never
+   leaves the gate; levels/calibration pause), so the tail flushes as finals.
+2. **Fire-and-forget grace timer** — un-cancellable on reopen, and its
+   forceSend silently dropped if a turn was in flight. FIX: `micClosePendingAt`
+   state + tick-loop flush: sends when a post-close final settles (0.35s
+   quiet) or a 3.0s ceiling passes; reopen cancels; in-turn defers.
+3. **Post-send tail results barged/stranded** — gated-closed transcripts now
+   have their own routing: covered-by-last-send finals are dropped
+   (`gated tail duplicate dropped`), unheard-reply tails run the continuation
+   repair then re-flush, late tails become a follow-up send.
+4. **Dedup defeated by fillers** — "uh"/"um" inserted by re-recognition broke
+   the 4-word prefix match, welding duplicate clauses. FIX: filler-stripped
+   comparison (`fillerWords`).
+5. **Echo cooldown erased speech** — the 2s post-reply blackout did
+   `finals.removeAll()` and fired even with the gate shut. FIX: drop the
+   event only, and arm the cooldown only if the mic was live during playback.
+6. **Play-worker TOCTOU + false "heard" credit** — epoch re-checked right
+   before scheduling, and a cancelled sentence no longer increments
+   `turnAudioFinishedCount` (it wrongly disabled continuations).
+   `spokenEnd(cancelled:)` logs "play end (cancelled)".
+7. **Engine swaps destroyed unsent speech** — every picker change/settings
+   apply rebuilds the engine. FIX: `pendingSpeechText` is captured and
+   `restorePendingSpeech` re-seeds the new engine (same chat); conversation
+   switches preserve it as an "[unsent speech: …]" notice in the old chat.
+
+Verifier corrections worth keeping: the "recognizer lags 4–28s" claim was
+confounded — clean-stretch volatile latency is ~1.7–2.1s (still >> 600ms);
+the 28s gaps came from **global task starvation** (a 70s session with ZERO
+tick heartbeats; a separate `EVENT LOOP STALL 16.6s` was caught by the
+watchdog in a ptt session). The stall family is REAL and still unexplained —
+it is now the top open item. One finding (watchdog rides the same starved
+pool it measures) was refuted as claimed but the underlying starvation
+evidence stands. Full audit JSON: the wt7w36juo task output.
+
 ## The state machine (all in Sources/SpeechChatCore/ChatEngine.swift)
 
 Single MainActor event loop; events from detached pumps (mic tap, STT

@@ -170,7 +170,7 @@ public final class ChatEngine: ObservableObject {
         case sttFailed(String)
         case audioConfigChanged
         case spokenStart
-        case spokenEnd
+        case spokenEnd(cancelled: Bool)
     }
 
     // MARK: pipeline objects (nil while stopped)
@@ -268,6 +268,14 @@ public final class ChatEngine: ObservableObject {
     /// "claude error: (turn aborted)" notice and clearing `inTurn` while the
     /// new turn was still streaming.
     private var pendingInterruptAcks = 0
+    /// Set when a gated-mode close requested a send. The tick loop flushes it
+    /// once the recognizer's tail has settled (or a ceiling passes) — a
+    /// state-checked flush instead of the audited fire-and-forget 600ms timer
+    /// that couldn't be cancelled by a reopen and was silently dropped
+    /// whenever a turn happened to be in flight.
+    private var micClosePendingAt: Date?
+    private var lastTranscriptEventAt = Date.distantPast
+    private var lastFinalAt = Date.distantPast
     /// Event-loop latency watchdog: ticks arrive every 250ms, so a large gap
     /// between consecutive tick *handlings* means the MainActor was blocked
     /// (observed in the field: a 13.5s stall queued every event, then burst).
@@ -343,8 +351,8 @@ public final class ChatEngine: ObservableObject {
             log("AUDIO CONFIG CHANGED (device/route switch)")
         case .spokenStart:
             log("play start")
-        case .spokenEnd:
-            log("play end")
+        case .spokenEnd(let cancelled):
+            log("play end\(cancelled ? " (cancelled)" : "")")
         }
     }
 
@@ -385,17 +393,27 @@ public final class ChatEngine: ObservableObject {
         String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
     }
 
+    /// Pure hesitation fillers, stripped before prefix comparison — the
+    /// recognizer's re-recognition of the same audio freely inserts or drops
+    /// them ("Okay, now, uh, it seems" vs "Okay, now it seems"), and a single
+    /// insertion inside the first four words defeated the exact-match
+    /// re-emission detector, welding duplicate clauses into the utterance
+    /// (audited against a real trace).
+    private static let fillerWords: Set<String> = ["uh", "um", "uhm", "erm", "er", "eh", "ah"]
+
     private static func dedupWords(_ text: String) -> [String] {
         text.lowercased()
             .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
             .map(String.init)
+            .filter { !fillerWords.contains($0) }
     }
 
     /// Appends a finalized segment, treating a re-emission of the previous
     /// segment as a replacement rather than a duplicate. A new final whose
-    /// leading words substantially match the previous segment (3+ words
-    /// covering at least half of it) is the recognizer re-delivering that
-    /// audio — extended or slightly re-worded — so it replaces the segment.
+    /// leading words substantially match the previous segment (4+ identical
+    /// words after filler-stripping, or the whole previous segment) is the
+    /// recognizer re-delivering that audio — extended or slightly re-worded —
+    /// so it replaces the segment.
     private func appendFinalDeduped(_ text: String) {
         guard let last = finals.last else {
             finals.append(text)
@@ -453,6 +471,26 @@ public final class ChatEngine: ObservableObject {
     /// if closed, closes-and-sends if open. No-op in `.open` mode.
     public func micToggle() {
         eventBuilder?.yield(.micToggle)
+    }
+
+    /// Recognized-but-unsent speech (finalized segments plus the volatile
+    /// tail) — what an engine swap would otherwise destroy. nil when empty.
+    public var pendingSpeechText: String? {
+        var pieces = finals
+        if !volatileText.isEmpty { pieces.append(volatileText) }
+        let joined = pieces.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return joined.isEmpty ? nil : joined
+    }
+
+    /// Restores speech captured from a torn-down engine (config change swaps
+    /// engines) so the user's words survive the swap: they reappear on the
+    /// preview line as an unsent utterance, ready to send. Call after init,
+    /// before or after start().
+    public func restorePendingSpeech(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        finals = [trimmed]
+        partialText = trimmed
     }
 
     /// Send a typed message (bypasses STT) — used by the app's text field.
@@ -598,6 +636,11 @@ public final class ChatEngine: ObservableObject {
                 defer { try? FileManager.default.removeItem(at: wav) }
                 guard wavEpoch == epoch.current() else { continue }
                 guard let buffer = convertWavToBuffer(at: wav, format: playbackFormat) else { continue }
+                // Re-check after the conversion (file read + resample took
+                // real time): a barge-in landing in that window has already
+                // stopped the player, and play() here would audibly restart
+                // the very sentence the user just cancelled (audited race).
+                guard wavEpoch == epoch.current() else { continue }
                 eventBuilder.yield(.spokenStart)
                 player.scheduleBuffer(buffer, completionHandler: nil)
                 player.play()
@@ -609,7 +652,10 @@ public final class ChatEngine: ObservableObject {
                     try? await Task.sleep(for: .milliseconds(100))
                     remaining -= 0.1
                 }
-                eventBuilder.yield(.spokenEnd)
+                // cancelled = the epoch bumped mid-sentence; the user did NOT
+                // hear this sentence to completion and it must not count as a
+                // heard reply (that wrongly disabled continuations, audited).
+                eventBuilder.yield(.spokenEnd(cancelled: wavEpoch != epoch.current()))
             }
         })
 
@@ -676,26 +722,38 @@ public final class ChatEngine: ObservableObject {
         }
         let gate = micGate
         input.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
-            // Push-to-talk gate: while closed, the mic simply doesn't exist —
-            // no STT feed, no level metering, no floor/calibration updates.
-            guard gate.isOpen() else { return }
+            // Push-to-talk gate: while closed, the analyzer is fed SILENCE
+            // instead of nothing. Cutting the feed entirely starved the
+            // recognizer of the audio it needs to finalize what it already
+            // heard — the audited root cause of gated modes losing trailing
+            // sentences. Silence keeps its clock running so pending speech
+            // flushes as finals; mic CONTENT still never leaves the gate,
+            // and level metering / calibration pause while closed.
+            let open = gate.isOpen()
             guard let src = buffer.floatChannelData, buffer.frameLength > 0,
                   let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength)
             else { return }
             mono.frameLength = buffer.frameLength
-            memcpy(mono.floatChannelData![0], src[0], Int(buffer.frameLength) * MemoryLayout<Float>.size)
+            if open {
+                memcpy(mono.floatChannelData![0], src[0], Int(buffer.frameLength) * MemoryLayout<Float>.size)
+            } else {
+                memset(mono.floatChannelData![0], 0, Int(buffer.frameLength) * MemoryLayout<Float>.size)
+            }
 
             // Cheap mic level estimate (sampled, not full RMS) for fast barge-in:
             // recognition takes over a second, energy shows up in ~100ms.
-            var levelAccumulator: Float = 0
-            let frames = Int(mono.frameLength)
-            let samples = mono.floatChannelData![0]
-            var sampleCount = 0
-            for i in stride(from: 0, to: frames, by: 16) {
-                levelAccumulator += abs(samples[i])
-                sampleCount += 1
+            // Skipped while gated so zeros don't corrupt floor/calibration.
+            if open {
+                var levelAccumulator: Float = 0
+                let frames = Int(mono.frameLength)
+                let samples = mono.floatChannelData![0]
+                var sampleCount = 0
+                for i in stride(from: 0, to: frames, by: 16) {
+                    levelAccumulator += abs(samples[i])
+                    sampleCount += 1
+                }
+                eventBuilder.yield(.micLevel(levelAccumulator / Float(max(sampleCount, 1))))
             }
-            eventBuilder.yield(.micLevel(levelAccumulator / Float(max(sampleCount, 1))))
 
             let ratio = analyzerFormat.sampleRate / micFormat.sampleRate
             let capacity = AVAudioFrameCount(Double(mono.frameLength) * ratio) + 16
@@ -794,6 +852,9 @@ public final class ChatEngine: ObservableObject {
         micArmed = true
         micOpen = true
         pendingInterruptAcks = 0
+        micClosePendingAt = nil
+        lastTranscriptEventAt = .distantPast
+        lastFinalAt = .distantPast
         lastTickAt = .distantPast
         lastHoldLogAt = .distantPast
     }
@@ -804,9 +865,12 @@ public final class ChatEngine: ObservableObject {
         logEvent(event)
         switch event {
         case .transcript(let text, let isFinal):
+            lastTranscriptEventAt = Date()
+            if isFinal { lastFinalAt = Date() }
             if !aecActive, Date() < echoCooldownUntil {
-                finals.removeAll()
-                volatileText = ""
+                // Likely echo of the bot's own voice trailing the reply: drop
+                // the EVENT only. (The old code wiped finals wholesale here,
+                // erasing accumulated user speech — audited data loss.)
                 return
             }
             // Backchannels while a reply is playing or pending ("mm-hmm",
@@ -817,7 +881,31 @@ public final class ChatEngine: ObservableObject {
                 log("backchannel ignored [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)]: \(String(text.prefix(30)))")
                 return
             }
-            if speaking || inTurn {
+            if config.micMode != .open, !micArmed {
+                // Tail results for PRE-close audio, arriving after the gated
+                // send (the recognizer lags by seconds). These are the user's
+                // words, not new input: they must never barge into or cancel
+                // a reply as if freshly spoken, and they must not strand.
+                if isFinal, !lastSentUtterance.isEmpty,
+                   Self.dedupNormalize(text).count >= 10,
+                   Self.dedupNormalize(lastSentUtterance).contains(Self.dedupNormalize(text)) {
+                    // Re-recognition of audio the send already covered.
+                    log("gated tail duplicate dropped: \(String(text.prefix(40)))")
+                    return
+                }
+                if isContinuation(), isFinal || text.count >= 4 {
+                    // Nothing of the reply has been heard yet — reclaim the
+                    // sent fragment, merge the tail in, and let the
+                    // close-flush re-send the whole thought.
+                    continueUtterance(cause: "gated tail")
+                    micClosePendingAt = Date()
+                } else if isFinal, !text.isEmpty {
+                    // Reply already heard (or long past): the tail becomes a
+                    // follow-up send once the turn is idle.
+                    micClosePendingAt = micClosePendingAt ?? Date()
+                }
+                // Fall through to the shared accumulation below.
+            } else if speaking || inTurn {
                 // Without echo cancellation the bot hears its own voice while
                 // audio plays — ignore the mic in that mode. Short fragments
                 // are ignored as echo/noise everywhere.
@@ -954,7 +1042,34 @@ public final class ChatEngine: ObservableObject {
             guard !speaking, !inTurn else { return }
             // In push-to-talk / toggle modes the user decides when the turn
             // ends (release / second press) — silence endpointing is off.
-            guard config.micMode == .open else { return }
+            // What runs instead is the close-flush: send once the recognizer
+            // has delivered the tail of the pre-close audio (a post-close
+            // final followed by a quiet beat), or at a hard ceiling.
+            guard config.micMode == .open else {
+                if let closeAt = micClosePendingAt {
+                    let sinceClose = Date().timeIntervalSince(closeAt)
+                    // Tail flushed: a post-close final followed by a quiet beat.
+                    let tailSettled = lastFinalAt > closeAt
+                        && Date().timeIntervalSince(lastTranscriptEventAt) > 0.35
+                    // Already settled before the close: the last final predates
+                    // the press, no voice was heard after it, and no volatile
+                    // is pending — nothing is still buffered in the recognizer,
+                    // so don't make the user wait out the ceiling.
+                    let preSettled = lastFinalAt <= closeAt && volatileText.isEmpty
+                        && lastVoiceAt <= lastFinalAt && sinceClose > 0.6
+                    if tailSettled {
+                        flushGatedSend(reason: "tail settled \(String(format: "%.2f", sinceClose))s after close")
+                    } else if preSettled {
+                        flushGatedSend(reason: "pre-settled before close")
+                    } else if sinceClose > 4.5 {
+                        // Real tails took ~3.9s to flush in testing — the
+                        // ceiling only backstops the recognizer never
+                        // finalizing at all (the volatile gets promoted).
+                        flushGatedSend(reason: "ceiling (no final \(String(format: "%.2f", sinceClose))s after close)")
+                    }
+                }
+                return
+            }
             // End-of-speech = BOTH silence signals agreeing, not either one.
             // max() let whichever signal was stuck-idle fire the send: on a
             // quiet mic the energy threshold never trips, voiceIdle grows
@@ -1133,11 +1248,16 @@ public final class ChatEngine: ObservableObject {
             speaking = true
             if running { status = .speaking }
 
-        case .spokenEnd:
+        case .spokenEnd(let cancelled):
             speaking = false
-            turnAudioFinishedCount += 1
+            // A cancelled sentence was not heard — crediting it disabled
+            // legitimate continuations (audited).
+            if !cancelled { turnAudioFinishedCount += 1 }
             lastActivity = Date()
-            if !aecActive {
+            // Echo is only possible if the mic was actually live during
+            // playback — in gated modes with the gate shut there is nothing
+            // to cool down (the cooldown was erasing gated-mode speech).
+            if !aecActive, micArmed {
                 echoCooldownUntil = Date().addingTimeInterval(2.0)
             }
             if running { status = inTurn ? .thinking : .listening }
@@ -1151,6 +1271,10 @@ public final class ChatEngine: ObservableObject {
         micArmed = true
         micGate.set(true)
         micOpen = true
+        // Reopening cancels a pending close-flush — the user is talking
+        // again, so their words merge into one utterance instead of racing a
+        // timer (the audited un-cancellable 600ms fuse).
+        micClosePendingAt = nil
         log("mic OPEN (\(config.micMode.rawValue))")
         // Pressing to talk over a playing/pending reply is an interrupt — or
         // a continuation when nothing of the reply has been heard yet.
@@ -1171,16 +1295,24 @@ public final class ChatEngine: ObservableObject {
         micArmed = false
         micGate.set(false)
         micOpen = false
-        log("mic CLOSED — finalize grace, then send")
-        // The recognizer lags the audio; give it a beat to deliver the tail
-        // it already heard, then send whatever accumulated (forceSend
-        // promotes a hanging volatile through the dedup gate).
-        let gen = generation
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(600))
-            guard let self, self.running, self.generation == gen else { return }
-            self.eventBuilder?.yield(.forceSend)
+        log("mic CLOSED — waiting for the recognizer tail, then send")
+        // The recognizer lags the audio by seconds; the gate now feeds it
+        // silence so it can flush what it already heard. The tick loop sends
+        // once a post-close final has settled, or at the ceiling.
+        micClosePendingAt = Date()
+    }
+
+    /// Sends everything accumulated for a gated-mode close. Runs from the
+    /// tick loop only when no turn is in flight, so the send can't be lost.
+    private func flushGatedSend(reason: String) {
+        micClosePendingAt = nil
+        log("gated flush [\(reason)]")
+        if !volatileText.isEmpty {
+            appendFinalDeduped(volatileText)
+            volatileText = ""
         }
+        guard let taken = takeUtterance() else { return }
+        sendUtterance(taken.utterance, segments: taken.segments)
     }
 
     /// Short conversational acknowledgments, matched on normalized text.
