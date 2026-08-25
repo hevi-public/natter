@@ -198,6 +198,8 @@ public final class ChatEngine: ObservableObject {
     private var configChangeObserver: (any NSObjectProtocol)?
     private var tickTimer: DispatchSourceTimer?
     private var tickCount = 0
+    /// App Nap / timer-coalescing suppression for the engine's lifetime.
+    private var activityToken: NSObjectProtocol?
 
     // MARK: conversation state (mutated only from the event loop / MainActor)
 
@@ -367,6 +369,15 @@ public final class ChatEngine: ObservableObject {
         let gen = generation
         status = .starting
         openDebugLog()
+        // An occluded GUI app gets App Nap'd: macOS coalesces its timers and
+        // starves its queues. Field trace: the main-queue tick timer gapped
+        // 43.9s while the app "worked, but extremely slowly" behind another
+        // window. A live voice conversation is latency-critical — declare it,
+        // for the engine's lifetime.
+        activityToken = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .latencyCritical],
+            reason: "live voice conversation"
+        )
         // Push-to-talk / toggle sessions start with the mic gated shut — the
         // user opens it per utterance. Open mode listens from the start.
         micArmed = config.micMode == .open
@@ -820,6 +831,10 @@ public final class ChatEngine: ObservableObject {
         log("=== engine stop")
         tickTimer?.cancel()
         tickTimer = nil
+        if let activityToken {
+            ProcessInfo.processInfo.endActivity(activityToken)
+            self.activityToken = nil
+        }
         try? debugLogHandle?.close()
         debugLogHandle = nil
         if let configChangeObserver {
@@ -1016,11 +1031,19 @@ public final class ChatEngine: ObservableObject {
                     voiceTripCount += 1
                 }
                 loudBufferCount = 0
-            } else if config.energyBargeIn, aecActive {
+            } else if config.energyBargeIn, aecActive, energyInformative {
                 // Fast barge-in: sustained energy well above the noise floor
                 // while the bot talks means the user is speaking — stop now
                 // instead of waiting ~1.5s for the recognizer to produce text.
-                if level > max(noiseFloor * 6, 0.006) {
+                // Gated on calibration: on a quiet mic the bot's own playback
+                // residue (~0.008) measures far ABOVE the user's speech
+                // (~0.001), and the residue was cancelling every reply in a
+                // continuation loop (field trace, "same line came through
+                // four times"). Uninformative energy = no energy barge-in
+                // (text barge-in still works); a calibrated threshold raises
+                // the bar proportionally.
+                let bargeThreshold = max(noiseFloor * 6, 0.006, (calibratedThreshold ?? 0) * 4)
+                if level > bargeThreshold {
                     loudBufferCount += 1
                     if loudBufferCount >= 4 {  // ~350ms of sustained sound
                         loudBufferCount = 0
