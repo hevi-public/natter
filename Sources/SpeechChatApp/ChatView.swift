@@ -73,6 +73,17 @@ struct ChatView: View {
             if event.type == .applicationDefined {
                 if event.subtype.rawValue == EventLoopWaker.wakerEventSubtype {
                     model.noteWakerReceived()
+                    // Display-update kick — the actual medicine. Field data:
+                    // the pump delivered every probe THROUGH a 17s MainActor
+                    // freeze, and WindowServer-routed input events didn't
+                    // help either — but a real button press always did. The
+                    // press's distinguishing consequence is a UI hit that
+                    // dirties the display and forces an update cycle, which
+                    // is what drains MainActor work on this macOS. So
+                    // synthesize the consequence, not the cause: dirty one
+                    // view per probe (4×/s) and let the update cycle run.
+                    (NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first)?
+                        .contentView?.needsDisplay = true
                     return nil  // consumed; nothing else wants these
                 }
                 return event
