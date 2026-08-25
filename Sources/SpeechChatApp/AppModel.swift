@@ -23,6 +23,9 @@ final class AppModel: ObservableObject {
     /// AirPods stem / media-key routing for gated mic modes. Activated while
     /// the engine runs with a non-open mic mode, released otherwise.
     private let stemControl = StemControl()
+    /// EXPERIMENT: keeps the suppressed event loop turning while a
+    /// conversation runs (see EventLoopWaker). Delete after bundling.
+    private let waker = EventLoopWaker()
     /// Mic mode of the config the live engine was built with (ChatEngine
     /// doesn't expose its config).
     private(set) var currentMicMode: MicMode = .open
@@ -84,10 +87,12 @@ final class AppModel: ObservableObject {
         if currentMicMode != .open {
             stemControl.activate { [weak self] in self?.engine?.micToggle() }
         }
+        waker.start()
         Task { await engine.start() }
     }
 
     func stop() {
+        waker.stop()
         stemControl.deactivate()
         engine?.stop()
     }
@@ -98,6 +103,7 @@ final class AppModel: ObservableObject {
     /// lost to the ~1s save window. Called from
     /// `AppDelegate.applicationWillTerminate`.
     func prepareForTermination() {
+        waker.stop()
         stemControl.deactivate()
         engine?.stop()
         store.saveNow(conversations)
@@ -128,6 +134,7 @@ final class AppModel: ObservableObject {
 
         transcriptSink?.cancel()
         sessionIDSink?.cancel()
+        waker.stop()
         stemControl.deactivate()
         // Recognized-but-unsent speech lives only in the engine; stop()
         // destroys it. Carry it into the replacement engine so a mid-utterance
@@ -170,6 +177,7 @@ final class AppModel: ObservableObject {
 
         transcriptSink?.cancel()
         sessionIDSink?.cancel()
+        waker.stop()
         // Switching conversations can't carry unsent speech forward (it
         // belongs to the OLD chat) — preserve it visibly there instead of
         // silently destroying it (audit finding). After the sink cancel, so
@@ -208,6 +216,7 @@ final class AppModel: ObservableObject {
         if id == selectedConversationID {
             transcriptSink?.cancel()
             sessionIDSink?.cancel()
+            waker.stop()
             stemControl.deactivate()
             engine?.stop()
             engine = nil
