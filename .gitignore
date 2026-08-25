@@ -3,3 +3,4 @@
 .venv/
 .build-claude/
 .build-claude/
+dist/

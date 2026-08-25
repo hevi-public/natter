@@ -718,13 +718,12 @@ public final class ChatEngine: ObservableObject {
             while alive.isOpen() {
                 Thread.sleep(forTimeInterval: 0.25)
                 eventBuilder.yield(.tick(produced: Date()))
-                // REMOVE WHEN BUNDLED: proven ineffective against the
-                // event-wakeup suppression (the app parks on the event port;
-                // only the NSEvent waker in the app layer actually wakes it)
-                // — kept only to avoid churning a finally-working build.
-                // The raw ticker thread above STAYS: it is the tick source,
-                // not a poke, and is immune to pool/timer starvation.
-                CFRunLoopWakeUp(CFRunLoopGetMain())
+                // (A CFRunLoopWakeUp(main) poke lived here briefly — proven
+                // ineffective against unbundled event-wakeup suppression;
+                // the app parks on the EVENT port, which only a real or
+                // posted NSEvent wakes. That waker lives in the app layer.
+                // This raw ticker thread stays regardless: it is the tick
+                // SOURCE, immune to pool and timer starvation.)
             }
         }
         thread.name = "ChatEngine.ticker"

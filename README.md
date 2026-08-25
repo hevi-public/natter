@@ -15,6 +15,21 @@ swift build
 
 The binary lands at `.build/debug/speechtest`.
 
+## The app (SpeechChat.app)
+
+Run the GUI app as a real bundle — **not** via `swift run` for real
+sessions (macOS throttles unbundled GUI binaries; that caused multi-second
+freezes — the story and the fix live in
+[docs/BUNDLING.md](docs/BUNDLING.md)):
+
+```sh
+./make-app.sh && open dist/SpeechChat.app
+```
+
+No Xcode project or Apple developer licence needed; signing, TCC/mic
+permission behavior across rebuilds, and managed-laptop (MDM) caveats are
+documented in [docs/BUNDLING.md](docs/BUNDLING.md).
+
 ## Commands
 
 ```sh

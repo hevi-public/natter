@@ -1,19 +1,21 @@
 import AppKit
 import Foundation
 
-/// EXPERIMENT (freeze diagnosis) — DELETE once the app ships as a proper
-/// .app bundle.
+/// UNBUNDLED RUNS ONLY (diagnosis-confirmed workaround, kept for `swift
+/// run` dev sessions; automatically inert inside the .app bundle).
 ///
 /// While a conversation runs, posts a synthetic application-defined NSEvent
-/// 4×/s from a dedicated thread. Field evidence: macOS suppresses this
-/// unbundled GUI process's runloop wakeups until a REAL input event arrives
+/// 4×/s from a dedicated thread. Field evidence: macOS suppresses an
+/// UNBUNDLED GUI process's runloop wakeups until a REAL input event arrives
 /// (transcription advanced exactly one word per keypress; timers and queued
 /// MainActor jobs sat frozen 12–54s; CFRunLoopWakeUp did not help because
 /// the app parks in nextEventMatchingMask waiting on the event port
 /// specifically). A posted NSEvent is the documented wake for that wait —
 /// it is how Firefox wakes the native loop for off-thread work (Mozilla
-/// bug 1690687). If this cures the freeze, the diagnosis is confirmed and
-/// the permanent fix is bundling.
+/// bug 1690687). User-verified cure ("no freezes"). Bundled apps get
+/// normal event-loop treatment, so `start()` no-ops there — if a freeze is
+/// EVER seen from the bundle, that assumption is wrong: re-enable and
+/// re-diagnose (docs/BUNDLING.md, docs/DEBUGGING-HANDOFF.md rounds 4–8).
 @MainActor
 final class EventLoopWaker {
     private final class Flag: @unchecked Sendable {
@@ -34,6 +36,8 @@ final class EventLoopWaker {
     private var flag: Flag?
 
     func start() {
+        // Bundled = normal macOS event-loop treatment = no poke needed.
+        guard !Bundle.main.bundlePath.hasSuffix(".app") else { return }
         guard flag == nil else { return }
         let flag = Flag()
         flag.set(true)

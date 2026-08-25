@@ -276,6 +276,19 @@ Apple engineer response): `.fastResults` reporting +
 `analyzer.prepareToAnalyze(in:)` preheat (their measurements: finalization
 2.2s → 1.45s average).
 
+**Round 9 — bundled.** `./make-app.sh` assembles `dist/SpeechChat.app`
+(no Xcode, no dev licence; Resources/AppBundle-Info.plist; ad-hoc signing
+with automatic pickup of a "SpeechChat Dev" self-signed identity when one
+exists). The bundle must live in `dist/` — the venv/Resources walk-up
+locator reaches project root from there, and `tts_worker.py` rides in
+`Contents/Resources/`. EventLoopWaker now **auto-disables inside a .app**
+(bundle guard in `start()`) and stays armed for unbundled `swift run` dev
+sessions; the engine ticker's dead CFRunLoopWakeUp was removed. Full
+bundling/signing/TCC/MDM documentation: docs/BUNDLING.md (also carries the
+freeze saga summary). If a freeze is EVER seen from the bundle, the
+"bundled = normal event-loop treatment" assumption failed — drop the
+bundle guard in EventLoopWaker.start() and re-diagnose.
+
 Same trace, second kill: `CONTINUE via=energy lvl=0.0079 floor=0.0010`
 right after each reply started — the bot's own playback residue (0.008)
 sits ~8x ABOVE this user's speech level (0.001), so energy barge-in
