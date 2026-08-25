@@ -323,7 +323,7 @@ struct ChatView: View {
             guard micMode == .open || engine.micOpen else {
                 return micMode == .pushToTalk
                     ? "Mic off — hold Space to talk"
-                    : "Mic off — press Space or the stem to talk"
+                    : "Mic muted — press Space or the stem to talk"
             }
             return "Listening"
         case .thinking: return "Thinking…"
@@ -444,8 +444,8 @@ struct ChatView: View {
             Button {
                 engine.micToggle()
             } label: {
-                Label(engine.micOpen ? "Tap to Send" : "Tap to Talk",
-                      systemImage: engine.micOpen ? "mic.fill" : "mic")
+                Label(engine.micOpen ? "Tap to Mute" : "Tap to Talk",
+                      systemImage: engine.micOpen ? "mic.fill" : "mic.slash")
             }
             .buttonStyle(.glass)
             .tint(engine.micOpen ? .red : nil)

@@ -80,8 +80,10 @@ private func runChatLoop(config: ChatConfig) async throws {
     print("chat ready (tts: \(config.ttsEngine), streaming claude session, echo cancellation: \(config.echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"))")
     if config.micMode == .open {
         print("speak when ready; pause \(String(format: "%.1f", config.pauseSeconds))s (or Space) to send — keep talking to continue your thought; talk over the bot to interrupt; Return to quit\n")
+    } else if config.micMode == .toggle {
+        print("mic mode toggle: Space unmutes (listens + auto-sends on pauses), Space again mutes; Return to quit\n")
     } else {
-        print("mic mode \(config.micMode.rawValue): Space opens the mic, Space again sends; Return to quit\n")
+        print("mic mode ptt: Space opens the mic, Space again closes it and sends; Return to quit\n")
     }
 
     // Raw terminal mode so single keypresses arrive immediately.

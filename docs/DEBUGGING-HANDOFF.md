@@ -184,6 +184,38 @@ it is now the top open item. One finding (watchdog rides the same starved
 pool it measures) was refuted as claimed but the underlying starvation
 evidence stands. Full audit JSON: the wt7w36juo task output.
 
+### Round 4 (same night): stall countermeasures + toggle semantics
+
+The user's next field session showed the stall family striking directly:
+`EVENT LOOP STALL 11.7s` between a PTT release and its flush (send 11.5s
+late), an open-mic session where the recognizer emitted one word then froze
+18s with heartbeats missing, and a toggle session where they waited for an
+auto-send that (by round-3 design) required a second press. Stalls cluster
+at session starts — every mode switch restarts the engine and respawns the
+kokoro TTS worker, whose model load hammers the CPU; default-priority
+cooperative-pool tasks (ticker, STT pump) starve under it. "Transcription
+is slow" = delivery starvation, not the model.
+
+- Ticker replaced by a **main-queue DispatchSourceTimer** (traces prove the
+  main thread stays alive through stalls — mic/transcript events kept
+  flowing), so endpointing/flush/watchdog keep beating under load.
+- All pipeline pumps (STT results, claude events, TTS generate, play
+  worker) now run at `.userInitiated`.
+- stopInternal logs `EVENT LOOP STALL …s at stop` for stalls whose ticks
+  never resumed (previously invisible).
+- **Toggle mode = mute/unmute**: while unmuted, normal endpointing runs
+  (pauses auto-send — what the user expected by "recognising the end of
+  talk"); the second press mutes and flushes anything pending. PTT is
+  unchanged (release = the boundary).
+- Close-flush gains `tailQuiet` (recognizer silent 1.5s after a close ≥
+  0.8s old → promote and send; a straggler final runs the gated-tail
+  repair) so releases never wait on finals that never come; ceiling 4.5s.
+
+If stalls persist with these in place, next suspects: reuse one TTS worker
+across engine swaps (avoid per-switch model reloads), and profile whether
+SpeechAnalyzer inference itself gets starved (its results task is ours, but
+its internal work isn't).
+
 ## The state machine (all in Sources/SpeechChatCore/ChatEngine.swift)
 
 Single MainActor event loop; events from detached pumps (mic tap, STT

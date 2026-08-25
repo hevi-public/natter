@@ -196,6 +196,7 @@ public final class ChatEngine: ObservableObject {
     private var aecActive = false
     private var analyzerFormat: AVAudioFormat?
     private var configChangeObserver: (any NSObjectProtocol)?
+    private var tickTimer: DispatchSourceTimer?
     private var tickCount = 0
 
     // MARK: conversation state (mutated only from the event loop / MainActor)
@@ -591,7 +592,10 @@ public final class ChatEngine: ObservableObject {
         let ttsWorker: TTSWorker? = config.ttsEngine == "apple" ? nil : try TTSWorker(engineName: config.ttsEngine)
         self.ttsWorker = ttsWorker
 
-        tasks.append(Task.detached {
+        // Pipeline pumps run above default priority: under heavy CPU load
+        // (TTS model loads) default-priority detached tasks starved for 10s+
+        // in the field, freezing transcription delivery mid-conversation.
+        tasks.append(Task.detached(priority: .userInitiated) {
             for await streamEvent in claude.events {
                 switch streamEvent {
                 case .ready(let session): eventBuilder.yield(.claudeReady(session: session))
@@ -612,7 +616,7 @@ public final class ChatEngine: ObservableObject {
 
         let epoch = self.epoch
         let ttsVoice = config.ttsVoice
-        tasks.append(Task.detached {
+        tasks.append(Task.detached(priority: .userInitiated) {
             for await (sentence, sentenceEpoch) in sentences {
                 guard sentenceEpoch == epoch.current() else { continue }
                 let generated: URL?
@@ -631,7 +635,7 @@ public final class ChatEngine: ObservableObject {
             wavBuilder.finish()
         })
 
-        tasks.append(Task.detached {
+        tasks.append(Task.detached(priority: .userInitiated) {
             for await (wav, wavEpoch) in wavs {
                 defer { try? FileManager.default.removeItem(at: wav) }
                 guard wavEpoch == epoch.current() else { continue }
@@ -659,7 +663,7 @@ public final class ChatEngine: ObservableObject {
             }
         })
 
-        tasks.append(Task.detached {
+        tasks.append(Task.detached(priority: .userInitiated) {
             do {
                 for try await result in transcriber.results {
                     let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
@@ -673,12 +677,17 @@ public final class ChatEngine: ObservableObject {
             }
         })
 
-        tasks.append(Task.detached {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(250))
-                eventBuilder.yield(.tick)
-            }
-        })
+        // The tick is the engine's spine (endpointing, gated flush, watchdog,
+        // heartbeat). As a cooperative-pool Task it was starved for 11-17s
+        // stretches under CPU load (kokoro model loads; field traces show
+        // sends firing 11.5s late and heartbeats vanishing) — a main-queue
+        // GCD timer keeps firing as long as the main thread runs, which the
+        // same traces prove it does (mic/transcript events kept flowing).
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
+        timer.setEventHandler { eventBuilder.yield(.tick) }
+        timer.resume()
+        tickTimer = timer
 
         // Event loop: consumes the merged stream on the MainActor so every
         // state mutation and @Published update happens in one place. Events
@@ -800,7 +809,17 @@ public final class ChatEngine: ObservableObject {
     }
 
     private func stopInternal() {
+        // A stall whose ticks never resumed before stop would otherwise leave
+        // no trace (the watchdog logs on the NEXT tick, which never came).
+        if lastTickAt != Date.distantPast {
+            let gap = Date().timeIntervalSince(lastTickAt)
+            if gap > 1.5 {
+                log("EVENT LOOP STALL \(String(format: "%.1f", gap))s at stop (ticks never resumed)")
+            }
+        }
         log("=== engine stop")
+        tickTimer?.cancel()
+        tickTimer = nil
         try? debugLogHandle?.close()
         debugLogHandle = nil
         if let configChangeObserver {
@@ -1040,32 +1059,41 @@ public final class ChatEngine: ObservableObject {
                 voiceTripCount = 0
             }
             guard !speaking, !inTurn else { return }
-            // In push-to-talk / toggle modes the user decides when the turn
-            // ends (release / second press) — silence endpointing is off.
-            // What runs instead is the close-flush: send once the recognizer
-            // has delivered the tail of the pre-close audio (a post-close
-            // final followed by a quiet beat), or at a hard ceiling.
-            guard config.micMode == .open else {
+            // Endpointing runs with an open mic in .open mode AND in .toggle
+            // mode while unmuted — toggle means "control when it listens",
+            // not "hold the turn open forever": the user unmutes, talks, and
+            // pauses end turns exactly like open mic (field report: they
+            // expected the end of talk to be recognized). Push-to-talk keeps
+            // the user in charge of the boundary (release = send).
+            let endpointing = config.micMode == .open
+                || (config.micMode == .toggle && micArmed)
+            guard endpointing else {
+                // Gated close-flush: send once the recognizer has delivered
+                // the tail of the pre-close audio, or when it has clearly
+                // gone quiet, or at a hard ceiling.
                 if let closeAt = micClosePendingAt {
                     let sinceClose = Date().timeIntervalSince(closeAt)
+                    let sinceTranscript = Date().timeIntervalSince(lastTranscriptEventAt)
                     // Tail flushed: a post-close final followed by a quiet beat.
-                    let tailSettled = lastFinalAt > closeAt
-                        && Date().timeIntervalSince(lastTranscriptEventAt) > 0.35
+                    let tailSettled = lastFinalAt > closeAt && sinceTranscript > 0.35
                     // Already settled before the close: the last final predates
                     // the press, no voice was heard after it, and no volatile
-                    // is pending — nothing is still buffered in the recognizer,
-                    // so don't make the user wait out the ceiling.
+                    // is pending — nothing is still buffered in the recognizer.
                     let preSettled = lastFinalAt <= closeAt && volatileText.isEmpty
                         && lastVoiceAt <= lastFinalAt && sinceClose > 0.6
+                    // Recognizer went quiet without finalizing (its output can
+                    // simply stop mid-utterance, field trace): don't hold the
+                    // user's send hostage — promote what we have; a straggler
+                    // final later runs the gated-tail repair.
+                    let tailQuiet = sinceClose > 0.8 && sinceTranscript > 1.5
                     if tailSettled {
                         flushGatedSend(reason: "tail settled \(String(format: "%.2f", sinceClose))s after close")
                     } else if preSettled {
                         flushGatedSend(reason: "pre-settled before close")
+                    } else if tailQuiet {
+                        flushGatedSend(reason: "recognizer quiet \(String(format: "%.2f", sinceClose))s after close")
                     } else if sinceClose > 4.5 {
-                        // Real tails took ~3.9s to flush in testing — the
-                        // ceiling only backstops the recognizer never
-                        // finalizing at all (the volatile gets promoted).
-                        flushGatedSend(reason: "ceiling (no final \(String(format: "%.2f", sinceClose))s after close)")
+                        flushGatedSend(reason: "ceiling (\(String(format: "%.2f", sinceClose))s after close)")
                     }
                 }
                 return
