@@ -544,6 +544,13 @@ public final class ChatEngine: ObservableObject {
         try checkStillStarting(gen)
         self.analyzer = analyzer
 
+        // Preheat the analyzer (model load, ANE warmup) so the FIRST
+        // utterance doesn't pay the cold-start penalty — Apple-recommended
+        // (forum thread 794720: finalization 2.2s → 1.45s average with
+        // preheat). Best-effort: a failure here only costs the optimization.
+        try? await analyzer.prepareToAnalyze(in: analyzerFormat)
+        try checkStillStarting(gen)
+
         let audio = AVAudioEngine()
         let input = audio.inputNode
         let player = AVAudioPlayerNode()
@@ -711,6 +718,12 @@ public final class ChatEngine: ObservableObject {
             while alive.isOpen() {
                 Thread.sleep(forTimeInterval: 0.25)
                 eventBuilder.yield(.tick(produced: Date()))
+                // REMOVE WHEN BUNDLED: proven ineffective against the
+                // event-wakeup suppression (the app parks on the event port;
+                // only the NSEvent waker in the app layer actually wakes it)
+                // — kept only to avoid churning a finally-working build.
+                // The raw ticker thread above STAYS: it is the tick source,
+                // not a poke, and is immune to pool/timer starvation.
                 CFRunLoopWakeUp(CFRunLoopGetMain())
             }
         }

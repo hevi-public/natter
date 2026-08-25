@@ -23,10 +23,13 @@ public func makeTranscriber(localeID: String?, volatileResults: Bool) async thro
         throw CLIError("locale \(locale.identifier) not supported by SpeechTranscriber. Supported: \(list)")
     }
 
+    // .fastResults: Apple-recommended for live conversation (developer
+    // forum thread 794720, Apple engineer response) — prioritizes result
+    // delivery latency over maximum accuracy polish.
     let transcriber = SpeechTranscriber(
         locale: locale,
         transcriptionOptions: [],
-        reportingOptions: volatileResults ? [.volatileResults] : [],
+        reportingOptions: volatileResults ? [.volatileResults, .fastResults] : [.fastResults],
         attributeOptions: []
     )
 

@@ -256,10 +256,25 @@ suppressed until a real input event arrives. Fix attempt (e301f38): the
 ticker is a dedicated raw Thread that yields the tick AND calls
 CFRunLoopWakeUp(CFRunLoopGetMain()) every 250ms; ticks carry a produced
 timestamp and the handler logs "tick consumer lag Ns" — producer-dead vs
-consumer-dead is now directly measured. IF FREEZES PERSIST: the next
-escalation is packaging a real .app bundle (Info.plist, proper activation)
-instead of running a bare SwiftPM executable as a GUI app — macOS treats
-unbundled GUI processes exotically, and this whole family may be that.
+consumer-dead is now directly measured.
+
+**Round 8 — CONFIRMED and CURED.** CFRunLoopWakeUp did NOT wake it (the
+app parks on the EVENT PORT in nextEventMatchingMask; the user's presses
+advanced exactly one word per press = one MainActor job per event-pump
+turn). The NSEvent-posting EventLoopWaker (2b853f8 — the Firefox pattern,
+Mozilla bug 1690687: post an application-defined event 4×/s while a
+conversation runs) cured it, user-verified: "no freezes". PERMANENT FIX
+OWED: package a proper .app bundle (normal event-loop treatment), then
+delete EventLoopWaker and the engine ticker's CFRunLoopWakeUp line (both
+carry REMOVE-WHEN-BUNDLED markers). Bundling needs NO paid developer
+licence: a bundle is a folder + Info.plist; ad-hoc codesign suffices
+locally. Caveats: TCC may re-prompt for the mic when the ad-hoc signature
+changes across rebuilds (fixable with a free self-signed identity), and
+managed/MDM machines may have policies about unsigned apps. Round 8 also
+applied Apple's recommended recognizer options (forum thread 794720,
+Apple engineer response): `.fastResults` reporting +
+`analyzer.prepareToAnalyze(in:)` preheat (their measurements: finalization
+2.2s → 1.45s average).
 
 Same trace, second kill: `CONTINUE via=energy lvl=0.0079 floor=0.0010`
 right after each reply started — the bot's own playback residue (0.008)
