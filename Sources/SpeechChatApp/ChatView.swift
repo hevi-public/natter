@@ -82,8 +82,20 @@ struct ChatView: View {
     /// field holds focus more or less permanently once clicked (field bug):
     /// Space drives the mic whenever the draft is EMPTY, and only types once
     /// a message has actually been started (no message begins with a space).
+    ///
+    /// IMPORTANT: this closure outlives engine swaps (changing the mic mode
+    /// rebuilds the engine), so the live engine must be resolved through the
+    /// model at event time — the view's own `engine` property here would be
+    /// the instance captured when the monitor was installed, already stopped
+    /// after the first mode change (field bug: Space went completely dead).
     private func handleSpaceKey(_ event: NSEvent) -> NSEvent? {
-        guard micMode != .open, isRunning,
+        guard let liveEngine = model.engine else { return event }
+        let running: Bool
+        switch liveEngine.status {
+        case .idle, .failed: running = false
+        default: running = true
+        }
+        guard micMode != .open, running,
               !draftFieldFocused || draftText.isEmpty,
               event.keyCode == 49 /* space */,
               event.modifierFlags.intersection([.command, .option, .control]).isEmpty
@@ -92,12 +104,12 @@ struct ChatView: View {
         case .keyDown:
             guard !event.isARepeat else { return nil }
             if micMode == .pushToTalk {
-                engine.micPress()
+                liveEngine.micPress()
             } else {
-                engine.micToggle()
+                liveEngine.micToggle()
             }
         case .keyUp:
-            if micMode == .pushToTalk { engine.micRelease() }
+            if micMode == .pushToTalk { liveEngine.micRelease() }
         default:
             break
         }
