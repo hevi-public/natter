@@ -24,6 +24,25 @@ final class Epoch: @unchecked Sendable {
     }
 }
 
+/// Thread-safe boolean shared between the event loop and the mic tap: the
+/// push-to-talk gate. The tap callback (audio thread) reads it per buffer;
+/// the MainActor event loop flips it on press/release.
+final class GateFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var open: Bool
+    init(open: Bool) { self.open = open }
+    func isOpen() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return open
+    }
+    func set(_ value: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        open = value
+    }
+}
+
 /// Removes complete sentences from the front of the buffer and returns them.
 /// A sentence ends at . ! ? followed by whitespace (so "3.5" survives), or at
 /// a newline. Trailing text without a terminator stays in the buffer.

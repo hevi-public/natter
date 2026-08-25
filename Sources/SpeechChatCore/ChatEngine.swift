@@ -9,6 +9,7 @@ public struct ChatConfig: Sendable {
     public var ttsEngine: String = "kokoro"      // "kokoro" | "qwen" | "apple"
     public var ttsVoice: String? = nil            // engine-specific voice name
     public var localeID: String? = nil            // STT locale, nil = current
+    public var micMode: MicMode = .open           // open mic / push-to-talk / toggle
     public var pauseSeconds: Double = 1.4         // silence that ends an utterance
     public var newThoughtSeconds: Double = 4.0    // continuation window after a send
     public var echoCancellation: Bool = true      // voice processing on the input node
@@ -37,6 +38,28 @@ public struct ChatConfig: Sendable {
         "~/.zsh_history",
         "~/.bash_history",
     ]
+}
+
+/// Who decides when the user's turn ends.
+public enum MicMode: String, Sendable, Codable, CaseIterable, Identifiable {
+    /// Always listening; silence endpointing decides when to send.
+    case open = "open"
+    /// Mic is live only while held (micPress…micRelease); release sends.
+    /// Nothing is heard un-pressed — no false barge-ins, no endpoint guessing.
+    case pushToTalk = "ptt"
+    /// A press arms the mic, the next press closes it and sends. Same
+    /// semantics as an AirPods stem press (which cannot report "held").
+    case toggle = "toggle"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .open: return "Open mic"
+        case .pushToTalk: return "Push to talk"
+        case .toggle: return "Toggle"
+        }
+    }
 }
 
 /// How much the conversation's claude session may do. Enforcement happens in
@@ -103,6 +126,9 @@ public final class ChatEngine: ObservableObject {
     @Published public private(set) var status: ChatStatus = .idle
     @Published public private(set) var transcript: [ChatTurn] = []
     @Published public private(set) var partialText: String = ""
+    /// Whether the mic is currently live. Always true in `.open` mode; in
+    /// push-to-talk / toggle it tracks press state (drives the talk button).
+    @Published public private(set) var micOpen = true
 
     /// The claude session id backing this conversation — published once the
     /// session's init event arrives (same id when resuming). Persist it and
@@ -131,6 +157,9 @@ public final class ChatEngine: ObservableObject {
         case tick
         case forceSend
         case manualInterrupt
+        case micPress
+        case micRelease
+        case micToggle
         case userText(String)
         case claudeReady(session: String)
         case claudeDelta(String)
@@ -227,6 +256,24 @@ public final class ChatEngine: ObservableObject {
     private var voiceTripCount = 0
     private var lastLoggedThreshold: Float = -1
 
+    /// Mic gate for push-to-talk / toggle: when closed, the tap drops buffers
+    /// before STT and level metering (read on the audio thread, flipped on
+    /// the MainActor). Always open in `.open` mode.
+    private let micGate = GateFlag(open: true)
+    private var micArmed = true
+    /// Interrupt acks still expected from claude — every `interrupt()` we
+    /// issue comes back as a `turnDone err=true`. A late ack must not be
+    /// misattributed to the NEXT turn: a field trace showed one arriving
+    /// 230ms after the continuation's re-send, painting a phantom
+    /// "claude error: (turn aborted)" notice and clearing `inTurn` while the
+    /// new turn was still streaming.
+    private var pendingInterruptAcks = 0
+    /// Event-loop latency watchdog: ticks arrive every 250ms, so a large gap
+    /// between consecutive tick *handlings* means the MainActor was blocked
+    /// (observed in the field: a 13.5s stall queued every event, then burst).
+    private var lastTickAt = Date.distantPast
+    private var lastHoldLogAt = Date.distantPast
+
     // MARK: debug log
     //
     // Every meaningful event and state transition, one compact line each, so
@@ -272,6 +319,12 @@ public final class ChatEngine: ObservableObject {
             log("key  forceSend")
         case .manualInterrupt:
             log("key  manualInterrupt")
+        case .micPress:
+            log("key  micPress")
+        case .micRelease:
+            log("key  micRelease")
+        case .micToggle:
+            log("key  micToggle")
         case .userText(let text):
             log("text \(String(text.prefix(60)))")
         case .claudeReady(let session):
@@ -305,6 +358,12 @@ public final class ChatEngine: ObservableObject {
         let gen = generation
         status = .starting
         openDebugLog()
+        // Push-to-talk / toggle sessions start with the mic gated shut — the
+        // user opens it per utterance. Open mode listens from the start.
+        micArmed = config.micMode == .open
+        micGate.set(micArmed)
+        micOpen = micArmed
+        if config.micMode != .open { log("mic mode \(config.micMode.rawValue): starting gated") }
         do {
             try await startPipeline(generation: gen)
             if running, generation == gen { status = .listening }
@@ -376,6 +435,24 @@ public final class ChatEngine: ObservableObject {
     /// Manual barge-in: stop playback and cancel the in-flight reply.
     public func interrupt() {
         eventBuilder?.yield(.manualInterrupt)
+    }
+
+    /// Push-to-talk press: opens the mic (and interrupts a playing reply).
+    /// No-op in `.open` mode; in `.toggle` mode it behaves like micToggle().
+    public func micPress() {
+        eventBuilder?.yield(.micPress)
+    }
+
+    /// Push-to-talk release: closes the mic and sends what was said (after a
+    /// short grace so the recognizer can deliver the tail). `.pushToTalk` only.
+    public func micRelease() {
+        eventBuilder?.yield(.micRelease)
+    }
+
+    /// Mode-agnostic single press (AirPods stem, toggle key): opens the mic
+    /// if closed, closes-and-sends if open. No-op in `.open` mode.
+    public func micToggle() {
+        eventBuilder?.yield(.micToggle)
     }
 
     /// Send a typed message (bypasses STT) — used by the app's text field.
@@ -597,7 +674,11 @@ public final class ChatEngine: ObservableObject {
         else {
             throw CLIError("cannot convert \(micFormat) to \(analyzerFormat)")
         }
+        let gate = micGate
         input.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
+            // Push-to-talk gate: while closed, the mic simply doesn't exist —
+            // no STT feed, no level metering, no floor/calibration updates.
+            guard gate.isOpen() else { return }
             guard let src = buffer.floatChannelData, buffer.frameLength > 0,
                   let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength)
             else { return }
@@ -709,6 +790,12 @@ public final class ChatEngine: ObservableObject {
         voiceTripCount = 0
         lastLoggedThreshold = -1
         lastVoiceAt = .distantPast
+        micGate.set(true)
+        micArmed = true
+        micOpen = true
+        pendingInterruptAcks = 0
+        lastTickAt = .distantPast
+        lastHoldLogAt = .distantPast
     }
 
     // MARK: event handling
@@ -722,6 +809,14 @@ public final class ChatEngine: ObservableObject {
                 volatileText = ""
                 return
             }
+            // Backchannels while a reply is playing or pending ("mm-hmm",
+            // "yeah", "okay") are the user following along, not an
+            // interruption and not content — a field trace showed "Mm-hmm."
+            // killing playback and then getting sent as its own turn.
+            if Self.isBackchannel(text), speaking || inTurn || isContinuation() {
+                log("backchannel ignored [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)]: \(String(text.prefix(30)))")
+                return
+            }
             if speaking || inTurn {
                 // Without echo cancellation the bot hears its own voice while
                 // audio plays — ignore the mic in that mode. Short fragments
@@ -733,16 +828,16 @@ public final class ChatEngine: ObservableObject {
                 // cough or side remark shouldn't kill a coding task mid-run.
                 if inTurn, !speaking, !isContinuation(), text.count < 12 { return }
                 if isContinuation() {
-                    continueUtterance()
+                    continueUtterance(cause: "speech \"\(String(text.suffix(24)))\"")
                 } else {
-                    bargeIn()
+                    bargeIn(cause: "speech \"\(String(text.suffix(24)))\"")
                 }
             } else if isContinuation(), text.count >= 4 {
                 // Turn already completed but its audio hasn't reached the
                 // user yet (still synthesizing / queued): resuming speech
                 // reclaims the utterance the same way — the reply is
                 // discarded unheard and the merged thought re-sends.
-                continueUtterance()
+                continueUtterance(cause: "speech \"\(String(text.suffix(24)))\"")
             }
             // Empty volatile updates (background noise the recognizer decides
             // isn't words) must not reset the silence timer, or a noisy room
@@ -823,9 +918,9 @@ public final class ChatEngine: ObservableObject {
                     if loudBufferCount >= 4 {  // ~350ms of sustained sound
                         loudBufferCount = 0
                         if isContinuation() {
-                            continueUtterance()
+                            continueUtterance(cause: "energy lvl=\(fmt4(level)) floor=\(fmt4(noiseFloor))")
                         } else {
-                            bargeIn()
+                            bargeIn(cause: "energy lvl=\(fmt4(level)) floor=\(fmt4(noiseFloor))")
                         }
                     }
                 } else if loudBufferCount > 0 {
@@ -835,6 +930,16 @@ public final class ChatEngine: ObservableObject {
 
         case .tick:
             tickCount += 1
+            // Event-loop latency watchdog: ticks are produced every 250ms, so
+            // a big gap between handled ticks = the MainActor was blocked and
+            // everything (transcripts, play ends, sends) queued behind it.
+            if lastTickAt != Date.distantPast {
+                let gap = Date().timeIntervalSince(lastTickAt)
+                if gap > 1.5 {
+                    log("EVENT LOOP STALL \(String(format: "%.1f", gap))s (tick period is 0.25s)")
+                }
+            }
+            lastTickAt = Date()
             recalibrateVoiceThreshold()
             // Heartbeat (~10s): proves in traces that the event loop is alive,
             // and carries the mic-level stats calibration runs on (percentiles
@@ -847,6 +952,9 @@ public final class ChatEngine: ObservableObject {
                 voiceTripCount = 0
             }
             guard !speaking, !inTurn else { return }
+            // In push-to-talk / toggle modes the user decides when the turn
+            // ends (release / second press) — silence endpointing is off.
+            guard config.micMode == .open else { return }
             // End-of-speech = BOTH silence signals agreeing, not either one.
             // max() let whichever signal was stuck-idle fire the send: on a
             // quiet mic the energy threshold never trips, voiceIdle grows
@@ -867,10 +975,20 @@ public final class ChatEngine: ObservableObject {
                 ? Double.infinity : Date().timeIntervalSince(lastVoiceAt)
             let voiceQuiet = voiceIdle > requiredPauseSeconds()
             let voiceOverruled = textIdle > Self.voiceTrustSeconds
-            guard textIdle > requiredPauseSeconds(),
-                  !energyInformative || voiceQuiet || voiceOverruled else { return }
-            guard !finals.isEmpty || !volatileText.isEmpty else { return }
             let vStr = voiceIdle == .infinity ? "inf" : String(format: "%.2f", voiceIdle)
+            guard textIdle > requiredPauseSeconds(),
+                  !energyInformative || voiceQuiet || voiceOverruled else {
+                // Something is accumulated but the endpoint is holding —
+                // log why (rate-limited) so "it didn't send" is diagnosable
+                // from the trace, not guesses.
+                if !finals.isEmpty || !volatileText.isEmpty,
+                   Date().timeIntervalSince(lastHoldLogAt) > 2.0 {
+                    lastHoldLogAt = Date()
+                    log("endpoint hold [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1)]")
+                }
+                return
+            }
+            guard !finals.isEmpty || !volatileText.isEmpty else { return }
             let via = !energyInformative ? "textonly" : (voiceQuiet ? "both" : "overrule")
             log("endpoint fire [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) via=\(via)]")
             if !volatileText.isEmpty {
@@ -896,7 +1014,24 @@ public final class ChatEngine: ObservableObject {
 
         case .manualInterrupt:
             guard speaking || inTurn else { return }
-            bargeIn()
+            bargeIn(cause: "manual")
+
+        case .micPress:
+            switch config.micMode {
+            case .open:
+                break
+            case .pushToTalk:
+                openMic()
+            case .toggle:
+                micArmed ? closeMicAndSend() : openMic()
+            }
+
+        case .micRelease:
+            if config.micMode == .pushToTalk, micArmed { closeMicAndSend() }
+
+        case .micToggle:
+            guard config.micMode != .open else { return }
+            micArmed ? closeMicAndSend() : openMic()
 
         case .userText(let text):
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -906,9 +1041,9 @@ public final class ChatEngine: ObservableObject {
             // same way resumed speech would.
             if speaking || inTurn {
                 if isContinuation() {
-                    continueUtterance()
+                    continueUtterance(cause: "typed")
                 } else {
-                    bargeIn()
+                    bargeIn(cause: "typed")
                 }
             }
             volatileText = ""
@@ -948,6 +1083,16 @@ public final class ChatEngine: ObservableObject {
             }
 
         case .claudeTurnDone(let isError, let message):
+            // Our own interrupt() comes back as a turnDone err=true. If a
+            // continuation already re-sent by the time the ack arrives, this
+            // event describes the CANCELLED turn — swallowing it is the only
+            // correct move (acting on it painted a phantom error notice and
+            // cleared inTurn under the live turn, field trace).
+            if isError, pendingInterruptAcks > 0 {
+                pendingInterruptAcks -= 1
+                log("interrupt ack consumed (\(pendingInterruptAcks) still pending)")
+                return
+            }
             if inTurn {
                 if isError {
                     appendTurnsIfNeeded()
@@ -997,6 +1142,60 @@ public final class ChatEngine: ObservableObject {
             }
             if running { status = inTurn ? .thinking : .listening }
         }
+    }
+
+    // MARK: mic gate (push-to-talk / toggle)
+
+    private func openMic() {
+        guard !micArmed else { return }
+        micArmed = true
+        micGate.set(true)
+        micOpen = true
+        log("mic OPEN (\(config.micMode.rawValue))")
+        // Pressing to talk over a playing/pending reply is an interrupt — or
+        // a continuation when nothing of the reply has been heard yet.
+        if speaking || inTurn || isContinuation() {
+            if isContinuation() {
+                continueUtterance(cause: "mic press")
+            } else {
+                bargeIn(cause: "mic press")
+            }
+        }
+        // Fresh utterance boundary for the silence bookkeeping.
+        lastActivity = Date()
+        if running, !speaking { status = .listening }
+    }
+
+    private func closeMicAndSend() {
+        guard micArmed else { return }
+        micArmed = false
+        micGate.set(false)
+        micOpen = false
+        log("mic CLOSED — finalize grace, then send")
+        // The recognizer lags the audio; give it a beat to deliver the tail
+        // it already heard, then send whatever accumulated (forceSend
+        // promotes a hanging volatile through the dedup gate).
+        let gen = generation
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self, self.running, self.generation == gen else { return }
+            self.eventBuilder?.yield(.forceSend)
+        }
+    }
+
+    /// Short conversational acknowledgments, matched on normalized text.
+    /// Heard while a reply is playing or pending they are the user following
+    /// along — never an interruption, never message content. "no" is absent
+    /// deliberately: disagreement is a legitimate barge-in.
+    private static let backchannels: Set<String> = [
+        "mmhmm", "mmhm", "mhm", "mhmm", "hmm", "hm", "mm", "mmm", "uhhuh",
+        "uhhum", "uhuh", "aha", "ah", "ahh", "oh", "ooh", "yeah", "yep",
+        "yes", "yup", "ya", "ok", "okay", "right", "sure", "isee", "gotit",
+        "cool", "nice", "alright", "exactly", "true", "interesting", "wow",
+    ]
+
+    private static func isBackchannel(_ text: String) -> Bool {
+        backchannels.contains(dedupNormalize(text))
     }
 
     // MARK: end-of-speech signal calibration
@@ -1069,11 +1268,12 @@ public final class ChatEngine: ObservableObject {
         replyBuffer = ""
     }
 
-    private func bargeIn() {
-        log("BARGE-IN [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)]")
+    private func bargeIn(cause: String) {
+        log("BARGE-IN [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)] via=\(cause)")
         interruptPlayback()
         if inTurn {
             claude?.interrupt()
+            pendingInterruptAcks += 1
             inTurn = false
         }
         lastSentUtterance = ""
@@ -1097,10 +1297,13 @@ public final class ChatEngine: ObservableObject {
             && Date().timeIntervalSince(turnStartedAt) < config.newThoughtSeconds
     }
 
-    private func continueUtterance() {
-        log("CONTINUE [restoring \(lastSentFinals.count) segments, turn=\(inTurn ? 1 : 0)]")
+    private func continueUtterance(cause: String) {
+        log("CONTINUE [restoring \(lastSentFinals.count) segments, turn=\(inTurn ? 1 : 0)] via=\(cause)")
         interruptPlayback()
-        if inTurn { claude?.interrupt() }
+        if inTurn {
+            claude?.interrupt()
+            pendingInterruptAcks += 1
+        }
         inTurn = false
         // Restore the original finalized segments (not the joined string) so
         // the recognizer's extended re-emission of the last segment still

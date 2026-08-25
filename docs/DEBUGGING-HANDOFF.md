@@ -53,12 +53,51 @@ Steps 1 and 2 of the plan below are implemented (one commit, ChatEngine.swift):
   it can literally report how many partial cutoffs it saw.
 
 Headless A/B verified (normal vs `afplay -v 0.12` quiet playback) — see the
-log around those runs. **Still open**: user hasn't run a real session on the
-new build (must restart the app — the running process predates the build);
-their main chat still carries the `pauseSeconds 0.8` snapshot; energy
-barge-in (`floor*6, 0.006` while speaking) is still uncalibrated and likely
-never trips on their mic — recognizer-text barge-in covers it, just slower.
-Original analysis below, kept for context.
+log around those runs. Original analysis below, kept for context.
+
+### Round 2 (same evening): first real-session trace + mic modes
+
+The user's first real session on the calibrated build confirmed the design:
+their speech median is **0.0013–0.0022** (the old fixed 0.004 threshold sat
+above their voice), floor decays to ~0.0005–0.0008, calibration locked at
+`thr≈0.0011/cal`, and sends fired `via=both`. Three new problems surfaced in
+that trace, all fixed:
+
+- **Backchannel barge-in**: "Mm-hmm." during reply playback tripped the
+  4-char text barge-in, killed the reply, and got sent as its own turn. Now
+  a normalized backchannel set ("mm-hmm", "yeah", "okay", … — deliberately
+  NOT "no") is ignored entirely while a reply is playing or pending
+  (`backchannel ignored` log line). Bare backchannels while idle still send.
+- **Stale interrupt-ack race**: every `claude.interrupt()` comes back as
+  `turnDone err=true`; one arrived 230ms AFTER the continuation's re-send,
+  painted a phantom "claude error: (turn aborted)" notice and cleared
+  `inTurn` under the live turn. Interrupts now count `pendingInterruptAcks`
+  and a matching err-turnDone is swallowed (`interrupt ack consumed`).
+- **Event-loop stall, unexplained**: a 13.5s gap (42.5→56.0 in that trace)
+  where the MainActor handled nothing — missing heartbeat, then a burst of
+  queued events; the user felt it as "delay between listening and
+  processing". Cause unknown (suspects: AVAudioPlayerNode.stop() under
+  voice processing, SwiftUI transcript re-render). Now instrumented: any
+  >1.5s gap between handled ticks logs `EVENT LOOP STALL Xs`. Watch for it.
+- Trace additions: `endpoint hold [...]` every ≥2s while something is
+  accumulated but not sendable (diagnoses "didn't send" live), BARGE-IN /
+  CONTINUE lines carry `via=` (speech text / energy level / typed / manual /
+  mic press).
+
+**Mic modes** (user request — push-to-talk is no longer rejected, they asked
+for it): `ChatConfig.micMode` = `open` (unchanged default) | `ptt` | `toggle`.
+Gated modes drop mic buffers at the tap (`GateFlag`, audio-thread safe),
+disable silence endpointing entirely (user owns the turn boundary), start
+gated, and close-and-send runs a 600ms finalize grace then forceSend (which
+promotes the volatile). Opening the mic over a playing/pending reply
+barges/continues (`via=mic press`). App: Space = hold-to-talk (ptt) or
+press-to-toggle via a local NSEvent monitor (key-up needs it), talk button
+next to Send Now, per-chat quick picker + settings section. AirPods stem:
+`StemControl` registers as system Now Playing while a gated-mode
+conversation runs and maps play/pause commands (= stem press) to
+`micToggle()` — stem hold is OS-reserved (Siri), and the stem stops
+controlling music apps while active. CLI: `--mic open|ptt|toggle`; terminals
+have no key-up, so both gated modes are toggle-style on Space there.
 
 ## Open symptoms (user reports, current build)
 

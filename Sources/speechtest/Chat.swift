@@ -24,6 +24,15 @@ func runChat(_ args: [String]) async throws {
     }
     config.echoCancellation = opts.named["aec"] != "off"
     config.energyBargeIn = opts.named["vad"] != "off"
+    // Turn-taking control: open (endpointing), ptt / toggle (user-gated mic).
+    // In a terminal there are no key-up events, so both gated modes behave as
+    // toggle: Space opens the mic, Space again closes it and sends.
+    if let mic = opts.named["mic"] {
+        guard let mode = MicMode(rawValue: mic) else {
+            throw CLIError("unknown --mic '\(mic)' (open | ptt | toggle)")
+        }
+        config.micMode = mode
+    }
     config.workspaceDirectory = opts.named["workspace"]
     config.model = opts.named["model"]  // opus | sonnet | haiku, nil = CLI default
     config.auditoryCues = opts.named["cues"] != "off"
@@ -69,7 +78,11 @@ private func runChatLoop(config: ChatConfig) async throws {
     }
 
     print("chat ready (tts: \(config.ttsEngine), streaming claude session, echo cancellation: \(config.echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"))")
-    print("speak when ready; pause \(String(format: "%.1f", config.pauseSeconds))s (or Space) to send — keep talking to continue your thought; talk over the bot to interrupt; Return to quit\n")
+    if config.micMode == .open {
+        print("speak when ready; pause \(String(format: "%.1f", config.pauseSeconds))s (or Space) to send — keep talking to continue your thought; talk over the bot to interrupt; Return to quit\n")
+    } else {
+        print("mic mode \(config.micMode.rawValue): Space opens the mic, Space again sends; Return to quit\n")
+    }
 
     // Raw terminal mode so single keypresses arrive immediately.
     var savedTermios = termios()
@@ -92,7 +105,13 @@ private func runChatLoop(config: ChatConfig) async throws {
             }
             switch byte {
             case 0x20:
-                await MainActor.run { engine.sendNow() }
+                await MainActor.run {
+                    if config.micMode == .open {
+                        engine.sendNow()
+                    } else {
+                        engine.micToggle()
+                    }
+                }
             case 0x0A, 0x0D, UInt8(ascii: "q"):
                 quitBuilder.yield(())
                 return

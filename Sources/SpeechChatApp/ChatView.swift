@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SpeechChatCore
 import UniformTypeIdentifiers
@@ -10,7 +11,11 @@ struct ChatView: View {
     @State private var showingSettings = false
     @State private var showingFolderPicker = false
     @State private var isPinnedToBottom = true
+    @State private var keyMonitor: Any?
+    @State private var talkButtonPressed = false
     @FocusState private var draftFieldFocused: Bool
+
+    private var micMode: MicMode { model.effectiveConfig.micMode }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -51,6 +56,48 @@ struct ChatView: View {
                 model.apply(config: newConfig)
             }
         }
+        .onAppear { installKeyMonitor() }
+        .onDisappear { removeKeyMonitor() }
+    }
+
+    // MARK: - Push-to-talk key handling
+
+    /// Space drives the mic in push-to-talk (hold) and toggle (press) modes.
+    /// A local NSEvent monitor is the only way to see key-UP for the hold
+    /// gesture — SwiftUI keyboard shortcuts fire on key-down only.
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
+            handleSpaceKey(event)
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+    }
+
+    /// Returning nil consumes the event; everything unhandled passes through
+    /// (including all keys while the text field is focused).
+    private func handleSpaceKey(_ event: NSEvent) -> NSEvent? {
+        guard micMode != .open, isRunning, !draftFieldFocused,
+              event.keyCode == 49 /* space */,
+              event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+        else { return event }
+        switch event.type {
+        case .keyDown:
+            guard !event.isARepeat else { return nil }
+            if micMode == .pushToTalk {
+                engine.micPress()
+            } else {
+                engine.micToggle()
+            }
+        case .keyUp:
+            if micMode == .pushToTalk { engine.micRelease() }
+        default:
+            break
+        }
+        return nil
     }
 
     // MARK: - Transcript
@@ -256,7 +303,13 @@ struct ChatView: View {
         switch engine.status {
         case .idle: return "Idle"
         case .starting: return "Starting…"
-        case .listening: return "Listening"
+        case .listening:
+            guard micMode == .open || engine.micOpen else {
+                return micMode == .pushToTalk
+                    ? "Mic off — hold Space to talk"
+                    : "Mic off — press Space or the stem to talk"
+            }
+            return "Listening"
         case .thinking: return "Thinking…"
         case .speaking: return "Speaking"
         case .failed(let message): return "Failed: \(message)"
@@ -295,14 +348,20 @@ struct ChatView: View {
                     .buttonStyle(.glass)
                     .tint(isRunning ? .red : .accentColor)
 
+                    if micMode != .open {
+                        talkButton
+                    }
+
                     Button {
                         engine.sendNow()
                     } label: {
                         Label("Send Now", systemImage: "arrow.up.circle")
                     }
                     // No shortcut while the text field is focused — a bare-Space
-                    // keyEquivalent would otherwise fire instead of typing a space.
-                    .keyboardShortcut(draftFieldFocused ? nil : KeyboardShortcut(.space, modifiers: []))
+                    // keyEquivalent would otherwise fire instead of typing a
+                    // space. In gated mic modes Space belongs to the talk key
+                    // (the NSEvent monitor above).
+                    .keyboardShortcut((draftFieldFocused || micMode != .open) ? nil : KeyboardShortcut(.space, modifiers: []))
                     .buttonStyle(.glass)
                     .disabled(!isRunning)
 
@@ -347,6 +406,46 @@ struct ChatView: View {
         }
     }
 
+    // MARK: - Talk button (push-to-talk / toggle modes)
+
+    @ViewBuilder
+    private var talkButton: some View {
+        if micMode == .pushToTalk {
+            talkLabel(engine.micOpen ? "Talking…" : "Hold to Talk")
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            guard isRunning, !talkButtonPressed else { return }
+                            talkButtonPressed = true
+                            engine.micPress()
+                        }
+                        .onEnded { _ in
+                            talkButtonPressed = false
+                            if isRunning { engine.micRelease() }
+                        }
+                )
+        } else {
+            Button {
+                engine.micToggle()
+            } label: {
+                Label(engine.micOpen ? "Tap to Send" : "Tap to Talk",
+                      systemImage: engine.micOpen ? "mic.fill" : "mic")
+            }
+            .buttonStyle(.glass)
+            .tint(engine.micOpen ? .red : nil)
+            .disabled(!isRunning)
+        }
+    }
+
+    private func talkLabel(_ text: String) -> some View {
+        Label(text, systemImage: engine.micOpen ? "mic.fill" : "mic")
+            .foregroundStyle(engine.micOpen ? Color.red : Color.primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .glassEffect(engine.micOpen ? .regular.tint(.red.opacity(0.3)) : .regular, in: Capsule())
+            .opacity(isRunning ? 1 : 0.5)
+    }
+
     // MARK: - Per-chat quick config
 
     /// Changing either selector applies to the current chat only (the engine
@@ -354,6 +453,16 @@ struct ChatView: View {
     /// the global defaults.
     private var quickConfigControls: some View {
         HStack(spacing: 8) {
+            Picker(selection: micModeBinding) {
+                ForEach(MicMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            } label: {
+                Label("Mic", systemImage: "mic")
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+
             Picker(selection: modelBinding) {
                 ForEach(ChatView.modelChoices, id: \.alias) { choice in
                     Text(choice.name).tag(choice.alias)
@@ -411,6 +520,18 @@ struct ChatView: View {
                 let newModel = newAlias.isEmpty ? nil : newAlias
                 guard cfg.model != newModel else { return }
                 cfg.model = newModel
+                model.applyToSelectedChat(cfg)
+            }
+        )
+    }
+
+    private var micModeBinding: Binding<MicMode> {
+        Binding(
+            get: { model.effectiveConfig.micMode },
+            set: { newMode in
+                var cfg = model.effectiveConfig
+                guard cfg.micMode != newMode else { return }
+                cfg.micMode = newMode
                 model.applyToSelectedChat(cfg)
             }
         )

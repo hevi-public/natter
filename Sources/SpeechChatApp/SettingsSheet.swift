@@ -29,6 +29,21 @@ struct SettingsSheet: View {
                     TextField("Voice (engine default if empty)", text: voiceBinding)
                 }
 
+                Section {
+                    Picker("Mic mode", selection: $draft.micMode) {
+                        ForEach(MicMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Microphone")
+                } footer: {
+                    Text(micModeFootnote)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("Timing") {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -139,6 +154,17 @@ struct SettingsSheet: View {
     private var workspaceLabel: String {
         draft.workspaceDirectory.map { ($0 as NSString).abbreviatingWithTildeInPath }
             ?? "Workspace: launch directory"
+    }
+
+    private var micModeFootnote: String {
+        switch draft.micMode {
+        case .open:
+            return "Always listening; a pause in your speech sends automatically."
+        case .pushToTalk:
+            return "Hold Space (or the talk button) while speaking; release to send. An AirPods stem press toggles instead (hold is reserved by Siri)."
+        case .toggle:
+            return "Press Space, the talk button, or the AirPods stem to open the mic; press again to send."
+        }
     }
 
     private var capabilityFootnote: String {

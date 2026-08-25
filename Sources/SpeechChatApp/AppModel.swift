@@ -20,6 +20,12 @@ final class AppModel: ObservableObject {
     private let store: ChatStore
     private var transcriptSink: AnyCancellable?
     private var sessionIDSink: AnyCancellable?
+    /// AirPods stem / media-key routing for gated mic modes. Activated while
+    /// the engine runs with a non-open mic mode, released otherwise.
+    private let stemControl = StemControl()
+    /// Mic mode of the config the live engine was built with (ChatEngine
+    /// doesn't expose its config).
+    private(set) var currentMicMode: MicMode = .open
 
     /// Suppresses the store-write that a freshly-bound `$transcript` sink
     /// fires immediately (Combine replays the current value to a new
@@ -59,8 +65,10 @@ final class AppModel: ObservableObject {
 
         let initial = loaded[0]
         selectedConversationID = initial.id
-        let newEngine = ChatEngine(config: Self.engineConfig(for: initial, base: config), restoredTranscript: initial.turns)
+        let initialConfig = Self.engineConfig(for: initial, base: config)
+        let newEngine = ChatEngine(config: initialConfig, restoredTranscript: initial.turns)
         engine = newEngine
+        currentMicMode = initialConfig.micMode
 
         isRestoring = true
         bindEngine(to: initial.id)
@@ -73,10 +81,14 @@ final class AppModel: ObservableObject {
 
     func start() {
         guard let engine else { return }
+        if currentMicMode != .open {
+            stemControl.activate { [weak self] in self?.engine?.micToggle() }
+        }
         Task { await engine.start() }
     }
 
     func stop() {
+        stemControl.deactivate()
         engine?.stop()
     }
 
@@ -86,6 +98,7 @@ final class AppModel: ObservableObject {
     /// lost to the ~1s save window. Called from
     /// `AppDelegate.applicationWillTerminate`.
     func prepareForTermination() {
+        stemControl.deactivate()
         engine?.stop()
         store.saveNow(conversations)
     }
@@ -115,12 +128,14 @@ final class AppModel: ObservableObject {
 
         transcriptSink?.cancel()
         sessionIDSink?.cancel()
+        stemControl.deactivate()
         engine?.stop()
 
         var cfg = newConfig
         cfg.resumeSessionID = convo.claudeSessionID
         let newEngine = ChatEngine(config: cfg, restoredTranscript: convo.turns)
         engine = newEngine
+        currentMicMode = cfg.micMode
 
         isRestoring = true
         bindEngine(to: id)
@@ -150,6 +165,7 @@ final class AppModel: ObservableObject {
 
         transcriptSink?.cancel()
         sessionIDSink?.cancel()
+        stemControl.deactivate()
         engine?.stop()
 
         guard let id, let convo = conversations.first(where: { $0.id == id }) else {
@@ -158,8 +174,10 @@ final class AppModel: ObservableObject {
             return
         }
 
-        let newEngine = ChatEngine(config: Self.engineConfig(for: convo, base: config), restoredTranscript: convo.turns)
+        let engineConfig = Self.engineConfig(for: convo, base: config)
+        let newEngine = ChatEngine(config: engineConfig, restoredTranscript: convo.turns)
         engine = newEngine
+        currentMicMode = engineConfig.micMode
         selectedConversationID = id
 
         isRestoring = true
@@ -173,6 +191,7 @@ final class AppModel: ObservableObject {
         if id == selectedConversationID {
             transcriptSink?.cancel()
             sessionIDSink?.cancel()
+            stemControl.deactivate()
             engine?.stop()
             engine = nil
             selectedConversationID = nil
