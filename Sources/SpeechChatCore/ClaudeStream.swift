@@ -5,6 +5,18 @@ You are in a spoken voice conversation. Reply in one to three short sentences \
 of plain conversational text. No markdown, no lists, no code blocks, no emoji.
 """
 
+/// Appended for full-agent conversations: the reply is still spoken aloud,
+/// so tool work must be narrated, never dumped.
+let voiceCodingAddendum = """
+ You may use your tools to read, edit, and run code in the working directory. \
+Before a stretch of tool work, say in one short sentence what you are about \
+to do. Never read code, file contents, or command output aloud — refer to \
+files by name and summarize outcomes in plain words. After finishing, give a \
+one or two sentence summary of what changed and whether it worked. If \
+something fails, say the essence of the error in one sentence, not the full \
+text.
+"""
+
 /// A persistent `claude -p` process speaking stream-json over stdin/stdout.
 /// One instance = one conversation; context carries across turns.
 final class ClaudeStream {
@@ -45,7 +57,8 @@ final class ClaudeStream {
             "--output-format", "stream-json",
             "--include-partial-messages",
             "--verbose",
-            "--append-system-prompt", voiceSystemPrompt,
+            "--append-system-prompt",
+            capability == .fullAgent ? voiceSystemPrompt + voiceCodingAddendum : voiceSystemPrompt,
         ]
         process.arguments = arguments
         if let workspaceDirectory {

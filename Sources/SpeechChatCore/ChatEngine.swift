@@ -212,6 +212,11 @@ public final class ChatEngine: ObservableObject {
     }
 
     /// Tears everything down; safe to call more than once.
+    /// Lowercased alphanumerics only, so "Hello.text," and "hello text" compare equal.
+    static func dedupNormalize(_ text: String) -> String {
+        String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+    }
+
     public func stop() {
         if running { stopInternal() }
         status = .idle
@@ -505,6 +510,10 @@ public final class ChatEngine: ObservableObject {
                 // are ignored as echo/noise everywhere.
                 if speaking, !aecActive { return }
                 guard text.count >= 4 else { return }
+                // While Claude is silently working (tools running, nothing
+                // playing), demand a longer utterance before cancelling — a
+                // cough or side remark shouldn't kill a coding task mid-run.
+                if inTurn, !speaking, !isContinuation(), text.count < 12 { return }
                 if isContinuation() {
                     continueUtterance()
                 } else {
@@ -513,7 +522,26 @@ public final class ChatEngine: ObservableObject {
             }
             lastActivity = Date()
             if isFinal {
-                if !text.isEmpty { finals.append(text) }
+                if !text.isEmpty {
+                    // The recognizer sometimes re-emits finals covering audio
+                    // it already finalized (speech continuing through a short
+                    // pause), with punctuation/capitalization differences.
+                    // Compare normalized: an extended re-emission replaces the
+                    // previous final; a subset re-emission is dropped.
+                    let newNorm = Self.dedupNormalize(text)
+                    if let last = finals.last {
+                        let lastNorm = Self.dedupNormalize(last)
+                        if newNorm.hasPrefix(lastNorm) {
+                            finals[finals.count - 1] = text
+                        } else if lastNorm.hasSuffix(newNorm) || lastNorm == newNorm {
+                            // already covered by the previous final
+                        } else {
+                            finals.append(text)
+                        }
+                    } else {
+                        finals.append(text)
+                    }
+                }
                 volatileText = ""
             } else {
                 volatileText = text

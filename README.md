@@ -35,6 +35,10 @@ speechtest listen --api classic --locale en-US
 # Voice conversation with Claude (needs the claude CLI on PATH)
 speechtest chat                                   # speak, pause, Claude answers aloud
 speechtest chat --engine qwen --voice serena      # different TTS voice
+
+# Voice coding: full agent pinned to a workspace (edits + Seatbelt-sandboxed shell)
+speechtest chat --capability full --workspace ~/Projects/myapp
+#   --capability read-only|edit|full, --private-folders "~/Documents,…"|none
 ```
 
 ## The APIs being compared
