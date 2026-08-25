@@ -43,8 +43,25 @@ final class ClaudeStream {
         privateFolders: [String] = ChatConfig.defaultPrivateFolders
     ) throws {
         (events, eventsBuilder) = AsyncStream<StreamEvent>.makeStream()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        var arguments = ["claude", "-p"]
+        // Launch a concrete claude executable resolved from known-good
+        // install locations first — never `env claude` through PATH, where a
+        // stale npm install under a version manager's old node shadowed the
+        // real installation (observed: nvm v23 bin held a pre-stream-json
+        // claude while the current one lived in /opt/homebrew/bin).
+        var environment = ProcessInfo.processInfo.environment
+        var arguments: [String]
+        if let claudeExecutable = ClaudeStream.resolveClaudeExecutable() {
+            process.executableURL = URL(fileURLWithPath: claudeExecutable)
+            arguments = ["-p"]
+            // Keep the executable's own directory first in the child PATH so
+            // a launcher that shells out to `node` finds a matching one.
+            let binDirectory = URL(fileURLWithPath: claudeExecutable).deletingLastPathComponent().path
+            environment["PATH"] = binDirectory + ":" + (environment["PATH"] ?? "")
+        } else {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            arguments = ["claude", "-p"]
+        }
+        process.environment = environment
         if let model {
             arguments += ["--model", model]
         }
@@ -94,6 +111,21 @@ final class ClaudeStream {
             builder.yield(.died("exit status \(process.terminationStatus)"))
         }
         try process.run()
+    }
+
+    /// The claude executable, preferring canonical install locations over
+    /// PATH (where stale installs can shadow the real one).
+    static func resolveClaudeExecutable() -> String? {
+        let home = NSHomeDirectory()
+        var candidates = [
+            "/opt/homebrew/bin/claude",
+            home + "/.claude/local/claude",
+            home + "/.local/bin/claude",
+            "/usr/local/bin/claude",
+        ]
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        candidates += path.split(separator: ":").map { String($0) + "/claude" }
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     /// Maps a capability level + private-folder list to claude launch flags.

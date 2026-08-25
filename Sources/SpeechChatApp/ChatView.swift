@@ -392,12 +392,15 @@ struct ChatView: View {
 
     /// Aliases understood by `claude --model`; "" means no flag, i.e. the
     /// user's Claude Code default model.
+    // Exact model IDs, not aliases: alias resolution (and the settings.json
+    // default "claude-fable-5[1m]") started 404ing after an account re-login
+    // (2026-08-25), while exact IDs kept working.
     private static let modelChoices: [(name: String, alias: String)] = [
         ("Default", ""),          // no --model flag → ~/.claude/settings.json "model"
-        ("Fable 5", "fable"),
-        ("Opus", "opus"),
-        ("Sonnet", "sonnet"),
-        ("Haiku", "haiku"),
+        ("Fable 5", "claude-fable-5"),
+        ("Opus 5", "claude-opus-5"),
+        ("Sonnet 5", "claude-sonnet-5"),
+        ("Haiku 4.5", "claude-haiku-4-5-20251001"),
     ]
 
     private var modelBinding: Binding<String> {

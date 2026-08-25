@@ -9,7 +9,7 @@ public struct ChatConfig: Sendable {
     public var ttsEngine: String = "kokoro"      // "kokoro" | "qwen" | "apple"
     public var ttsVoice: String? = nil            // engine-specific voice name
     public var localeID: String? = nil            // STT locale, nil = current
-    public var pauseSeconds: Double = 0.8         // silence that ends an utterance
+    public var pauseSeconds: Double = 1.4         // silence that ends an utterance
     public var newThoughtSeconds: Double = 4.0    // continuation window after a send
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
@@ -180,6 +180,9 @@ public final class ChatEngine: ObservableObject {
     private var replyBuffer = ""
     private var lastSentUtterance = ""
     private var lastSentFinals: [String] = []
+    /// Reply audio sentences fully played since the last send — the "has the
+    /// user actually heard an answer" signal that bounds continuations.
+    private var turnAudioFinishedCount = 0
     private var turnStartedAt = Date.distantPast
     private var turnSentenceCount = 0
     // The user bubble is appended at send time (and withdrawn by an invisible
@@ -692,6 +695,12 @@ public final class ChatEngine: ObservableObject {
                 } else {
                     bargeIn()
                 }
+            } else if isContinuation(), text.count >= 4 {
+                // Turn already completed but its audio hasn't reached the
+                // user yet (still synthesizing / queued): resuming speech
+                // reclaims the utterance the same way — the reply is
+                // discarded unheard and the merged thought re-sends.
+                continueUtterance()
             }
             // Empty volatile updates (background noise the recognizer decides
             // isn't words) must not reset the silence timer, or a noisy room
@@ -870,8 +879,10 @@ public final class ChatEngine: ObservableObject {
             }
             inTurn = false
             replyBuffer = ""
-            lastSentUtterance = ""
-            lastSentFinals.removeAll()
+            // lastSentUtterance deliberately survives turn completion: the
+            // reply audio may still be synthesizing/queued, and speech that
+            // resumes before any of it is heard reclaims the utterance as a
+            // continuation (isContinuation gates on turnAudioFinishedCount).
             lastActivity = Date()
             if running, !speaking { status = .listening }
 
@@ -895,6 +906,7 @@ public final class ChatEngine: ObservableObject {
 
         case .spokenEnd:
             speaking = false
+            turnAudioFinishedCount += 1
             lastActivity = Date()
             if !aecActive {
                 echoCooldownUntil = Date().addingTimeInterval(2.0)
@@ -929,17 +941,21 @@ public final class ChatEngine: ObservableObject {
     /// The user resumed talking right after an eager send, before the reply
     /// got anywhere — they weren't done. Cancel the reply and put the sent
     /// fragment back so their continuing speech extends it into one utterance.
+    /// A resumed thought counts as a continuation of the just-sent utterance
+    /// while (a) the send is recent and (b) the user hasn't HEARD a full reply
+    /// sentence yet. What claude has silently generated is irrelevant — text
+    /// costs nothing to cancel; audio the user already listened to means they
+    /// were answered, so their speech is a new thought.
     private func isContinuation() -> Bool {
-        inTurn
-            && !lastSentUtterance.isEmpty
-            && turnSentenceCount < 2
+        !lastSentUtterance.isEmpty
+            && turnAudioFinishedCount == 0
             && Date().timeIntervalSince(turnStartedAt) < config.newThoughtSeconds
     }
 
     private func continueUtterance() {
-        log("CONTINUE [restoring \(lastSentFinals.count) segments]")
+        log("CONTINUE [restoring \(lastSentFinals.count) segments, turn=\(inTurn ? 1 : 0)]")
         interruptPlayback()
-        claude?.interrupt()
+        if inTurn { claude?.interrupt() }
         inTurn = false
         // Restore the original finalized segments (not the joined string) so
         // the recognizer's extended re-emission of the last segment still
@@ -950,17 +966,18 @@ public final class ChatEngine: ObservableObject {
         partialText = lastSentUtterance
         lastSentUtterance = ""
         lastSentFinals.removeAll()
-        // The cancelled send's bubble always comes back out — its words are a
-        // prefix of the merged utterance that re-appears on the re-send, so
-        // leaving it would duplicate them. The seam only gets a notice if the
-        // reply had already surfaced in the transcript.
-        let hadVisibleReply = turnsAppended
+        // Invisible repair: since no reply audio was heard (isContinuation
+        // guarantees it), both the cancelled send's bubble AND the partial
+        // reply bubble come out — the merged re-send replaces them wholesale.
         if let id = currentUserTurnID {
             transcript.removeAll { $0.id == id }
         }
         currentUserTurnID = nil
-        markAssistantTurnComplete()
-        if hadVisibleReply { appendNotice("[continuing]") }
+        if let id = currentAssistantTurnID {
+            transcript.removeAll { $0.id == id }
+        }
+        currentAssistantTurnID = nil
+        turnsAppended = false
         if running { status = .listening }
     }
 
@@ -1017,6 +1034,7 @@ public final class ChatEngine: ObservableObject {
         lastSentFinals = segments
         turnStartedAt = Date()
         turnSentenceCount = 0
+        turnAudioFinishedCount = 0
         turnsAppended = false
         currentAssistantTurnID = nil
         partialText = ""
