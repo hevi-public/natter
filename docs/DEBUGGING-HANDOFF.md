@@ -289,6 +289,21 @@ freeze saga summary). If a freeze is EVER seen from the bundle, the
 "bundled = normal event-loop treatment" assumption failed — drop the
 bundle guard in EventLoopWaker.start() and re-diagnose.
 
+**Round 10 — bundle theory falsified; waker unconditional.** First bundled
+sessions froze identically; the tick instrumentation measured it exactly
+(`tick consumer lag 6.8s (produced but not handled)`, burst-drained at a
+keypress). The EventLoopWaker's bundle guard is removed — the NSEvent
+poke runs in every mode while a conversation is active and is the
+STANDING fix (250ms worst-case suppression). Also that round: bundled
+claude died instantly on resume — claude keys sessions to cwd and `open`
+starts apps at "/"; the app now pins claude's cwd to the project root
+when no workspace is chosen, and claude's stderr tail rides in the
+died() reason (was discarded). WHY macOS suppresses even a bundled,
+latency-asserted, priority-normal app is the remaining open question —
+academic while the waker runs; if anyone resumes it: suspects are
+occluded-window App Nap overriding beginActivity, and the macOS 26
+AppKit UpdateCycle.
+
 Same trace, second kill: `CONTINUE via=energy lvl=0.0079 floor=0.0010`
 right after each reply started — the bot's own playback residue (0.008)
 sits ~8x ABOVE this user's speech level (0.001), so energy barge-in

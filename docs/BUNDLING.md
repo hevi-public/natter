@@ -57,11 +57,17 @@ wake a keypress delivers. This is an established pattern (Firefox wakes
 the native macOS loop the same way — Mozilla bug 1690687). It eliminated
 the freezes immediately, user-verified.
 
-A proper bundle gets normal event-loop treatment from macOS, which is why
-bundling is the permanent fix. The waker stays in the code but **disables
-itself when running from a .app** — if a freeze is ever observed from the
-bundle, that assumption failed: re-enable the waker (drop the bundle guard
-in `EventLoopWaker.start()`) and re-open the investigation.
+**Update — the bundle did NOT fix the suppression.** The first bundled
+sessions showed the identical signature, now precisely measured by the
+tick instrumentation: `tick consumer lag 6.8s (produced but not handled)`,
+burst-drained on a keypress. The "bundled apps get normal event-loop
+treatment" assumption was falsified, so the waker is **unconditional** —
+it runs in every mode while a conversation is active and IS the standing
+fix, capping suppression windows at 250ms. Why macOS suppresses even a
+bundled, latency-asserted app remains an open question (suspects:
+occluded-window App Nap overriding the assertion; the macOS 26 AppKit
+UpdateCycle) — academic while the waker runs. The bundle remains
+worthwhile anyway: stable TCC identity, sane activation, a real app.
 
 ## Signing, TCC, and rebuilds
 

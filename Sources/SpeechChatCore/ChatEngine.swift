@@ -285,6 +285,7 @@ public final class ChatEngine: ObservableObject {
     /// (observed in the field: a 13.5s stall queued every event, then burst).
     private var lastTickAt = Date.distantPast
     private var lastHoldLogAt = Date.distantPast
+    private var lastLagLogAt = Date.distantPast
 
     // MARK: debug log
     //
@@ -1095,8 +1096,12 @@ public final class ChatEngine: ObservableObject {
             // everything (transcripts, play ends, sends) queued behind it.
             // The produced timestamp separates the failure modes exactly:
             // consumer lag = ticks were made but sat unconsumed.
+            // Rate-limited: a stall drains its whole tick backlog in one
+            // burst, and the first drained tick carries the largest lag —
+            // one line per burst says everything 19 lines said.
             let consumerLag = Date().timeIntervalSince(produced)
-            if consumerLag > 1.0 {
+            if consumerLag > 1.0, Date().timeIntervalSince(lastLagLogAt) > 2.0 {
+                lastLagLogAt = Date()
                 log("tick consumer lag \(String(format: "%.1f", consumerLag))s (produced but not handled)")
             }
             if lastTickAt != Date.distantPast {
