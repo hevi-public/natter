@@ -161,9 +161,9 @@ struct SettingsSheet: View {
         case .open:
             return "Always listening; a pause in your speech sends automatically."
         case .pushToTalk:
-            return "Hold Space (or the talk button) while speaking; release to send. An AirPods stem press toggles instead (hold is reserved by Siri)."
+            return "Hold Space (or the talk button) while speaking; release to send. Space types instead only once you've started writing in the message field. An AirPods stem press toggles instead (hold is reserved by Siri)."
         case .toggle:
-            return "Press Space, the talk button, or the AirPods stem to open the mic; press again to send."
+            return "Press Space, the talk button, or the AirPods stem to open the mic; press again to send. Space types instead only once you've started writing in the message field."
         }
     }
 

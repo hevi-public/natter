@@ -92,7 +92,11 @@ gated, and close-and-send runs a 600ms finalize grace then forceSend (which
 promotes the volatile). Opening the mic over a playing/pending reply
 barges/continues (`via=mic press`). App: Space = hold-to-talk (ptt) or
 press-to-toggle via a local NSEvent monitor (key-up needs it), talk button
-next to Send Now, per-chat quick picker + settings section. AirPods stem:
+next to Send Now, per-chat quick picker + settings section. The message
+field holds keyboard focus ~permanently once clicked, so the talk key works
+whenever the draft is EMPTY, focused or not — Space only types after a
+message has been started (field report: focused field swallowed Space
+entirely in the first build of this). AirPods stem:
 `StemControl` registers as system Now Playing while a gated-mode
 conversation runs and maps play/pause commands (= stem press) to
 `micToggle()` — stem hold is OS-reserved (Siri), and the stem stops

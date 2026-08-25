@@ -77,10 +77,14 @@ struct ChatView: View {
         keyMonitor = nil
     }
 
-    /// Returning nil consumes the event; everything unhandled passes through
-    /// (including all keys while the text field is focused).
+    /// Returning nil consumes the event; everything unhandled passes through.
+    /// The message field owning focus must not disable the talk key — the
+    /// field holds focus more or less permanently once clicked (field bug):
+    /// Space drives the mic whenever the draft is EMPTY, and only types once
+    /// a message has actually been started (no message begins with a space).
     private func handleSpaceKey(_ event: NSEvent) -> NSEvent? {
-        guard micMode != .open, isRunning, !draftFieldFocused,
+        guard micMode != .open, isRunning,
+              !draftFieldFocused || draftText.isEmpty,
               event.keyCode == 49 /* space */,
               event.modifierFlags.intersection([.command, .option, .control]).isEmpty
         else { return event }
