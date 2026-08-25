@@ -90,15 +90,27 @@ final class AppModel: ObservableObject {
         store.saveNow(conversations)
     }
 
-    /// Stops the current engine and replaces it with a fresh one built from
-    /// `newConfig`, preserving the selected conversation's session/transcript.
-    /// Called from the settings sheet's Apply action.
+    /// Settings sheet Apply: the new config becomes the global base (used by
+    /// new conversations) and is applied to the selected conversation.
     func apply(config newConfig: ChatConfig) {
         config = newConfig
+        applyToSelectedChat(newConfig)
+    }
 
+    /// Stops the current engine and replaces it with a fresh one built from
+    /// `newConfig`, preserving the selected conversation's session/transcript
+    /// and restarting the engine if it was running. Leaves the global base
+    /// config untouched — used by the per-chat quick selectors.
+    func applyToSelectedChat(_ newConfig: ChatConfig) {
         guard let id = selectedConversationID,
               let convo = conversations.first(where: { $0.id == id }) else {
             return
+        }
+
+        let wasRunning: Bool
+        switch engine?.status {
+        case .none, .idle, .failed: wasRunning = false
+        default: wasRunning = true
         }
 
         transcriptSink?.cancel()
@@ -115,6 +127,8 @@ final class AppModel: ObservableObject {
         isRestoring = false
 
         updateConversation(id) { $0.configSnapshot = ConversationConfigSnapshot(newConfig) }
+
+        if wasRunning { start() }
     }
 
     // MARK: - Conversation management

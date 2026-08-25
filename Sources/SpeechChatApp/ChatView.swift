@@ -1,5 +1,6 @@
 import SwiftUI
 import SpeechChatCore
+import UniformTypeIdentifiers
 
 struct ChatView: View {
     @EnvironmentObject private var model: AppModel
@@ -7,6 +8,7 @@ struct ChatView: View {
 
     @State private var draftText = ""
     @State private var showingSettings = false
+    @State private var showingFolderPicker = false
     @State private var isPinnedToBottom = true
     @FocusState private var draftFieldFocused: Bool
 
@@ -307,6 +309,8 @@ struct ChatView: View {
                     .disabled(!canInterrupt)
 
                     Spacer()
+
+                    quickConfigControls
                 }
             }
 
@@ -334,6 +338,58 @@ struct ChatView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Per-chat quick config
+
+    /// Changing either selector applies to the current chat only (the engine
+    /// restarts with the session resumed); the settings sheet still controls
+    /// the global defaults.
+    private var quickConfigControls: some View {
+        HStack(spacing: 8) {
+            Picker(selection: capabilityBinding) {
+                ForEach(CapabilityLevel.allCases) { level in
+                    Text(level.displayName).tag(level)
+                }
+            } label: {
+                Label("Capability", systemImage: "shield.lefthalf.filled")
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+
+            Button {
+                showingFolderPicker = true
+            } label: {
+                Label(workspaceName, systemImage: "folder")
+                    .lineLimit(1)
+            }
+            .buttonStyle(.glass)
+            .fileImporter(isPresented: $showingFolderPicker, allowedContentTypes: [.folder]) { result in
+                guard case .success(let url) = result else { return }
+                var cfg = model.effectiveConfig
+                cfg.workspaceDirectory = url.path
+                model.applyToSelectedChat(cfg)
+            }
+        }
+    }
+
+    private var capabilityBinding: Binding<CapabilityLevel> {
+        Binding(
+            get: { model.effectiveConfig.capability },
+            set: { newLevel in
+                var cfg = model.effectiveConfig
+                guard cfg.capability != newLevel else { return }
+                cfg.capability = newLevel
+                model.applyToSelectedChat(cfg)
+            }
+        )
+    }
+
+    private var workspaceName: String {
+        guard let path = model.effectiveConfig.workspaceDirectory, !path.isEmpty else {
+            return "No Folder"
+        }
+        return URL(fileURLWithPath: path).lastPathComponent
     }
 
     private var inputPrompt: Text {
