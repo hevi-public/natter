@@ -11,6 +11,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var conversations: [Conversation] = []
     @Published private(set) var selectedConversationID: UUID?
     @Published private(set) var engine: ChatEngine?
+    /// The engine's MainActor mirror — the only thing views observe. Always
+    /// assigned in the same synchronous stretch as `engine`; the pair must
+    /// never be updated independently. (G8)
+    @Published private(set) var viewModel: EngineViewModel?
 
     /// Base config used for brand-new conversations and as the settings
     /// sheet's starting point; conversations with their own `configSnapshot`
@@ -69,8 +73,9 @@ final class AppModel: ObservableObject {
         let initial = loaded[0]
         selectedConversationID = initial.id
         let initialConfig = Self.engineConfig(for: initial, base: config)
-        let newEngine = ChatEngine(config: initialConfig, restoredTranscript: initial.turns)
+        let (newEngine, newVM) = ChatEngine.make(config: initialConfig, restoredTranscript: initial.turns)
         engine = newEngine
+        viewModel = newVM
         currentMicMode = initialConfig.micMode
 
         isRestoring = true
@@ -154,9 +159,13 @@ final class AppModel: ObservableObject {
 
         var cfg = newConfig
         cfg.resumeSessionID = convo.claudeSessionID
-        let newEngine = ChatEngine(config: Self.withDefaultWorkspace(cfg), restoredTranscript: convo.turns)
-        if let pendingSpeech { newEngine.restorePendingSpeech(pendingSpeech) }
+        let (newEngine, newVM) = ChatEngine.make(
+            config: Self.withDefaultWorkspace(cfg),
+            restoredTranscript: convo.turns,
+            restoredPendingSpeech: pendingSpeech
+        )
         engine = newEngine
+        viewModel = newVM
         currentMicMode = cfg.micMode
 
         isRestoring = true
@@ -205,13 +214,15 @@ final class AppModel: ObservableObject {
 
         guard let id, let convo = conversations.first(where: { $0.id == id }) else {
             engine = nil
+            viewModel = nil
             selectedConversationID = nil
             return
         }
 
         let engineConfig = Self.engineConfig(for: convo, base: config)
-        let newEngine = ChatEngine(config: engineConfig, restoredTranscript: convo.turns)
+        let (newEngine, newVM) = ChatEngine.make(config: engineConfig, restoredTranscript: convo.turns)
         engine = newEngine
+        viewModel = newVM
         currentMicMode = engineConfig.micMode
         selectedConversationID = id
 
@@ -230,6 +241,7 @@ final class AppModel: ObservableObject {
             stemControl.deactivate()
             engine?.stop()
             engine = nil
+            viewModel = nil
             selectedConversationID = nil
         }
 
@@ -244,9 +256,9 @@ final class AppModel: ObservableObject {
     // MARK: - Engine <-> store binding
 
     private func bindEngine(to conversationID: UUID) {
-        guard let engine else { return }
+        guard let viewModel else { return }
 
-        transcriptSink = engine.$transcript
+        transcriptSink = viewModel.$transcript
             .sink { [weak self] turns in
                 guard let self, !self.isRestoring else { return }
                 self.updateConversation(conversationID) { convo in
@@ -262,7 +274,7 @@ final class AppModel: ObservableObject {
                 }
             }
 
-        sessionIDSink = engine.$claudeSessionID
+        sessionIDSink = viewModel.$claudeSessionID
             .compactMap { $0 }
             .sink { [weak self] sessionID in
                 guard let self else { return }

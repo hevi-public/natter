@@ -43,6 +43,26 @@ final class GateFlag: @unchecked Sendable {
     }
 }
 
+/// Thread-safe box for a value shared between the engine actor and its
+/// nonisolated control surface — the Event-stream continuation lives here so
+/// sendNow()/micPress()/… can stay synchronous and callable from anywhere.
+/// Same pattern as Epoch/GateFlag. (G1)
+final class LockedBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func get() -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+    func set(_ newValue: Value) {
+        lock.lock()
+        defer { lock.unlock() }
+        value = newValue
+    }
+}
+
 /// Removes complete sentences from the front of the buffer and returns them.
 /// A sentence ends at . ! ? followed by whitespace (so "3.5" survives), or at
 /// a newline. Trailing text without a terminator stays in the buffer.

@@ -54,18 +54,18 @@ func runChat(_ args: [String]) async throws {
 
 @MainActor
 private func runChatLoop(config: ChatConfig) async throws {
-    let engine = ChatEngine(config: config)
+    let (engine, viewModel) = ChatEngine.make(config: config)
     let renderer = TerminalChatRenderer()
     let (quitEvents, quitBuilder) = AsyncStream<Void>.makeStream()
 
     var cancellables: Set<AnyCancellable> = []
-    engine.$transcript
+    viewModel.$transcript
         .sink { renderer.render($0) }
         .store(in: &cancellables)
-    engine.$partialText
+    viewModel.$partialText
         .sink { renderer.renderPartial($0) }
         .store(in: &cancellables)
-    engine.$status
+    viewModel.$status
         .dropFirst()
         .sink { status in
             if case .failed = status { quitBuilder.yield(()) }

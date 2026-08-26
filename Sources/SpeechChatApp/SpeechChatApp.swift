@@ -43,8 +43,8 @@ struct SpeechChatApp: App {
                     .environmentObject(model)
             } detail: {
                 Group {
-                    if let engine = model.engine {
-                        ChatView(engine: engine)
+                    if let engine = model.engine, let viewModel = model.viewModel {
+                        ChatView(viewModel: viewModel, engine: engine)
                             .id(model.selectedConversationID)
                     } else {
                         EmptyConversationView()
