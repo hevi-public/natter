@@ -50,11 +50,22 @@ public struct UISnapshot: Sendable {
     /// returned by `stop()`, never this field.
     public let pendingSpeechText: String?
 
+    /// Monotonic emission counter (per engine; seed = 0, first emission = 1).
+    /// apply() drops frames older than the last applied one — the rescue path
+    /// can overtake a pump job that was resumed with a frame and then starved
+    /// before applying it; without this guard that job would roll the UI
+    /// backward when a real keypress finally drains it.
+    public let seq: UInt64
+    /// When the engine emitted this frame. Apply-side lag = Date() - emittedAt
+    /// is the direct measurement of MainActor mirror starvation.
+    public let emittedAt: Date
+
     public init(
         status: ChatStatus, transcript: [ChatTurn],
         transcriptRevision: UInt64, structureRevision: UInt64,
         partialText: String, micOpen: Bool,
-        claudeSessionID: String?, pendingSpeechText: String?
+        claudeSessionID: String?, pendingSpeechText: String?,
+        seq: UInt64, emittedAt: Date
     ) {
         self.status = status
         self.transcript = transcript
@@ -64,6 +75,8 @@ public struct UISnapshot: Sendable {
         self.micOpen = micOpen
         self.claudeSessionID = claudeSessionID
         self.pendingSpeechText = pendingSpeechText
+        self.seq = seq
+        self.emittedAt = emittedAt
     }
 }
 
@@ -156,6 +169,27 @@ public final class EngineViewModel: ObservableObject {
 
     private var pumpTask: Task<Void, Never>?
 
+    /// The engine's newest-emitted snapshot, for the rescue path. Read by
+    /// drainLatest() from ChatView's NSEvent monitor — main-thread code that
+    /// demonstrably runs while queued MainActor jobs starve (round-11 v3).
+    private var rescueSource: LockedBox<UISnapshot?>?
+
+    /// Routed to engine.noteExternal by make() — instrumentation lands in the
+    /// flight recorder ON THE ACTOR, which stays alive during freezes, so the
+    /// lines are stamped in near-real-time.
+    var diagnostics: ((String) -> Void)?
+
+    private var lastAppliedSeq: UInt64
+    private var staleSkips = 0
+    /// Oldest transcript apply not yet confirmed by a SwiftUI update pass:
+    /// (revision, when first applied, emit→apply lag of that first apply).
+    private var pendingRender: (rev: UInt64, at: Date, emitLag: TimeInterval)?
+    private var lastUILagLogAt = Date.distantPast
+    private var lastRenderStaleLogAt = Date.distantPast
+    private var lastRenderObservedLogAt = Date.distantPast
+
+    enum ApplySource: String { case pump, rescue }
+
     public init(seed: UISnapshot) {
         status = seed.status
         transcript = seed.transcript
@@ -165,6 +199,7 @@ public final class EngineViewModel: ObservableObject {
         micOpen = seed.micOpen
         claudeSessionID = seed.claudeSessionID
         pendingSpeechText = seed.pendingSpeechText
+        lastAppliedSeq = seed.seq
     }
 
     /// Called once by ChatEngine.make(). Starts the MainActor pump. The pump
@@ -178,12 +213,13 @@ public final class EngineViewModel: ObservableObject {
     /// (2) this VM's own deinit cancels the pump task (cancellation DOES
     ///     unpark a suspended AsyncStream `for await` — verified).
     /// Never remove either believing the other suffices.
-    func attach(to snapshots: AsyncStream<UISnapshot>) {
+    func attach(to snapshots: AsyncStream<UISnapshot>, rescue: LockedBox<UISnapshot?>) {
         guard pumpTask == nil else { return }
+        rescueSource = rescue
         pumpTask = Task { @MainActor [weak self] in
             for await snapshot in snapshots {
                 guard let self else { return }
-                self.apply(snapshot)
+                self.apply(snapshot, via: .pump)
             }
         }
     }
@@ -201,16 +237,79 @@ public final class EngineViewModel: ObservableObject {
     /// Every @Published assignment is guarded — @Published fires
     /// objectWillChange on EVERY assignment, equal or not, and the sinks
     /// hanging off these publishers must fire no more often than today.
-    func apply(_ s: UISnapshot) {
+    func apply(_ s: UISnapshot, via source: ApplySource) {
+        // Monotonic guard: never apply a frame older than one already applied
+        // (rescue can overtake a starved pump job holding an earlier frame).
+        guard s.seq >= lastAppliedSeq else {
+            staleSkips += 1
+            return
+        }
+        // The rescue re-reads the SAME box 4x/s, and the engine only emits
+        // when UI state actually moved — so during any quiet stretch the box
+        // legitimately holds a frame many seconds old. Re-applying it is a
+        // harmless no-op, but MEASURING it is not: an unqualified age check
+        // would report "lag" for every idle second and bury the real signal.
+        // Lag is only meaningful for a frame that is genuinely new to us.
+        let isNewFrame = s.seq > lastAppliedSeq
+        lastAppliedSeq = s.seq
+        let age = Date().timeIntervalSince(s.emittedAt)
+        // Mirror of the engine's `tick consumer lag` line, for the UI leg:
+        // >1s emit→apply lag = the mirror is starving. via= says which path
+        // finally moved it. Rate-limited like the tick line (2s).
+        if isNewFrame, age > 1.0, Date().timeIntervalSince(lastUILagLogAt) > 2.0 {
+            lastUILagLogAt = Date()
+            diagnostics?("ui snapshot lag \(String(format: "%.1f", age))s via=\(source.rawValue) seq=\(s.seq) rev=\(s.transcriptRevision) skips=\(staleSkips) (emitted but not applied)")
+        }
         if status != s.status { status = s.status }
         if transcriptRevision != s.transcriptRevision {   // O(1), never compares the array
             transcriptRevision = s.transcriptRevision
             structureRevision = s.structureRevision
             transcript = s.transcript
+            // Leg 2 of the measurement: this apply is not confirmed until a
+            // SwiftUI update pass consumes it (noteRenderPass). Keep the
+            // OLDEST unconfirmed 'at' so `ui render stale` reports the full
+            // age of the stall, not the age of the newest frame in it.
+            if pendingRender == nil {
+                pendingRender = (s.transcriptRevision, Date(), age)
+            } else {
+                pendingRender!.rev = s.transcriptRevision   // keep oldest 'at'
+            }
         }
         if partialText != s.partialText { partialText = s.partialText }
         if micOpen != s.micOpen { micOpen = s.micOpen }
         if claudeSessionID != s.claudeSessionID { claudeSessionID = s.claudeSessionID }
         pendingSpeechText = s.pendingSpeechText           // plain var, no publish
+    }
+
+    /// Synchronous rescue: apply the newest engine snapshot NOW, from runloop
+    /// event dispatch (ChatView's monitor), bypassing the starved queued-job
+    /// path. Idempotent — same apply(), same guards — and ordered (seq).
+    /// Also the real-time reporter for "applied but never rendered": this is
+    /// the only main-thread code guaranteed to run during starvation.
+    public func drainLatest() {
+        if let snap = rescueSource?.get() {
+            apply(snap, via: .rescue)
+        }
+        if let pending = pendingRender {
+            let staleFor = Date().timeIntervalSince(pending.at)
+            if staleFor > 1.0, Date().timeIntervalSince(lastRenderStaleLogAt) > 2.0 {
+                lastRenderStaleLogAt = Date()
+                diagnostics?("ui render stale \(String(format: "%.1f", staleFor))s rev=\(pending.rev) (applied but not rendered)")
+            }
+        }
+    }
+
+    /// Called from ChatView's `.onChange(of: viewModel.transcript)` — which
+    /// runs inside a SwiftUI update transaction, proving the view graph
+    /// consumed the applied transcript. (Pixels additionally need a CA
+    /// commit — see the waker's loopObs counter for that precondition.)
+    public func noteRenderPass() {
+        guard let pending = pendingRender else { return }
+        pendingRender = nil
+        // Only interesting when the confirmed apply was starvation-era.
+        if pending.emitLag > 1.0, Date().timeIntervalSince(lastRenderObservedLogAt) > 2.0 {
+            lastRenderObservedLogAt = Date()
+            diagnostics?("ui render observed rev=\(pending.rev) after=\(String(format: "%.1f", Date().timeIntervalSince(pending.at)))s emitLag=\(String(format: "%.1f", pending.emitLag))s")
+        }
     }
 }

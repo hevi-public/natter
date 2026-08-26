@@ -136,8 +136,13 @@ public actor ChatEngine {
     // MARK: snapshot stream (see UIBridge.swift)
     public nonisolated let snapshots: AsyncStream<UISnapshot>
     private nonisolated let snapshotOut: AsyncStream<UISnapshot>.Continuation
+    /// Newest emitted snapshot, for the MainActor rescue path (see
+    /// EngineViewModel.drainLatest). Written on every emission; internal so
+    /// make() can hand it to the VM. Cheap: one NSLock + a COW struct copy.
+    nonisolated let latestSnapshot = LockedBox<UISnapshot?>(nil)
     private var uiDirty = false
     private var lastPublishedRevision: UInt64 = 0
+    private var snapshotSeq: UInt64 = 0
 
     private let config: ChatConfig
 
@@ -207,7 +212,9 @@ public actor ChatEngine {
             partialText: pending ?? "",
             micOpen: true,
             claudeSessionID: nil,
-            pendingSpeechText: pending
+            pendingSpeechText: pending,
+            seq: 0,                    // first real emission is 1 (see apply's seq guard)
+            emittedAt: Date()
         )
     }
 
@@ -228,7 +235,13 @@ public actor ChatEngine {
             restoredTranscript: restoredTranscript,
             restoredPendingSpeech: restoredPendingSpeech
         )
-        viewModel.attach(to: engine.snapshots)
+        viewModel.attach(to: engine.snapshots, rescue: engine.latestSnapshot)
+        // The VM's UI-lag instrumentation lands in the SAME flight recorder as
+        // the engine's own lines. noteExternal is nonisolated and yields an
+        // .appNote, whose handler only log()s — no UI state touched, so no
+        // snapshot emission and no feedback loop. Lines yielded while the
+        // engine is not running are dropped, as for the waker's stats.
+        viewModel.diagnostics = { [weak engine] line in engine?.noteExternal(line) }
         return (engine, viewModel)
     }
 
@@ -1088,7 +1101,13 @@ public actor ChatEngine {
         guard uiDirty else { return }
         uiDirty = false
         lastPublishedRevision = transcriptLog.revision
-        snapshotOut.yield(makeSnapshot())
+        snapshotSeq &+= 1
+        let snap = makeSnapshot()
+        // Two destinations for the same frame: the stream feeds the VM's
+        // queued-job pump (starves with the MainActor), the box feeds the
+        // synchronous rescue drain from ChatView's event monitor.
+        latestSnapshot.set(snap)
+        snapshotOut.yield(snap)
     }
 
     private func makeSnapshot() -> UISnapshot {
@@ -1100,7 +1119,9 @@ public actor ChatEngine {
             partialText: partialText,
             micOpen: micOpen,
             claudeSessionID: claudeSessionID,
-            pendingSpeechText: pendingSpeechText
+            pendingSpeechText: pendingSpeechText,
+            seq: snapshotSeq,
+            emittedAt: Date()
         )
     }
 

@@ -27,8 +27,10 @@ final class AppModel: ObservableObject {
     /// AirPods stem / media-key routing for gated mic modes. Activated while
     /// the engine runs with a non-open mic mode, released otherwise.
     private let stemControl = StemControl()
-    /// EXPERIMENT: keeps the suppressed event loop turning while a
-    /// conversation runs (see EventLoopWaker). Delete after bundling.
+    /// Keeps the suppressed event loop turning while a conversation runs (see
+    /// EventLoopWaker). Carrier for the UI rescue path (ChatView drains the
+    /// snapshot mirror on each waker event) — do NOT delete until the freeze
+    /// family is cured at the OS level.
     private let waker = EventLoopWaker()
     /// Mic mode of the config the live engine was built with (ChatEngine
     /// doesn't expose its config).

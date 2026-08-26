@@ -76,6 +76,14 @@ struct ChatView: View {
             if event.type == .applicationDefined {
                 if event.subtype.rawValue == EventLoopWaker.wakerEventSubtype {
                     model.noteWakerReceived()
+                    // RESCUE: apply the engine's newest snapshot synchronously
+                    // from event dispatch. Queued MainActor jobs (the VM pump)
+                    // starve during freezes, but this closure demonstrably
+                    // runs 4x/s through them (round-11 v3 delivery counts) —
+                    // so the transcript mirror advances even while the pump
+                    // is parked. Resolved via the model, not the captured
+                    // viewModel: the closure outlives engine swaps.
+                    model.viewModel?.drainLatest()
                     // Display-update kick — the actual medicine. Field data:
                     // the pump delivered every probe THROUGH a 17s MainActor
                     // freeze, and WindowServer-routed input events didn't
@@ -180,6 +188,11 @@ struct ChatView: View {
                         >= newGeometry.contentSize.height - newGeometry.containerSize.height - 60
                 }
                 .onChange(of: viewModel.transcript) { oldValue, newValue in
+                    // Render-leg confirmation: this closure runs inside a
+                    // SwiftUI update transaction, so reaching it proves the
+                    // view graph consumed the applied transcript. BEFORE the
+                    // guard — the proof must stand even when unpinned.
+                    viewModel.noteRenderPass()
                     guard let last = newValue.last, isPinnedToBottom else { return }
                     if oldValue.map(\.id) != newValue.map(\.id) {
                         // A turn was added/removed: animate the scroll to it.
