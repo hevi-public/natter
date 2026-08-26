@@ -98,6 +98,39 @@ private func runChatLoop(config: ChatConfig) async throws {
         tcsetattr(STDIN_FILENO, TCSANOW, &raw)
     }
     let keyTask = Task.detached {
+        guard interactiveTTY else {
+            // Piped stdin: line-oriented, so a conversation can be driven
+            // without a microphone. A blank line (or "q") quits — which is
+            // what the existing headless recipes send; a whitespace-only line
+            // is the Space gesture; anything else is a typed message.
+            var pending = [UInt8]()
+            var byte: UInt8 = 0
+            while true {
+                let count = read(STDIN_FILENO, &byte, 1)
+                guard count > 0 else {
+                    quitBuilder.yield(())
+                    return
+                }
+                guard byte == 0x0A else {
+                    pending.append(byte)
+                    continue
+                }
+                let line = String(decoding: pending, as: UTF8.self)
+                pending.removeAll()
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if line.isEmpty || trimmed == "q" {
+                    quitBuilder.yield(())
+                    return
+                }
+                await MainActor.run {
+                    if trimmed.isEmpty {
+                        config.micMode == .open ? engine.sendNow() : engine.micToggle()
+                    } else {
+                        engine.sendText(trimmed)
+                    }
+                }
+            }
+        }
         var byte: UInt8 = 0
         while true {
             let count = read(STDIN_FILENO, &byte, 1)
