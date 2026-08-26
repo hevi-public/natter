@@ -39,6 +39,79 @@ final class AppModel: ObservableObject {
     /// subscriber) so restoring a conversation doesn't re-save it right away.
     private var isRestoring = false
 
+    /// FIFO chain of engine lifecycle operations. EVERY engine start/stop in
+    /// the app flows through this chain, so teardown of one engine strictly
+    /// precedes startup of its successor even across rapid gestures. Ops
+    /// must be fast-bounded (stop / beginStart / construct) — never a whole
+    /// pipeline startup. (G6, review P2)
+    private var lifecycleChain: Task<Void, Never>?
+    /// Bumped by every enqueue; shutdownForTermination uses it to detect the
+    /// chain growing while being drained. (review F9)
+    private var chainGeneration = 0
+    /// Bumped synchronously by every swap gesture; an op re-checks it before
+    /// constructing anything, so a superseded swap can never build (or
+    /// resurrect) an obsolete engine.
+    private var swapEpoch = 0
+    /// The user's last lifecycle intent, written SYNCHRONOUSLY at gesture
+    /// time: Start → true; Stop, select, delete → false. Ops RE-READ it at
+    /// execution time, so a queue of ops converges on the LAST gesture
+    /// regardless of interleaving — the sole authority for whether a config
+    /// swap auto-restarts its replacement. (review P3/F1)
+    private var desiredRunning = false
+    /// Quit in progress: no op may start or auto-restart an engine, and no
+    /// superseded swap may construct one. (review F9)
+    private var isTerminating = false
+    /// Unsent speech harvested from a stopped engine whose replacement swap
+    /// was superseded before construction — consumed by the next swap that
+    /// builds an engine for the SAME conversation. It must never outlive the
+    /// selection that produced it: select()/delete() drain it into the
+    /// visible `[unsent speech: …]` notice path, or hour-old words could
+    /// resurface on a later re-config and auto-send in open mic. (review F2/P5)
+    private var carriedSpeech: (conversationID: UUID, text: String)?
+
+    /// Enqueues an engine lifecycle op strictly after all previously enqueued
+    /// ops. Called synchronously on the MainActor, so chain order == gesture
+    /// order.
+    private func enqueueLifecycle(_ op: @escaping @MainActor () async -> Void) {
+        chainGeneration += 1
+        let previous = lifecycleChain
+        lifecycleChain = Task { @MainActor in
+            await previous?.value
+            await op()
+        }
+    }
+
+    /// Writes an engine's authoritative final state into a conversation
+    /// record — same semantics as the transcript/session sinks (updatedAt
+    /// bump, title derivation), but only when something actually changed, so
+    /// a stop with a caught-up mirror doesn't reorder the sidebar.
+    private func settleConversation(_ id: UUID, from final: EngineFinalState) {
+        guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        let convo = conversations[index]
+        let turnsChanged = convo.turns != final.transcript
+        let sessionChanged = final.claudeSessionID != nil
+            && convo.claudeSessionID != final.claudeSessionID
+        guard turnsChanged || sessionChanged else { return }
+        updateConversation(id) { convo in
+            if turnsChanged {
+                convo.turns = final.transcript
+                convo.updatedAt = Date()
+                if convo.title.isEmpty,
+                   let firstUser = final.transcript.first(where: { $0.role == .user }) {
+                    let trimmed = firstUser.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { convo.title = String(trimmed.prefix(40)) }
+                }
+            }
+            if sessionChanged { convo.claudeSessionID = final.claudeSessionID }
+        }
+    }
+
+    private func takeCarriedSpeech(for id: UUID) -> String? {
+        guard let carried = carriedSpeech, carried.conversationID == id else { return nil }
+        carriedSpeech = nil
+        return carried.text
+    }
+
     /// Conversations for display, most recently updated first.
     var sortedConversations: [Conversation] {
         conversations.sorted { $0.updatedAt > $1.updatedAt }
@@ -88,7 +161,8 @@ final class AppModel: ObservableObject {
     // MARK: - Engine lifecycle
 
     func start() {
-        guard let engine else { return }
+        guard engine != nil, !isTerminating else { return }
+        desiredRunning = true
         if currentMicMode != .open {
             stemControl.activate { [weak self] in self?.engine?.micToggle() }
         }
@@ -98,7 +172,20 @@ final class AppModel: ObservableObject {
             Task { @MainActor [weak self] in self?.engine?.noteExternal(line) }
         }
         waker.start()
-        Task { await engine.start() }
+        // The engine reference is resolved INSIDE the op, at execution time:
+        // if a swap was enqueued between this gesture and this op running,
+        // FIFO order guarantees the swap already published its replacement,
+        // and we start the CURRENT engine — never a torn-down instance.
+        // desiredRunning is re-read then too: a Stop gesture landing after
+        // this Start but before the op runs must win (last-gesture intent).
+        // beginStart, not start(): the op must stay fast-bounded — the
+        // pipeline startup (permission dialog, model download) runs in an
+        // engine-owned task and never wedges the chain. (review P2)
+        enqueueLifecycle { [weak self] in
+            guard let self, self.desiredRunning, !self.isTerminating,
+                  let engine = self.engine else { return }
+            await engine.beginStart()
+        }
     }
 
     /// ChatView's event monitor proves waker-event delivery through here.
@@ -107,21 +194,60 @@ final class AppModel: ObservableObject {
     }
 
     func stop() {
+        desiredRunning = false   // gesture intent: any queued start op skips (review P3)
         waker.stop()
         stemControl.deactivate()
-        if let engine { Task { _ = await engine.stop() } }  // TEMP step-2 shim — replaced in step 3
+        guard let engine else { return }
+        let convoID = selectedConversationID   // captured at gesture time
+        // Sinks stay BOUND here (unlike select/apply/delete): the engine
+        // survives and may be restarted — cancelling would orphan future
+        // updates. Safe because stop()'s field-capture order makes
+        // final.transcript identical to the mirror's terminal frame, so
+        // settle and the late sink write are content-idempotent and the
+        // settle's change guard suppresses the double updatedAt bump. (P6)
+        enqueueLifecycle { [weak self] in
+            let final = await engine.stop()
+            guard let self, let convoID else { return }
+            // The Combine mirror may be one drain behind; settle the record
+            // from the authoritative final read. (H5)
+            self.settleConversation(convoID, from: final)
+        }
     }
 
-    /// Cleanup at app quit: stops the engine (shutting down the persistent
-    /// claude/TTS subprocesses so they aren't orphaned) and flushes any
-    /// debounced store write so the last transcript/session-id update isn't
-    /// lost to the ~1s save window. Called from
-    /// `AppDelegate.applicationWillTerminate`.
-    func prepareForTermination() {
+    /// Synchronous, idempotent store flush — callable from any termination path.
+    func flushStoreNow() {
+        store.saveNow(conversations)
+    }
+
+    /// Stops the non-engine machinery synchronously (both are sync APIs).
+    func stopAncillary() {
         waker.stop()
         stemControl.deactivate()
-        if let engine { Task { _ = await engine.stop() } }  // TEMP: cannot block; step 3 moves this
-        store.saveNow(conversations)                        // to applicationShouldTerminate
+    }
+
+    /// Terminal engine shutdown: joins the FIFO chain (so an in-flight swap
+    /// finishes its teardown first), stops the live engine, settles its final
+    /// state into the store record, then drains the whole chain. (G7)
+    func shutdownForTermination() async {
+        isTerminating = true      // no op may start/auto-restart/construct from here on (F9)
+        desiredRunning = false
+        if let engine {
+            let convoID = selectedConversationID
+            enqueueLifecycle { [weak self] in
+                let final = await engine.stop()
+                guard let self, let convoID else { return }
+                self.settleConversation(convoID, from: final)
+            }
+        }
+        // An op already executing while we drain may enqueue further ops (a
+        // mid-flight swap's stop/settle). Auto-restart is gated off by
+        // isTerminating, so the chain quiesces — drain until it stops
+        // growing rather than awaiting one stale head. (review F9)
+        while true {
+            let observed = chainGeneration
+            await lifecycleChain?.value
+            if chainGeneration == observed { break }
+        }
     }
 
     /// Settings sheet Apply: the new config becomes the global base (used by
@@ -137,44 +263,76 @@ final class AppModel: ObservableObject {
     /// config untouched — used by the per-chat quick selectors.
     func applyToSelectedChat(_ newConfig: ChatConfig) {
         guard let id = selectedConversationID,
-              let convo = conversations.first(where: { $0.id == id }) else {
+              conversations.contains(where: { $0.id == id }) else {
             return
         }
-
-        let wasRunning: Bool
-        switch viewModel?.status {  // TEMP mirror read — step 3 replaces with desiredRunning intent
-        case .none, .idle, .failed: wasRunning = false
-        default: wasRunning = true
-        }
-
+        // ---- SYNCHRONOUS PHASE (one MainActor stretch, before any await) ----
+        swapEpoch += 1
+        let myEpoch = swapEpoch
+        // desiredRunning is deliberately NOT touched: a config change
+        // preserves the current run intent (running stays running, stopped
+        // stays stopped); the op re-reads it at execution time.
+        // Cancel first: the dying engine's late mirror updates must never
+        // write the store again (they'd race the settle below).
         transcriptSink?.cancel()
         sessionIDSink?.cancel()
         waker.stop()
         stemControl.deactivate()
-        // Recognized-but-unsent speech lives only in the engine; stop()
-        // destroys it. Carry it into the replacement engine so a mid-utterance
-        // settings tweak doesn't eat the user's words (audit finding).
-        let pendingSpeech = viewModel?.pendingSpeechText  // TEMP mirror read — step 3 uses EngineFinalState
-        if let old = engine { Task { _ = await old.stop() } }  // TEMP: unordered vs start() — step 3 serializes
-
-        var cfg = newConfig
-        cfg.resumeSessionID = convo.claudeSessionID
-        let (newEngine, newVM) = ChatEngine.make(
-            config: Self.withDefaultWorkspace(cfg),
-            restoredTranscript: convo.turns,
-            restoredPendingSpeech: pendingSpeech
-        )
-        engine = newEngine
-        viewModel = newVM
-        currentMicMode = cfg.micMode
-
-        isRestoring = true
-        bindEngine(to: id)
-        isRestoring = false
-
+        let oldEngine = engine
+        currentMicMode = newConfig.micMode
+        // Snapshot the config NOW so effectiveConfig (and the quick pickers
+        // bound to it) reflect the change without flicker.
         updateConversation(id) { $0.configSnapshot = ConversationConfigSnapshot(newConfig) }
-
-        if wasRunning { start() }
+        // ---- ASYNC PHASE (FIFO; old teardown strictly before new startup) ----
+        enqueueLifecycle { [weak self] in
+            guard let self else { return }
+            var final: EngineFinalState?
+            if let oldEngine { final = await oldEngine.stop() }
+            if let final {
+                self.settleConversation(id, from: final)
+                // Recognized-but-unsent speech lives only in the engine;
+                // stop() destroyed it. Stash it BEFORE the supersession check
+                // so a follow-on swap of this conversation still restores it
+                // (audit finding: a mid-utterance settings tweak must not eat
+                // the user's words).
+                if let pending = final.pendingSpeechText {
+                    self.carriedSpeech = (id, pending)
+                }
+                // An engine that died on its own is never resurrected by a
+                // config tweak: veto the standing intent. Written BEFORE the
+                // supersession check so the veto also survives into a
+                // follow-on swap's restart decision. A later explicit Start
+                // resets it. (H5's coalesced-.failed hazard, closed without
+                // consulting the stale mirror.)
+                if case .failed = final.status { self.desiredRunning = false }
+            }
+            guard self.swapEpoch == myEpoch else { return }   // superseded: never build/start
+            guard !self.isTerminating else { return }          // quitting: never construct (F9)
+            guard let convo = self.conversations.first(where: { $0.id == id }) else { return }
+            var cfg = newConfig
+            // Session id from the authoritative read first — the record can
+            // miss a .claudeReady still in flight through the mirror. (H5)
+            cfg.resumeSessionID = final?.claudeSessionID ?? convo.claudeSessionID
+            let (newEngine, newVM) = ChatEngine.make(
+                config: Self.withDefaultWorkspace(cfg),
+                restoredTranscript: convo.turns,
+                restoredPendingSpeech: self.takeCarriedSpeech(for: id)
+            )
+            self.engine = newEngine
+            self.viewModel = newVM
+            self.isRestoring = true
+            self.bindEngine(to: id)
+            self.isRestoring = false
+            // Restart decision = the user's LAST lifecycle gesture, re-read
+            // NOW (op time): supersession cannot lose it (review F1 — a
+            // superseded op's final.status knowledge dies with it, but the
+            // intent doesn't), an intervening Stop press wins over an
+            // earlier Apply (review P3), and the .failed veto above already
+            // excluded a self-died engine. start() re-checks the intent in
+            // its own op too, so even a Stop landing between here and that
+            // op's execution is honored.
+            if self.desiredRunning { self.start() }   // enqueues the start op AFTER this one — FIFO
+        }
     }
 
     // MARK: - Conversation management
@@ -193,63 +351,133 @@ final class AppModel: ObservableObject {
     /// from the conversation's stored session id and transcript.
     func select(_ id: UUID?) {
         guard id != selectedConversationID else { return }
-
+        // ---- SYNCHRONOUS PHASE ----
+        swapEpoch += 1
+        let myEpoch = swapEpoch
+        desiredRunning = false   // a fresh selection never auto-starts (parity with today)
         transcriptSink?.cancel()
         sessionIDSink?.cancel()
         waker.stop()
-        // Switching conversations can't carry unsent speech forward (it
-        // belongs to the OLD chat) — preserve it visibly there instead of
-        // silently destroying it (audit finding). After the sink cancel, so
-        // the stopping engine's last transcript write can't overwrite it.
-        if let pendingSpeech = viewModel?.pendingSpeechText, let oldID = selectedConversationID {  // TEMP
-            updateConversation(oldID) { convo in
+        stemControl.deactivate()
+        let oldEngine = engine
+        let oldID = selectedConversationID
+        // Detail pane shows a neutral placeholder (see 3b, review F4) until
+        // the op publishes the new pair — never the OLD conversation's
+        // transcript under the NEW selection.
+        engine = nil
+        viewModel = nil
+        guard let id, conversations.contains(where: { $0.id == id }) else {
+            selectedConversationID = nil
+            enqueueLifecycle { [weak self] in
+                // Stop FIRST, unconditionally — never gated on self/oldID,
+                // or a nil guard could leak a running engine.
+                var final: EngineFinalState?
+                if let oldEngine { final = await oldEngine.stop() }
+                guard let self, let oldID else { return }
+                if let final { self.settleConversation(oldID, from: final) }
+                // Drain the stash too: a superseded swap may hold words the
+                // (already stopped) engine no longer knows about. (F2)
+                self.appendUnsentSpeechNotices(
+                    carried: self.takeCarriedSpeech(for: oldID),
+                    pending: final?.pendingSpeechText,
+                    to: oldID
+                )
+            }
+            return
+        }
+        selectedConversationID = id
+        // ---- ASYNC PHASE ----
+        enqueueLifecycle { [weak self] in
+            // Stop FIRST, unconditionally — never gated on self/oldID.
+            var final: EngineFinalState?
+            if let oldEngine { final = await oldEngine.stop() }
+            guard let self else { return }
+            if let oldID {
+                if let final {
+                    // Settle FIRST, then the notices — the settle writes
+                    // final.transcript wholesale and would clobber a notice
+                    // appended before it (the exact ordering bug the old
+                    // sink-cancel comment guarded).
+                    self.settleConversation(oldID, from: final)
+                }
+                // Both sources, oldest first: the stash (a superseded swap's
+                // harvest — the engine just stopped was built AFTER that
+                // harvest, or is nil entirely) and the engine's own final
+                // words. In practice at most one is non-nil. Draining here is
+                // what keeps carriedSpeech from outliving its selection. (F2/P5)
+                self.appendUnsentSpeechNotices(
+                    carried: self.takeCarriedSpeech(for: oldID),
+                    pending: final?.pendingSpeechText,
+                    to: oldID
+                )
+            }
+            guard self.swapEpoch == myEpoch, !self.isTerminating else { return }
+            guard let convo = self.conversations.first(where: { $0.id == id }) else { return }
+            let engineConfig = Self.engineConfig(for: convo, base: self.config)
+            // restoredPendingSpeech is deliberately nil: carried speech is a
+            // SAME-conversation config-swap mechanism. Selection changes
+            // surface unsent words as a notice in the conversation they
+            // belong to (the drain above) — never silently re-arm them for
+            // auto-send on a later re-selection. (F2)
+            let (newEngine, newVM) = ChatEngine.make(
+                config: engineConfig,
+                restoredTranscript: convo.turns,
+                restoredPendingSpeech: nil
+            )
+            self.engine = newEngine
+            self.viewModel = newVM
+            self.currentMicMode = engineConfig.micMode
+            self.isRestoring = true
+            self.bindEngine(to: id)
+            self.isRestoring = false
+        }
+    }
+
+    /// Switching conversations can't carry unsent speech forward (it belongs
+    /// to the OLD chat) — preserve it visibly there instead of silently
+    /// destroying it (audit finding), including words stranded in the
+    /// carried stash by a superseded swap (review F2).
+    private func appendUnsentSpeechNotices(carried: String?, pending: String?, to conversationID: UUID) {
+        let texts = [carried, pending].compactMap { $0 }
+        guard !texts.isEmpty else { return }
+        updateConversation(conversationID) { convo in
+            for text in texts {
                 convo.turns.append(ChatTurn(
                     id: UUID(), role: .notice,
-                    text: "[unsent speech: \(pendingSpeech)]", isComplete: true
+                    text: "[unsent speech: \(text)]", isComplete: true
                 ))
             }
         }
-        stemControl.deactivate()
-        if let old = engine { Task { _ = await old.stop() } }  // TEMP
-
-        guard let id, let convo = conversations.first(where: { $0.id == id }) else {
-            engine = nil
-            viewModel = nil
-            selectedConversationID = nil
-            return
-        }
-
-        let engineConfig = Self.engineConfig(for: convo, base: config)
-        let (newEngine, newVM) = ChatEngine.make(config: engineConfig, restoredTranscript: convo.turns)
-        engine = newEngine
-        viewModel = newVM
-        currentMicMode = engineConfig.micMode
-        selectedConversationID = id
-
-        isRestoring = true
-        bindEngine(to: id)
-        isRestoring = false
     }
 
     /// Deletes a conversation, stopping its engine first if it's the
     /// selected one, then falls back to another conversation if available.
     func delete(_ id: UUID) {
         if id == selectedConversationID {
+            swapEpoch += 1
+            desiredRunning = false
             transcriptSink?.cancel()
             sessionIDSink?.cancel()
             waker.stop()
             stemControl.deactivate()
-            if let old = engine { Task { _ = await old.stop() } }  // TEMP
+            let oldEngine = engine
             engine = nil
             viewModel = nil
             selectedConversationID = nil
+            // Record is being deleted — stop only, nothing to settle, and
+            // the carried stash for it dies with it. (F2/P5. A still-queued
+            // superseded op can re-stash for the dead UUID afterwards; that
+            // single-slot entry is unreachable garbage — UUIDs are never
+            // reused — and is overwritten by the next stash. Ignore.)
+            _ = takeCarriedSpeech(for: id)
+            enqueueLifecycle { _ = await oldEngine?.stop() }
         }
 
         conversations.removeAll { $0.id == id }
         store.scheduleSave(conversations)
 
         if selectedConversationID == nil, let next = sortedConversations.first {
-            select(next.id)
+            select(next.id)   // its op enqueues AFTER the stop op above — FIFO
         }
     }
 

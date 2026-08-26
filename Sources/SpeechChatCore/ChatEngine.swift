@@ -452,10 +452,35 @@ public actor ChatEngine {
 
     // MARK: lifecycle
 
-    /// Requests mic permission, starts STT/TTS/claude, begins listening.
+    /// CLI start: commits, then awaits the full pipeline startup — "start
+    /// returned" still means "pipeline ready or status == .failed", which
+    /// the CLI's post-start failure check (H1) depends on.
     public func start() async {
-        defer { flushSnapshotIfDirty() }
-        guard !running else { return }
+        guard let gen = commitStart() else { return }
+        await runStartPipeline(generation: gen)
+    }
+
+    /// GUI start: commits synchronously, then spawns the UNBOUNDED pipeline
+    /// startup (mic-permission dialog, STT model download) into a
+    /// fire-and-forget task — exactly today's AppModel
+    /// `Task { await engine.start() }` shape, moved inside the engine so
+    /// the commit is ordered BEFORE the task fires. Returns immediately, so
+    /// the AppModel lifecycle chain is never blocked behind it; a stop()
+    /// ordered after it observes running == true and aborts the in-flight
+    /// startup via the existing generation machinery (checkStillStarting at
+    /// every resume) — today's stop-during-start semantics, unchanged.
+    /// Deliberately NOT appended to `tasks`: cancelling a task parked in
+    /// requestAccess / model download is an untested semantic change; the
+    /// generation machinery is the abort mechanism, as today.
+    public func beginStart() {
+        guard let gen = commitStart() else { return }
+        Task { await self.runStartPipeline(generation: gen) }
+    }
+
+    /// Synchronous start prefix: flips `running`, bumps the generation,
+    /// sets `.starting`, arms the mic per mode. nil = already running.
+    private func commitStart() -> Int? {
+        guard !running else { return nil }
         running = true
         generation &+= 1
         let gen = generation
@@ -483,7 +508,13 @@ public actor ChatEngine {
         micGate.set(micArmed)
         micOpen = micArmed
         if config.micMode != .open { log("mic mode \(config.micMode.rawValue): starting gated") }
-        flushSnapshotIfDirty()
+        flushSnapshotIfDirty()   // .starting + micOpen reach the UI before the long startup
+        return gen
+    }
+
+    /// The long half: today's do/catch around startPipeline, verbatim.
+    private func runStartPipeline(generation gen: Int) async {
+        defer { flushSnapshotIfDirty() }
         do {
             try await startPipeline(generation: gen)
             if running, generation == gen { status = .listening }
