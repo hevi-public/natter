@@ -377,11 +377,27 @@ and the user asleep: anything acoustic (mic → STT → endpoint fire), the
 GUI swap/termination probes (§D3 of the spec), and the actual freeze cure.
 
 **NEXT SESSION — do these in order:**
-1. `./make-app.sh`, then a real conversation with the window OCCLUDED
-   behind another app while talking — the historical trigger. Success =
-   NO `tick consumer lag` and NO `EVENT LOOP STALL` lines in the new
-   session's slice of the flight recorder. Transcript display may lag
-   while occluded and catch up on focus; that is expected and cosmetic.
+1. **`./make-app.sh` FIRST — `dist/SpeechChat.app` is STALE.** The bundle
+   was last built 2026-08-26 00:15, before every refactor commit (01:43
+   onward), and the instance left running overnight is that same
+   pre-refactor binary. Field-testing without rebuilding measures the OLD
+   engine and will look exactly like "the refactor didn't help" — this
+   project has already lost 20 minutes to precisely that trap once.
+   (The overnight session could not rebuild it: `make-app.sh` quits the
+   running app, which an unattended agent is not permitted to do.)
+   Then: a real conversation with the window OCCLUDED behind another app
+   while talking — the historical trigger. Success = NO `tick consumer
+   lag` and NO `EVENT LOOP STALL` lines in the new session's slice of the
+   flight recorder. Transcript display may lag while occluded and catch up
+   on focus; that is expected and cosmetic.
+1b. **Quit the app once with Cmd+Q and watch it actually exit** — this is
+   the one review finding that no build could settle (spec finding B3):
+   whether SwiftUI's `@NSApplicationDelegateAdaptor` forwards
+   `applicationShouldTerminate` and honors `.terminateLater`. Failure
+   signature: the app window closes but a `tts_worker.py` or `claude`
+   process survives (`pgrep -fl tts_worker`), or the app hangs at quit.
+   If it hangs, the fix is in spec §3b; if subprocesses survive, cleanup
+   silently degraded to the old `applicationWillTerminate` flush.
 2. Confirm earcons still sound during an occluded stretch (they run on the
    actor deliberately, never hopped to main — that is the point).
 3. Only after a clean field session, do step 5 of the plan: gate the
