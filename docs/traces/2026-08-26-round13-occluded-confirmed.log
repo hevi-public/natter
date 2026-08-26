@@ -1,0 +1,308 @@
+    5.38 === engine start capability=read-only tts=kokoro aecRequested=true
+    5.38 darwin-bg clamp: before=0 after=0
+    9.02 stt vol   [spk=0 turn=0 fin=0] All
+    9.02 stt vol   [spk=0 turn=0 fin=0] All right
+    9.27 endpoint hold [tIdle=0.25 vIdle=0.07 thr=0.0100/leg fin=0 vol=1]
+   10.01 stt vol   [spk=0 turn=0 fin=0] All right test
+   10.01 stt vol   [spk=0 turn=0 fin=0] All right testing
+   10.01 stt vol   [spk=0 turn=0 fin=0] All right testing,
+   10.01 stt vol   [spk=0 turn=0 fin=0] All right testing, test
+   10.01 stt vol   [spk=0 turn=0 fin=0] All right testing, testing
+   10.01 stt vol   [spk=0 turn=0 fin=0] All right testing, testing,
+   10.02 stt vol   [spk=0 turn=0 fin=0] All right testing, testing, test
+   10.92 stt vol   [spk=0 turn=0 fin=0] All right testing, testing, testing
+   10.92 stt vol   [spk=0 turn=0 fin=0] All right testing, testing, testing again
+   11.28 endpoint hold [tIdle=0.36 vIdle=0.07 thr=0.0087/leg fin=0 vol=1]
+   11.92 stt vol   [spk=0 turn=0 fin=0] All right testing, testing, testing again.
+   11.98 stt FINAL [spk=0 turn=0 fin=0] All right, testing, testing, testing again.
+   11.98 stt vol   [spk=0 turn=0 fin=1] Does
+   11.98 stt vol   [spk=0 turn=0 fin=1] Does it
+   12.81 stt vol   [spk=0 turn=0 fin=1] Does it work
+   12.82 stt vol   [spk=0 turn=0 fin=1] Does it work?
+   12.84 stt FINAL [spk=0 turn=0 fin=1] Does it work?
+   12.84 stt vol   [spk=0 turn=0 fin=2] Does
+   12.84 stt vol   [spk=0 turn=0 fin=2] Does it
+   13.28 endpoint hold [tIdle=0.45 vIdle=0.08 thr=0.0087/leg fin=2 vol=1]
+   13.83 stt vol   [spk=0 turn=0 fin=2] Does it work
+   13.83 stt vol   [spk=0 turn=0 fin=2] Does it work now
+   13.83 stt vol   [spk=0 turn=0 fin=2] Does it work now proper
+   13.84 stt vol   [spk=0 turn=0 fin=2] Does it work now properly
+   14.83 stt vol   [spk=0 turn=0 fin=2] Does it work now properly?
+   14.87 stt FINAL [spk=0 turn=0 fin=2] Does it work now properly?
+   15.29 endpoint hold [tIdle=0.42 vIdle=0.08 thr=0.0090/leg fin=2 vol=0]
+   15.73 stt vol   [spk=0 turn=0 fin=2] It
+   15.73 stt vol   [spk=0 turn=0 fin=2] It seems
+   15.73 stt vol   [spk=0 turn=0 fin=2] It seems to
+   15.79 CALIBRATE thr=0.0078 floor=0.0030 speechMedian=0.0203 n=68
+   15.93 app  ui rescue leading n=3 for=2.0s seq=31 rev=0 (pump starved; rescue moving the mirror)
+   16.04 tick alive [spk=0 turn=0 fin=2 vol=1 tIdle=0.3 vIdle=0.2 floor=0.0030 lvl50=0.0144 lvl95=0.0892 thr=0.0078/cal trips=55 spN=68]
+   16.73 stt vol   [spk=0 turn=0 fin=2] It seems to be
+   17.30 endpoint hold [tIdle=0.57 vIdle=0.10 thr=0.0078/cal fin=2 vol=1]
+   17.62 stt vol   [spk=0 turn=0 fin=2] It seems to be it
+   17.63 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems
+   17.63 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems to
+   17.63 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems to be
+   18.63 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems to be actually
+   18.69 app  ui rescue leading n=6 for=4.8s seq=37 rev=0 (pump starved; rescue moving the mirror)
+   19.31 endpoint hold [tIdle=0.68 vIdle=0.00 thr=0.0086/cal fin=2 vol=1]
+   19.62 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems to be actually it
+   19.63 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems to be actually it seems
+   19.63 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems to be actually it seems to
+   19.64 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems to be actually it seems to be
+   19.64 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems to be actually it seems to be trans
+   19.72 app  ui pump revived after rescue covered n=7 frames for=5.8s skips=2
+   19.72 app  waker: posted=40 received=39 pumpGaps=0 loopObs=561
+   20.53 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems to be actually it seems to be transcri
+   20.54 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems to be actually it seems to be transcrib
+   20.55 stt vol   [spk=0 turn=0 fin=2] It seems to be it seems to be actually it seems to be transcribing.
+   20.63 stt FINAL [spk=0 turn=0 fin=2] It seems to be, it seems to be actually, it seems to be transcribing.
+   21.32 endpoint hold [tIdle=0.69 vIdle=0.01 thr=0.0082/cal fin=3 vol=0]
+   21.53 stt vol   [spk=0 turn=0 fin=3] Oh
+   21.53 stt vol   [spk=0 turn=0 fin=3] Oh my
+   22.42 stt vol   [spk=0 turn=0 fin=3] Oh my god
+   22.42 stt vol   [spk=0 turn=0 fin=3] Oh my god.
+   22.45 stt FINAL [spk=0 turn=0 fin=3] Oh my god.
+   23.32 endpoint hold [tIdle=0.87 vIdle=0.02 thr=0.0074/cal fin=4 vol=0]
+   23.43 stt vol   [spk=0 turn=0 fin=4] Have
+   23.43 stt vol   [spk=0 turn=0 fin=4] Have have
+   23.43 stt vol   [spk=0 turn=0 fin=4] Have have you
+   23.46 app  ui rescue leading n=3 for=1.8s seq=54 rev=0 (pump starved; rescue moving the mirror)
+   24.42 stt vol   [spk=0 turn=0 fin=4] Have have you actually
+   24.43 stt vol   [spk=0 turn=0 fin=4] Have have you actually sol
+   24.43 stt vol   [spk=0 turn=0 fin=4] Have have you actually solved
+   24.43 stt vol   [spk=0 turn=0 fin=4] Have have you actually solved the
+   24.44 stt vol   [spk=0 turn=0 fin=4] Have have you actually solved the issue
+   25.33 endpoint hold [tIdle=0.89 vIdle=0.02 thr=0.0083/cal fin=4 vol=1]
+   25.33 stt vol   [spk=0 turn=0 fin=4] Have have you actually solved the issue?
+   25.39 stt FINAL [spk=0 turn=0 fin=4] Have you have you actually solved the issue?
+   25.48 app  ui rescue leading n=5 for=3.8s seq=61 rev=0 (pump starved; rescue moving the mirror)
+   26.08 tick alive [spk=0 turn=0 fin=5 vol=0 tIdle=0.7 vIdle=0.1 floor=0.0026 lvl50=0.0295 lvl95=0.0778 thr=0.0083/cal trips=74 spN=155]
+   26.33 stt vol   [spk=0 turn=0 fin=5] Have
+   26.33 stt vol   [spk=0 turn=0 fin=5] Have you
+   26.33 stt vol   [spk=0 turn=0 fin=5] Have you actually
+   26.33 stt vol   [spk=0 turn=0 fin=5] Have you actually sol
+   26.34 stt vol   [spk=0 turn=0 fin=5] Have you actually solved
+   27.22 stt vol   [spk=0 turn=0 fin=5] Have you actually solved the
+   27.22 stt vol   [spk=0 turn=0 fin=5] Have you actually solved the issue
+   27.22 stt vol   [spk=0 turn=0 fin=5] Have you actually solved the issue?
+   27.25 stt FINAL [spk=0 turn=0 fin=5] Have you actually solved the issue?
+   27.34 endpoint hold [tIdle=0.08 vIdle=0.73 thr=0.0079/cal fin=5 vol=0]
+   28.84 endpoint fire [tIdle=1.59 vIdle=2.23 thr=0.0072/cal via=both]
+   28.84 SEND All right, testing, testing, testing again. Does it work now properly? It seems 
+   28.95 clde ready fd6ee98d
+   28.99 app  ui rescue leading n=9 for=7.3s seq=72 rev=1 (pump starved; rescue moving the mirror)
+   29.03 app  ui pump revived after rescue covered n=9 frames for=7.3s skips=3
+   29.03 app  waker: posted=80 received=79 pumpGaps=0 loopObs=652
+   32.61 CALIBRATE thr=0.0062 floor=0.0014 speechMedian=0.0269 n=174
+   32.62 clde blockDone
+   33.13 play start
+   33.69 clde blockDone
+   33.70 clde turnDone err=false
+   35.51 app  waker: posted=120 received=119 pumpGaps=0 loopObs=975
+   36.12 tick alive [spk=1 turn=0 fin=0 vol=0 tIdle=2.4 vIdle=9.5 floor=0.0013 lvl50=0.0021 lvl95=0.0777 thr=0.0060/cal trips=6 spN=174]
+   38.48 play end
+   38.48 play start
+   45.55 app  waker: posted=160 received=159 pumpGaps=0 loopObs=1735
+   46.16 tick alive [spk=1 turn=0 fin=0 vol=0 tIdle=7.7 vIdle=19.5 floor=0.0013 lvl50=0.0021 lvl95=0.0777 thr=0.0060/cal trips=0 spN=174]
+   47.55 play end
+   47.56 play start
+   50.59 play end
+   52.23 stt vol   [spk=0 turn=0 fin=0] let
+   52.23 stt vol   [spk=0 turn=0 fin=0] let'
+   52.23 stt vol   [spk=0 turn=0 fin=0] let's
+   52.23 stt vol   [spk=0 turn=0 fin=0] let's see
+   52.43 endpoint hold [tIdle=0.20 vIdle=0.03 thr=0.0061/cal fin=0 vol=1]
+   53.22 stt vol   [spk=0 turn=0 fin=0] let's see let
+   53.22 stt vol   [spk=0 turn=0 fin=0] let's see let'
+   53.22 stt vol   [spk=0 turn=0 fin=0] let's see let's
+   53.23 stt vol   [spk=0 turn=0 fin=0] let's see let's see
+   53.23 stt vol   [spk=0 turn=0 fin=0] let's see let's see them
+   54.20 stt FINAL [spk=0 turn=0 fin=0] Uh, let's see, let's see then.
+   54.20 stt vol   [spk=0 turn=0 fin=1] now
+   54.20 stt vol   [spk=0 turn=0 fin=1] now I
+   54.20 stt vol   [spk=0 turn=0 fin=1] now I'
+   54.20 stt vol   [spk=0 turn=0 fin=1] now I'm
+   54.34 app  ui rescue leading n=3 for=2.0s seq=95 rev=5 (pump starved; rescue moving the mirror)
+   54.44 endpoint hold [tIdle=0.23 vIdle=0.03 thr=0.0062/cal fin=1 vol=1]
+   55.13 stt vol   [spk=0 turn=0 fin=1] now I'm talking
+   55.75 app  ui pump revived after rescue covered n=4 frames for=3.4s skips=4
+   55.77 app  waker: posted=200 received=199 pumpGaps=0 loopObs=2121
+   56.03 stt vol   [spk=0 turn=0 fin=1] now I'm talking now
+   56.03 stt vol   [spk=0 turn=0 fin=1] now I'm talking now the
+   56.04 stt vol   [spk=0 turn=0 fin=1] now I'm talking now the the
+   56.20 tick alive [spk=0 turn=0 fin=1 vol=1 tIdle=0.2 vIdle=0.1 floor=0.0013 lvl50=0.0054 lvl95=0.0776 thr=0.0061/cal trips=48 spN=222]
+   56.45 endpoint hold [tIdle=0.41 vIdle=0.14 thr=0.0061/cal fin=1 vol=1]
+   58.03 stt vol   [spk=0 turn=0 fin=1] now I'm talking now the the app
+   58.03 stt vol   [spk=0 turn=0 fin=1] now I'm talking now the the app is
+   58.04 stt vol   [spk=0 turn=0 fin=1] now I'm talking now the the app is in
+   58.04 stt vol   [spk=0 turn=0 fin=1] now I'm talking now the the app is in behind
+   58.46 endpoint hold [tIdle=0.42 vIdle=0.05 thr=0.0064/cal fin=1 vol=1]
+   59.03 stt FINAL [spk=0 turn=0 fin=1] Now I'm talking now the the, the app is in, in behind.
+   59.03 stt vol   [spk=0 turn=0 fin=2] it
+   59.03 stt vol   [spk=0 turn=0 fin=2] it'
+   59.03 stt vol   [spk=0 turn=0 fin=2] it's
+   59.10 app  ui rescue leading n=3 for=3.0s seq=107 rev=5 (pump starved; rescue moving the mirror)
+   59.12 app  ui pump revived after rescue covered n=3 frames for=3.0s skips=5
+   59.93 stt vol   [spk=0 turn=0 fin=2] it's not
+   59.93 stt vol   [spk=0 turn=0 fin=2] it's not in
+   59.94 stt vol   [spk=0 turn=0 fin=2] it's not in the
+   59.94 stt vol   [spk=0 turn=0 fin=2] it's not in the fore
+   59.94 stt vol   [spk=0 turn=0 fin=2] it's not in the foreground
+   60.46 endpoint hold [tIdle=0.52 vIdle=0.76 thr=0.0066/cal fin=2 vol=1]
+   60.83 stt vol   [spk=0 turn=0 fin=2] it's not in the foreground.
+   60.90 stt FINAL [spk=0 turn=0 fin=2] It's not in the foreground.
+   61.12 app  ui rescue leading n=3 for=1.0s seq=114 rev=5 (pump starved; rescue moving the mirror)
+   61.83 stt vol   [spk=0 turn=0 fin=3] Yeah
+   61.83 stt vol   [spk=0 turn=0 fin=3] Yeah,
+   61.83 stt vol   [spk=0 turn=0 fin=3] Yeah, I
+   61.83 stt vol   [spk=0 turn=0 fin=3] Yeah, I'
+   61.83 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm
+   62.47 endpoint hold [tIdle=0.64 vIdle=0.06 thr=0.0067/cal fin=3 vol=1]
+   62.82 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still
+   62.82 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah
+   63.73 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now
+   63.73 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I
+   63.73 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'
+   63.74 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'm
+   63.74 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'm back
+   63.74 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'm back too
+   63.87 app  ui rescue leading n=6 for=3.8s seq=127 rev=5 (pump starved; rescue moving the mirror)
+   63.90 app  ui pump revived after rescue covered n=6 frames for=3.8s skips=6
+   64.48 endpoint hold [tIdle=0.73 vIdle=0.07 thr=0.0071/cal fin=3 vol=1]
+   64.73 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'm back too and
+   64.74 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'm back too and still
+   65.63 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'm back too and still still
+   65.64 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'm back too and still still seem
+   65.64 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'm back too and still still seem to
+   65.64 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'm back too and still still seem to be
+   65.65 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'm back too and still still seem to be worki
+   65.83 app  waker: posted=240 received=239 pumpGaps=0 loopObs=2256
+   66.23 tick alive [spk=0 turn=0 fin=3 vol=1 tIdle=0.6 vIdle=0.4 floor=0.0016 lvl50=0.0307 lvl95=0.0815 thr=0.0070/cal trips=74 spN=299]
+   66.48 endpoint hold [tIdle=0.84 vIdle=0.08 thr=0.0071/cal fin=3 vol=1]
+   66.63 stt vol   [spk=0 turn=0 fin=3] Yeah, I'm still yeah now I'm back too and still still seem to be worki
+   66.75 stt FINAL [spk=0 turn=0 fin=3] Yeah, I'm still, yeah, now I'm back too, and still, still seem to be w
+   67.62 stt vol   [spk=0 turn=0 fin=4] Yeah
+   67.62 stt vol   [spk=0 turn=0 fin=4] Yeah,
+   67.62 stt vol   [spk=0 turn=0 fin=4] Yeah, I
+   67.63 stt vol   [spk=0 turn=0 fin=4] Yeah, I'
+   67.63 stt vol   [spk=0 turn=0 fin=4] Yeah, I'm
+   67.63 stt vol   [spk=0 turn=0 fin=4] Yeah, I'm switch
+   67.63 stt vol   [spk=0 turn=0 fin=4] Yeah, I'm switching
+   67.63 stt vol   [spk=0 turn=0 fin=4] Yeah, I'm switching switch
+   68.49 endpoint hold [tIdle=0.86 vIdle=0.29 thr=0.0070/cal fin=4 vol=1]
+   68.53 stt vol   [spk=0 turn=0 fin=4] Yeah, I'm switching switching
+   68.53 stt vol   [spk=0 turn=0 fin=4] Yeah, I'm switching switching desk
+   68.54 stt vol   [spk=0 turn=0 fin=4] Yeah, I'm switching switching deskt
+   68.54 stt vol   [spk=0 turn=0 fin=4] Yeah, I'm switching switching desktops
+   69.53 stt vol   [spk=0 turn=0 fin=4] Yeah, I'm switching switching desktops.
+   69.59 stt FINAL [spk=0 turn=0 fin=4] Yeah, I'm switching switching desktops.
+   69.59 stt vol   [spk=0 turn=0 fin=5] Yeah
+   70.50 endpoint hold [tIdle=0.91 vIdle=0.10 thr=0.0069/cal fin=5 vol=1]
+   70.51 stt vol   [spk=0 turn=0 fin=5] Yeah,
+   70.51 stt vol   [spk=0 turn=0 fin=5] Yeah, I
+   70.51 stt vol   [spk=0 turn=0 fin=5] Yeah, I was
+   70.52 stt vol   [spk=0 turn=0 fin=5] Yeah, I was like
+   70.52 stt vol   [spk=0 turn=0 fin=5] Yeah, I was like,
+   71.43 stt vol   [spk=0 turn=0 fin=5] Yeah, I was like, yeah
+   71.44 stt vol   [spk=0 turn=0 fin=5] Yeah, I was like, yeah.
+   71.49 stt FINAL [spk=0 turn=0 fin=5] Yeah, I was like, yeah.
+   72.42 stt vol   [spk=0 turn=0 fin=6] yeah
+   72.42 stt vol   [spk=0 turn=0 fin=6] yeah,
+   72.42 stt vol   [spk=0 turn=0 fin=6] yeah, it
+   72.42 stt vol   [spk=0 turn=0 fin=6] yeah, it'
+   72.42 stt vol   [spk=0 turn=0 fin=6] yeah, it's
+   72.43 stt vol   [spk=0 turn=0 fin=6] yeah, it's like
+   72.43 stt vol   [spk=0 turn=0 fin=6] yeah, it's like I
+   72.43 stt vol   [spk=0 turn=0 fin=6] yeah, it's like I'
+   72.51 endpoint hold [tIdle=0.08 vIdle=0.00 thr=0.0069/cal fin=6 vol=1]
+   73.33 stt vol   [spk=0 turn=0 fin=6] yeah, it's like I' now
+   73.33 stt vol   [spk=0 turn=0 fin=6] yeah, it's like I' now it
+   73.34 stt vol   [spk=0 turn=0 fin=6] yeah, it's like I' now it'
+   73.34 stt vol   [spk=0 turn=0 fin=6] yeah, it's like I' now it's
+   73.34 stt vol   [spk=0 turn=0 fin=6] yeah, it's like I' now it's Safari
+   74.34 stt vol   [spk=0 turn=0 fin=6] yeah, it's like I' now it's Safari.
+   74.42 stt FINAL [spk=0 turn=0 fin=6] Yeah, it's like coming now, it's Safari.
+   74.52 endpoint hold [tIdle=0.10 vIdle=0.02 thr=0.0069/cal fin=7 vol=0]
+   75.23 stt vol   [spk=0 turn=0 fin=7] Is
+   75.23 stt vol   [spk=0 turn=0 fin=7] Is it
+   75.23 stt vol   [spk=0 turn=0 fin=7] Is it still
+   75.23 stt vol   [spk=0 turn=0 fin=7] Is it still working
+   75.23 stt vol   [spk=0 turn=0 fin=7] Is it still working?
+   75.28 stt FINAL [spk=0 turn=0 fin=7] Is it still working?
+   75.67 app  waker: posted=280 received=279 pumpGaps=0 loopObs=2771
+   76.27 tick alive [spk=0 turn=0 fin=8 vol=0 tIdle=1.0 vIdle=1.4 floor=0.0015 lvl50=0.0229 lvl95=0.0781 thr=0.0066/cal trips=62 spN=376]
+   76.52 endpoint hold [tIdle=1.24 vIdle=1.62 thr=0.0064/cal fin=8 vol=0]
+   76.78 endpoint fire [tIdle=1.50 vIdle=1.87 thr=0.0062/cal via=both]
+   76.78 SEND Uh, let's see, let's see then. Now I'm talking now the the, the app is in, in be
+   76.84 clde ready fd6ee98d
+   80.59 clde blockDone
+   81.94 play start
+   82.22 clde blockDone
+   82.23 clde turnDone err=false
+   85.71 app  waker: posted=320 received=319 pumpGaps=0 loopObs=3306
+   86.31 tick alive [spk=1 turn=0 fin=0 vol=0 tIdle=4.1 vIdle=11.4 floor=0.0010 lvl50=0.0016 lvl95=0.0661 thr=0.0052/cal trips=0 spN=376]
+   89.57 play end
+   89.57 play start
+   95.62 play end
+   95.62 play start
+   95.75 app  waker: posted=360 received=359 pumpGaps=0 loopObs=4096
+   96.35 tick alive [spk=1 turn=0 fin=0 vol=0 tIdle=0.7 vIdle=21.4 floor=0.0010 lvl50=0.0016 lvl95=0.0661 thr=0.0052/cal trips=0 spN=376]
+  101.99 play end
+  104.02 stt vol   [spk=0 turn=0 fin=0] Yes
+  104.02 stt vol   [spk=0 turn=0 fin=0] Yes,
+  104.02 stt vol   [spk=0 turn=0 fin=0] Yes, please
+  104.02 stt vol   [spk=0 turn=0 fin=0] Yes, please.
+  104.06 stt FINAL [spk=0 turn=0 fin=0] Yes, please.
+  104.13 endpoint hold [tIdle=0.07 vIdle=0.33 thr=0.0057/cal fin=1 vol=0]
+  105.64 endpoint fire [tIdle=1.58 vIdle=1.83 thr=0.0056/cal via=both]
+  105.64 SEND Yes, please.
+  105.70 clde ready fd6ee98d
+  105.81 app  ui rescue leading n=3 for=1.8s seq=200 rev=13 (pump starved; rescue moving the mirror)
+  105.87 app  ui pump revived after rescue covered n=3 frames for=1.8s skips=11
+  105.87 app  waker: posted=400 received=399 pumpGaps=0 loopObs=4569
+  106.39 tick alive [spk=0 turn=1 fin=0 vol=0 tIdle=2.3 vIdle=2.6 floor=0.0009 lvl50=0.0012 lvl95=0.0627 thr=0.0051/cal trips=11 spN=386]
+  108.89 clde blockDone
+  108.89 clde tool Bash
+  109.77 clde blockDone
+  110.66 CALIBRATE thr=0.0049 floor=0.0009 speechMedian=0.0281 n=386
+  115.84 app  waker: posted=440 received=439 pumpGaps=0 loopObs=4843
+  116.43 tick alive [spk=0 turn=1 fin=0 vol=0 tIdle=12.4 vIdle=12.6 floor=0.0010 lvl50=0.0009 lvl95=0.0088 thr=0.0054/cal trips=0 spN=386]
+  116.46 clde blockDone
+  116.46 clde tool Bash
+  117.29 clde blockDone
+  123.02 clde blockDone
+  123.02 clde tool Bash
+  124.50 clde blockDone
+  125.88 app  waker: posted=480 received=479 pumpGaps=0 loopObs=5096
+  126.47 tick alive [spk=0 turn=1 fin=0 vol=0 tIdle=22.4 vIdle=22.7 floor=0.0009 lvl50=0.0009 lvl95=0.0014 thr=0.0050/cal trips=0 spN=386]
+  130.05 clde blockDone
+  130.05 clde tool Bash
+  130.36 clde blockDone
+  135.45 clde blockDone
+  135.45 clde tool Bash
+  135.92 app  waker: posted=520 received=519 pumpGaps=0 loopObs=5426
+  136.32 clde blockDone
+  136.51 tick alive [spk=0 turn=1 fin=0 vol=0 tIdle=32.4 vIdle=0.1 floor=0.0008 lvl50=0.0010 lvl95=0.0161 thr=0.0049/cal trips=37 spN=386]
+  145.96 app  waker: posted=560 received=559 pumpGaps=0 loopObs=5707
+  146.54 tick alive [spk=0 turn=1 fin=0 vol=0 tIdle=42.5 vIdle=0.6 floor=0.0009 lvl50=0.0048 lvl95=0.0189 thr=0.0049/cal trips=41 spN=386]
+  156.00 app  waker: posted=600 received=599 pumpGaps=0 loopObs=6054
+  156.58 tick alive [spk=0 turn=1 fin=0 vol=0 tIdle=52.5 vIdle=1.6 floor=0.0010 lvl50=0.0009 lvl95=0.0113 thr=0.0054/cal trips=8 spN=386]
+  157.82 clde blockDone
+  157.82 clde tool Bash
+  158.00 clde blockDone
+  164.63 clde blockDone
+  164.64 clde blockDone
+  164.65 clde turnDone err=false
+  165.44 play start
+  166.04 app  waker: posted=640 received=639 pumpGaps=0 loopObs=6458
+  166.62 tick alive [spk=1 turn=0 fin=0 vol=0 tIdle=2.0 vIdle=1.3 floor=0.0010 lvl50=0.0009 lvl95=0.0084 thr=0.0054/cal trips=4 spN=386]
+  174.52 play end
+  174.52 play start
+  176.08 app  waker: posted=680 received=679 pumpGaps=0 loopObs=7217
+  176.66 tick alive [spk=1 turn=0 fin=0 vol=0 tIdle=2.1 vIdle=11.4 floor=0.0010 lvl50=0.0009 lvl95=0.0084 thr=0.0054/cal trips=0 spN=386]
+  181.64 play end
+  181.65 play start
+  186.12 app  waker: posted=720 received=719 pumpGaps=0 loopObs=8189
+  186.36 play end
+  186.70 tick alive [spk=0 turn=0 fin=0 vol=0 tIdle=0.3 vIdle=21.4 floor=0.0010 lvl50=0.0009 lvl95=0.0084 thr=0.0052/cal trips=0 spN=386]
+  191.38 === engine stop

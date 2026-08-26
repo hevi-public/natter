@@ -1,9 +1,17 @@
 # Turn-taking debugging handoff (2026-08-25)
 
-For the next session picking up the endpointing/turn-taking work. Read this,
-then read the flight recorder, then decide. The user's symptoms are real and
-reproducible; the architecture is sound; the open problem is **end-of-speech
-detection calibration**.
+> **STATUS 2026-08-26 (read this first): the freeze is FIXED and
+> field-confirmed, and the UI rescue works.** Jump to **Round 14** for the
+> confirming trace. Endpointing/calibration (the original subject of this doc,
+> below) was solved in rounds 1-3 and has been stable since. The ONE open bug
+> is narrow: a reply is sometimes spoken but its bubble never appears — and
+> the trace proves that is NOT MainActor starvation. Round 14 names the three
+> things to check, in order.
+
+For the next session picking up this work. Read this, then read the flight
+recorder, then decide. The user's symptoms are real and reproducible; the
+architecture is sound. The history below is kept because every fix in it was
+earned by measurement, and the traps are worth not rediscovering.
 
 ## UPDATE (2026-08-25, follow-up session): calibration + arbitration shipped
 
@@ -420,6 +428,57 @@ GUI swap/termination probes (§D3 of the spec), and the actual freeze cure.
 4. Spec §E.2 lists nine deliberately accepted behavior deltas (e.g. status
    lags one MainActor drain; a fast Stop-then-click calls `stop()` twice).
    Read it before filing any of them as regressions.
+
+### Round 14 (2026-08-26 morning): FIELD-CONFIRMED — the freeze is CURED, and the rescue works
+
+The user ran the historical trigger for real: talking while the app was
+occluded behind another window AND while switching desktops. Trace preserved
+at `traces/2026-08-26-round13-occluded-confirmed.log` (191s, 3 sends).
+
+**Engine — cured, definitively.** ZERO `EVENT LOOP STALL`, ZERO `tick consumer
+lag`, and 18 heartbeats at *exactly* 10.04s intervals with no drift across the
+whole session, straight through occlusion and desktop switches. Calibration
+held at `thr=0.0052-0.0054/cal` with `spN=386`. This is the metric round 11
+set as the success criterion, met in the field. The user's words came through
+"in one clean flow" — no choppy fragments, no lost turns.
+
+**The UI rescue WORKS — outcome B.** This was the ~45%-confidence bet, and it
+paid: SwiftUI does paint from data applied on the NSEvent-monitor path while
+MainActor jobs starve.
+- `ui rescue leading n=3..9 for=1.0..7.3s` × 10 — the pump starved for
+  stretches up to **7.3 seconds** and the rescue kept the mirror moving.
+- `ui pump revived after rescue covered n=N frames` × 6 — clean handoff back.
+- `ui snapshot lag` = **0**: no frame ever sat unapplied >1s. The mirror was
+  never stale, despite the pump starving repeatedly.
+- `pumpGaps=0`, `received=719/posted=720` — the monitor ran throughout, so the
+  round-11 premise generalizes. `loopObs` climbed to 8189 (~250-800 per 10s):
+  common-mode `.beforeWaiting` observers fire, so CA commits are possible —
+  which is *why* rendering worked.
+
+**The seq guard earned its place.** `skips=` climbed 2→3→4→5→6→11: eleven times
+a starved pump resumed holding an OLDER frame and tried to apply it after the
+rescue had already applied a newer one. Without the monotonic `seq` guard added
+in design review, the transcript would have visibly rolled BACKWARD eleven
+times in this one session.
+
+**Residual bug (deferred by the user): a reply is spoken but its bubble never
+appears.** Seen on the final turn. Important: this is NOT MainActor starvation
+— the trace is completely clean there. Last `ui` line is at 105.8s; the missing
+turn ran 164.7-186.4s with zero rescue activity, zero lag, `ui render stale`=0.
+The engine's view of that turn is *complete and correct*: deltas streamed,
+`clde turnDone err=false` at 164.65, three sentences played to 186.36. So the
+transcript held the text and the snapshot carried it, yet no bubble.
+Next steps when picking this up, in order:
+1. Suspect the render leg, not the data leg. `ui render stale` never fired,
+   which means the `pendingRender` bookkeeping never armed for that frame —
+   find out why (is it armed only on transcript-revision change? did the final
+   `markAssistantTurnComplete` bump `revision` but not `structureRevision`?).
+2. Check `ChatView`'s `.animation(value: transcript.map(\.id))` and
+   `.onChange(of: viewModel.transcript)` — an assistant turn that GROWS by
+   deltas keeps the same id, so a view keyed on ids may not re-render growth
+   while occluded (occluded-window update throttling was flagged as an
+   ambiguity in the round-13 audit and is the leading suspect).
+3. Only then consider forcing a display update from the monitor.
 
 ### Round 13 (same night): UI rescue path + three-leg UI instrumentation
 
