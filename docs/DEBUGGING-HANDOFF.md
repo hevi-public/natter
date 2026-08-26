@@ -406,8 +406,9 @@ GUI swap/termination probes (§D3 of the spec), and the actual freeze cure.
    — ChatView's monitor calls `EngineViewModel.drainLatest()` on each one,
    which is how the transcript mirror can advance while the VM's queued-job
    pump is starved. `noteExternal` / `.appNote` likewise stay: they are the
-   transport for the `ui snapshot lag` / `ui render stale` /
-   `ui render observed` instrumentation. Deletion becomes possible only if
+   transport for the `ui rescue leading` / `ui pump revived` /
+   `ui snapshot lag` / `ui render stale` / `ui render observed`
+   instrumentation. Deletion becomes possible only if
    the rescue is shown to be unnecessary (the OS pathology is cured) or
    dead (Outcome D below), and then only together.
 4. Spec §E.2 lists nine deliberately accepted behavior deltas (e.g. status
@@ -441,9 +442,11 @@ independently, all gated at >1.0s lag and rate-limited 2.0s (so a healthy
 session and both verify scripts emit ZERO new lines):
 
 ```
-ui snapshot lag 12.3s via=rescue seq=142 rev=57 skips=0 (emitted but not applied)
+ui snapshot lag 12.3s via=pump seq=142 rev=57 skips=0 (emitted but not applied)
+ui rescue leading n=12 for=3.1s seq=142 rev=57 (pump starved; rescue moving the mirror)
+ui pump revived after rescue covered n=104 frames for=26.2s skips=1
 ui render stale 8.2s rev=57 (applied but not rendered)
-ui render observed rev=57 after=0.3s emitLag=12.3s
+ui render observed rev=57 after=26.0s emitLag=0.2s
 waker: posted=120 received=118 pumpGaps=0 loopObs=486
 ```
 
@@ -466,6 +469,29 @@ every 2s throughout every healthy idle period. The lag check is therefore
 gated on `s.seq > lastAppliedSeq` (genuinely new frame), which is also what
 keeps a pump re-delivery of an already-rescued frame from double-counting.
 
+**Silent-success hole found in the adversarial audit and fixed** (this is
+why `ui rescue leading` / `ui pump revived` exist): a WORKING rescue
+applies every frame within ≤250ms of emission, so the `age > 1.0s` lag
+gate can NEVER fire via=rescue — and with `.bufferingNewest(1)` the pump
+has no backlog of old frames to log at freeze end either (its single
+in-flight frame is stale-dropped silently by the seq guard). Net: a fully
+rescued 30s freeze would have produced ZERO lines, making success
+indistinguishable from "no freeze happened". The fix instruments the thing
+that actually distinguishes them: `rescueLeadRun`, a count of consecutive
+genuinely-new frames applied via rescue with NO intervening pump apply.
+A run of 3+ (~750ms of pump silence while frames flow) is starvation by
+definition and unreachable healthy (the pump normally applies within ms of
+each yield; the waker race can cost it a frame once, not thrice). It logs
+`ui rescue leading` rate-limited 2s in REAL TIME (actor-stamped via
+.appNote), and the first pump apply of ANY frame afterwards logs
+`ui pump revived after rescue covered n=… for=…s` — the durable record of
+the freeze's span, stamped exactly at drain. Second audit fix:
+`ui render observed` was gated on `emitLag > 1.0`, but rescue-applied
+frames have emitLag ≈ 0.25s — the promised freeze-end confirmation
+(Outcome C resolving) was unreachable. Now gated on
+`after > 1.0 || emitLag > 1.0` (apply→render stall OR starvation-era
+apply); still silent healthy.
+
 Ordering hazard found in review and fixed: the pump can be resumed with
 frame N, starve, and apply it AFTER the rescue applied N+k — rolling the
 transcript backward. `UISnapshot.seq` + a monotonic `guard s.seq >=
@@ -474,15 +500,26 @@ the guard catches real out-of-order frames.
 
 **HOW TO READ THE NEXT TRACE** (user's slice of `engine-debug.log`):
 
-- **A — no freeze.** No `tick consumer lag`, no `ui snapshot lag`. Rescue
-  never exercised; proves nothing about it.
-- **B — rescue works.** `ui snapshot lag … via=rescue` DURING the
-  conversation, each soon followed by `ui render observed`, no sustained
-  `ui render stale`, and the user saw bubbles appear live while occluded.
-  The waker+rescue is the standing UI fix; close the display bug.
-- **C — applies but doesn't render.** `via=rescue` applies during the
-  freeze, repeated `ui render stale`, then a burst of `ui render observed`
-  exactly at freeze end. Split on `loopObs`:
+- **A — no freeze.** No `tick consumer lag`, no `ui rescue leading`, no
+  `ui snapshot lag`, no `ui pump revived`. Rescue never exercised; proves
+  nothing about it. (Engine-side result re-confirmed for free.)
+- **B — rescue works.** `ui rescue leading n=… for=…s` lines DURING the
+  conversation (actor-stamped ≈ real time, growing `n`/`for`), NO
+  sustained `ui render stale`, one `ui pump revived after rescue covered
+  n=… for=…s` at the moment the user pressed Stop / focused the window,
+  and the user saw bubbles appear live while occluded. NOTE: `ui snapshot
+  lag via=rescue` will NOT appear in this outcome — a working rescue keeps
+  emit→apply age under ~250ms by construction; its absence is expected,
+  not evidence against. The waker+rescue is the standing UI fix; close
+  the display bug.
+- **C — applies but doesn't render.** `ui rescue leading` during the
+  freeze PLUS repeated `ui render stale Ns rev=…` (both real-time), then
+  at freeze end `ui pump revived …` and a single `ui render observed
+  after=Ns` where `after` ≈ the freeze length. Caveat before concluding C:
+  macOS may throttle SwiftUI update passes for fully-occluded windows even
+  without starvation — if `ui render stale` appears WITHOUT `ui rescue
+  leading` alongside it, suspect occlusion throttling, not the freeze.
+  Split on `loopObs` (waker stats line, off-main, alive during freezes):
   - grew ~4+/s through the freeze → CA COULD commit; the block is
     SwiftUI/UpdateCycle scheduling its update as a starved job. Only THEN
     is the next candidate justified: force the hosting view's update
@@ -492,16 +529,27 @@ the guard catches real out-of-order frames.
     impossible and no SwiftUI-side trick can paint. Document and STOP
     iterating on rescue variants; the pathology must be attacked at the OS
     level.
-- **D — monitor didn't run.** No `via=rescue` during the freeze; at drain
-  time a burst of `via=pump` with large ages; `pumpGaps` > 0 / `received`
-  flat. The round-11 premise did not generalize. The rescue is dead as
-  designed; the pump-side lag lines remain as the permanent instrument.
-- **E — pump healthy but UI still reported stale.** No lag lines at all yet
-  a stuck transcript. Check `ui render stale`: present → C's analysis
-  without pump starvation; absent → the whole chain was live, so
+- **D — monitor didn't run.** No `ui rescue leading` during the freeze; at
+  drain time `ui snapshot lag … via=pump` with a large age (expect 1-2
+  lines, not a burst: `.bufferingNewest(1)` leaves the pump only its one
+  in-flight frame — carrying the freeze-length age — plus the newest;
+  possibly `ui render observed … emitLag=Ns` right after); `pumpGaps` > 0
+  / `received` flat in the waker lines. The round-11 premise did not
+  generalize. The rescue is dead as designed; the pump-side lag line
+  remains as the permanent instrument.
+- **E — pump healthy but UI still reported stale.** No `ui rescue
+  leading`, no lag lines at all, yet a stuck transcript. Check `ui render
+  stale`: present → C's analysis without pump starvation (mind the
+  occlusion caveat above); absent → the whole chain was live, so
   re-examine the report. **Check `=== engine start` timestamps against the
   bundle build time FIRST** — running a stale bundle is this project's
   historical trap.
+
+Cross-checks: `skips=` > 0 (in lag or revived lines) proves the seq guard
+caught a real out-of-order pump frame — expected ~1 per covered freeze
+(the pump's in-flight frame). `ui rescue leading` timestamps should sit
+BETWEEN heartbeats, not bunched at drain — that interleaving is the proof
+the .appNote path stamped them in real time.
 
 ## The state machine (all in Sources/SpeechChatCore/ChatEngine.swift)
 

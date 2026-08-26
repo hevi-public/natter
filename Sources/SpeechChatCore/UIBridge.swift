@@ -187,6 +187,21 @@ public final class EngineViewModel: ObservableObject {
     private var lastUILagLogAt = Date.distantPast
     private var lastRenderStaleLogAt = Date.distantPast
     private var lastRenderObservedLogAt = Date.distantPast
+    private var lastRescueLeadLogAt = Date.distantPast
+    private var lastPumpRevivedLogAt = Date.distantPast
+
+    /// Consecutive genuinely-NEW frames applied via .rescue with no
+    /// intervening pump apply of ANY frame. This — not emit→apply age — is
+    /// the signature of a WORKING rescue: when the rescue works it applies
+    /// every frame within ≤250ms of emission, so the `age > 1.0` lag line
+    /// can never fire, and with .bufferingNewest(1) the pump has no backlog
+    /// of old frames to log at freeze end either. A run of 3+ means the
+    /// pump job has been parked for ~750ms+ while frames kept flowing —
+    /// starvation by definition, with zero healthy false positives (a
+    /// healthy pump applies within ms of each yield; losing the waker race
+    /// once or twice in a row is the most it can do).
+    private var rescueLeadRun = 0
+    private var rescueLeadSince = Date.distantPast
 
     enum ApplySource: String { case pump, rescue }
 
@@ -238,6 +253,12 @@ public final class EngineViewModel: ObservableObject {
     /// objectWillChange on EVERY assignment, equal or not, and the sinks
     /// hanging off these publishers must fire no more often than today.
     func apply(_ s: UISnapshot, via source: ApplySource) {
+        // ANY pump apply — new, equal, or stale — proves the pump job ran,
+        // i.e. the MainActor queue drained. Ends a rescue-covered stretch and
+        // stamps its retrospective summary (the only surviving record of a
+        // covered freeze: .bufferingNewest(1) leaves no old frames for the
+        // pump to log at drain time, so freeze end must be marked HERE).
+        if source == .pump { notePumpApply() }
         // Monotonic guard: never apply a frame older than one already applied
         // (rescue can overtake a starved pump job holding an earlier frame).
         guard s.seq >= lastAppliedSeq else {
@@ -253,6 +274,19 @@ public final class EngineViewModel: ObservableObject {
         let isNewFrame = s.seq > lastAppliedSeq
         lastAppliedSeq = s.seq
         let age = Date().timeIntervalSince(s.emittedAt)
+        // Real-time Outcome-B/C evidence: the rescue is MOVING the mirror
+        // while the pump is parked. Without this line a fully-working rescue
+        // is silent (ages stay < 250ms) and success is indistinguishable
+        // from "no freeze happened".
+        if isNewFrame, source == .rescue {
+            if rescueLeadRun == 0 { rescueLeadSince = Date() }
+            rescueLeadRun += 1
+            if rescueLeadRun >= 3, Date().timeIntervalSince(lastRescueLeadLogAt) > 2.0 {
+                lastRescueLeadLogAt = Date()
+                let coveredFor = Date().timeIntervalSince(rescueLeadSince)
+                diagnostics?("ui rescue leading n=\(rescueLeadRun) for=\(String(format: "%.1f", coveredFor))s seq=\(s.seq) rev=\(s.transcriptRevision) (pump starved; rescue moving the mirror)")
+            }
+        }
         // Mirror of the engine's `tick consumer lag` line, for the UI leg:
         // >1s emit→apply lag = the mirror is starving. via= says which path
         // finally moved it. Rate-limited like the tick line (2s).
@@ -281,6 +315,23 @@ public final class EngineViewModel: ObservableObject {
         pendingSpeechText = s.pendingSpeechText           // plain var, no publish
     }
 
+    /// The pump ran (with any frame — even one the rescue already applied).
+    /// If a rescue-covered stretch was in progress, close it with a
+    /// retrospective line: this fires exactly at freeze end (the buffered
+    /// re-delivery / first fresh frame the drained queue processes) and is
+    /// the durable record that the pump starved for `for=` seconds while
+    /// the rescue kept the mirror moving. Unreachable in a healthy session
+    /// (run never reaches 3). Rate-limited in case a freeze drains one job
+    /// at a time and re-starves repeatedly.
+    private func notePumpApply() {
+        if rescueLeadRun >= 3, Date().timeIntervalSince(lastPumpRevivedLogAt) > 2.0 {
+            lastPumpRevivedLogAt = Date()
+            let coveredFor = Date().timeIntervalSince(rescueLeadSince)
+            diagnostics?("ui pump revived after rescue covered n=\(rescueLeadRun) frames for=\(String(format: "%.1f", coveredFor))s skips=\(staleSkips)")
+        }
+        rescueLeadRun = 0
+    }
+
     /// Synchronous rescue: apply the newest engine snapshot NOW, from runloop
     /// event dispatch (ChatView's monitor), bypassing the starved queued-job
     /// path. Idempotent — same apply(), same guards — and ordered (seq).
@@ -306,10 +357,17 @@ public final class EngineViewModel: ObservableObject {
     public func noteRenderPass() {
         guard let pending = pendingRender else { return }
         pendingRender = nil
-        // Only interesting when the confirmed apply was starvation-era.
-        if pending.emitLag > 1.0, Date().timeIntervalSince(lastRenderObservedLogAt) > 2.0 {
+        let after = Date().timeIntervalSince(pending.at)
+        // Interesting when the RENDER leg was stalled (after > 1s: an
+        // Outcome-C stall resolving — rescue-applied frames have emitLag
+        // ≈ 0.25s, so gating on emitLag alone would silence exactly the
+        // freeze-end confirmation this line exists for) OR when the apply
+        // itself was starvation-era (emitLag > 1s: the Outcome-D drain).
+        // Neither condition is reachable in a healthy session.
+        if after > 1.0 || pending.emitLag > 1.0,
+           Date().timeIntervalSince(lastRenderObservedLogAt) > 2.0 {
             lastRenderObservedLogAt = Date()
-            diagnostics?("ui render observed rev=\(pending.rev) after=\(String(format: "%.1f", Date().timeIntervalSince(pending.at)))s emitLag=\(String(format: "%.1f", pending.emitLag))s")
+            diagnostics?("ui render observed rev=\(pending.rev) after=\(String(format: "%.1f", after))s emitLag=\(String(format: "%.1f", pending.emitLag))s")
         }
     }
 }
