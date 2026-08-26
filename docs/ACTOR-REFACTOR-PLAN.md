@@ -3,6 +3,29 @@
 Decision made 2026-08-26 after waker v5 failed. This plan is written to be
 executed by a fresh session without re-deriving anything.
 
+## STATUS (2026-08-26, overnight)
+
+**Steps 1–3 are DONE and committed** on branch `actor-refactor`:
+`9024c8d` (EngineViewModel, engine still MainActor) → `19c79b1` (the actor
+flip) → `867ab36` (AppModel async lifecycle + `.terminateLater`).
+The package builds with zero new warnings; the decision logic is provably
+byte-identical (see DEBUGGING-HANDOFF round 12); headless no-audio sessions
+run the full loop with zero stalls and zero consumer lag.
+
+**Step 4 (field verification) is the user's — it is the only thing that can
+confirm the cure**, because it needs speech and an occluded window. **Step 5
+(delete the EventLoopWaker) must wait for a clean step 4**; the waker is
+still in place and still harmless.
+
+Three deliberate deviations from the plan text below, each evidence-driven
+(do not "fix" them back): `restorePendingSpeech(_:)` became an **init
+parameter**, not an Event (an Event before `start()` hits a nil continuation
+and silently destroys the user's words); swap correctness reads
+**`EngineFinalState` returned by `stop()`**, not the VM mirror (the mirror is
+stale by design under coalescing); `noteExternal` became a `nonisolated`
+yield of an `.appNote` event. Rationale and the full hazard ledger live in
+[actor-refactor-spec.md](actor-refactor-spec.md).
+
 ## Why (one paragraph of evidence)
 
 The app freezes 12–54s whenever macOS stops draining **MainActor jobs**.

@@ -334,10 +334,69 @@ barge-in now requires `energyInformative` (calibration had ALREADY flagged
 energy uninformative on this mic — it just wasn't consulted) and scales
 with the calibrated threshold (thr*4) where energy IS usable.
 
+**Round 12 (2026-08-26, overnight) — the actor refactor is IMPLEMENTED
+(steps 1–3 of the plan). Field verification is the only thing left.**
+`ChatEngine` is now `public actor ChatEngine` running its event loop on the
+cooperative pool. It has no `ObservableObject`/`@Published` surface at all;
+it pushes immutable `UISnapshot` frames through an `AsyncStream` with
+`.bufferingNewest(1)` (latest-wins) into a `@MainActor EngineViewModel`
+that SwiftUI and the CLI observe. A starved MainActor now costs display
+staleness only — the engine keeps hearing, deciding, and sending. The
+control surface (`sendNow/interrupt/micPress/micRelease/micToggle/sendText/
+noteExternal`) stayed synchronous and became `nonisolated`, yielding into
+the event stream without ever touching the actor. Commits: `9024c8d`
+(step 1, EngineViewModel while still MainActor), `19c79b1` (step 2, the
+flip), `867ab36` (step 3, AppModel async lifecycle + `.terminateLater`
+termination). Full spec, hazard ledger and review disposition:
+[actor-refactor-spec.md](actor-refactor-spec.md).
+
+Method note, because it is why this landed in one night without breaking
+the field-tuned logic: the design was written, then attacked by three
+independent adversarial reviews (concurrency, behavior-preservation, and a
+buildability review that applied every edit to a *copy* of the tree and
+compiled it). 19 defects were found and fixed BEFORE any real code was
+touched — including three that would have shipped bugs: a `withTaskGroup`
+termination deadline that provably hangs at Cmd+Q (the group implicitly
+awaits its uncancellable child), a lifecycle FIFO that wedges behind the
+mic-permission dialog, and the empirical discovery that releasing an
+`AsyncStream` continuation does NOT finish the stream on this toolchain
+(so `deinit { snapshotOut.finish() }` is load-bearing — without it a
+consumer of a dead engine's snapshot stream parks forever).
+
+**What is proven and what is not.** Proven: the package builds with zero
+new warnings; `handle(_:)` and `stopInternal()` contain zero `await`; every
+decision-logic function (`appendFinalDeduped`, `isContinuation`,
+`requiredPauseSeconds`, `recalibrateVoiceThreshold`, `takeUtterance`,
+`flushGatedSend`, `openMic`, `closeMicAndSend`, dedup/backchannel helpers)
+and the three big handler cases (`.tick` 119 lines, `.micLevel` 49,
+`.transcript` 111) are **byte-identical** to `e42dfc4` — the endpointing
+was not touched, it was moved; headless CLI sessions run the whole loop
+(typed message → SEND → claude → TTS → `play start/end` → reply) with zero
+stalls and zero consumer lag. NOT proven, because the machine was muted
+and the user asleep: anything acoustic (mic → STT → endpoint fire), the
+GUI swap/termination probes (§D3 of the spec), and the actual freeze cure.
+
+**NEXT SESSION — do these in order:**
+1. `./make-app.sh`, then a real conversation with the window OCCLUDED
+   behind another app while talking — the historical trigger. Success =
+   NO `tick consumer lag` and NO `EVENT LOOP STALL` lines in the new
+   session's slice of the flight recorder. Transcript display may lag
+   while occluded and catch up on focus; that is expected and cosmetic.
+2. Confirm earcons still sound during an occluded stretch (they run on the
+   actor deliberately, never hopped to main — that is the point).
+3. Only after a clean field session, do step 5 of the plan: gate the
+   `EventLoopWaker` off, re-verify, then delete it, its ChatView
+   `applicationDefined`/`needsDisplay` hooks, `noteExternal` and the
+   `.appNote` event. It is still in place and still harmless.
+4. Spec §E.2 lists nine deliberately accepted behavior deltas (e.g. status
+   lags one MainActor drain; a fast Stop-then-click calls `stop()` twice).
+   Read it before filing any of them as regressions.
+
 ## The state machine (all in Sources/SpeechChatCore/ChatEngine.swift)
 
-Single MainActor event loop; events from detached pumps (mic tap, STT
-results, claude stream-json, TTS play worker, 250ms ticker, key/UI events).
+Event loop runs on the `ChatEngine` **actor** (cooperative pool) since
+round 12; events from detached pumps (mic tap, STT results, claude
+stream-json, TTS play worker, 250ms ticker thread, key/UI events).
 Key state: `finals[]` (finalized STT segments, deduped), `volatileText`
 (display-only, never sent), `speaking` (reply audio playing), `inTurn`
 (claude turn in flight), `lastSentUtterance`/`lastSentFinals` (for
@@ -393,6 +452,22 @@ logging level percentiles per heartbeat for the calibration work.
 
 ## Test recipes (headless)
 
+- **No-audio full loop (preferred; works muted and unattended).** Piped
+  stdin is line-oriented since `34dde1b`: a blank line quits, a
+  whitespace-only line is the Space gesture, anything else is a typed
+  message through the same `userText` path as the app's text field.
+  ```
+  ( { sleep 5; printf 'What is the capital of France?\n'; sleep 30; printf '\n'; } \
+      | ./.build/debug/speechtest chat )
+  ```
+  Exercises SEND → claude → TTS → `play start`/`play end` → reply. Playback
+  still runs while the Mac is muted (muting affects audibility, not the
+  audio graph), so the trace is complete. This skips the mic/STT/endpoint
+  leg — that still needs a human or the acoustic recipe below.
+- Isolate one run's lines from the flight recorder by BYTE OFFSET before and
+  after (the user's bundled app appends to the same file). The overnight
+  round-12 scripts did exactly this; re-create them if the scratchpad was
+  wiped — they are ~40 lines of shell.
 - Mic check: run the scratchpad `mictest` binary (zeros = TCC denied for the
   shell's host app; the user re-grants via System Settings).
 - Voice loop: generate sample (`speechtest speak "…" --out sample.wav`),
