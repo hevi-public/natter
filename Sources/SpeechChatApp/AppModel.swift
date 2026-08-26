@@ -109,7 +109,7 @@ final class AppModel: ObservableObject {
     func stop() {
         waker.stop()
         stemControl.deactivate()
-        engine?.stop()
+        if let engine { Task { _ = await engine.stop() } }  // TEMP step-2 shim — replaced in step 3
     }
 
     /// Cleanup at app quit: stops the engine (shutting down the persistent
@@ -120,8 +120,8 @@ final class AppModel: ObservableObject {
     func prepareForTermination() {
         waker.stop()
         stemControl.deactivate()
-        engine?.stop()
-        store.saveNow(conversations)
+        if let engine { Task { _ = await engine.stop() } }  // TEMP: cannot block; step 3 moves this
+        store.saveNow(conversations)                        // to applicationShouldTerminate
     }
 
     /// Settings sheet Apply: the new config becomes the global base (used by
@@ -142,7 +142,7 @@ final class AppModel: ObservableObject {
         }
 
         let wasRunning: Bool
-        switch engine?.status {
+        switch viewModel?.status {  // TEMP mirror read — step 3 replaces with desiredRunning intent
         case .none, .idle, .failed: wasRunning = false
         default: wasRunning = true
         }
@@ -154,8 +154,8 @@ final class AppModel: ObservableObject {
         // Recognized-but-unsent speech lives only in the engine; stop()
         // destroys it. Carry it into the replacement engine so a mid-utterance
         // settings tweak doesn't eat the user's words (audit finding).
-        let pendingSpeech = engine?.pendingSpeechText
-        engine?.stop()
+        let pendingSpeech = viewModel?.pendingSpeechText  // TEMP mirror read — step 3 uses EngineFinalState
+        if let old = engine { Task { _ = await old.stop() } }  // TEMP: unordered vs start() — step 3 serializes
 
         var cfg = newConfig
         cfg.resumeSessionID = convo.claudeSessionID
@@ -201,7 +201,7 @@ final class AppModel: ObservableObject {
         // belongs to the OLD chat) — preserve it visibly there instead of
         // silently destroying it (audit finding). After the sink cancel, so
         // the stopping engine's last transcript write can't overwrite it.
-        if let pendingSpeech = engine?.pendingSpeechText, let oldID = selectedConversationID {
+        if let pendingSpeech = viewModel?.pendingSpeechText, let oldID = selectedConversationID {  // TEMP
             updateConversation(oldID) { convo in
                 convo.turns.append(ChatTurn(
                     id: UUID(), role: .notice,
@@ -210,7 +210,7 @@ final class AppModel: ObservableObject {
             }
         }
         stemControl.deactivate()
-        engine?.stop()
+        if let old = engine { Task { _ = await old.stop() } }  // TEMP
 
         guard let id, let convo = conversations.first(where: { $0.id == id }) else {
             engine = nil
@@ -239,7 +239,7 @@ final class AppModel: ObservableObject {
             sessionIDSink?.cancel()
             waker.stop()
             stemControl.deactivate()
-            engine?.stop()
+            if let old = engine { Task { _ = await old.stop() } }  // TEMP
             engine = nil
             viewModel = nil
             selectedConversationID = nil

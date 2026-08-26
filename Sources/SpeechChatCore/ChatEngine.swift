@@ -118,10 +118,10 @@ public struct ChatTurn: Identifiable, Sendable, Equatable, Codable {
 /// The TTS plays through the same AVAudioEngine that captures the mic, with
 /// voice processing (echo cancellation) enabled — talk over the bot to interrupt.
 ///
-/// All state changes flow through one event stream consumed by a single
-/// MainActor loop — no shared mutable state across tasks.
-@MainActor
-public final class ChatEngine {
+/// All state changes flow through one event stream consumed by a single loop
+/// on this actor (cooperative pool); the MainActor only ever sees coalesced
+/// UISnapshot values — no shared mutable state across tasks.
+public actor ChatEngine {
     public private(set) var status: ChatStatus = .idle { didSet { uiDirty = true } }
     private var transcriptLog: TranscriptLog
     private var partialText: String = "" { didSet { uiDirty = true } }
@@ -134,8 +134,8 @@ public final class ChatEngine {
     private var claudeSessionID: String? { didSet { uiDirty = true } }
 
     // MARK: snapshot stream (see UIBridge.swift)
-    public let snapshots: AsyncStream<UISnapshot>
-    private let snapshotOut: AsyncStream<UISnapshot>.Continuation
+    public nonisolated let snapshots: AsyncStream<UISnapshot>
+    private nonisolated let snapshotOut: AsyncStream<UISnapshot>.Continuation
     private var uiDirty = false
     private var lastPublishedRevision: UInt64 = 0
 
@@ -254,6 +254,7 @@ public final class ChatEngine {
         case audioConfigChanged
         case spokenStart
         case spokenEnd(cancelled: Bool)
+        case appNote(String)
     }
 
     // MARK: pipeline objects (nil while stopped)
@@ -270,7 +271,10 @@ public final class ChatEngine {
     private var analyzer: SpeechAnalyzer?
     private var claude: ClaudeStream?
     private var ttsWorker: TTSWorker?
-    private var eventBuilder: AsyncStream<Event>.Continuation?
+    /// The Event-stream continuation, boxed so the nonisolated control funcs
+    /// can yield without touching the actor. Set in startPipeline, cleared in
+    /// stopInternal; yield on a finished/cleared stream is a safe no-op. (G1)
+    private nonisolated let eventBox = LockedBox<AsyncStream<Event>.Continuation?>(nil)
     private var inputBuilder: AsyncStream<AnalyzerInput>.Continuation?
     private var sentenceBuilder: AsyncStream<(String, Int)>.Continuation?
     private var tasks: [Task<Void, Never>] = []
@@ -285,7 +289,7 @@ public final class ChatEngine {
     /// App Nap / timer-coalescing suppression for the engine's lifetime.
     private var activityToken: NSObjectProtocol?
 
-    // MARK: conversation state (mutated only from the event loop / MainActor)
+    // MARK: conversation state (mutated only from the event loop / actor)
 
     private var finals: [String] = []
     private var volatileText = ""
@@ -345,7 +349,7 @@ public final class ChatEngine {
 
     /// Mic gate for push-to-talk / toggle: when closed, the tap drops buffers
     /// before STT and level metering (read on the audio thread, flipped on
-    /// the MainActor). Always open in `.open` mode.
+    /// the engine actor). Always open in `.open` mode.
     private let micGate = GateFlag(open: true)
     private var micArmed = true
     /// Interrupt acks still expected from claude — every `interrupt()` we
@@ -441,6 +445,8 @@ public final class ChatEngine {
             log("play start")
         case .spokenEnd(let cancelled):
             log("play end\(cancelled ? " (cancelled)" : "")")
+        case .appNote:
+            break                      // the handler logs it; don't double-log
         }
     }
 
@@ -546,45 +552,72 @@ public final class ChatEngine {
         }
     }
 
-    public func stop() {
+    /// Tears everything down; safe to call more than once. Returns the
+    /// authoritative state — engine swaps and the termination path MUST
+    /// consume this instead of the (coalescing-stale) VM mirror.
+    /// No internal awaits: atomic on the actor. (G3)
+    ///
+    /// FIELD-CAPTURE ORDER IS LOAD-BEARING (review P4/F3):
+    /// - `status` and `pendingSpeechText` BEFORE stopInternal() — it clears
+    ///   `finals`/`volatileText` (pendingSpeech's source), and stop()
+    ///   overwrites status with .idle;
+    /// - `transcript` and `claudeSessionID` AFTER it — stopInternal's
+    ///   markAssistantTurnComplete() is the LAST transcript mutation, and a
+    ///   pre-capture would make settleConversation persist an
+    ///   isComplete=false last turn that the still-bound mirror sink then
+    ///   contradicts (nondeterministic store content + a spurious updatedAt
+    ///   sidebar reorder on every plain Stop). stopInternal never clears the
+    ///   transcript or claudeSessionID.
+    @discardableResult
+    public func stop() -> EngineFinalState {
+        let preStatus = status
+        let prePending = pendingSpeechText
         if running { stopInternal() }
         status = .idle
         flushSnapshotIfDirty()
+        return EngineFinalState(
+            status: preStatus,
+            transcript: transcriptLog.turns,
+            claudeSessionID: claudeSessionID,
+            pendingSpeechText: prePending
+        )
     }
 
     /// Space-equivalent: send accumulated speech now (arms if not yet finalized).
-    public func sendNow() {
-        eventBuilder?.yield(.forceSend)
+    public nonisolated func sendNow() {
+        eventBox.get()?.yield(.forceSend)
     }
 
     /// Manual barge-in: stop playback and cancel the in-flight reply.
-    public func interrupt() {
-        eventBuilder?.yield(.manualInterrupt)
+    public nonisolated func interrupt() {
+        eventBox.get()?.yield(.manualInterrupt)
     }
 
     /// Push-to-talk press: opens the mic (and interrupts a playing reply).
     /// No-op in `.open` mode; in `.toggle` mode it behaves like micToggle().
-    public func micPress() {
-        eventBuilder?.yield(.micPress)
+    public nonisolated func micPress() {
+        eventBox.get()?.yield(.micPress)
     }
 
     /// Push-to-talk release: closes the mic and sends what was said (after a
     /// short grace so the recognizer can deliver the tail). `.pushToTalk` only.
-    public func micRelease() {
-        eventBuilder?.yield(.micRelease)
+    public nonisolated func micRelease() {
+        eventBox.get()?.yield(.micRelease)
     }
 
     /// Mode-agnostic single press (AirPods stem, toggle key): opens the mic
     /// if closed, closes-and-sends if open. No-op in `.open` mode.
-    public func micToggle() {
-        eventBuilder?.yield(.micToggle)
+    public nonisolated func micToggle() {
+        eventBox.get()?.yield(.micToggle)
     }
 
     /// App-layer components (the event-loop waker) drop their diagnostics
     /// into the same flight recorder, keeping freeze forensics on one
-    /// timeline. Callable from the MainActor only.
-    public func noteExternal(_ line: String) {
-        log("app  \(line)")
+    /// timeline. Callable from any thread; routed through the event stream so
+    /// the log write happens on the actor. Lines arriving while the engine is
+    /// not running are dropped (same as the old nil-file-handle no-op).
+    public nonisolated func noteExternal(_ line: String) {
+        eventBox.get()?.yield(.appNote(line))
     }
 
     /// Recognized-but-unsent speech (finalized segments plus the volatile
@@ -597,8 +630,8 @@ public final class ChatEngine {
     }
 
     /// Send a typed message (bypasses STT) — used by the app's text field.
-    public func sendText(_ text: String) {
-        eventBuilder?.yield(.userText(text))
+    public nonisolated func sendText(_ text: String) {
+        eventBox.get()?.yield(.userText(text))
     }
 
     // MARK: pipeline setup
@@ -660,7 +693,7 @@ public final class ChatEngine {
         aecActive = aec
 
         let (events, eventBuilder) = AsyncStream<Event>.makeStream()
-        self.eventBuilder = eventBuilder
+        eventBox.set(eventBuilder)
         let (inputSequence, inputBuilder) = AsyncStream<AnalyzerInput>.makeStream()
         self.inputBuilder = inputBuilder
         self.analyzerFormat = analyzerFormat
@@ -813,25 +846,32 @@ public final class ChatEngine {
         thread.qualityOfService = .userInteractive
         thread.start()
 
-        // Event loop: consumes the merged stream on the MainActor so every
-        // state mutation and @Published update happens in one place. Events
+        // Event loop: consumes the merged stream on the engine actor so every
+        // state mutation and snapshot emission happens in one place. Events
         // already buffered in the stream when stopInternal() finishes it are
         // still delivered afterward — the generation check drops them so a
         // stale transcript/tick can't repopulate state cleared by the stop
         // (and then get auto-sent into the next session).
-        tasks.append(Task { [weak self] in
-            for await event in events {
-                guard let self, self.running, self.generation == gen else { break }
-                self.handle(event)
-            }
-        })
+        //
+        // An actor-isolated method, so every handle(event) is a synchronous
+        // actor call — the guard and the handle stay one atomic stretch.
+        // Strong self is deliberate: stopInternal's finish()+cancel() ends
+        // the loop deterministically, releasing the actor. (G5)
+        tasks.append(Task { await self.run(events: events, generation: gen) })
+    }
+
+    private func run(events: AsyncStream<Event>, generation gen: Int) async {
+        for await event in events {
+            guard running, generation == gen else { break }
+            handle(event)
+        }
     }
 
     /// Installs (or reinstalls) the mic tap for the input node's CURRENT
     /// format. Called at startup and again after an audio configuration
     /// change, when the format may differ.
     private func installMicTap(on audio: AVAudioEngine) throws {
-        guard let analyzerFormat, let eventBuilder, let inputBuilder else {
+        guard let analyzerFormat, let eventBuilder = eventBox.get(), let inputBuilder else {
             throw CLIError("installMicTap called before pipeline setup")
         }
         let input = audio.inputNode
@@ -964,14 +1004,14 @@ public final class ChatEngine {
         }
         inputBuilder?.finish()
         sentenceBuilder?.finish()
-        eventBuilder?.finish()
+        eventBox.get()?.finish()
         claude?.shutdown()
         ttsWorker?.shutdown()
         for task in tasks { task.cancel() }
         tasks.removeAll()
         inputBuilder = nil
         sentenceBuilder = nil
-        eventBuilder = nil
+        eventBox.set(nil)
         claude = nil
         ttsWorker = nil
         player = nil
@@ -1463,6 +1503,9 @@ public final class ChatEngine {
                 echoCooldownUntil = Date().addingTimeInterval(2.0)
             }
             if running { status = inTurn ? .thinking : .listening }
+
+        case .appNote(let line):
+            log("app  \(line)")
         }
     }
 

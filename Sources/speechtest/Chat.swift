@@ -73,7 +73,10 @@ private func runChatLoop(config: ChatConfig) async throws {
         .store(in: &cancellables)
 
     await engine.start()
-    if case .failed(let message) = engine.status {
+    // MUST read the actor, not the VM mirror: start()'s catch sets .failed on
+    // the actor before returning, but the mirror is an async hop behind — a
+    // mirror read here would print "chat ready" and exit 0 on a failed start. (H1)
+    if case .failed(let message) = await engine.status {
         throw CLIError(message)
     }
 
@@ -162,12 +165,13 @@ private func runChatLoop(config: ChatConfig) async throws {
     keyTask.cancel()
     cancellables.removeAll()
     let failure: String?
-    if case .failed(let message) = engine.status {
+    // Same H1 rule as after start(): the actor is the truth, not the mirror.
+    if case .failed(let message) = await engine.status {
         failure = message
     } else {
         failure = nil
     }
-    engine.stop()
+    _ = await engine.stop()
     if interactiveTTY {
         tcsetattr(STDIN_FILENO, TCSANOW, &savedTermios)
     }
