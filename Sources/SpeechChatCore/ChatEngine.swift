@@ -741,10 +741,18 @@ public actor ChatEngine {
             do {
                 try input.setVoiceProcessingEnabled(true)
             } catch {
+                // Falling back silently made traces unreadable: with AEC off
+                // the engine IGNORES the mic while speaking, so both "it
+                // stopped hearing me" and "it barges in on its own voice"
+                // hinge on this flag, and neither was recorded anywhere.
                 aec = false
+                log("AEC enable FAILED: \(error.localizedDescription)")
             }
         }
         aecActive = aec
+        // The trace previously carried only aecRequested (the config), never
+        // whether voice processing actually engaged.
+        log("aec active=\(aecActive ? 1 : 0) requested=\(config.echoCancellation ? 1 : 0)")
 
         let (events, eventBuilder) = AsyncStream<Event>.makeStream()
         eventBox.set(eventBuilder)

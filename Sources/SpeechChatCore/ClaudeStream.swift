@@ -114,6 +114,23 @@ final class ClaudeStream {
             else {
                 throw CLIError("workspace directory does not exist: \(workspaceDirectory)")
             }
+            // Existing is not enough: macOS allows the stat above even when
+            // TCC denies READ access to the folder (iCloud Drive, Documents,
+            // Desktop, Downloads). claude inherits this app as its TCC
+            // responsible process, so spawning it into such a directory kills
+            // it seconds later with an opaque "An internal error occurred
+            // (EPERM)" and no indication that permission was the problem.
+            // Reading the directory here fails loudly instead — and, done
+            // in-process, is also what raises the permission prompt at all.
+            do {
+                _ = try FileManager.default.contentsOfDirectory(atPath: workspaceDirectory)
+            } catch {
+                throw CLIError(
+                    "workspace is not readable: \(workspaceDirectory) — "
+                    + "grant access in System Settings > Privacy & Security > Files and Folders "
+                    + "(\(error.localizedDescription))"
+                )
+            }
             process.currentDirectoryURL = URL(fileURLWithPath: workspaceDirectory)
         }
         process.standardInput = stdinPipe

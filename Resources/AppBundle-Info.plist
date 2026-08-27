@@ -26,5 +26,13 @@
 	<string>SpeechChat captures microphone audio for the live voice conversation.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>SpeechChat transcribes your speech on-device to talk to Claude.</string>
+	<key>NSFileProviderDomainUsageDescription</key>
+	<string>SpeechChat opens the workspace folder you choose so Claude can read it. iCloud Drive folders, including Obsidian vaults, need this.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>SpeechChat opens the workspace folder you choose so Claude can read it.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>SpeechChat opens the workspace folder you choose so Claude can read it.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>SpeechChat opens the workspace folder you choose so Claude can read it.</string>
 </dict>
 </plist>
