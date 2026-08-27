@@ -25,6 +25,11 @@ final class AppModel: ObservableObject {
     /// Standing "always allow" rules and the decision history behind the
     /// settings list. Global, per tool name — see ToolPermissionStore.
     let permissions = ToolPermissionStore()
+    /// App-level preferences — which model "Default" maps to. Published so
+    /// the model pickers re-render when it changes; `preferencesStore` owns
+    /// the on-disk copy.
+    @Published private(set) var preferences: AppPreferences
+    private let preferencesStore: PreferencesStore
     private var transcriptSink: AnyCancellable?
     private var sessionIDSink: AnyCancellable?
     /// AirPods stem / media-key routing for gated mic modes. Activated while
@@ -141,6 +146,9 @@ final class AppModel: ObservableObject {
         self.config = config
         let store = ChatStore()
         self.store = store
+        let preferencesStore = PreferencesStore()
+        self.preferencesStore = preferencesStore
+        self.preferences = preferencesStore.load()
 
         var loaded = store.load()
         if loaded.isEmpty {
@@ -255,9 +263,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Settings sheet Apply: the new config becomes the global base (used by
-    /// new conversations) and is applied to the selected conversation.
-    func apply(config newConfig: ChatConfig) {
+    /// Settings sheet Apply: the chosen default model is recorded FIRST, so
+    /// the engine rebuild triggered below already resolves "Default" to it;
+    /// then the new config becomes the global base (used by new
+    /// conversations) and is applied to the selected conversation.
+    func apply(config newConfig: ChatConfig, defaultModel: String) {
+        if defaultModel != preferences.defaultModel, ModelCatalog.isKnown(defaultModel) {
+            preferences.defaultModel = defaultModel
+            preferencesStore.save(preferences)
+        }
         config = newConfig
         applyToSelectedChat(newConfig)
     }
@@ -359,9 +373,15 @@ final class AppModel: ObservableObject {
     // MARK: - Conversation management
 
     /// Creates a new empty conversation and selects it (engine gets no
-    /// resumeSessionID, so claude starts a fresh session).
+    /// resumeSessionID, so claude starts a fresh session). It starts on the
+    /// default model whatever the base config carries: the settings draft is
+    /// seeded from the SELECTED chat's config, so an Apply made while a chat
+    /// is pinned to one model would otherwise leak that pin into every
+    /// conversation created afterwards.
     func newConversation() {
-        let convo = Conversation()
+        var base = config
+        base.model = nil
+        let convo = Conversation(configSnapshot: ConversationConfigSnapshot(base))
         conversations.insert(convo, at: 0)
         store.scheduleSave(conversations)
         select(convo.id)
@@ -543,14 +563,18 @@ final class AppModel: ObservableObject {
         return engineReadyConfig(cfg)
     }
 
-    /// The last stop before an engine is built: workspace defaulting plus the
-    /// standing permission rules. EVERY construction site goes through here,
-    /// so none can forget the rules. Deliberately not part of
-    /// `ConversationConfigSnapshot` — a stale per-chat snapshot must never
+    /// The last stop before an engine is built: workspace defaulting, the
+    /// default model, and the standing permission rules. EVERY construction
+    /// site goes through here, so none can forget them. Deliberately not part
+    /// of `ConversationConfigSnapshot` — a stale per-chat snapshot must never
     /// resurrect rules the user has since revoked.
     private func engineReadyConfig(_ config: ChatConfig) -> ChatConfig {
         var cfg = Self.withDefaultWorkspace(config)
         cfg.alwaysAllowedTools = permissions.alwaysAllowed
+        // A nil model means "follow the app default", resolved here rather
+        // than stored: the snapshot keeps saying "not pinned", so the chat
+        // follows a later change of the default instead of freezing today's.
+        if cfg.model == nil { cfg.model = preferences.defaultModel }
         return cfg
     }
 

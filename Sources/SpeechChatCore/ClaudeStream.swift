@@ -45,7 +45,10 @@ private final class TailBuffer: @unchecked Sendable {
 /// One instance = one conversation; context carries across turns.
 final class ClaudeStream {
     enum StreamEvent {
-        case ready(session: String)
+        /// The session's init event. `model` is what the CLI actually
+        /// resolved the launch argument to — the only way to learn what an
+        /// alias like "sonnet" means today.
+        case ready(session: String, model: String?)
         case delta(String)
         case blockDone
         case toolUse(name: String)
@@ -264,7 +267,7 @@ final class ClaudeStream {
         switch type {
         case "system":
             if json["subtype"] as? String == "init", let session = json["session_id"] as? String {
-                builder.yield(.ready(session: session))
+                builder.yield(.ready(session: session, model: json["model"] as? String))
             }
         case "stream_event":
             guard let event = json["event"] as? [String: Any] else { break }
