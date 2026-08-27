@@ -7,13 +7,24 @@ import SpeechChatCore
 struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: ChatConfig
+    /// Tool-permission rules are NOT part of the ChatConfig draft: they are
+    /// global and take effect immediately, with no Apply and no engine swap.
+    @ObservedObject var permissions: ToolPermissionStore
 
     private let onApply: (ChatConfig) -> Void
+    private let onRevoke: (String) -> Void
 
     private static let engines = ["kokoro", "qwen", "apple"]
 
-    init(config: ChatConfig, onApply: @escaping (ChatConfig) -> Void) {
+    init(
+        config: ChatConfig,
+        permissions: ToolPermissionStore,
+        onRevoke: @escaping (String) -> Void,
+        onApply: @escaping (ChatConfig) -> Void
+    ) {
         _draft = State(initialValue: config)
+        self.permissions = permissions
+        self.onRevoke = onRevoke
         self.onApply = onApply
     }
 
@@ -112,6 +123,8 @@ struct SettingsSheet: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+
+                toolPermissionsSection
             }
             .formStyle(.grouped)
 
@@ -130,6 +143,74 @@ struct SettingsSheet: View {
             .padding()
         }
         .frame(width: 440, height: 600)
+    }
+
+    /// The inspectable record the issue asks for: standing rules the user
+    /// can revoke, plus what has actually been decided. Seeds the eventual
+    /// permissions panel.
+    @ViewBuilder
+    private var toolPermissionsSection: some View {
+        Section {
+            if permissions.alwaysAllowed.isEmpty {
+                Text("No tools are always allowed yet.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(permissions.alwaysAllowed.sorted(), id: \.self) { tool in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(PermissionAsk(
+                                requestID: "", toolName: tool, displayName: tool, inputSummary: ""
+                            ).friendlyName)
+                            Text(tool)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer()
+                        Button("Remove") { onRevoke(tool) }
+                            .buttonStyle(.borderless)
+                    }
+                }
+            }
+            DisclosureGroup("Recent decisions (\(permissions.decisions.count))") {
+                if permissions.decisions.isEmpty {
+                    Text("Nothing decided yet.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(permissions.decisions.prefix(25)) { record in
+                        HStack(alignment: .firstTextBaseline) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(record.friendlyName)
+                                    .font(.callout)
+                                Text(record.summary)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer()
+                            Text(record.decision.displayName)
+                                .font(.caption)
+                                .foregroundStyle(record.decision.isAllow ? .secondary : Color.red)
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Tool permissions")
+        } footer: {
+            Text(
+                "Anything Claude isn't already allowed to use asks first, in the chat — "
+                + "answer with the buttons or by saying yes or no. \"Always allow\" applies to "
+                + "every conversation and persists across launches; removing a rule here "
+                + "takes effect for conversations started afterwards."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
     }
 
     private var voiceBinding: Binding<String> {

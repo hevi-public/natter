@@ -1,6 +1,9 @@
 .build/
 .DS_Store
-.venv/
+.venv
 .build-claude/
 .build-claude/
 dist/
+
+# scripts/verify-permission.sh scratch file
+permission-probe.tmp

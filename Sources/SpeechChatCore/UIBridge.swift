@@ -43,6 +43,11 @@ public struct UISnapshot: Sendable {
 
     public let claudeSessionID: String?
 
+    /// Tool-permission requests parked on the user's answer, oldest first.
+    /// The claude subprocess is blocked on each of these, so a non-empty
+    /// list means the conversation is waiting, not stuck.
+    public let pendingApprovals: [PermissionAsk]
+
     /// Recognized-but-unsent speech, nil when empty. Carried explicitly
     /// because it is NOT recoverable from `partialText` (during a turn the
     /// engine accumulates finals/volatile without refreshing partialText).
@@ -64,7 +69,8 @@ public struct UISnapshot: Sendable {
         status: ChatStatus, transcript: [ChatTurn],
         transcriptRevision: UInt64, structureRevision: UInt64,
         partialText: String, micOpen: Bool,
-        claudeSessionID: String?, pendingSpeechText: String?,
+        claudeSessionID: String?, pendingApprovals: [PermissionAsk],
+        pendingSpeechText: String?,
         seq: UInt64, emittedAt: Date
     ) {
         self.status = status
@@ -74,6 +80,7 @@ public struct UISnapshot: Sendable {
         self.partialText = partialText
         self.micOpen = micOpen
         self.claudeSessionID = claudeSessionID
+        self.pendingApprovals = pendingApprovals
         self.pendingSpeechText = pendingSpeechText
         self.seq = seq
         self.emittedAt = emittedAt
@@ -157,6 +164,10 @@ public final class EngineViewModel: ObservableObject {
     @Published public private(set) var partialText: String
     @Published public private(set) var micOpen: Bool
     @Published public private(set) var claudeSessionID: String?
+    /// Tool approvals waiting on the user, oldest first. Published: the
+    /// approval card and the CLI renderer both key off it, and it changes
+    /// only when an ask arrives or is answered.
+    @Published public private(set) var pendingApprovals: [PermissionAsk]
 
     /// Deliberately NOT @Published: nothing renders it, and publishing it
     /// would fire objectWillChange on every volatile STT update — SwiftUI
@@ -213,6 +224,7 @@ public final class EngineViewModel: ObservableObject {
         partialText = seed.partialText
         micOpen = seed.micOpen
         claudeSessionID = seed.claudeSessionID
+        pendingApprovals = seed.pendingApprovals
         pendingSpeechText = seed.pendingSpeechText
         lastAppliedSeq = seed.seq
     }
@@ -312,6 +324,7 @@ public final class EngineViewModel: ObservableObject {
         if partialText != s.partialText { partialText = s.partialText }
         if micOpen != s.micOpen { micOpen = s.micOpen }
         if claudeSessionID != s.claudeSessionID { claudeSessionID = s.claudeSessionID }
+        if pendingApprovals != s.pendingApprovals { pendingApprovals = s.pendingApprovals }
         pendingSpeechText = s.pendingSpeechText           // plain var, no publish
     }
 
