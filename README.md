@@ -20,15 +20,74 @@ The binary lands at `.build/debug/speechtest`.
 Run the GUI app as a real bundle — **not** via `swift run` for real
 sessions (macOS throttles unbundled GUI binaries; that caused multi-second
 freezes — the story and the fix live in
-[docs/BUNDLING.md](docs/BUNDLING.md)):
+[docs/BUNDLING.md](docs/BUNDLING.md)).
+
+### First run
+
+```sh
+uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile
+```
+
+Only needed once, and only for the local neural voices (kokoro/qwen) — the
+`apple` engine needs no Python at all. Then build and launch:
 
 ```sh
 ./make-app.sh && open dist/SpeechChat.app
 ```
 
+### Rebuild after pulling changes
+
+```sh
+git checkout main && git pull && ./make-app.sh && open dist/SpeechChat.app
+```
+
+For everyday use, build optimized instead — noticeably snappier:
+
+```sh
+./make-app.sh -c release && open dist/SpeechChat.app
+```
+
+Three things that surprise people:
+
+- **`make-app.sh` quits any running SpeechChat first.** That is deliberate:
+  otherwise you keep looking at the previous build and conclude your change
+  did nothing.
+- **The bundle must stay in `dist/`.** The app locates `.venv/` and
+  `Resources/` by walking up from its own binary, so copying the `.app` to
+  `/Applications` silently breaks TTS.
+- **The build you launch is the build in *that* checkout.** Running
+  `make-app.sh` from a worktree and then opening `dist/SpeechChat.app` from
+  the main clone (or the reverse) is the easiest way to spend an hour
+  debugging a feature that is not in the binary you are running. `pgrep -fl
+  SpeechChat` prints the path of what is actually running.
+
 No Xcode project or Apple developer licence needed; signing, TCC/mic
 permission behavior across rebuilds, and managed-laptop (MDM) caveats are
 documented in [docs/BUNDLING.md](docs/BUNDLING.md).
+
+### Working on a branch in a worktree
+
+Each worktree is its own directory with its own `dist/`, so build and run
+from inside it:
+
+```sh
+cd .claude/worktrees/<name> && ./make-app.sh && open dist/SpeechChat.app
+```
+
+A fresh worktree has no `.venv` (it is gitignored, so it is not copied), and
+the app will fail with *".venv/bin/python not found"*. Link the main clone's
+instead of installing a second copy:
+
+```sh
+ln -s ../../../.venv .venv
+```
+
+After the branch is merged, remove the worktree — it does not go away on its
+own:
+
+```sh
+git worktree remove .claude/worktrees/<name> && git branch -d <branch>
+```
 
 ## Commands
 
@@ -83,11 +142,12 @@ speechtest chat --capability full --workspace ~/Projects/myapp
   Content). `speak --out` uses `synthesizer.write(_:toBufferCallback:)` to
   capture the PCM buffers into a file instead of playing them.
 
-Local-engine setup (one-time):
+Local-engine setup (one-time) — the same command as [First run](#first-run).
+`soundfile` is not optional: `tts_worker.py` imports it, and without it the
+worker dies at startup rather than at first use.
 
 ```sh
-uv venv .venv
-uv pip install -p .venv/bin/python mlx-audio 'misaki[en]'
+uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile
 ```
 
 Models download from Hugging Face into `~/.cache/huggingface` on first use.
