@@ -35,15 +35,38 @@ cp Resources/tts_worker.py "$APP/Contents/Resources/tts_worker.py"
 # Fallback: ad-hoc ("-") — works, but macOS may re-ask for the mic
 # after rebuilds because the signature changes every time.
 SIGN_ID="${SPEECHCHAT_SIGN_ID:-}"
-if [[ -z "$SIGN_ID" ]] && security find-identity -p codesigning -v 2>/dev/null | grep -q "SpeechChat Dev"; then
+# Detect by CERTIFICATE, not by `find-identity -p codesigning`. That filter
+# additionally requires trust-policy evaluation, which a self-signed root fails
+# — so a correctly created "SpeechChat Dev" certificate that codesign accepts
+# happily was silently skipped, and the build fell back to ad-hoc. Ad-hoc
+# signatures change on every rebuild, which throws away the microphone and
+# Files & Folders TCC grants each time, so that fallback is expensive and must
+# never happen by accident.
+if [[ -z "$SIGN_ID" ]] && security find-certificate -c "SpeechChat Dev" >/dev/null 2>&1; then
   SIGN_ID="SpeechChat Dev"
 fi
 if [[ -z "$SIGN_ID" ]]; then SIGN_ID="-"; fi
 
 # No --options runtime: hardened runtime without entitlements would block
 # the microphone. Plain signing is correct for a local dev app.
-codesign --force --sign "$SIGN_ID" "$APP"
+if ! codesign --force --sign "$SIGN_ID" "$APP" 2>/tmp/speechchat-codesign.err; then
+  cat /tmp/speechchat-codesign.err >&2
+  if [[ "$SIGN_ID" != "-" ]]; then
+    echo "warning: signing as \"$SIGN_ID\" failed — falling back to ad-hoc." >&2
+    echo "         TCC grants (mic, Files & Folders) will reset on every rebuild." >&2
+    SIGN_ID="-"
+    codesign --force --sign "$SIGN_ID" "$APP"
+  else
+    exit 1
+  fi
+fi
 codesign --verify --deep "$APP"
+# Say what actually signed it: an ad-hoc fallback is easy to miss in scrollback
+# and only shows up later as a surprise permission prompt.
+ACTUAL=$(codesign -dv "$APP" 2>&1 | grep -c 'Signature=adhoc' || true)
+if [[ "$SIGN_ID" != "-" && "$ACTUAL" != "0" ]]; then
+  echo "warning: expected \"$SIGN_ID\" but the bundle is ad-hoc signed." >&2
+fi
 
 # `open` on an already-running app only FOREGROUNDS the old instance — it
 # does not relaunch. (Field trap: three consecutive fix builds sat unused
