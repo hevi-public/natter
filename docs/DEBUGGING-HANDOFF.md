@@ -7,6 +7,11 @@
 > is narrow: a reply is sometimes spoken but its bubble never appears — and
 > the trace proves that is NOT MainActor starvation. Round 14 names the three
 > things to check, in order.
+>
+> **Newest round is 15 (2026-08-27), and it is not about the freeze:** two
+> earcons were added, and proving them established that `clde turnDone` and
+> the last `play end` have no reliable order — it varies by TTS backend. Any
+> future end-of-turn work needs that.
 
 For the next session picking up this work. Read this, then read the flight
 recorder, then decide. The user's symptoms are real and reproducible; the
@@ -429,6 +434,75 @@ GUI swap/termination probes (§D3 of the spec), and the actual freeze cure.
    lags one MainActor drain; a fast Stop-then-click calls `stop()` twice).
    Read it before filing any of them as regressions.
 
+### Round 15 (2026-08-27): two new earcons, and a backend-dependent turn-end race
+
+Added the two missing state cues — `.ready` when the pipeline comes up, and
+`.replyDone` when a reply finishes playing — in
+[PR #2](https://github.com/hevi-public/natter/pull/2). The sounds are the
+boring part. Proving the second one surfaced an ordering fact that outlives
+this feature.
+
+**`clde turnDone` and the last `play end` are NOT reliably ordered. Which one
+arrives first depends on the TTS backend and the length of the reply.**
+
+Under `--engine apple`, across every run, the turn-done event always landed
+while audio was still playing:
+
+```
+ 8.25 play start
+ 8.74 clde turnDone err=false
+10.15 play end
+```
+
+Under kokoro, a short second-turn reply ("Stopped.") came back the other way
+round — synthesis started late, playback finished, and the CLI's result event
+trailed it by 0.21s:
+
+```
+22.00 SEND stop
+24.61 play start
+26.50 play end                       <- audio done FIRST
+26.71 clde turnDone err=false
+```
+
+So "the assistant has finished its turn" cannot be keyed off either event
+alone. `cueIfSpeechFinished()` (ChatEngine.swift) is therefore called from
+BOTH `.spokenEnd` and `.claudeTurnDone` and gates on the conjunction —
+`!inTurn` AND `!speaking` AND every produced sentence played
+(`turnAudioFinishedCount >= turnSentenceCount`) AND at least one actually
+heard. Whichever event lands second is the one that passes; a `pending` flag
+makes it fire exactly once. Had it been hooked to `.spokenEnd` only — the
+obvious single place — that kokoro reply would have ended in silence, and the
+bug would have been backend- and length-dependent, i.e. exactly the kind that
+survives a hundred manual tests.
+
+**Anything future work adds at end-of-turn inherits this.** A "your turn"
+haptic, a mic auto-reopen, an idle timer, a transcript finalization — all of
+them need the same two-sided check, not `case .claudeTurnDone`.
+
+Two smaller notes from the same work:
+
+- `turnSentenceCount` was write-only and had a hole: the trailing-sentence
+  flush in `.claudeTurnDone` yielded a sentence without counting it. Now
+  fixed, because the cue compares against it. Anything else that starts
+  reading that counter should know it was only made honest in this round.
+- `Earcons.play` now hops onto its own `userInitiated` queue. `NSSound.play()`
+  was already async, but `NSSound(named:)` is a blocking lookup and both new
+  call sites sit on the engine actor's event loop — the one place this
+  project has repeatedly paid for blocking. The three original cues are
+  otherwise untouched (same names, same volumes).
+
+Verified on both backends with `verify-typed.sh` and a barge-in probe: session
+start cues once; a six-sentence reply cues once at `played=6/6`, not six
+times; a barge-in mid-reply cues not at all (`play end (cancelled)`), while
+the following completed turn cues normally; `--cues off` silences all five.
+Every run `TYPED LOOP OK`, zero `EVENT LOOP STALL`, zero `tick consumer lag`.
+
+The cue sites deliberately ship WITHOUT flight-recorder lines — the traces
+above came from temporary `log()` calls, reverted before merge. If you need
+to re-observe the cues, re-add them the same way; the trace's job is the
+event loop, not the speaker.
+
 ### Round 14 (2026-08-26 morning): FIELD-CONFIRMED — the freeze is CURED, and the rescue works
 
 The user ran the historical trigger for real: talking while the app was
@@ -736,6 +810,16 @@ logging level percentiles per heartbeat for the calibration work.
   still runs while the Mac is muted (muting affects audibility, not the
   audio graph), so the trace is complete. This skips the mic/STT/endpoint
   leg — that still needs a human or the acoustic recipe below.
+- **Run anything turn-related against BOTH backends.** `--engine apple` and
+  kokoro order `clde turnDone` against the last `play end` differently
+  (round 15), and apple is ~3x faster per sentence, so timing-sensitive logic
+  can pass on one and fail on the other. `scripts/verify-typed.sh` takes
+  passthrough args: `scripts/verify-typed.sh 25 --engine apple --mic ptt`.
+- **Add `--mic ptt` to any speaker-audible probe.** With an open mic the
+  engine hears its own playback and barges in on itself mid-reply — it
+  happened twice in one round-15 run and looks alarmingly like a bug in
+  whatever you are testing. The gated mic removes the loop; typed stdin still
+  drives the full send path.
 - Isolate one run's lines from the flight recorder by BYTE OFFSET before and
   after (the user's bundled app appends to the same file). The overnight
   round-12 scripts did exactly this; re-create them if the scratchpad was
@@ -760,6 +844,13 @@ logging level percentiles per heartbeat for the calibration work.
   still has pauseSeconds 0.8** stored (new default 1.4 applies to new chats
   only). Settings slider fixes it per-chat.
 - Mic TCC for the assistant's shell can get revoked on Claude re-login.
+- **Git worktrees have no `.venv`, so kokoro fails there** with
+  `error: .venv/bin/python not found`, which reads like a broken install and
+  is not. Symlink the main checkout's:
+  `ln -sfn /Users/hevi/Projects/claude_code/speech_test/.venv .venv`. Note it
+  shows as UNTRACKED rather than ignored — `.gitignore` has `.venv/` with a
+  trailing slash, which matches a directory but not a symlink to one, so
+  don't `git add -A` with it in place.
 - The user's speaking style: dictation-like, long thinking pauses,
   mid-sentence restarts, fillers. Test with that profile in mind, not with
   clean read-aloud samples. They rejected push-to-talk; Space is the manual
