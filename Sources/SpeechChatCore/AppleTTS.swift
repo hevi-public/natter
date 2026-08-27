@@ -44,6 +44,14 @@ public func renderToFile(_ utterance: AVSpeechUtterance, url: URL) async throws 
     let synthesizer = AVSpeechSynthesizer()
     try? FileManager.default.removeItem(at: url)
 
+    // A throw must leave nothing behind. Callers treat a thrown render as "no
+    // file produced": the engine's TTS stage does `try? await appleGenerateWav`
+    // and moves on, and the per-sentence `removeItem` cleanup only ever sees
+    // URLs that were returned successfully — so anything left at `url` here is
+    // orphaned in the temp directory for the life of the process.
+    var succeeded = false
+    defer { if !succeeded { try? FileManager.default.removeItem(at: url) } }
+
     var audioFile: AVAudioFile?
     var writeError: Error?
     var finished = false
@@ -54,9 +62,15 @@ public func renderToFile(_ utterance: AVSpeechUtterance, url: URL) async throws 
             if pcm.frameLength == 0 {
                 // Zero-length buffer signals the end of synthesis (may arrive more than once).
                 finished = true
+                let wroteAudio = audioFile != nil
+                // Release the writer before resuming: AVAudioFile finalizes the
+                // container in deinit, and a WAV's RIFF/data chunk sizes are only
+                // rewritten then. Returning while it is still open yields a file
+                // full of samples that every reader sees as zero-length audio.
+                audioFile = nil
                 if let writeError {
                     continuation.resume(throwing: writeError)
-                } else if audioFile == nil {
+                } else if !wroteAudio {
                     continuation.resume(throwing: CLIError("speak: synthesizer produced no audio"))
                 } else {
                     continuation.resume()
@@ -73,4 +87,21 @@ public func renderToFile(_ utterance: AVSpeechUtterance, url: URL) async throws 
             }
         }
     }
+
+    // The finalized file must read back as real audio: callers that feed it to
+    // AVAudioFile drop anything reporting length 0 without a word. The two
+    // failures are reported separately — an unreadable file (bad path, full
+    // volume, unsupported container) points at the filesystem, while a
+    // readable but empty one points back at finalization, and collapsing them
+    // sends the next debugger to the wrong place.
+    let written: AVAudioFile
+    do {
+        written = try AVAudioFile(forReading: url)
+    } catch {
+        throw CLIError("speak: wrote \(url.lastPathComponent) but it cannot be read back: \(error.localizedDescription)")
+    }
+    guard written.length > 0 else {
+        throw CLIError("speak: wrote \(url.lastPathComponent) but it reads back as empty audio")
+    }
+    succeeded = true
 }
