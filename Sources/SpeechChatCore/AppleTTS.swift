@@ -54,9 +54,15 @@ public func renderToFile(_ utterance: AVSpeechUtterance, url: URL) async throws 
             if pcm.frameLength == 0 {
                 // Zero-length buffer signals the end of synthesis (may arrive more than once).
                 finished = true
+                let wroteAudio = audioFile != nil
+                // Release the writer before resuming: AVAudioFile finalizes the
+                // container in deinit, and a WAV's RIFF/data chunk sizes are only
+                // rewritten then. Returning while it is still open yields a file
+                // full of samples that every reader sees as zero-length audio.
+                audioFile = nil
                 if let writeError {
                     continuation.resume(throwing: writeError)
-                } else if audioFile == nil {
+                } else if !wroteAudio {
                     continuation.resume(throwing: CLIError("speak: synthesizer produced no audio"))
                 } else {
                     continuation.resume()
@@ -72,5 +78,11 @@ public func renderToFile(_ utterance: AVSpeechUtterance, url: URL) async throws 
                 if writeError == nil { writeError = error }
             }
         }
+    }
+
+    // The finalized file must read back as real audio: callers that feed it to
+    // AVAudioFile drop anything reporting length 0 without a word.
+    guard let written = try? AVAudioFile(forReading: url), written.length > 0 else {
+        throw CLIError("speak: wrote \(url.lastPathComponent) but it reads back as empty audio")
     }
 }
