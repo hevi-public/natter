@@ -57,6 +57,21 @@ struct SettingsSheet: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
+                            Text("Settle before sending")
+                            Spacer()
+                            Text(draft.sendSettleSeconds == 0
+                                 ? "off"
+                                 : String(format: "%.1fs", draft.sendSettleSeconds))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $draft.sendSettleSeconds, in: 0...2.0, step: 0.1)
+                        Text("Extra quiet after the pause before the message goes to Claude. Keeps a resumed thought in one message; 0 sends immediately.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
                             Text("New-thought window")
                             Spacer()
                             Text(String(format: "%.1fs", draft.newThoughtSeconds))

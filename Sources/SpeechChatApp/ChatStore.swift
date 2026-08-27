@@ -17,6 +17,10 @@ struct ConversationConfigSnapshot: Codable, Equatable {
     var echoCancellation: Bool
     var energyBargeIn: Bool
     // Optional so conversations saved before these fields existed still decode.
+    // `sendSettleSeconds` decodes missing as the CURRENT default, not 0: an
+    // older conversation should get the one-clean-message behaviour too, not
+    // stay pinned to the eager send it happened to be created under.
+    var sendSettleSeconds: Double?
     var workspaceDirectory: String?
     var capability: CapabilityLevel?
     var privateFolders: [String]?
@@ -32,6 +36,7 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         newThoughtSeconds = config.newThoughtSeconds
         echoCancellation = config.echoCancellation
         energyBargeIn = config.energyBargeIn
+        sendSettleSeconds = config.sendSettleSeconds
         workspaceDirectory = config.workspaceDirectory
         capability = config.capability
         privateFolders = config.privateFolders
@@ -51,6 +56,7 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         config.newThoughtSeconds = newThoughtSeconds
         config.echoCancellation = echoCancellation
         config.energyBargeIn = energyBargeIn
+        config.sendSettleSeconds = sendSettleSeconds ?? ChatConfig().sendSettleSeconds
         config.workspaceDirectory = workspaceDirectory
         config.capability = capability ?? .readOnly
         config.privateFolders = privateFolders ?? ChatConfig.defaultPrivateFolders

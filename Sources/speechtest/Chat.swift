@@ -22,6 +22,12 @@ func runChat(_ args: [String]) async throws {
     if let window = opts.named["new-thought"].flatMap(Double.init) {
         config.newThoughtSeconds = window
     }
+    // Quiet grace period after the endpoint before the utterance is handed to
+    // claude, so a resumed thought merges instead of arriving as a second,
+    // overlapping draft. 0 = send at the endpoint, as before the window existed.
+    if let settle = opts.named["settle"].flatMap(Double.init) {
+        config.sendSettleSeconds = settle
+    }
     config.echoCancellation = opts.named["aec"] != "off"
     config.energyBargeIn = opts.named["vad"] != "off"
     // Turn-taking control: open (endpointing), ptt / toggle (user-gated mic).
