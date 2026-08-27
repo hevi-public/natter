@@ -14,7 +14,7 @@ public struct ChatConfig: Sendable {
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
     public var model: String? = nil               // claude model alias, nil = CLI default
-    public var auditoryCues: Bool = true          // soft sounds for sent/failure/recovery
+    public var auditoryCues: Bool = true          // soft sounds for the conversation states
     public var resumeSessionID: String? = nil     // resume an existing claude session
     public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
     public var capability: CapabilityLevel = .readOnly
@@ -318,6 +318,10 @@ public actor ChatEngine {
     private var turnAudioFinishedCount = 0
     private var turnStartedAt = Date.distantPast
     private var turnSentenceCount = 0
+    /// Armed at send, disarmed by the end-of-speech cue or a barge-in, so the
+    /// "your turn" cue sounds at most once per reply and never after an
+    /// interrupted one.
+    private var endOfSpeechCuePending = false
     // The user bubble is appended at send time (and withdrawn by an invisible
     // continuation cancel); the assistant bubble only once the reply actually
     // starts, so a cancelled send leaves no empty reply behind.
@@ -530,7 +534,16 @@ public actor ChatEngine {
         defer { flushSnapshotIfDirty() }
         do {
             try await startPipeline(generation: gen)
-            if running, generation == gen { status = .listening }
+            if running, generation == gen {
+                status = .listening
+                // Once per activation — the pipeline is up and the mic is
+                // live. Deliberately here and not in openMic(): a gated-mode
+                // unmute happens per utterance and must stay silent.
+                if config.auditoryCues {
+                    log("cue ready")
+                    Earcons.play(.ready)
+                }
+            }
         } catch is StartAborted {
             // stop() ran while startPipeline() was suspended; stopInternal()
             // already tore down everything that had been wired up and set the
@@ -1510,7 +1523,10 @@ public actor ChatEngine {
                 } else {
                     if epoch.current() == turnEpoch {
                         let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !rest.isEmpty { sentenceBuilder?.yield((cleanForSpeech(rest), turnEpoch)) }
+                        if !rest.isEmpty {
+                            sentenceBuilder?.yield((cleanForSpeech(rest), turnEpoch))
+                            turnSentenceCount += 1
+                        }
                     }
                     markAssistantTurnComplete()
                 }
@@ -1522,6 +1538,7 @@ public actor ChatEngine {
             // resumes before any of it is heard reclaims the utterance as a
             // continuation (isContinuation gates on turnAudioFinishedCount).
             lastActivity = Date()
+            cueIfSpeechFinished()
             if running, !speaking { status = .listening }
 
         case .claudeReady(let session):
@@ -1546,7 +1563,10 @@ public actor ChatEngine {
             speaking = false
             // A cancelled sentence was not heard — crediting it disabled
             // legitimate continuations (audited).
-            if !cancelled { turnAudioFinishedCount += 1 }
+            if !cancelled {
+                turnAudioFinishedCount += 1
+                cueIfSpeechFinished()
+            }
             lastActivity = Date()
             // Echo is only possible if the mic was actually live during
             // playback — in gated modes with the gate shut there is nothing
@@ -1690,10 +1710,29 @@ public actor ChatEngine {
 
     // MARK: conversation helpers (ported from the CLI event loop)
 
+    /// The "your turn" cue: the reply is over as a whole, not just this
+    /// sentence. Requires claude to have stopped producing (!inTurn), every
+    /// sentence it produced to have played out, and at least one to have
+    /// actually been heard (a silent turn signals nothing). Called from both
+    /// ends of the race — the last spokenEnd and claudeTurnDone — since either
+    /// can land second; `endOfSpeechCuePending` makes it fire exactly once.
+    /// A barge-in disarms that flag in interruptPlayback, so an interrupted
+    /// reply is silent.
+    private func cueIfSpeechFinished() {
+        guard endOfSpeechCuePending, !inTurn, !speaking,
+              turnAudioFinishedCount > 0,
+              turnAudioFinishedCount >= turnSentenceCount else { return }
+        endOfSpeechCuePending = false
+        guard config.auditoryCues else { return }
+        log("cue reply-done [played=\(turnAudioFinishedCount)/\(turnSentenceCount)]")
+        Earcons.play(.replyDone)
+    }
+
     private func interruptPlayback() {
         _ = epoch.bump()
         player?.stop()
         speaking = false
+        endOfSpeechCuePending = false
         replyBuffer = ""
     }
 
@@ -1808,6 +1847,7 @@ public actor ChatEngine {
         turnStartedAt = Date()
         turnSentenceCount = 0
         turnAudioFinishedCount = 0
+        endOfSpeechCuePending = true
         turnsAppended = false
         currentAssistantTurnID = nil
         partialText = ""

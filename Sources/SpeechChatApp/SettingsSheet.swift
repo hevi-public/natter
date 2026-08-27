@@ -73,7 +73,7 @@ struct SettingsSheet: View {
                 }
 
                 Section("Feedback") {
-                    Toggle("Auditory cues (sent / failure / mic recovery)", isOn: $draft.auditoryCues)
+                    Toggle("Auditory cues (ready / sent / reply done / failure / mic recovery)", isOn: $draft.auditoryCues)
                 }
 
                 Section {
