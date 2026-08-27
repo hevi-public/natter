@@ -539,10 +539,7 @@ public actor ChatEngine {
                 // Once per activation — the pipeline is up and the mic is
                 // live. Deliberately here and not in openMic(): a gated-mode
                 // unmute happens per utterance and must stay silent.
-                if config.auditoryCues {
-                    log("cue ready")
-                    Earcons.play(.ready)
-                }
+                if config.auditoryCues { Earcons.play(.ready) }
             }
         } catch is StartAborted {
             // stop() ran while startPipeline() was suspended; stopInternal()
@@ -1723,9 +1720,7 @@ public actor ChatEngine {
               turnAudioFinishedCount > 0,
               turnAudioFinishedCount >= turnSentenceCount else { return }
         endOfSpeechCuePending = false
-        guard config.auditoryCues else { return }
-        log("cue reply-done [played=\(turnAudioFinishedCount)/\(turnSentenceCount)]")
-        Earcons.play(.replyDone)
+        if config.auditoryCues { Earcons.play(.replyDone) }
     }
 
     private func interruptPlayback() {
