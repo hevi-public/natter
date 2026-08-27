@@ -16,12 +16,17 @@ struct ChatView: View {
     @State private var isPinnedToBottom = true
     @State private var keyMonitor: Any?
     @State private var talkButtonPressed = false
+    @State private var isEditingTitle = false
+    @State private var titleDraft = ""
     @FocusState private var draftFieldFocused: Bool
+    @FocusState private var titleFieldFocused: Bool
 
     private var micMode: MicMode { model.effectiveConfig.micMode }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            chatTitleHeader
+
             transcriptScrollView
 
             // Pinned, not inline in the transcript: the claude turn is PARKED
@@ -78,6 +83,72 @@ struct ChatView: View {
         }
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
+    }
+
+    // MARK: - Chat title
+
+    /// The open chat's name, editable in place. The detail pane previously
+    /// showed nothing identifying the conversation you were in.
+    private var chatTitleHeader: some View {
+        HStack(spacing: 6) {
+            if isEditingTitle {
+                TextField("Chat name", text: $titleDraft)
+                    .textFieldStyle(.plain)
+                    .font(.headline)
+                    .focused($titleFieldFocused)
+                    .onSubmit(commitTitleEdit)
+                    .onKeyPress(.escape) { cancelTitleEdit(); return .handled }
+            } else {
+                Text(model.selectedConversation?.displayTitle ?? "")
+                    .font(.headline)
+                    .lineLimit(1)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: beginTitleEdit)
+
+                Button(action: beginTitleEdit) {
+                    Image(systemName: "pencil")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Rename this chat")
+
+                Spacer()
+            }
+        }
+        .padding(.bottom, 8)
+        .onChange(of: titleFieldFocused) { _, focused in
+            model.isRenamingChat = focused
+            if !focused { commitTitleEdit() }   // click-away commits, Finder-style
+        }
+        .onDisappear {
+            // Never leave the flag stuck true — it gates the talk key. Guarded
+            // so tearing this view down (an engine swap rebuilds ChatView by
+            // .id) can't clear a SIDEBAR rename's claim on the same flag.
+            if isEditingTitle { cancelTitleEdit() }
+        }
+    }
+
+    private func beginTitleEdit() {
+        guard let convo = model.selectedConversation else { return }
+        titleDraft = convo.title
+        isEditingTitle = true
+        // Focus one runloop turn later: set in the same update pass that
+        // creates the field, SwiftUI drops it and the field stays inert.
+        Task { @MainActor in titleFieldFocused = true }
+    }
+
+    private func commitTitleEdit() {
+        guard isEditingTitle, let id = model.selectedConversationID else { return }
+        isEditingTitle = false
+        titleFieldFocused = false
+        model.isRenamingChat = false
+        model.rename(id, to: titleDraft)
+    }
+
+    private func cancelTitleEdit() {
+        isEditingTitle = false
+        titleFieldFocused = false
+        model.isRenamingChat = false
     }
 
     // MARK: - Push-to-talk key handling
@@ -147,7 +218,12 @@ struct ChatView: View {
         case .idle, .failed: running = false
         default: running = true
         }
-        guard micMode != .open, running,
+        // isRenamingChat first: a chat-name field (sidebar row or the title
+        // header) is NOT draftFieldFocused, and this monitor sees events
+        // bound for it too — without the check, typing "my chat" loses the
+        // space and toggles the microphone instead.
+        guard !model.isRenamingChat,
+              micMode != .open, running,
               !draftFieldFocused || draftText.isEmpty,
               event.keyCode == 49 /* space */,
               event.modifierFlags.intersection([.command, .option, .control]).isEmpty
@@ -498,11 +574,15 @@ struct ChatView: View {
                     } label: {
                         Label("Send Now", systemImage: "arrow.up.circle")
                     }
-                    // No shortcut while the text field is focused — a bare-Space
+                    // No shortcut while any text field is focused — the draft
+                    // field or a chat-name field — since a bare-Space
                     // keyEquivalent would otherwise fire instead of typing a
                     // space. In gated mic modes Space belongs to the talk key
                     // (the NSEvent monitor above).
-                    .keyboardShortcut((draftFieldFocused || micMode != .open) ? nil : KeyboardShortcut(.space, modifiers: []))
+                    .keyboardShortcut(
+                        (draftFieldFocused || model.isRenamingChat || micMode != .open)
+                            ? nil : KeyboardShortcut(.space, modifiers: [])
+                    )
                     .buttonStyle(.glass)
                     .disabled(!isRunning)
 
@@ -718,9 +798,16 @@ struct ChatView: View {
 
 /// The `NavigationSplitView` sidebar: list of conversations, newest-updated
 /// first, with a toolbar button to start a new chat and a context menu to
-/// delete one. Selection drives `AppModel`, which swaps the live engine.
+/// rename or delete one. Selection drives `AppModel`, which swaps the live
+/// engine.
 struct ConversationSidebarView: View {
     @EnvironmentObject private var model: AppModel
+
+    /// The row currently being renamed, if any, and the text being typed
+    /// into it. One draft for the whole list — only one row edits at a time.
+    @State private var renamingID: UUID?
+    @State private var draftName = ""
+    @FocusState private var nameFieldFocused: Bool
 
     private var selection: Binding<UUID?> {
         Binding(
@@ -732,9 +819,17 @@ struct ConversationSidebarView: View {
     var body: some View {
         List(selection: selection) {
             ForEach(model.sortedConversations) { conversation in
-                ConversationRow(conversation: conversation)
+                ConversationRow(
+                    conversation: conversation,
+                    isRenaming: renamingID == conversation.id,
+                    draftName: $draftName,
+                    focused: $nameFieldFocused,
+                    onCommit: commitRename,
+                    onCancel: cancelRename
+                )
                     .tag(conversation.id)
                     .contextMenu {
+                        Button("Rename") { beginRename(conversation) }
                         Button("Delete", role: .destructive) {
                             model.delete(conversation.id)
                         }
@@ -743,6 +838,15 @@ struct ConversationSidebarView: View {
         }
         .listStyle(.sidebar)
         .navigationTitle("Conversations")
+        .onChange(of: nameFieldFocused) { _, focused in
+            model.isRenamingChat = focused
+            if !focused { commitRename() }   // click-away commits, Finder-style
+        }
+        .onDisappear {
+            // Never leave the flag stuck true — it gates the talk key. Guarded
+            // so this can't clear the in-chat header's claim on the same flag.
+            if renamingID != nil { cancelRename() }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -755,17 +859,54 @@ struct ConversationSidebarView: View {
         }
         .frame(minWidth: 240)
     }
+
+    private func beginRename(_ conversation: Conversation) {
+        commitRename()   // a rename in flight on another row lands first
+        draftName = conversation.title
+        renamingID = conversation.id
+        // Focus one runloop turn later: set in the same update pass that
+        // creates the field, SwiftUI drops it inside a List.
+        Task { @MainActor in nameFieldFocused = true }
+    }
+
+    private func commitRename() {
+        guard let id = renamingID else { return }
+        renamingID = nil
+        nameFieldFocused = false
+        model.isRenamingChat = false
+        model.rename(id, to: draftName)
+    }
+
+    private func cancelRename() {
+        renamingID = nil
+        nameFieldFocused = false
+        model.isRenamingChat = false
+    }
 }
 
 private struct ConversationRow: View {
     let conversation: Conversation
+    let isRenaming: Bool
+    @Binding var draftName: String
+    @FocusState.Binding var focused: Bool
+    let onCommit: () -> Void
+    let onCancel: () -> Void
 
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(conversation.displayTitle)
-                    .font(.body)
-                    .lineLimit(1)
+                if isRenaming {
+                    TextField("Chat name", text: $draftName)
+                        .textFieldStyle(.plain)
+                        .font(.body)
+                        .focused($focused)
+                        .onSubmit(onCommit)
+                        .onKeyPress(.escape) { onCancel(); return .handled }
+                } else {
+                    Text(conversation.displayTitle)
+                        .font(.body)
+                        .lineLimit(1)
+                }
                 Text(conversation.updatedAt, format: .relative(presentation: .named))
                     .font(.caption)
                     .foregroundStyle(.secondary)

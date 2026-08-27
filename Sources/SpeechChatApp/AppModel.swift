@@ -16,6 +16,15 @@ final class AppModel: ObservableObject {
     /// never be updated independently. (G8)
     @Published private(set) var viewModel: EngineViewModel?
 
+    /// True while a chat-name field holds focus (a sidebar row, or the
+    /// in-chat title header). Purely a UI signal — the only such state on
+    /// this model — but it has to live where BOTH the sidebar and ChatView's
+    /// NSEvent key monitor can see it, and that monitor already resolves
+    /// everything through the model because it outlives engine swaps.
+    /// Without it, a Space typed into a rename field is eaten by the talk
+    /// key / Send Now shortcut instead of reaching the field. (handleSpaceKey)
+    @Published var isRenamingChat = false
+
     /// Base config used for brand-new conversations and as the settings
     /// sheet's starting point; conversations with their own `configSnapshot`
     /// override it when their engine is created.
@@ -101,11 +110,7 @@ final class AppModel: ObservableObject {
             if turnsChanged {
                 convo.turns = final.transcript
                 convo.updatedAt = Date()
-                if convo.title.isEmpty,
-                   let firstUser = final.transcript.first(where: { $0.role == .user }) {
-                    let trimmed = firstUser.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { convo.title = String(trimmed.prefix(40)) }
-                }
+                convo.applyAutoTitleIfNeeded(from: final.transcript)
             }
             if sessionChanged { convo.claudeSessionID = final.claudeSessionID }
         }
@@ -129,12 +134,14 @@ final class AppModel: ObservableObject {
     /// conversation with per-chat settings — and Apply would then silently
     /// overwrite them.
     var effectiveConfig: ChatConfig {
-        guard let id = selectedConversationID,
-              let convo = conversations.first(where: { $0.id == id }),
-              let snapshot = convo.configSnapshot else {
-            return config
-        }
+        guard let snapshot = selectedConversation?.configSnapshot else { return config }
         return snapshot.makeConfig()
+    }
+
+    /// The selected conversation record, or nil when nothing is selected.
+    var selectedConversation: Conversation? {
+        guard let id = selectedConversationID else { return nil }
+        return conversations.first { $0.id == id }
     }
 
     init(config: ChatConfig = ChatConfig()) {
@@ -367,6 +374,26 @@ final class AppModel: ObservableObject {
         select(convo.id)
     }
 
+    /// Gives a conversation a user-chosen name. Submitting an empty name
+    /// clears it and falls back to the automatic one (the first user
+    /// message), so a rename is undoable without a second stored flag —
+    /// `title.isEmpty` stays the "unnamed" sentinel the auto-titler reads.
+    ///
+    /// Deliberately does NOT bump `updatedAt`: `sortedConversations` orders
+    /// the sidebar by it, so bumping would yank the row to the top of the
+    /// list while the user is still looking at the field they typed into.
+    ///
+    /// Single entry point for every rename path (sidebar, in-chat header,
+    /// and the voice "rename this chat to X" follow-up in issue #11).
+    func rename(_ id: UUID, to newTitle: String) {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        updateConversation(id) { convo in
+            convo.title = trimmed.isEmpty
+                ? (Conversation.autoTitle(from: convo.turns) ?? "")
+                : String(trimmed.prefix(80))
+        }
+    }
+
     /// Selects a conversation (or clears the selection when `id` is `nil` or
     /// unknown), discarding the old engine and creating a new one resumed
     /// from the conversation's stored session id and transcript.
@@ -513,13 +540,7 @@ final class AppModel: ObservableObject {
                 self.updateConversation(conversationID) { convo in
                     convo.turns = turns
                     convo.updatedAt = Date()
-                    if convo.title.isEmpty,
-                       let firstUser = turns.first(where: { $0.role == .user }) {
-                        let trimmed = firstUser.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            convo.title = String(trimmed.prefix(40))
-                        }
-                    }
+                    convo.applyAutoTitleIfNeeded(from: turns)
                 }
             }
 
