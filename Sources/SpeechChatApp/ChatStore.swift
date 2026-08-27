@@ -95,6 +95,23 @@ struct Conversation: Identifiable, Codable, Equatable {
     var displayTitle: String {
         title.isEmpty ? "New Chat" : title
     }
+
+    /// The automatic name for a chat nobody has named: the first user message,
+    /// trimmed and capped. `nil` when there's nothing to derive one from.
+    static func autoTitle(from turns: [ChatTurn]) -> String? {
+        guard let firstUser = turns.first(where: { $0.role == .user }) else { return nil }
+        let trimmed = firstUser.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : String(trimmed.prefix(40))
+    }
+
+    /// Derives a title from the transcript, but only while the chat is
+    /// unnamed. An empty `title` is the sentinel for "the user hasn't named
+    /// this one" — so a rename (which always writes a non-empty title, or
+    /// re-derives) is never clobbered by a later transcript update.
+    mutating func applyAutoTitleIfNeeded(from turns: [ChatTurn]) {
+        guard title.isEmpty, let auto = Self.autoTitle(from: turns) else { return }
+        title = auto
+    }
 }
 
 /// Loads/saves the full conversation list as JSON under Application Support.
