@@ -44,6 +44,14 @@ public func renderToFile(_ utterance: AVSpeechUtterance, url: URL) async throws 
     let synthesizer = AVSpeechSynthesizer()
     try? FileManager.default.removeItem(at: url)
 
+    // A throw must leave nothing behind. Callers treat a thrown render as "no
+    // file produced": the engine's TTS stage does `try? await appleGenerateWav`
+    // and moves on, and the per-sentence `removeItem` cleanup only ever sees
+    // URLs that were returned successfully — so anything left at `url` here is
+    // orphaned in the temp directory for the life of the process.
+    var succeeded = false
+    defer { if !succeeded { try? FileManager.default.removeItem(at: url) } }
+
     var audioFile: AVAudioFile?
     var writeError: Error?
     var finished = false
@@ -81,8 +89,19 @@ public func renderToFile(_ utterance: AVSpeechUtterance, url: URL) async throws 
     }
 
     // The finalized file must read back as real audio: callers that feed it to
-    // AVAudioFile drop anything reporting length 0 without a word.
-    guard let written = try? AVAudioFile(forReading: url), written.length > 0 else {
+    // AVAudioFile drop anything reporting length 0 without a word. The two
+    // failures are reported separately — an unreadable file (bad path, full
+    // volume, unsupported container) points at the filesystem, while a
+    // readable but empty one points back at finalization, and collapsing them
+    // sends the next debugger to the wrong place.
+    let written: AVAudioFile
+    do {
+        written = try AVAudioFile(forReading: url)
+    } catch {
+        throw CLIError("speak: wrote \(url.lastPathComponent) but it cannot be read back: \(error.localizedDescription)")
+    }
+    guard written.length > 0 else {
         throw CLIError("speak: wrote \(url.lastPathComponent) but it reads back as empty audio")
     }
+    succeeded = true
 }
