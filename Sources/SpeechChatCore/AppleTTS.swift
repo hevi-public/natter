@@ -18,14 +18,26 @@ func appleGenerateWav(text: String, voiceID: String?) async throws -> URL {
 }
 
 /// Best installed female voice: premium > enhanced > compact, preferring en-US.
-/// Skips the Eloquence and novelty voice families. Automatically picks up
-/// higher-quality voices once they are downloaded in System Settings
-/// (Accessibility > Spoken Content > System Voice > Manage Voices…).
 public func bestFemaleVoice(languagePrefix: String = "en") -> AVSpeechSynthesisVoice? {
+    bestVoice(gender: .female, languagePrefix: languagePrefix)
+}
+
+/// Best installed voice of `gender`: premium > enhanced > compact, preferring
+/// en-US. Skips the Eloquence and novelty voice families. Automatically picks
+/// up higher-quality voices once they are downloaded in System Settings
+/// (Accessibility > Spoken Content > System Voice > Manage Voices…).
+/// `excluding` lets a caller ask for a voice that is audibly NOT another one
+/// (see SpeechType.announcement).
+public func bestVoice(
+    gender: AVSpeechSynthesisVoiceGender,
+    languagePrefix: String = "en",
+    excluding excludedIdentifier: String? = nil
+) -> AVSpeechSynthesisVoice? {
     let candidates = AVSpeechSynthesisVoice.speechVoices().filter {
         $0.language.hasPrefix(languagePrefix)
-            && $0.gender == .female
+            && $0.gender == gender
             && $0.identifier.hasPrefix("com.apple.voice.")
+            && $0.identifier != excludedIdentifier
     }
     func rank(_ v: AVSpeechSynthesisVoice) -> (Int, Int) {
         let quality: Int

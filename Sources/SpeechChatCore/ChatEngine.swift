@@ -150,6 +150,10 @@ public actor ChatEngine {
     /// approve itself. A fragment of our own announcement is refused inside
     /// this window; a user's "yes" is unaffected, being absent from it.
     private var announcementEcho: (normalized: String, until: Date)?
+    /// Lazily resolved announcement voice (see voice(for:)). Config is fixed
+    /// for an engine's lifetime, so one resolution per engine is enough.
+    private var announcementVoice: String?
+    private var announcementVoiceResolved = false
 
     // MARK: snapshot stream (see UIBridge.swift)
     public nonisolated let snapshots: AsyncStream<UISnapshot>
@@ -312,7 +316,7 @@ public actor ChatEngine {
     /// stopInternal; yield on a finished/cleared stream is a safe no-op. (G1)
     private nonisolated let eventBox = LockedBox<AsyncStream<Event>.Continuation?>(nil)
     private var inputBuilder: AsyncStream<AnalyzerInput>.Continuation?
-    private var sentenceBuilder: AsyncStream<(String, Int)>.Continuation?
+    private var sentenceBuilder: AsyncStream<SpeechRequest>.Continuation?
     private var tasks: [Task<Void, Never>] = []
     /// Interruption epoch: bumping it invalidates every queued/playing sentence.
     private let epoch = Epoch()
@@ -424,10 +428,25 @@ public actor ChatEngine {
     private let startedAt = Date()
 
     private func openDebugLog() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("SpeechChat", isDirectory: true)
-        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        let url = base.appendingPathComponent("engine-debug.log")
+        // Overridable so a probe can own its recorder outright. The shared
+        // default is written by the GUI app AND every CLI session at once,
+        // and rotation DELETES it (below) — so a script trying to isolate its
+        // own run by byte offset gets a truncated or foreign slice whenever
+        // the app happens to be open. Verified the hard way: two false
+        // regressions in a row from a log the running app was appending to.
+        let url: URL
+        if let override = ProcessInfo.processInfo.environment["SPEECHCHAT_DEBUG_LOG"],
+           !override.isEmpty {
+            url = URL(fileURLWithPath: override)
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("SpeechChat", isDirectory: true)
+            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            url = base.appendingPathComponent("engine-debug.log")
+        }
         if let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int,
            size > 2_000_000 {
             try? FileManager.default.removeItem(at: url)
@@ -852,24 +871,23 @@ public actor ChatEngine {
 
         // TTS pipeline: sentences → (generate wav) → wavs → (play). Two stages
         // so the next sentence is synthesized while the current one plays.
-        let (sentences, sentenceBuilder) = AsyncStream<(String, Int)>.makeStream()
+        let (sentences, sentenceBuilder) = AsyncStream<SpeechRequest>.makeStream()
         let (wavs, wavBuilder) = AsyncStream<(URL, Int)>.makeStream()
         self.sentenceBuilder = sentenceBuilder
 
         let epoch = self.epoch
-        let ttsVoice = config.ttsVoice
         tasks.append(Task.detached(priority: .userInitiated) {
-            for await (sentence, sentenceEpoch) in sentences {
-                guard sentenceEpoch == epoch.current() else { continue }
+            for await request in sentences {
+                guard request.epoch == epoch.current() else { continue }
                 let generated: URL?
                 if let ttsWorker {
-                    generated = try? await ttsWorker.generate(text: sentence, voice: ttsVoice)
+                    generated = try? await ttsWorker.generate(text: request.text, voice: request.voice)
                 } else {
-                    generated = try? await appleGenerateWav(text: sentence, voiceID: ttsVoice)
+                    generated = try? await appleGenerateWav(text: request.text, voiceID: request.voice)
                 }
                 guard let wav = generated else { continue }
-                if sentenceEpoch == epoch.current() {
-                    wavBuilder.yield((wav, sentenceEpoch))
+                if request.epoch == epoch.current() {
+                    wavBuilder.yield((wav, request.epoch))
                 } else {
                     try? FileManager.default.removeItem(at: wav)
                 }
@@ -1569,8 +1587,7 @@ public actor ChatEngine {
                 let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
                 replyBuffer = ""
                 if !rest.isEmpty {
-                    sentenceBuilder?.yield((cleanForSpeech(rest), turnEpoch))
-                    turnSentenceCount += 1
+                    speak(rest, as: .reply, epoch: turnEpoch)
                 }
             }
 
@@ -1617,8 +1634,7 @@ public actor ChatEngine {
             guard epoch.current() == turnEpoch else { return }
             replyBuffer += text
             for sentence in extractSentences(from: &replyBuffer) {
-                sentenceBuilder?.yield((cleanForSpeech(sentence), turnEpoch))
-                turnSentenceCount += 1
+                speak(sentence, as: .reply, epoch: turnEpoch)
             }
 
         case .claudeTurnDone(let isError, let message):
@@ -1641,8 +1657,7 @@ public actor ChatEngine {
                     if epoch.current() == turnEpoch {
                         let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !rest.isEmpty {
-                            sentenceBuilder?.yield((cleanForSpeech(rest), turnEpoch))
-                            turnSentenceCount += 1
+                            speak(rest, as: .reply, epoch: turnEpoch)
                         }
                     }
                     markAssistantTurnComplete()
@@ -2001,6 +2016,38 @@ public actor ChatEngine {
         currentAssistantTurnID = nil
     }
 
+    /// Queues one utterance for synthesis. The single place `turnSentenceCount`
+    /// is incremented, so the end-of-speech cue's accounting
+    /// (`turnAudioFinishedCount >= turnSentenceCount`) cannot drift from what
+    /// was actually queued — including the approval announcement, which plays
+    /// through the same pipeline.
+    private func speak(_ text: String, as type: SpeechType, epoch queuedEpoch: Int) {
+        let voice = self.voice(for: type)
+        // Replies are ~100 sentences a session and would drown the trace;
+        // an announcement is rare and its voice is the thing worth proving.
+        if type != .reply {
+            log("say \(type.rawValue) voice=\(voice ?? "engine default") \(String(text.prefix(40)))")
+        }
+        sentenceBuilder?.yield(SpeechRequest(
+            text: cleanForSpeech(text), type: type, voice: voice, epoch: queuedEpoch
+        ))
+        turnSentenceCount += 1
+    }
+
+    /// The voice for a speech type. `.announcement` is resolved once and
+    /// cached: on the Apple engine it scans the installed system voices, and
+    /// this runs on the latency-critical actor.
+    private func voice(for type: SpeechType) -> String? {
+        guard type != .reply else { return config.ttsVoice }
+        if !announcementVoiceResolved {
+            announcementVoiceResolved = true
+            announcementVoice = type.voice(
+                engine: config.ttsEngine, conversationVoice: config.ttsVoice
+            )
+        }
+        return announcementVoice
+    }
+
     private func appendNotice(_ text: String) {
         transcriptLog.append(ChatTurn(id: UUID(), role: .notice, text: text, isComplete: true))
     }
@@ -2014,8 +2061,7 @@ public actor ChatEngine {
         announcementEcho = (Self.dedupNormalize(line), Date().addingTimeInterval(6))
         // Current epoch, NOT turnEpoch: the ask can outlive the epoch its
         // turn started in, and a stale epoch would silently drop the audio.
-        sentenceBuilder?.yield((cleanForSpeech(line), epoch.current()))
-        turnSentenceCount += 1
+        speak(line, as: .announcement, epoch: epoch.current())
     }
 
     private func isOwnAnnouncementEcho(_ text: String) -> Bool {

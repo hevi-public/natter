@@ -117,8 +117,10 @@ silent auto-denial. The subprocess runs with `--permission-prompt-tool stdio`,
 so the request comes back to the app and its turn **parks** until answered:
 
 - The app shows a pinned approval card (**Allow once / Always allow / Deny**),
-  plays the `approvalNeeded` cue, and speaks the request. The CLI prints an
-  `[approval]` line and takes `y` / `a` / `n`.
+  plays the `approvalNeeded` cue, and speaks the request **in a different
+  voice** from Claude's replies, so "the app needs something" is audible
+  before you've parsed the words. The CLI prints an `[approval]` line and
+  takes `y` / `a` / `n`.
 - **You can answer out loud.** A short "yes", "no" or "always" while a prompt
   is pending answers it instead of being sent to Claude.
 - **Deny is a normal outcome**: Claude is told the tool was refused and carries

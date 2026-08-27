@@ -29,7 +29,11 @@
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-LOG="$HOME/Library/Application Support/SpeechChat/engine-debug.log"
+# Own the recorder outright: the default one is shared with the running GUI
+# app and every other CLI session, and it DELETES itself past ~2MB — byte-offset
+# isolation silently returns a foreign or truncated slice when either happens.
+export SPEECHCHAT_DEBUG_LOG=$(mktemp -t speechchat-enginelog).log
+LOG="$SPEECHCHAT_DEBUG_LOG"
 ANSWER=${1:-y}
 shift || true
 # A WRITE, deliberately: read-only shell commands (echo, ls) are auto-approved
@@ -54,6 +58,14 @@ case "$ANSWER" in
 esac
 export SPEECHCHAT_ANSWER_MODE="$MODE"
 
+# Voice mode needs the microphone. A running SpeechChat session holds the
+# input device, and this probe then records total silence and reports a
+# confusing "decision recorded MISSING" instead of the real cause.
+if [ "$MODE" = voice ] && pgrep -f "SpeechChat.app/Contents/MacOS/SpeechChat" > /dev/null; then
+  echo "FAIL: SpeechChat is running and holds the microphone — quit it, or use 'y' instead."
+  exit 1
+fi
+
 # Never touch the user's real rules.
 export SPEECHCHAT_PERMISSIONS_FILE=$(mktemp -t speechchat-perms).json
 rm -f "$SPEECHCHAT_PERMISSIONS_FILE"
@@ -74,6 +86,11 @@ RC=$?
 sleep 1
 SLICE=$(mktemp -t speechchat-permslice)
 AFTER=$(wc -c < "$LOG" | tr -d ' ')
+# The recorder DELETES itself past ~2MB on engine start (see openDebugLog).
+# When that happens mid-run the byte offset points past the new, smaller file
+# and the slice comes back empty or truncated — which reads as a failed run.
+# A shrunken log means it rotated: take the whole thing instead.
+[ "$AFTER" -lt "$BEFORE" ] && BEFORE=0
 [ "$AFTER" -gt "$BEFORE" ] && tail -c +$((BEFORE + 1)) "$LOG" > "$SLICE"
 
 echo
@@ -81,7 +98,7 @@ echo "=== stdout (driver exit $RC) ==="
 cat "$OUT"
 echo
 echo "=== flight recorder, this run only ==="
-grep -E 'perm |clde |SEND |=== engine' "$SLICE"
+grep -E 'perm |say |clde |SEND |=== engine' "$SLICE"
 
 echo
 echo "=== verdict ==="

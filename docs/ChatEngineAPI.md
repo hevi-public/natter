@@ -58,6 +58,20 @@ public enum PermissionVoiceAnswer: Sendable, Equatable {
     public static func parse(_ text: String) -> PermissionVoiceAnswer?
 }
 
+/// Why the app is speaking — this picks the voice, so the user can tell
+/// "Claude answered" from "the app needs something from me" before parsing a
+/// word. Add a case when the app gains another thing to say for itself; the
+/// synthesis path needs no changes.
+public enum SpeechType: String, Sendable, CaseIterable, Codable {
+    case reply          // Claude's words, in ChatConfig.ttsVoice
+    case announcement   // the app as itself (currently: an approval request)
+
+    /// Voice id for this type, or nil for the engine default. Announcements
+    /// skip any candidate equal to `conversationVoice`, so a user who already
+    /// picked the alternate still hears a contrast.
+    public func voice(engine: String, conversationVoice: String?) -> String?
+}
+
 public enum ChatStatus: Sendable, Equatable {
     case idle          // engine not started or stopped
     case starting      // permissions, model warmup, claude launch
@@ -189,7 +203,13 @@ Isolation rules that callers must respect:
 7. **TTS worker:** persistent `Resources/tts_worker.py` process (JSON lines,
    one request in flight). Locate `.venv/bin/python` and `Resources/` by
    walking up from the binary and CWD. The "apple" engine uses
-   AVSpeechSynthesizer rendering to file instead.
+   AVSpeechSynthesizer rendering to file instead. Every utterance is queued
+   through `speak(_:as:epoch:)` carrying a `SpeechType`, which resolves the
+   voice — the ONLY place `turnSentenceCount` is incremented, so the
+   end-of-speech cue's accounting cannot drift from what was queued. The
+   announcement voice is resolved once per engine and logged (`say
+   announcement voice=…`), because the Apple path scans installed system
+   voices and this runs on the latency-critical actor.
 8. **No AEC fallback:** when `echoCancellation` is false, ignore mic input
    while speaking and for 2s after playback ends.
 9. **Tool-permission approvals.** The claude subprocess runs with
@@ -201,6 +221,10 @@ Isolation rules that callers must respect:
    - A tool in `alwaysAllowed` (seeded from `alwaysAllowedTools`, grown by
      `.allowAlways`) is answered immediately and recorded as a notice turn —
      an automatic approval is never invisible.
+   - The announcement is spoken as `SpeechType.announcement`, i.e. in a
+     DIFFERENT voice from the reply (kokoro `bf_emma`, qwen `ryan`, apple's
+     best male voice). The app asking for something must not sound like
+     Claude answering.
    - The voice answer is intercepted in the `.transcript` handler ABOVE the
      backchannel guard ("yes"/"ok"/"sure" are on that list) and ABOVE the
      barge-in branch (whose `count >= 4` gate discards "yes"). Only a short,
