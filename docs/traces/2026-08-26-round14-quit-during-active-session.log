@@ -1,0 +1,98 @@
+    1.57 === engine start capability=edit tts=kokoro aecRequested=true
+    1.58 darwin-bg clamp: before=0 after=0
+    4.41 stt vol   [spk=0 turn=0 fin=0] Uh
+    4.41 stt vol   [spk=0 turn=0 fin=0] Uh Let
+    4.41 stt vol   [spk=0 turn=0 fin=0] Uh Let'
+    4.41 stt vol   [spk=0 turn=0 fin=0] Uh Let's
+    4.66 endpoint hold [tIdle=0.25 vIdle=0.05 thr=0.0166/leg fin=0 vol=1]
+    5.41 stt vol   [spk=0 turn=0 fin=0] Uh Let's let
+    5.41 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the
+    6.41 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multip
+    6.41 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple
+    6.41 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple test
+    6.41 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing
+    6.67 endpoint hold [tIdle=0.26 vIdle=0.16 thr=0.0174/leg fin=0 vol=1]
+    7.32 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing,
+    7.33 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, test
+    7.33 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing
+    7.33 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing,
+    7.33 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test
+    8.32 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test,
+    8.32 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test
+    8.32 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test,
+    8.32 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test
+    8.33 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test,
+    8.67 endpoint hold [tIdle=0.35 vIdle=0.47 thr=0.0170/leg fin=0 vol=1]
+    9.22 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, test
+    9.23 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing
+    9.23 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+    9.24 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+    9.24 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+    9.37 app  ui rescue leading n=3 for=1.7s seq=27 rev=0 (pump starved; rescue moving the mirror)
+   10.23 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   10.23 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   10.23 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   10.24 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   10.24 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   10.25 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   10.43 CALIBRATE thr=0.0104 floor=0.0054 speechMedian=0.0201 n=68
+   10.68 endpoint hold [tIdle=0.44 vIdle=0.08 thr=0.0104/cal fin=0 vol=1]
+   11.21 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   11.37 app  ui rescue leading n=5 for=3.7s seq=34 rev=0 (pump starved; rescue moving the mirror)
+   11.43 app  ui pump revived after rescue covered n=5 frames for=3.8s skips=0
+   11.62 app  waker: posted=40 received=39 pumpGaps=4 loopObs=549
+   12.13 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   12.13 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   12.44 tick alive [spk=0 turn=0 fin=0 vol=1 tIdle=0.3 vIdle=0.1 floor=0.0051 lvl50=0.0162 lvl95=0.0887 thr=0.0099/cal trips=53 spN=78]
+   12.69 endpoint hold [tIdle=0.56 vIdle=0.38 thr=0.0099/cal fin=0 vol=1]
+   13.13 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   13.14 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   13.15 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   13.39 app  ui rescue leading n=3 for=1.2s seq=39 rev=0 (pump starved; rescue moving the mirror)
+   14.03 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   14.04 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   14.70 endpoint hold [tIdle=0.67 vIdle=0.19 thr=0.0095/cal fin=0 vol=1]
+   15.02 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   15.03 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   15.04 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   15.48 app  ui rescue leading n=5 for=3.3s seq=44 rev=0 (pump starved; rescue moving the mirror)
+   16.03 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   16.04 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   16.71 endpoint hold [tIdle=0.67 vIdle=0.01 thr=0.0088/cal fin=0 vol=1]
+   16.92 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   16.93 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   17.93 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   17.94 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   17.95 stt vol   [spk=0 turn=0 fin=0] Uh Let's let the multiple testing, testing, test, test, test, testing,
+   17.96 CALIBRATE thr=0.0079 floor=0.0040 speechMedian=0.0154 n=136
+   18.32 stt FINAL [spk=0 turn=0 fin=0] Uh, let's, uh, let the multiple testing, testing, test, test, test, te
+   18.71 endpoint hold [tIdle=0.40 vIdle=0.01 thr=0.0079/cal fin=1 vol=0]
+   18.82 stt vol   [spk=0 turn=0 fin=1] D
+   18.82 stt vol   [spk=0 turn=0 fin=1] Dust
+   18.82 stt vol   [spk=0 turn=0 fin=1] Dust,
+   19.82 stt vol   [spk=0 turn=0 fin=1] Dust, d
+   19.82 stt vol   [spk=0 turn=0 fin=1] Dust, dust
+   19.82 stt vol   [spk=0 turn=0 fin=1] Dust, dust d
+   19.83 stt vol   [spk=0 turn=0 fin=1] Dust, dust dust
+   20.72 endpoint hold [tIdle=0.89 vIdle=0.02 thr=0.0079/cal fin=1 vol=1]
+   20.81 stt vol   [spk=0 turn=0 fin=1] Dust, dust dust test
+   21.72 stt vol   [spk=0 turn=0 fin=1] Dust, dust dust test d
+   21.72 stt vol   [spk=0 turn=0 fin=1] Dust, dust dust test dust
+   21.73 stt vol   [spk=0 turn=0 fin=1] Dust, dust dust test dust, d
+   21.73 stt vol   [spk=0 turn=0 fin=1] Dust, dust dust test dust, dust
+   22.48 tick alive [spk=0 turn=0 fin=1 vol=1 tIdle=0.8 vIdle=0.5 floor=0.0035 lvl50=0.0124 lvl95=0.0422 thr=0.0074/cal trips=59 spN=174]
+   22.72 stt vol   [spk=0 turn=0 fin=1] Dust, dust dust test dust, dust.
+   22.73 endpoint hold [tIdle=1.00 vIdle=0.73 thr=0.0070/cal fin=1 vol=1]
+   22.82 stt FINAL [spk=0 turn=0 fin=1] Dust, dust, dust, dust, dust, dust, dust.
+   23.98 endpoint fire [tIdle=1.16 vIdle=0.98 thr=0.0063/cal via=both]
+   23.98 SEND Uh, let's, uh, let the multiple testing, testing, test, test, test, testing, tes
+   24.08 clde ready d2f2324c
+   24.24 CALIBRATE thr=0.0062 floor=0.0025 speechMedian=0.0154 n=174
+   27.24 CALIBRATE thr=0.0049 floor=0.0015 speechMedian=0.0154 n=174
+   27.36 clde blockDone
+   28.55 clde blockDone
+   28.58 clde turnDone err=false
+   29.25 play start
+   30.89 app  ui pump revived after rescue covered n=5 frames for=18.8s skips=1
+   30.89 app  ui snapshot lag 1.6s via=pump seq=72 rev=5 skips=2 (emitted but not applied)
+   30.89 === engine stop

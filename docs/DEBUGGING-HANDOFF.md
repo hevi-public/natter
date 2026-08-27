@@ -480,6 +480,54 @@ Next steps when picking this up, in order:
    ambiguity in the round-13 audit and is the leading suspect).
 3. Only then consider forcing a display update from the monitor.
 
+#### Round 14 addendum: quit-during-active-session (B3 fully CLOSED, two limitations found)
+
+The user ran the last open check — Cmd+Q with a LIVE engine. Trace:
+`traces/2026-08-26-round14-quit-during-active-session.log`.
+
+**Subprocess cleanup CONFIRMED.** `pgrep -fl tts_worker` during the session
+showed the Kokoro worker running; immediately after the quit it was empty.
+Spec finding B3 is now closed in full: SwiftUI forwards
+`applicationShouldTerminate`, `.terminateLater` does not deadlock, and the
+terminal `stop()` really does reap the subprocesses.
+
+**But the user observed: "it waited, TTS started talking, then it cut off and
+quit."** The trace explains it exactly, and it is NOT a termination bug — it is
+MainActor starvation again, in a place we had not considered:
+
+- The pump was starved **18.8 seconds continuously** (12.1s → 30.9s:
+  `ui pump revived after rescue covered n=5 frames for=18.8s`).
+- Throughout that window the ENGINE was flawless (0 stalls, 0 consumer lag):
+  it endpointed at 23.98, SENT, got claude's reply, and started playing at
+  29.25 — all AFTER the user had asked to quit.
+- The MainActor drained at 30.89, and the engine stopped at 30.89 — the same
+  instant. The quit had been sitting starved the whole time.
+
+Two real limitations follow, both consequences of the refactor working:
+
+1. **The 3-second termination deadline cannot fire during MainActor
+   starvation, because the deadline is itself a MainActor job**
+   (`Task { @MainActor in try? await Task.sleep(...) }`). It protects against a
+   wedged *engine* stop — its design intent per review finding P1 — but NOT
+   against a starved MainActor, which is the more common case. Note
+   `applicationShouldTerminate` itself DOES run promptly: like the NSEvent
+   monitor, it arrives via AppKit's event dispatch, not the queued-job path.
+2. **Nothing tells the engine to stop taking new turns when the user asks to
+   quit.** `isTerminating` (added for review finding F9) gates AppModel
+   construction and auto-restart, but the engine is on its own actor and
+   happily endpointed, sent a fresh utterance to claude, and began speaking a
+   reply ~5s after the quit request.
+
+**Fix when picking this up** (small, and it follows from the architecture):
+since `applicationShouldTerminate` runs promptly even during starvation, have
+it synchronously call a NEW `nonisolated` engine method — same shape as the
+existing control funcs, yielding into the event stream the actor drains
+promptly — that stops playback and refuses new sends immediately. The quit then
+FEELS instant (audio stops at once, no new turn is started) even if process
+exit still waits for the MainActor to drain. Do not try to make the deadline
+itself starvation-proof by hopping it off-main: `reply(toApplicationShouldTerminate:)`
+must be called on the main thread anyway.
+
 ### Round 13 (same night): UI rescue path + three-leg UI instrumentation
 
 Round 12's actor refactor worked: a 161s field conversation logged ZERO
