@@ -12,6 +12,15 @@
 > earcons were added, and proving them established that `clde turnDone` and
 > the last `play end` have no reliable order — it varies by TTS backend. Any
 > future end-of-turn work needs that.
+>
+> **Round 16 (2026-08-27 evening) diagnosed today's two new bugs — read it
+> before touching either:** the bundle-only `EPERM` claude deaths are a
+> persisted macOS TCC denial of iCloud Drive to SpeechChat.app (NOT a PATH /
+> stale-binary problem — that hypothesis is disproven), and the returned
+> self-barge-in is NOT a regression from the day's commits (onset predates
+> them; earcons exonerated three independent ways) — it is AEC residue at a
+> ~10-25x-louder mic pickup crossing the recognizer, with a structural
+> 4-character-only gate on the speaking path.
 
 For the next session picking up this work. Read this, then read the flight
 recorder, then decide. The user's symptoms are real and reproducible; the
@@ -433,6 +442,219 @@ GUI swap/termination probes (§D3 of the spec), and the actual freeze cure.
 4. Spec §E.2 lists nine deliberately accepted behavior deltas (e.g. status
    lags one MainActor drain; a fast Stop-then-click calls `stop()` twice).
    Read it before filing any of them as regressions.
+
+### Round 16 (2026-08-27 evening): two new bugs diagnosed — TCC kills the bundle's claude; the self-barge-in is not a regression
+
+Diagnosis only — no code was changed in this round. Three parallel
+investigations were run and reconciled; every claim below was re-verified
+against the source, the recorder, or a command actually run. Two claims from
+the investigations did NOT survive reconciliation; they are called out inline
+so nobody re-adopts them.
+
+#### BUG 1: `clde FAILED exit status 1 — error: An internal error occurred (EPERM)` under the app bundle only
+
+**Root cause (high confidence): macOS TCC denies SpeechChat.app access to
+iCloud Drive, where the pinned workspace (the Obsidian vault) lives.** The
+claude child is TCC-attributed to the app as its responsible process; its
+startup read of the cwd gets EPERM and claude 2.1.220 treats that as fatal.
+Under `swift run` the responsible process is iTerm, which already holds the
+grant — that is the entire difference.
+
+What was measured, and what it proves:
+
+- **The PATH / stale-nvm hypothesis is DEAD. Do not resurrect it.**
+  `resolveClaudeExecutable()` (ClaudeStream.swift:150-161) tries four
+  hardcoded absolute paths BEFORE consulting `PATH`, and the first —
+  `/opt/homebrew/bin/claude` → `Caskroom/claude-code/2.1.220/claude`, a
+  native arm64 Mach-O, not a node launcher — exists and wins in every
+  context. The stale `~/.nvm/.../v23.11.0/bin/claude` (v1.0.9) is only
+  reachable via the PATH tail, which is never consulted. tccd logs confirm
+  the bundle-launched child was the same 2.1.220 binary the terminal uses.
+  launchd's minimal environment was also ruled out directly: `env -i
+  PATH=/usr/bin:/bin HOME=...` from the terminal, cwd = the vault,
+  initializes fine.
+- **Workspace correlation** (re-verified from `conversations.json`
+  `configSnapshot`): every failing conversation — `d88372b5` (read-only) and
+  `d2f2324c` (edit) — has `workspaceDirectory` = the iCloud vault under
+  `~/Library/Mobile Documents`. Capability level is irrelevant, so
+  `restrictionArguments` is not the cause.
+- **The tccd smoking gun** (unified log, 19:16:35, matching the failure
+  burst at recorder lines 21702-21745): a `kTCCIndirectObjectFileProviderDomain`
+  request for iCloud Drive with `accessing=com.anthropic.claude-code` and
+  `responsible=local.speechtest.app`, and "Prompting for access ... by
+  SpeechChat". The identical request 44s later produced NO prompt line —
+  consistent with a recorded denial, which is why it "always" quits now. At
+  19:18:03 the swift-run binary shows `responsible=com.googlecode.iterm2`.
+- **The exact signature was reproduced deliberately**: the same claude, cwd
+  = the vault, under `sandbox-exec` with `(deny file-read* (subpath
+  "/Users/hevi/Library/Mobile Documents"))` dies with byte-identical stderr
+  (`error: An internal error occurred (EPERM)`, exit 1). Control: a
+  chmod-311 cwd (EACCES, plain-permission flavor) does NOT kill claude — the
+  signature is specific to sandbox/TCC-style EPERM.
+- Commit forensics independently cleared the whole day's range: no commit
+  since `66f83db` touches `ClaudeStream.swift`, `make-app.sh`,
+  `Package.swift`, any plist, or `scripts/`. The bundle itself is current
+  (binary mtime 19:19:15, 14s after the `fb10205` merge).
+
+What to do next, in order of value:
+
+1. **User action (required — the denial is persisted):** `tccutil reset
+   FileProviderDomain local.speechtest.app`, relaunch the bundle, click
+   Allow on the iCloud Drive prompt. Alternative: add SpeechChat under
+   System Settings → Privacy & Security → Files & Folders (or Full Disk
+   Access). Keep make-app.sh's stable "SpeechChat Dev" signing identity —
+   it is what makes the grant survive rebuilds; ad-hoc signing would
+   invalidate it every build.
+2. **Code fix, at the workspace guard in `ClaudeStream` (lines ~110-118),
+   NOT in `resolveClaudeExecutable` and not the environment.** The current
+   guard uses `FileManager.fileExists`, which SUCCEEDS under TCC denial
+   (stat is allowed; read is blocked), so the app happily spawns claude
+   into a directory it cannot read and gets an opaque child death. Replace
+   with an actual readability probe
+   (`FileManager.default.contentsOfDirectory(atPath:)`): in-process it
+   triggers the TCC prompt attributed to SpeechChat itself, before spawn,
+   and on failure can throw a clear "workspace is not readable — grant
+   SpeechChat access in System Settings → Privacy & Security → Files &
+   Folders" instead.
+3. `Resources/AppBundle-Info.plist` carries only mic + speech-recognition
+   usage strings; add the Files & Folders ones
+   (`NSFileProviderDomainUsageDescription`, optionally Documents/Desktop)
+   so the prompt has proper wording.
+
+Residual uncertainty (small, does not affect the diagnosis): the stored
+`auth_value` in TCC.db was not read (terminal lacks Full Disk Access), so
+"denied is persisted" rests on the absent second prompt line plus "always
+quits". `sudo sqlite3 ".../com.apple.TCC/TCC.db" "select
+service,client,auth_value from access where
+client='local.speechtest.app'"` settles it (0 = denied) if anyone cares
+before the reset.
+
+#### BUG 2: barge-in on the assistant's own voice — NOT a regression; environmental loudness on top of a structural 4-char gate
+
+**Verdict: today's commits did not cause it.** Three independent
+exonerations of the earcons commit (`a288d76`), each verified:
+
+1. **Onset predates the commit.** The "My favourite" ×2 and "The capital"
+   self-barge-ins (recorder lines 19213, 19225, 19300) belong to claude
+   session `d2f2324c`; its transcript jsonl mtime is **18:30:20**, and
+   `a288d76` was committed **18:41:22** (both re-checked this round). The
+   bug fired before the commit existed.
+2. **Inverted A/B already in the recorder:** the "Paris"/"Paris..." run
+   (lines 21569-21582) has no cue lines; the cues-ON sessions in the same
+   block played clean.
+3. **Fresh A/B run this round:** 2× cues-on + 2× cues-off headless probes
+   at 63% output — zero echo transcription in all four. The symptom is
+   stochastic and volume-dependent, not cue-dependent. The `a288d76` diff
+   also has no mic-path surface (NSSound on system output; a write-only
+   counter; `Earcons.play` moved OFF the engine actor).
+
+The symptom is in fact long-standing and intermittent — an earlier
+via=speech self-barge-in at line 11595 ("Also") and energy-path ones at
+9028, 11498, 15651, 18676 predate everything in today's range.
+
+**What actually changed today: loudness.** Round 11 measured playback
+residue ~0.008 vs user speech ~0.001. Today's sessions: speech median
+0.023-0.028 and playback-time `lvl95` 0.075-0.12 (vs 0.03-0.06 in the
+clean era) — mic pickup ~10-25× the round-11 baseline (input volume is at
+100). AEC IS engaged — proven by the code path itself: `handle(.transcript)`
+has `if speaking, !aecActive { return }`, so a text barge-in firing while
+`spk=1` is a proof that `aecActive == true`. AEC residue at today's pickup
+intermittently crosses the recognizer, and the bot's first transcribed
+word does the rest.
+
+**Mechanism, from the source (ChatEngine.swift, `handle(.transcript)`,
+~1147-1204), for `BARGE-IN [spk=1 turn=0] via=speech "Paris"`:**
+echoCooldown drop requires `!aecActive` — skipped; not a backchannel; mic
+open → the `speaking || inTurn` branch; `!aecActive` return skipped (AEC
+on); `guard text.count >= 4` — "Paris" clears it; `isContinuation()` false
+→ `bargeIn`.
+
+**Reconciliation note — a forensics claim that did NOT survive:** it was
+argued that kokoro's `turnDone`-before-`play start` ordering "strips off
+the only length guard" (the 12-char gate) by making `inTurn` false early.
+Wrong on both counts, per the source and the trace: the 12-char gate reads
+`if inTurn, !speaking, !isContinuation(), text.count < 12` — it requires
+`!speaking`, so it is UNREACHABLE whenever `speaking == true`, regardless
+of `inTurn` or event ordering. And in the Paris trace `turnDone` (8.62)
+actually landed after `play start` (8.30) anyway. The vulnerability is
+structural: **while the bot is audibly speaking, the only barrier between
+AEC residue and a barge-in is 4 characters.** The Round 15 ordering race is
+real but irrelevant here.
+
+Candidate fixes, ranked (barge-in must keep working — the two genuine
+barge-ins in the newest sessions, "I don't actually..." and "What's
+happening", worked exactly as designed):
+
+1. **Self-echo matching (recommended).** The engine knows the reply text it
+   is speaking (`transcriptLog.appendText` accumulation ~line 1496;
+   sentences yielded to TTS ~1499). On the speaking path, before
+   `bargeIn`, drop the event if `dedupNormalize(text)` is a
+   substring/fuzzy-prefix of the normalized current reply, and log
+   `self-echo dropped: ...`. Preserves barge-in for any words that are not
+   the bot's own — including "stop". Risk (narrow): a user deliberately
+   parroting the bot's exact opening words is ignored; energy barge-in and
+   the mic press still work. Touches no endpointing/dedup decision logic.
+2. **Raise the while-speaking gate 4 → ~12 chars — stopgap only,
+   alongside #1.** "My favourite" kept growing past 12 as the echo
+   continued, so alone it merely delays the failure, and it costs ~a word
+   of latency on real barge-ins.
+3. **Energy corroboration for text barge-in — REJECTED by measurement:**
+   residue measures ABOVE user speech on this hardware (0.08 vs 0.023
+   today; 0.008 vs 0.001 in round 11). An energy check passes for echo and
+   would sooner block the real user. This is the same trap round 11
+   documented; do not rediscover it.
+4. **Ignore mic while speaking — REJECTED:** deletes barge-in, which the
+   user relies on.
+5. **Environmental, tell the user:** input volume is at 100 and speech
+   pickup is ~25× the round-11 baseline; lower output / headphones makes
+   the symptom vanish (four clean probes at 63% output this round).
+
+#### Instrumentation gaps to close regardless
+
+1. **`aecActive` never reaches the trace, and AEC-enable failure is
+   swallowed silently** (`startPipeline`, ChatEngine.swift ~739-747:
+   `catch { aec = false }` with no log). Add a failure log and one line
+   `aec requested=... active=...` after the assignment. This round had to
+   PROVE aec was on via a control-flow argument; one log line makes it
+   readable.
+2. **The recorder cannot attribute a session to a process.** `=== engine
+   start` (ChatEngine.swift:417) logs neither pid nor executable path,
+   while the bundle and swift-run share one log file. In the EPERM region
+   failing and succeeding sessions alternate seconds apart,
+   unattributably. Log pid + `Bundle.main.bundleIdentifier` (or argv[0]).
+3. **`bc4ed5f` removed the only cue instrumentation** (`cue ready`, `cue
+   reply-done [played=n/m]`). A trace can no longer show whether/when the
+   end-of-reply cue fired, so no earcon can be correlated with an adjacent
+   barge-in or calibration shift. It was also the only build-provenance
+   marker in the log. Restore both lines (or a build-id line at engine
+   start).
+4. **The workspace guard trusts `fileExists`** — see BUG 1 fix #2; it is
+   an instrumentation gap too (the child dies with an opaque error instead
+   of the app naming the real problem).
+
+#### Not explained by any of the above — open items
+
+- **The old `No conversation found with session ID: 4288dcd5...` deaths**
+  (recorder lines 7308-7313) and the bare `clde FAILED exit status 1` at
+  line 5641 are DIFFERENT failures, undiagnosed, in conversations without
+  a workspace. Not today's bug; don't conflate them with EPERM.
+- **The new earcons were never field-tested in the mode they matter in.**
+  Both verification probes ran `--mic ptt`; the cues play via NSSound on
+  the SYSTEM output, outside the VPIO reference stream, so they are NOT
+  echo-cancelled — and `.replyDone` lands exactly at the return to
+  listening with the default open mic, while `.ready` (t≈0.94s) plays into
+  the noise-floor calibration window and could bias `floor`/`CALIBRATE`.
+  Neither can transcribe as "Paris"/"I don" (percussive, non-speech; no
+  run shows a cue transcribed), so neither is BUG 2's cause — but both are
+  untested real-mode audio-path side effects awaiting one open-mic run
+  with cue logging restored (gap #3).
+- **When exactly the mic pickup jumped ~10-25× is not in the recorder.**
+  The loudness explanation is measured at both endpoints (round 11 vs
+  today) but the transition itself — input volume raised to 100? different
+  mic? — is unlogged. If self-barge-in returns after fix #1 lands, check
+  the heartbeat `lvl` stats before blaming code.
+- The Round 14 open bug (reply spoken, bubble never shown) is untouched by
+  all of this and remains open.
 
 ### Round 15 (2026-08-27): two new earcons, and a backend-dependent turn-end race
 
