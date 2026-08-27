@@ -1,17 +1,62 @@
 import SwiftUI
 import AppKit
 
-/// App delegate whose sole job is cleanup at quit: stop the live engine (which
-/// shuts down the persistent `claude -p` and TTS worker subprocesses — nothing
-/// else does this on the Cmd+Q path) and flush any debounced store write so
-/// the final transcript/session id isn't lost. The model reference is wired
-/// in from the SwiftUI scene once it appears.
+/// App delegate whose sole job is cleanup at quit: stop the live engine
+/// (which shuts down the persistent `claude -p` and TTS worker subprocesses)
+/// and flush the debounced store write. stop() is async on the engine actor,
+/// and applicationWillTerminate cannot await — so termination goes through
+/// applicationShouldTerminate + .terminateLater with a 3s deadline. (G7)
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
+    private var terminationInFlight = false
+    private var cleanupDone = false
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if cleanupDone { return .terminateNow }
+        if terminationInFlight { return .terminateLater }   // Cmd+Q again while waiting:
+                                                            // no second racer pair, and
+                                                            // replyOnce guards the reply
+        guard let model else { return .terminateNow }
+        // Synchronous, before anything can hang: flush the debounced store
+        // write and stop the non-engine machinery.
+        model.flushStoreNow()
+        model.stopAncillary()
+        terminationInFlight = true
+        // Two INDEPENDENT unstructured tasks racing to replyOnce; the loser
+        // is simply abandoned (process exit reclaims it). Deliberately NOT
+        // a task group: withTaskGroup implicitly awaits ALL children at
+        // closure exit, and the shutdown child is not cancellation-
+        // interruptible (Task<Void,Never>.value cannot exit early, and a
+        // wedged AVAudioEngine teardown ignores cancellation) — a group
+        // would hang the reply forever in exactly the wedged case the 3s
+        // deadline exists for. (review P1)
+        Task { @MainActor [weak self] in
+            await model.shutdownForTermination()
+            self?.replyOnce(sender)
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            self?.replyOnce(sender)
+        }
+        return .terminateLater
+    }
+
+    /// Single-shot: whichever racer arrives first flushes the settled state
+    /// and replies; the second call is a no-op (MainActor-serialized).
+    private func replyOnce(_ sender: NSApplication) {
+        guard !cleanupDone else { return }
+        cleanupDone = true
+        model?.flushStoreNow()   // capture the settled final state
+        sender.reply(toApplicationShouldTerminate: true)
+    }
+
+    /// Belt and braces for termination paths that bypass shouldTerminate:
+    /// the store flush is sync and idempotent. Subprocesses die on their own
+    /// when the app's pipe FDs close (claude -p and tts_worker exit on stdin
+    /// EOF); the unbuffered FileHandle log loses nothing unclosed.
     func applicationWillTerminate(_ notification: Notification) {
-        model?.prepareForTermination()
+        model?.flushStoreNow()
     }
 }
 
@@ -43,9 +88,16 @@ struct SpeechChatApp: App {
                     .environmentObject(model)
             } detail: {
                 Group {
-                    if let engine = model.engine {
-                        ChatView(engine: engine)
+                    if let engine = model.engine, let viewModel = model.viewModel {
+                        ChatView(viewModel: viewModel, engine: engine)
                             .id(model.selectedConversationID)
+                    } else if model.selectedConversationID != nil {
+                        // A conversation IS selected; its engine swap is in flight on the
+                        // lifecycle chain. Neutral placeholder — never "No Conversation
+                        // Selected" under a highlighted sidebar row. Typically visible for
+                        // tens of ms; longer only when the old engine's stop is slow.
+                        ProgressView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         EmptyConversationView()
                     }

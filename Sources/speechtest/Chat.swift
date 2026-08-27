@@ -54,18 +54,18 @@ func runChat(_ args: [String]) async throws {
 
 @MainActor
 private func runChatLoop(config: ChatConfig) async throws {
-    let engine = ChatEngine(config: config)
+    let (engine, viewModel) = ChatEngine.make(config: config)
     let renderer = TerminalChatRenderer()
     let (quitEvents, quitBuilder) = AsyncStream<Void>.makeStream()
 
     var cancellables: Set<AnyCancellable> = []
-    engine.$transcript
+    viewModel.$transcript
         .sink { renderer.render($0) }
         .store(in: &cancellables)
-    engine.$partialText
+    viewModel.$partialText
         .sink { renderer.renderPartial($0) }
         .store(in: &cancellables)
-    engine.$status
+    viewModel.$status
         .dropFirst()
         .sink { status in
             if case .failed = status { quitBuilder.yield(()) }
@@ -73,7 +73,10 @@ private func runChatLoop(config: ChatConfig) async throws {
         .store(in: &cancellables)
 
     await engine.start()
-    if case .failed(let message) = engine.status {
+    // MUST read the actor, not the VM mirror: start()'s catch sets .failed on
+    // the actor before returning, but the mirror is an async hop behind — a
+    // mirror read here would print "chat ready" and exit 0 on a failed start. (H1)
+    if case .failed(let message) = await engine.status {
         throw CLIError(message)
     }
 
@@ -98,6 +101,39 @@ private func runChatLoop(config: ChatConfig) async throws {
         tcsetattr(STDIN_FILENO, TCSANOW, &raw)
     }
     let keyTask = Task.detached {
+        guard interactiveTTY else {
+            // Piped stdin: line-oriented, so a conversation can be driven
+            // without a microphone. A blank line (or "q") quits — which is
+            // what the existing headless recipes send; a whitespace-only line
+            // is the Space gesture; anything else is a typed message.
+            var pending = [UInt8]()
+            var byte: UInt8 = 0
+            while true {
+                let count = read(STDIN_FILENO, &byte, 1)
+                guard count > 0 else {
+                    quitBuilder.yield(())
+                    return
+                }
+                guard byte == 0x0A else {
+                    pending.append(byte)
+                    continue
+                }
+                let line = String(decoding: pending, as: UTF8.self)
+                pending.removeAll()
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if line.isEmpty || trimmed == "q" {
+                    quitBuilder.yield(())
+                    return
+                }
+                await MainActor.run {
+                    if trimmed.isEmpty {
+                        config.micMode == .open ? engine.sendNow() : engine.micToggle()
+                    } else {
+                        engine.sendText(trimmed)
+                    }
+                }
+            }
+        }
         var byte: UInt8 = 0
         while true {
             let count = read(STDIN_FILENO, &byte, 1)
@@ -129,12 +165,13 @@ private func runChatLoop(config: ChatConfig) async throws {
     keyTask.cancel()
     cancellables.removeAll()
     let failure: String?
-    if case .failed(let message) = engine.status {
+    // Same H1 rule as after start(): the actor is the truth, not the mirror.
+    if case .failed(let message) = await engine.status {
         failure = message
     } else {
         failure = nil
     }
-    engine.stop()
+    _ = await engine.stop()
     if interactiveTTY {
         tcsetattr(STDIN_FILENO, TCSANOW, &savedTermios)
     }

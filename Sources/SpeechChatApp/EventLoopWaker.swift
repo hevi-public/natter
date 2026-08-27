@@ -21,6 +21,13 @@ import Foundation
 /// synthetic equivalent of the user's rapid clicking — whenever posts go
 /// undelivered for 2s. Delivery stats land in the flight recorder
 /// ("app waker: posted=… received=… cgEscalations=…") via onStats.
+///
+/// SECOND ROLE (round 12): these events are also the CARRIER for the UI
+/// rescue path. ChatView's monitor calls `EngineViewModel.drainLatest()` on
+/// every one of them (see ChatView.installKeyMonitor), so the transcript
+/// mirror advances from runloop event dispatch while the VM's queued-job pump
+/// is starved. The waker is therefore load-bearing for display, not just an
+/// experiment — do not delete it.
 @MainActor
 final class EventLoopWaker {
     /// Subtype marking OUR synthetic events, so the receive counter never
@@ -64,6 +71,14 @@ final class EventLoopWaker {
 
     private var flag: Flag?
     private let received = Counter()
+    /// Main-runloop .beforeWaiting fires in common modes — the runloop
+    /// activity CA commits ride on. Flat during a freeze = pixels impossible
+    /// no matter what the rescue applies; growing = the block is upstream
+    /// (SwiftUI/UpdateCycle scheduling), not the loop.
+    /// PASSIVE MEASUREMENT ONLY. This does not try to wake anything —
+    /// CFRunLoopWakeUp as a cure was falsified in rounds 7-8.
+    private let loopObserverFires = Counter()
+    private var loopObserver: CFRunLoopObserver?
     /// Called off-main with a stats line roughly every 10s while running.
     var onStats: (@Sendable (String) -> Void)?
 
@@ -83,6 +98,17 @@ final class EventLoopWaker {
         // negative and kept the CG escalation dormant through real freezes
         // (field stats: received=170 vs posted=40, cgEscalations=0).
         received.reset()
+        loopObserverFires.reset()
+        let fires = loopObserverFires
+        if loopObserver == nil {
+            let observer = CFRunLoopObserverCreateWithHandler(
+                kCFAllocatorDefault,
+                CFRunLoopActivity.beforeWaiting.rawValue,
+                true, 0
+            ) { _, _ in fires.bump() }
+            loopObserver = observer
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        }
         let received = self.received
         let onStats = self.onStats
         let pid = pid_t(ProcessInfo.processInfo.processIdentifier)
@@ -127,7 +153,7 @@ final class EventLoopWaker {
                 }
                 if Date().timeIntervalSince(lastStats) > 10 {
                     lastStats = Date()
-                    onStats?("waker: posted=\(posted) received=\(received.read()) pumpGaps=\(escalations)")
+                    onStats?("waker: posted=\(posted) received=\(received.read()) pumpGaps=\(escalations) loopObs=\(fires.read())")
                 }
             }
         }
@@ -138,6 +164,10 @@ final class EventLoopWaker {
 
     func stop() {
         flag?.set(false)
+        if let loopObserver {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), loopObserver, .commonModes)
+        }
+        loopObserver = nil
         flag = nil
     }
 }

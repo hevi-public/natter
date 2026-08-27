@@ -1,5 +1,4 @@
 import AVFoundation
-import Combine
 import Foundation
 import Speech
 
@@ -119,34 +118,131 @@ public struct ChatTurn: Identifiable, Sendable, Equatable, Codable {
 /// The TTS plays through the same AVAudioEngine that captures the mic, with
 /// voice processing (echo cancellation) enabled — talk over the bot to interrupt.
 ///
-/// All state changes flow through one event stream consumed by a single
-/// MainActor loop — no shared mutable state across tasks.
-@MainActor
-public final class ChatEngine: ObservableObject {
-    @Published public private(set) var status: ChatStatus = .idle
-    @Published public private(set) var transcript: [ChatTurn] = []
-    @Published public private(set) var partialText: String = ""
+/// All state changes flow through one event stream consumed by a single loop
+/// on this actor (cooperative pool); the MainActor only ever sees coalesced
+/// UISnapshot values — no shared mutable state across tasks.
+public actor ChatEngine {
+    public private(set) var status: ChatStatus = .idle { didSet { uiDirty = true } }
+    private var transcriptLog: TranscriptLog
+    private var partialText: String = "" { didSet { uiDirty = true } }
     /// Whether the mic is currently live. Always true in `.open` mode; in
     /// push-to-talk / toggle it tracks press state (drives the talk button).
-    @Published public private(set) var micOpen = true
+    private var micOpen = true { didSet { uiDirty = true } }
+    /// The claude session id backing this conversation — set once the
+    /// session's init event arrives (same id when resuming). Reaches the app
+    /// through UISnapshot / EngineFinalState.
+    private var claudeSessionID: String? { didSet { uiDirty = true } }
 
-    /// The claude session id backing this conversation — published once the
-    /// session's init event arrives (same id when resuming). Persist it and
-    /// pass it back via ChatConfig.resumeSessionID to continue a conversation
-    /// in a later launch.
-    @Published public private(set) var claudeSessionID: String?
+    // MARK: snapshot stream (see UIBridge.swift)
+    public nonisolated let snapshots: AsyncStream<UISnapshot>
+    private nonisolated let snapshotOut: AsyncStream<UISnapshot>.Continuation
+    /// Newest emitted snapshot, for the MainActor rescue path (see
+    /// EngineViewModel.drainLatest). Written on every emission; internal so
+    /// make() can hand it to the VM. Cheap: one NSLock + a COW struct copy.
+    nonisolated let latestSnapshot = LockedBox<UISnapshot?>(nil)
+    private var uiDirty = false
+    private var lastPublishedRevision: UInt64 = 0
+    private var snapshotSeq: UInt64 = 0
 
     private let config: ChatConfig
 
-    /// `restoredTranscript` pre-populates `transcript` for display; it is not
-    /// re-sent to claude (the resumed session already has the history).
-    public init(config: ChatConfig, restoredTranscript: [ChatTurn] = []) {
+    /// `restoredTranscript` pre-populates the transcript for display; it is
+    /// not re-sent to claude. `restoredPendingSpeech` restores speech captured
+    /// from a torn-down engine (config-change swaps) so the user's words
+    /// survive the swap — it reappears on the preview line as an unsent
+    /// utterance, ready to send.
+    public init(config: ChatConfig,
+                restoredTranscript: [ChatTurn] = [],
+                restoredPendingSpeech: String? = nil) {
         self.config = config
-        self.transcript = restoredTranscript.map { turn in
+        self.transcriptLog = TranscriptLog(restored: Self.normalizeRestored(restoredTranscript))
+        let (stream, continuation) =
+            AsyncStream<UISnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        self.snapshots = stream
+        self.snapshotOut = continuation
+        if let pending = Self.normalizePending(restoredPendingSpeech) {
+            finals = [pending]        // property observers do not fire in init;
+            partialText = pending     // the VM seed carries the same values.
+        }
+    }
+
+    deinit {
+        // The runtime does NOT finish an AsyncStream when its continuation
+        // is released — finish explicitly, or a consumer parked on
+        // `snapshots` after this engine dies waits forever, pinning the
+        // stream storage and its last buffered snapshot (a full transcript
+        // copy). Empirically verified on this toolchain. (H2)
+        snapshotOut.finish()
+    }
+
+    /// Shared with the VM seed: restored turns are forced complete.
+    public nonisolated static func normalizeRestored(_ turns: [ChatTurn]) -> [ChatTurn] {
+        turns.map { turn in
             var complete = turn
             complete.isComplete = true
             return complete
         }
+    }
+
+    /// Shared with the VM seed: same trim/empty-drop the old
+    /// restorePendingSpeech(_:) applied.
+    public nonisolated static func normalizePending(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespaces), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// The snapshot a fresh engine's view model must be seeded with —
+    /// byte-equal to the engine's own initial state (same normalization, same
+    /// zero revisions), so the VM's revision guard suppresses the first
+    /// re-publish and AppModel's isRestoring window keeps working. (H9)
+    /// claudeSessionID is deliberately nil (the engine's init never sets it;
+    /// a non-nil seed would push a redundant store write on every selection).
+    public nonisolated static func seedSnapshot(
+        restoredTranscript: [ChatTurn],
+        restoredPendingSpeech: String?
+    ) -> UISnapshot {
+        let pending = normalizePending(restoredPendingSpeech)
+        return UISnapshot(
+            status: .idle,
+            transcript: normalizeRestored(restoredTranscript),
+            transcriptRevision: 0,
+            structureRevision: 0,
+            partialText: pending ?? "",
+            micOpen: true,
+            claudeSessionID: nil,
+            pendingSpeechText: pending,
+            seq: 0,                    // first real emission is 1 (see apply's seq guard)
+            emittedAt: Date()
+        )
+    }
+
+    /// The only sanctioned construction path outside tests: engine + seeded
+    /// view model built together, pump attached, impossible to mis-pair.
+    @MainActor
+    public static func make(
+        config: ChatConfig,
+        restoredTranscript: [ChatTurn] = [],
+        restoredPendingSpeech: String? = nil
+    ) -> (engine: ChatEngine, viewModel: EngineViewModel) {
+        let viewModel = EngineViewModel(seed: seedSnapshot(
+            restoredTranscript: restoredTranscript,
+            restoredPendingSpeech: restoredPendingSpeech
+        ))
+        let engine = ChatEngine(
+            config: config,
+            restoredTranscript: restoredTranscript,
+            restoredPendingSpeech: restoredPendingSpeech
+        )
+        viewModel.attach(to: engine.snapshots, rescue: engine.latestSnapshot)
+        // The VM's UI-lag instrumentation lands in the SAME flight recorder as
+        // the engine's own lines. noteExternal is nonisolated and yields an
+        // .appNote, whose handler only log()s — no UI state touched, so no
+        // snapshot emission and no feedback loop. Lines yielded while the
+        // engine is not running are dropped, as for the waker's stats.
+        viewModel.diagnostics = { [weak engine] line in engine?.noteExternal(line) }
+        return (engine, viewModel)
     }
 
     // MARK: events
@@ -171,6 +267,7 @@ public final class ChatEngine: ObservableObject {
         case audioConfigChanged
         case spokenStart
         case spokenEnd(cancelled: Bool)
+        case appNote(String)
     }
 
     // MARK: pipeline objects (nil while stopped)
@@ -187,7 +284,10 @@ public final class ChatEngine: ObservableObject {
     private var analyzer: SpeechAnalyzer?
     private var claude: ClaudeStream?
     private var ttsWorker: TTSWorker?
-    private var eventBuilder: AsyncStream<Event>.Continuation?
+    /// The Event-stream continuation, boxed so the nonisolated control funcs
+    /// can yield without touching the actor. Set in startPipeline, cleared in
+    /// stopInternal; yield on a finished/cleared stream is a safe no-op. (G1)
+    private nonisolated let eventBox = LockedBox<AsyncStream<Event>.Continuation?>(nil)
     private var inputBuilder: AsyncStream<AnalyzerInput>.Continuation?
     private var sentenceBuilder: AsyncStream<(String, Int)>.Continuation?
     private var tasks: [Task<Void, Never>] = []
@@ -202,7 +302,7 @@ public final class ChatEngine: ObservableObject {
     /// App Nap / timer-coalescing suppression for the engine's lifetime.
     private var activityToken: NSObjectProtocol?
 
-    // MARK: conversation state (mutated only from the event loop / MainActor)
+    // MARK: conversation state (mutated only from the event loop / actor)
 
     private var finals: [String] = []
     private var volatileText = ""
@@ -262,7 +362,7 @@ public final class ChatEngine: ObservableObject {
 
     /// Mic gate for push-to-talk / toggle: when closed, the tap drops buffers
     /// before STT and level metering (read on the audio thread, flipped on
-    /// the MainActor). Always open in `.open` mode.
+    /// the engine actor). Always open in `.open` mode.
     private let micGate = GateFlag(open: true)
     private var micArmed = true
     /// Interrupt acks still expected from claude — every `interrupt()` we
@@ -358,14 +458,42 @@ public final class ChatEngine: ObservableObject {
             log("play start")
         case .spokenEnd(let cancelled):
             log("play end\(cancelled ? " (cancelled)" : "")")
+        case .appNote:
+            break                      // the handler logs it; don't double-log
         }
     }
 
     // MARK: lifecycle
 
-    /// Requests mic permission, starts STT/TTS/claude, begins listening.
+    /// CLI start: commits, then awaits the full pipeline startup — "start
+    /// returned" still means "pipeline ready or status == .failed", which
+    /// the CLI's post-start failure check (H1) depends on.
     public func start() async {
-        guard !running else { return }
+        guard let gen = commitStart() else { return }
+        await runStartPipeline(generation: gen)
+    }
+
+    /// GUI start: commits synchronously, then spawns the UNBOUNDED pipeline
+    /// startup (mic-permission dialog, STT model download) into a
+    /// fire-and-forget task — exactly today's AppModel
+    /// `Task { await engine.start() }` shape, moved inside the engine so
+    /// the commit is ordered BEFORE the task fires. Returns immediately, so
+    /// the AppModel lifecycle chain is never blocked behind it; a stop()
+    /// ordered after it observes running == true and aborts the in-flight
+    /// startup via the existing generation machinery (checkStillStarting at
+    /// every resume) — today's stop-during-start semantics, unchanged.
+    /// Deliberately NOT appended to `tasks`: cancelling a task parked in
+    /// requestAccess / model download is an untested semantic change; the
+    /// generation machinery is the abort mechanism, as today.
+    public func beginStart() {
+        guard let gen = commitStart() else { return }
+        Task { await self.runStartPipeline(generation: gen) }
+    }
+
+    /// Synchronous start prefix: flips `running`, bumps the generation,
+    /// sets `.starting`, arms the mic per mode. nil = already running.
+    private func commitStart() -> Int? {
+        guard !running else { return nil }
         running = true
         generation &+= 1
         let gen = generation
@@ -393,6 +521,13 @@ public final class ChatEngine: ObservableObject {
         micGate.set(micArmed)
         micOpen = micArmed
         if config.micMode != .open { log("mic mode \(config.micMode.rawValue): starting gated") }
+        flushSnapshotIfDirty()   // .starting + micOpen reach the UI before the long startup
+        return gen
+    }
+
+    /// The long half: today's do/catch around startPipeline, verbatim.
+    private func runStartPipeline(generation gen: Int) async {
+        defer { flushSnapshotIfDirty() }
         do {
             try await startPipeline(generation: gen)
             if running, generation == gen { status = .listening }
@@ -461,44 +596,72 @@ public final class ChatEngine: ObservableObject {
         }
     }
 
-    public func stop() {
+    /// Tears everything down; safe to call more than once. Returns the
+    /// authoritative state — engine swaps and the termination path MUST
+    /// consume this instead of the (coalescing-stale) VM mirror.
+    /// No internal awaits: atomic on the actor. (G3)
+    ///
+    /// FIELD-CAPTURE ORDER IS LOAD-BEARING (review P4/F3):
+    /// - `status` and `pendingSpeechText` BEFORE stopInternal() — it clears
+    ///   `finals`/`volatileText` (pendingSpeech's source), and stop()
+    ///   overwrites status with .idle;
+    /// - `transcript` and `claudeSessionID` AFTER it — stopInternal's
+    ///   markAssistantTurnComplete() is the LAST transcript mutation, and a
+    ///   pre-capture would make settleConversation persist an
+    ///   isComplete=false last turn that the still-bound mirror sink then
+    ///   contradicts (nondeterministic store content + a spurious updatedAt
+    ///   sidebar reorder on every plain Stop). stopInternal never clears the
+    ///   transcript or claudeSessionID.
+    @discardableResult
+    public func stop() -> EngineFinalState {
+        let preStatus = status
+        let prePending = pendingSpeechText
         if running { stopInternal() }
         status = .idle
+        flushSnapshotIfDirty()
+        return EngineFinalState(
+            status: preStatus,
+            transcript: transcriptLog.turns,
+            claudeSessionID: claudeSessionID,
+            pendingSpeechText: prePending
+        )
     }
 
     /// Space-equivalent: send accumulated speech now (arms if not yet finalized).
-    public func sendNow() {
-        eventBuilder?.yield(.forceSend)
+    public nonisolated func sendNow() {
+        eventBox.get()?.yield(.forceSend)
     }
 
     /// Manual barge-in: stop playback and cancel the in-flight reply.
-    public func interrupt() {
-        eventBuilder?.yield(.manualInterrupt)
+    public nonisolated func interrupt() {
+        eventBox.get()?.yield(.manualInterrupt)
     }
 
     /// Push-to-talk press: opens the mic (and interrupts a playing reply).
     /// No-op in `.open` mode; in `.toggle` mode it behaves like micToggle().
-    public func micPress() {
-        eventBuilder?.yield(.micPress)
+    public nonisolated func micPress() {
+        eventBox.get()?.yield(.micPress)
     }
 
     /// Push-to-talk release: closes the mic and sends what was said (after a
     /// short grace so the recognizer can deliver the tail). `.pushToTalk` only.
-    public func micRelease() {
-        eventBuilder?.yield(.micRelease)
+    public nonisolated func micRelease() {
+        eventBox.get()?.yield(.micRelease)
     }
 
     /// Mode-agnostic single press (AirPods stem, toggle key): opens the mic
     /// if closed, closes-and-sends if open. No-op in `.open` mode.
-    public func micToggle() {
-        eventBuilder?.yield(.micToggle)
+    public nonisolated func micToggle() {
+        eventBox.get()?.yield(.micToggle)
     }
 
     /// App-layer components (the event-loop waker) drop their diagnostics
     /// into the same flight recorder, keeping freeze forensics on one
-    /// timeline. Callable from the MainActor only.
-    public func noteExternal(_ line: String) {
-        log("app  \(line)")
+    /// timeline. Callable from any thread; routed through the event stream so
+    /// the log write happens on the actor. Lines arriving while the engine is
+    /// not running are dropped (same as the old nil-file-handle no-op).
+    public nonisolated func noteExternal(_ line: String) {
+        eventBox.get()?.yield(.appNote(line))
     }
 
     /// Recognized-but-unsent speech (finalized segments plus the volatile
@@ -510,20 +673,9 @@ public final class ChatEngine: ObservableObject {
         return joined.isEmpty ? nil : joined
     }
 
-    /// Restores speech captured from a torn-down engine (config change swaps
-    /// engines) so the user's words survive the swap: they reappear on the
-    /// preview line as an unsent utterance, ready to send. Call after init,
-    /// before or after start().
-    public func restorePendingSpeech(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
-        finals = [trimmed]
-        partialText = trimmed
-    }
-
     /// Send a typed message (bypasses STT) — used by the app's text field.
-    public func sendText(_ text: String) {
-        eventBuilder?.yield(.userText(text))
+    public nonisolated func sendText(_ text: String) {
+        eventBox.get()?.yield(.userText(text))
     }
 
     // MARK: pipeline setup
@@ -585,7 +737,7 @@ public final class ChatEngine: ObservableObject {
         aecActive = aec
 
         let (events, eventBuilder) = AsyncStream<Event>.makeStream()
-        self.eventBuilder = eventBuilder
+        eventBox.set(eventBuilder)
         let (inputSequence, inputBuilder) = AsyncStream<AnalyzerInput>.makeStream()
         self.inputBuilder = inputBuilder
         self.analyzerFormat = analyzerFormat
@@ -738,25 +890,32 @@ public final class ChatEngine: ObservableObject {
         thread.qualityOfService = .userInteractive
         thread.start()
 
-        // Event loop: consumes the merged stream on the MainActor so every
-        // state mutation and @Published update happens in one place. Events
+        // Event loop: consumes the merged stream on the engine actor so every
+        // state mutation and snapshot emission happens in one place. Events
         // already buffered in the stream when stopInternal() finishes it are
         // still delivered afterward — the generation check drops them so a
         // stale transcript/tick can't repopulate state cleared by the stop
         // (and then get auto-sent into the next session).
-        tasks.append(Task { [weak self] in
-            for await event in events {
-                guard let self, self.running, self.generation == gen else { break }
-                self.handle(event)
-            }
-        })
+        //
+        // An actor-isolated method, so every handle(event) is a synchronous
+        // actor call — the guard and the handle stay one atomic stretch.
+        // Strong self is deliberate: stopInternal's finish()+cancel() ends
+        // the loop deterministically, releasing the actor. (G5)
+        tasks.append(Task { await self.run(events: events, generation: gen) })
+    }
+
+    private func run(events: AsyncStream<Event>, generation gen: Int) async {
+        for await event in events {
+            guard running, generation == gen else { break }
+            handle(event)
+        }
     }
 
     /// Installs (or reinstalls) the mic tap for the input node's CURRENT
     /// format. Called at startup and again after an audio configuration
     /// change, when the format may differ.
     private func installMicTap(on audio: AVAudioEngine) throws {
-        guard let analyzerFormat, let eventBuilder, let inputBuilder else {
+        guard let analyzerFormat, let eventBuilder = eventBox.get(), let inputBuilder else {
             throw CLIError("installMicTap called before pipeline setup")
         }
         let input = audio.inputNode
@@ -889,14 +1048,14 @@ public final class ChatEngine: ObservableObject {
         }
         inputBuilder?.finish()
         sentenceBuilder?.finish()
-        eventBuilder?.finish()
+        eventBox.get()?.finish()
         claude?.shutdown()
         ttsWorker?.shutdown()
         for task in tasks { task.cancel() }
         tasks.removeAll()
         inputBuilder = nil
         sentenceBuilder = nil
-        eventBuilder = nil
+        eventBox.set(nil)
         claude = nil
         ttsWorker = nil
         player = nil
@@ -931,9 +1090,48 @@ public final class ChatEngine: ObservableObject {
         lastHoldLogAt = .distantPast
     }
 
+    // MARK: snapshot publication
+
+    /// Emits at most one snapshot per handled event / lifecycle transition,
+    /// and only when UI-visible state actually moved. The transcript check is
+    /// self-verifying via the revision counter, so a forgotten didSet cannot
+    /// silently stall transcript updates.
+    private func flushSnapshotIfDirty() {
+        if transcriptLog.revision != lastPublishedRevision { uiDirty = true }
+        guard uiDirty else { return }
+        uiDirty = false
+        lastPublishedRevision = transcriptLog.revision
+        snapshotSeq &+= 1
+        let snap = makeSnapshot()
+        // Two destinations for the same frame: the stream feeds the VM's
+        // queued-job pump (starves with the MainActor), the box feeds the
+        // synchronous rescue drain from ChatView's event monitor.
+        latestSnapshot.set(snap)
+        snapshotOut.yield(snap)
+    }
+
+    private func makeSnapshot() -> UISnapshot {
+        UISnapshot(
+            status: status,
+            transcript: transcriptLog.turns,
+            transcriptRevision: transcriptLog.revision,
+            structureRevision: transcriptLog.structureRevision,
+            partialText: partialText,
+            micOpen: micOpen,
+            claudeSessionID: claudeSessionID,
+            pendingSpeechText: pendingSpeechText,
+            seq: snapshotSeq,
+            emittedAt: Date()
+        )
+    }
+
     // MARK: event handling
 
     private func handle(_ event: Event) {
+        // Emit at most one coalesced UI snapshot per event, on EVERY return
+        // path — the switch below has ~18 early returns and a post-switch
+        // emit would be skipped by all of them. (H8)
+        defer { flushSnapshotIfDirty() }
         logEvent(event)
         switch event {
         case .transcript(let text, let isFinal):
@@ -1285,10 +1483,7 @@ public final class ChatEngine: ObservableObject {
         case .claudeDelta(let text):
             guard inTurn else { return }
             appendTurnsIfNeeded()
-            if let id = currentAssistantTurnID,
-               let index = transcript.firstIndex(where: { $0.id == id }) {
-                transcript[index].text += text
-            }
+            if let id = currentAssistantTurnID { transcriptLog.appendText(text, to: id) }
             guard epoch.current() == turnEpoch else { return }
             replyBuffer += text
             for sentence in extractSentences(from: &replyBuffer) {
@@ -1360,6 +1555,9 @@ public final class ChatEngine: ObservableObject {
                 echoCooldownUntil = Date().addingTimeInterval(2.0)
             }
             if running { status = inTurn ? .thinking : .listening }
+
+        case .appNote(let line):
+            log("app  \(line)")
         }
     }
 
@@ -1548,13 +1746,9 @@ public final class ChatEngine: ObservableObject {
         // Invisible repair: since no reply audio was heard (isContinuation
         // guarantees it), both the cancelled send's bubble AND the partial
         // reply bubble come out — the merged re-send replaces them wholesale.
-        if let id = currentUserTurnID {
-            transcript.removeAll { $0.id == id }
-        }
+        if let id = currentUserTurnID { transcriptLog.remove(id: id) }
         currentUserTurnID = nil
-        if let id = currentAssistantTurnID {
-            transcript.removeAll { $0.id == id }
-        }
+        if let id = currentAssistantTurnID { transcriptLog.remove(id: id) }
         currentAssistantTurnID = nil
         turnsAppended = false
         if running { status = .listening }
@@ -1622,7 +1816,7 @@ public final class ChatEngine: ObservableObject {
         // reply had already surfaced, where the seam gets a notice instead).
         let userID = UUID()
         currentUserTurnID = userID
-        transcript.append(ChatTurn(id: userID, role: .user, text: utterance, isComplete: true))
+        transcriptLog.append(ChatTurn(id: userID, role: .user, text: utterance, isComplete: true))
         if running { status = .thinking }
         claude?.send(utterance)
     }
@@ -1635,19 +1829,16 @@ public final class ChatEngine: ObservableObject {
         turnsAppended = true
         let assistantID = UUID()
         currentAssistantTurnID = assistantID
-        transcript.append(ChatTurn(id: assistantID, role: .assistant, text: "", isComplete: false))
+        transcriptLog.append(ChatTurn(id: assistantID, role: .assistant, text: "", isComplete: false))
     }
 
     private func markAssistantTurnComplete() {
-        if let id = currentAssistantTurnID,
-           let index = transcript.firstIndex(where: { $0.id == id }) {
-            transcript[index].isComplete = true
-        }
+        if let id = currentAssistantTurnID { transcriptLog.markComplete(id: id) }
         currentAssistantTurnID = nil
     }
 
     private func appendNotice(_ text: String) {
-        transcript.append(ChatTurn(id: UUID(), role: .notice, text: text, isComplete: true))
+        transcriptLog.append(ChatTurn(id: UUID(), role: .notice, text: text, isComplete: true))
     }
 
     private func failAndStop(_ message: String) {

@@ -1,9 +1,10 @@
 # ChatEngine API contract
 
-`SpeechChatCore` exposes the voice-conversation pipeline as one observable
-object so the CLI and the SwiftUI app share identical behavior. This document
-is the agreed contract — both the core implementation and the app UI are built
-against it. Do not change the public surface without updating this file.
+`SpeechChatCore` exposes the voice-conversation pipeline as one actor, mirrored
+onto the MainActor for display, so the CLI and the SwiftUI app share identical
+behavior. This document is the agreed contract — both the core implementation
+and the app UI are built against it. Do not change the public surface without
+updating this file.
 
 ```swift
 public struct ChatConfig: Sendable {
@@ -47,38 +48,87 @@ public struct ChatTurn: Identifiable, Sendable, Equatable, Codable {
     public init(id: UUID, role: Role, text: String, isComplete: Bool)
 }
 
-@MainActor
-public final class ChatEngine: ObservableObject {
-    @Published public private(set) var status: ChatStatus
-    @Published public private(set) var transcript: [ChatTurn]
-    @Published public private(set) var partialText: String   // live user speech, display-only
+// Since the actor refactor (2026-08-26): the engine owns no observable
+// surface. It runs its event loop on the cooperative pool and pushes
+// immutable snapshots to a MainActor mirror, so a starved MainActor can
+// never stall the conversation. UI observes EngineViewModel, never the
+// engine. See docs/ACTOR-REFACTOR-PLAN.md and DEBUGGING-HANDOFF round 12.
+public actor ChatEngine {
 
-    /// The claude session id backing this conversation — published once the
-    /// session's init event arrives (same id when resuming). Persist it and
-    /// pass it back via ChatConfig.resumeSessionID to continue a conversation
-    /// in a later launch.
-    @Published public private(set) var claudeSessionID: String?
+    /// UI frames: `.bufferingNewest(1)`, so a busy MainActor always applies
+    /// the FRESHEST state instead of replaying a backlog. Created in init,
+    /// ended only by the engine's deinit.
+    public nonisolated let snapshots: AsyncStream<UISnapshot>
 
-    /// `restoredTranscript` pre-populates `transcript` for display; it is not
-    /// re-sent to claude (the resumed session already has the history).
-    public init(config: ChatConfig, restoredTranscript: [ChatTurn] = [])
+    /// `restoredTranscript` pre-populates the transcript for display; it is
+    /// not re-sent to claude (a resumed session already has the history).
+    /// `restoredPendingSpeech` carries unsent words across an engine swap.
+    public init(config: ChatConfig,
+                restoredTranscript: [ChatTurn] = [],
+                restoredPendingSpeech: String? = nil)
+
+    /// The ONLY sanctioned construction path — builds a correctly seeded
+    /// (engine, viewModel) pair and attaches the snapshot pump.
+    @MainActor
+    public static func make(config: ChatConfig,
+                            restoredTranscript: [ChatTurn] = [],
+                            restoredPendingSpeech: String? = nil)
+        -> (engine: ChatEngine, viewModel: EngineViewModel)
 
     /// Requests mic permission, starts STT/TTS/claude, begins listening.
+    /// Returning means "pipeline ready, or status == .failed".
     public func start() async
 
-    /// Tears everything down; safe to call more than once.
-    public func stop()
+    /// Commits to running synchronously, then starts the pipeline in an
+    /// engine-owned task. For callers that must not block on the unbounded
+    /// parts of startup (mic-permission dialog, STT model download).
+    public func beginStart()
 
-    /// Space-equivalent: send accumulated speech now (arms if not yet finalized).
-    public func sendNow()
+    /// Tears everything down; safe to call more than once. Returns the
+    /// authoritative final state — engine swaps and quit MUST use this
+    /// rather than the (deliberately stale) mirror.
+    @discardableResult
+    public func stop() -> EngineFinalState
 
-    /// Manual barge-in: stop playback and cancel the in-flight reply.
-    public func interrupt()
+    public private(set) var status: ChatStatus        // actor-isolated
 
-    /// Send a typed message (bypasses STT) — used by the app's text field.
-    public func sendText(_ text: String)
+    // Control surface — synchronous, callable from any thread or actor.
+    // These only yield into the event stream; they never touch the actor,
+    // so they are delivered promptly even while it is busy.
+    public nonisolated func sendNow()
+    public nonisolated func interrupt()
+    public nonisolated func micPress()
+    public nonisolated func micRelease()
+    public nonisolated func micToggle()
+    public nonisolated func sendText(_ text: String)
+    public nonisolated func noteExternal(_ line: String)
+}
+
+/// The MainActor mirror everything else observes. Applies at most one
+/// snapshot per drain, and assigns each @Published property only when it
+/// actually changed, so idle costs zero SwiftUI updates.
+@MainActor
+public final class EngineViewModel: ObservableObject {
+    @Published public private(set) var status: ChatStatus
+    @Published public private(set) var transcript: [ChatTurn]
+    @Published public private(set) var partialText: String   // display-only
+    @Published public private(set) var micOpen: Bool
+    @Published public private(set) var claudeSessionID: String?
+    /// Display/debug only — stale by design under coalescing. For swap
+    /// correctness use `EngineFinalState.pendingSpeechText` from `stop()`.
+    @Published public private(set) var pendingSpeechText: String?
 }
 ```
+
+Isolation rules that callers must respect:
+
+- **Never** read engine state to make a decision — read `EngineFinalState`
+  returned by `stop()`. The mirror is allowed to lag one MainActor drain.
+- The mic gate (`micGate`, an audio-thread lock) is the ground truth for
+  whether audio is being captured; `micOpen` in the mirror is only a label.
+- Earcons play from the actor on purpose. Do not hop them to the MainActor:
+  the "I heard you" cue must still sound when the MainActor is starved,
+  which is the whole reason the engine left it.
 
 ## Behavioral rules the implementation must keep (ported from the CLI)
 

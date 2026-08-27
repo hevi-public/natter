@@ -5,7 +5,10 @@ import UniformTypeIdentifiers
 
 struct ChatView: View {
     @EnvironmentObject private var model: AppModel
-    @ObservedObject var engine: ChatEngine
+    /// Observed render state. The engine itself is held un-observed below,
+    /// only for its (synchronous, nonisolated-after-step-2) control calls.
+    @ObservedObject var viewModel: EngineViewModel
+    let engine: ChatEngine
 
     @State private var draftText = ""
     @State private var showingSettings = false
@@ -24,14 +27,14 @@ struct ChatView: View {
             // Always-present slot: appearing/disappearing text must not resize
             // the transcript above it (that visibly swallowed the bottom of
             // the last reply and made the line flicker in and out).
-            Text(engine.partialText.isEmpty ? " " : engine.partialText)
+            Text(viewModel.partialText.isEmpty ? " " : viewModel.partialText)
                 .font(.callout)
                 .italic()
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.head)
                 .padding(.top, 6)
-                .opacity(engine.partialText.isEmpty ? 0 : 1)
+                .opacity(viewModel.partialText.isEmpty ? 0 : 1)
 
             statusRow
                 .padding(.top, 8)
@@ -73,6 +76,14 @@ struct ChatView: View {
             if event.type == .applicationDefined {
                 if event.subtype.rawValue == EventLoopWaker.wakerEventSubtype {
                     model.noteWakerReceived()
+                    // RESCUE: apply the engine's newest snapshot synchronously
+                    // from event dispatch. Queued MainActor jobs (the VM pump)
+                    // starve during freezes, but this closure demonstrably
+                    // runs 4x/s through them (round-11 v3 delivery counts) —
+                    // so the transcript mirror advances even while the pump
+                    // is parked. Resolved via the model, not the captured
+                    // viewModel: the closure outlives engine swaps.
+                    model.viewModel?.drainLatest()
                     // Display-update kick — the actual medicine. Field data:
                     // the pump delivered every probe THROUGH a 17s MainActor
                     // freeze, and WindowServer-routed input events didn't
@@ -109,9 +120,13 @@ struct ChatView: View {
     /// the instance captured when the monitor was installed, already stopped
     /// after the first mode change (field bug: Space went completely dead).
     private func handleSpaceKey(_ event: NSEvent) -> NSEvent? {
-        guard let liveEngine = model.engine else { return event }
+        guard let liveEngine = model.engine, let liveVM = model.viewModel else { return event }
+        // Status from the MainActor mirror: this NSEvent-monitor closure must
+        // return synchronously and cannot await the actor. The mirror can lag
+        // around start/stop boundaries; worst case a Space press yields into a
+        // stopped engine's cleared continuation — a documented no-op.
         let running: Bool
-        switch liveEngine.status {
+        switch liveVM.status {
         case .idle, .failed: running = false
         default: running = true
         }
@@ -143,7 +158,7 @@ struct ChatView: View {
             ScrollViewReader { scrollProxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(engine.transcript) { turn in
+                        ForEach(viewModel.transcript) { turn in
                             turnRow(turn, maxBubbleWidth: outer.size.width * 0.65)
                                 .id(turn.id)
                                 .transition(.asymmetric(
@@ -160,7 +175,7 @@ struct ChatView: View {
                 // every streamed text delta — keying on the full transcript
                 // restarted a 0.25s layout animation on each delta while a
                 // reply streamed, which is visible jank.
-                .animation(.snappy(duration: 0.25), value: engine.transcript.map(\.id))
+                .animation(.snappy(duration: 0.25), value: viewModel.transcript.map(\.id))
                 .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { oldGeometry, newGeometry in
                     // Content growth (a streaming reply, a new bubble) moves
                     // the bottom away from the viewport before the pin-scroll
@@ -172,7 +187,12 @@ struct ChatView: View {
                     isPinnedToBottom = newGeometry.contentOffset.y
                         >= newGeometry.contentSize.height - newGeometry.containerSize.height - 60
                 }
-                .onChange(of: engine.transcript) { oldValue, newValue in
+                .onChange(of: viewModel.transcript) { oldValue, newValue in
+                    // Render-leg confirmation: this closure runs inside a
+                    // SwiftUI update transaction, so reaching it proves the
+                    // view graph consumed the applied transcript. BEFORE the
+                    // guard — the proof must stand even when unpinned.
+                    viewModel.noteRenderPass()
                     guard let last = newValue.last, isPinnedToBottom else { return }
                     if oldValue.map(\.id) != newValue.map(\.id) {
                         // A turn was added/removed: animate the scroll to it.
@@ -187,11 +207,11 @@ struct ChatView: View {
                     }
                 }
                 .onAppear {
-                    guard let last = engine.transcript.last else { return }
+                    guard let last = viewModel.transcript.last else { return }
                     scrollProxy.scrollTo(last.id, anchor: .bottom)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if !isPinnedToBottom && !engine.transcript.isEmpty {
+                    if !isPinnedToBottom && !viewModel.transcript.isEmpty {
                         jumpToBottomButton(scrollProxy: scrollProxy)
                             .padding(10)
                             .transition(.opacity.combined(with: .scale(scale: 0.9)))
@@ -203,7 +223,7 @@ struct ChatView: View {
 
     private func jumpToBottomButton(scrollProxy: ScrollViewProxy) -> some View {
         Button {
-            guard let last = engine.transcript.last else { return }
+            guard let last = viewModel.transcript.last else { return }
             withAnimation(.easeOut(duration: 0.25)) {
                 scrollProxy.scrollTo(last.id, anchor: .bottom)
             }
@@ -302,7 +322,7 @@ struct ChatView: View {
 
     @ViewBuilder
     private var statusIcon: some View {
-        switch engine.status {
+        switch viewModel.status {
         case .idle:
             Image(systemName: "moon.zzz")
         case .starting, .thinking:
@@ -320,14 +340,14 @@ struct ChatView: View {
     }
 
     private var statusForeground: Color {
-        switch engine.status {
+        switch viewModel.status {
         case .failed: return .red
         default: return .secondary
         }
     }
 
     private var statusGlass: Glass {
-        switch engine.status {
+        switch viewModel.status {
         case .failed: return .regular.tint(.red.opacity(0.35))
         case .listening: return .regular.tint(.green.opacity(0.25))
         case .speaking: return .regular.tint(.blue.opacity(0.25))
@@ -336,11 +356,11 @@ struct ChatView: View {
     }
 
     private var statusLabel: String {
-        switch engine.status {
+        switch viewModel.status {
         case .idle: return "Idle"
         case .starting: return "Starting…"
         case .listening:
-            guard micMode == .open || engine.micOpen else {
+            guard micMode == .open || viewModel.micOpen else {
                 return micMode == .pushToTalk
                     ? "Mic off — hold Space to talk"
                     : "Mic muted — press Space or the stem to talk"
@@ -355,14 +375,14 @@ struct ChatView: View {
     // MARK: - Controls
 
     private var isRunning: Bool {
-        switch engine.status {
+        switch viewModel.status {
         case .idle, .failed: return false
         default: return true
         }
     }
 
     private var canInterrupt: Bool {
-        switch engine.status {
+        switch viewModel.status {
         case .thinking, .speaking: return true
         default: return false
         }
@@ -447,7 +467,7 @@ struct ChatView: View {
     @ViewBuilder
     private var talkButton: some View {
         if micMode == .pushToTalk {
-            talkLabel(engine.micOpen ? "Talking…" : "Hold to Talk")
+            talkLabel(viewModel.micOpen ? "Talking…" : "Hold to Talk")
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { _ in
@@ -464,21 +484,21 @@ struct ChatView: View {
             Button {
                 engine.micToggle()
             } label: {
-                Label(engine.micOpen ? "Tap to Mute" : "Tap to Talk",
-                      systemImage: engine.micOpen ? "mic.fill" : "mic.slash")
+                Label(viewModel.micOpen ? "Tap to Mute" : "Tap to Talk",
+                      systemImage: viewModel.micOpen ? "mic.fill" : "mic.slash")
             }
             .buttonStyle(.glass)
-            .tint(engine.micOpen ? .red : nil)
+            .tint(viewModel.micOpen ? .red : nil)
             .disabled(!isRunning)
         }
     }
 
     private func talkLabel(_ text: String) -> some View {
-        Label(text, systemImage: engine.micOpen ? "mic.fill" : "mic")
-            .foregroundStyle(engine.micOpen ? Color.red : Color.primary)
+        Label(text, systemImage: viewModel.micOpen ? "mic.fill" : "mic")
+            .foregroundStyle(viewModel.micOpen ? Color.red : Color.primary)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .glassEffect(engine.micOpen ? .regular.tint(.red.opacity(0.3)) : .regular, in: Capsule())
+            .glassEffect(viewModel.micOpen ? .regular.tint(.red.opacity(0.3)) : .regular, in: Capsule())
             .opacity(isRunning ? 1 : 0.5)
     }
 
@@ -593,7 +613,7 @@ struct ChatView: View {
     }
 
     private var inputPrompt: Text {
-        switch engine.status {
+        switch viewModel.status {
         case .listening: return Text("Listening… or type a message")
         case .speaking: return Text("Speaking… type to interrupt")
         case .thinking: return Text("Thinking… type a message")

@@ -1,9 +1,17 @@
 # Turn-taking debugging handoff (2026-08-25)
 
-For the next session picking up the endpointing/turn-taking work. Read this,
-then read the flight recorder, then decide. The user's symptoms are real and
-reproducible; the architecture is sound; the open problem is **end-of-speech
-detection calibration**.
+> **STATUS 2026-08-26 (read this first): the freeze is FIXED and
+> field-confirmed, and the UI rescue works.** Jump to **Round 14** for the
+> confirming trace. Endpointing/calibration (the original subject of this doc,
+> below) was solved in rounds 1-3 and has been stable since. The ONE open bug
+> is narrow: a reply is sometimes spoken but its bubble never appears — and
+> the trace proves that is NOT MainActor starvation. Round 14 names the three
+> things to check, in order.
+
+For the next session picking up this work. Read this, then read the flight
+recorder, then decide. The user's symptoms are real and reproducible; the
+architecture is sound. The history below is kept because every fix in it was
+earned by measurement, and the traps are worth not rediscovering.
 
 ## UPDATE (2026-08-25, follow-up session): calibration + arbitration shipped
 
@@ -334,10 +342,333 @@ barge-in now requires `energyInformative` (calibration had ALREADY flagged
 energy uninformative on this mic — it just wasn't consulted) and scales
 with the calibrated threshold (thr*4) where energy IS usable.
 
+**Round 12 (2026-08-26, overnight) — the actor refactor is IMPLEMENTED
+(steps 1–3 of the plan). Field verification is the only thing left.**
+`ChatEngine` is now `public actor ChatEngine` running its event loop on the
+cooperative pool. It has no `ObservableObject`/`@Published` surface at all;
+it pushes immutable `UISnapshot` frames through an `AsyncStream` with
+`.bufferingNewest(1)` (latest-wins) into a `@MainActor EngineViewModel`
+that SwiftUI and the CLI observe. A starved MainActor now costs display
+staleness only — the engine keeps hearing, deciding, and sending. The
+control surface (`sendNow/interrupt/micPress/micRelease/micToggle/sendText/
+noteExternal`) stayed synchronous and became `nonisolated`, yielding into
+the event stream without ever touching the actor. Commits: `9024c8d`
+(step 1, EngineViewModel while still MainActor), `19c79b1` (step 2, the
+flip), `867ab36` (step 3, AppModel async lifecycle + `.terminateLater`
+termination). Full spec, hazard ledger and review disposition:
+[actor-refactor-spec.md](actor-refactor-spec.md).
+
+Method note, because it is why this landed in one night without breaking
+the field-tuned logic: the design was written, then attacked by three
+independent adversarial reviews (concurrency, behavior-preservation, and a
+buildability review that applied every edit to a *copy* of the tree and
+compiled it). 19 defects were found and fixed BEFORE any real code was
+touched — including three that would have shipped bugs: a `withTaskGroup`
+termination deadline that provably hangs at Cmd+Q (the group implicitly
+awaits its uncancellable child), a lifecycle FIFO that wedges behind the
+mic-permission dialog, and the empirical discovery that releasing an
+`AsyncStream` continuation does NOT finish the stream on this toolchain
+(so `deinit { snapshotOut.finish() }` is load-bearing — without it a
+consumer of a dead engine's snapshot stream parks forever).
+
+**What is proven and what is not.** Proven: the package builds with zero
+new warnings; `handle(_:)` and `stopInternal()` contain zero `await`; every
+decision-logic function (`appendFinalDeduped`, `isContinuation`,
+`requiredPauseSeconds`, `recalibrateVoiceThreshold`, `takeUtterance`,
+`flushGatedSend`, `openMic`, `closeMicAndSend`, dedup/backchannel helpers)
+and the three big handler cases (`.tick` 119 lines, `.micLevel` 49,
+`.transcript` 111) are **byte-identical** to `e42dfc4` — the endpointing
+was not touched, it was moved; headless CLI sessions run the whole loop
+(typed message → SEND → claude → TTS → `play start/end` → reply) with zero
+stalls and zero consumer lag. NOT proven, because the machine was muted
+and the user asleep: anything acoustic (mic → STT → endpoint fire), the
+GUI swap/termination probes (§D3 of the spec), and the actual freeze cure.
+
+**NEXT SESSION — do these in order:**
+1. **The bundle is CURRENT — just launch it.** `dist/SpeechChat.app` was
+   rebuilt 2026-08-26 03:42, after the last commit (03:34), and verified to
+   contain the round-13 instrumentation (all five `ui …` line formats are
+   present in the binary). It was left running. Only rebuild if you commit
+   further changes — and if you do, remember `open` does NOT relaunch a
+   running app; `make-app.sh` quits the old instance for you. Always check
+   the bundle's build time against `git log -1` before believing a field
+   result: this project has already lost 20 minutes to testing a stale
+   binary once.
+   So: go straight to a real conversation with the window OCCLUDED behind
+   another app while talking — the historical trigger. Success = NO `tick
+   consumer lag` and NO `EVENT LOOP STALL` lines in the new session's slice
+   of the flight recorder (that already held in the round-12 field session).
+   The display question is what round 13 instruments — read the outcome key
+   below against the trace afterwards.
+1b. **Quit the app once with Cmd+Q while a conversation is LIVE.** The
+   idle-engine half of this was already checked overnight: the app exits in
+   <1s with no hang and no orphans, which settles spec finding B3's main
+   risk (SwiftUI's `@NSApplicationDelegateAdaptor` DOES forward
+   `applicationShouldTerminate` and `.terminateLater` does not deadlock).
+   What is still untested is subprocess cleanup at quit, because an idle
+   engine has no `claude`/`tts_worker` to clean up. So: press Start, talk
+   once, then Cmd+Q. Failure signature: the app window closes but a
+   `tts_worker.py` or `claude` process survives (`pgrep -fl tts_worker`),
+   or the app hangs at quit.
+   If it hangs, the fix is in spec §3b; if subprocesses survive, cleanup
+   silently degraded to the old `applicationWillTerminate` flush.
+2. Confirm earcons still sound during an occluded stretch (they run on the
+   actor deliberately, never hopped to main — that is the point).
+3. The `EventLoopWaker` is NO LONGER slated for deletion (step 5 of the
+   plan is withdrawn). Round 12 gave it a second, load-bearing role: its
+   4×/s `applicationDefined` events are the CARRIER for the UI rescue path
+   — ChatView's monitor calls `EngineViewModel.drainLatest()` on each one,
+   which is how the transcript mirror can advance while the VM's queued-job
+   pump is starved. `noteExternal` / `.appNote` likewise stay: they are the
+   transport for the `ui rescue leading` / `ui pump revived` /
+   `ui snapshot lag` / `ui render stale` / `ui render observed`
+   instrumentation. Deletion becomes possible only if
+   the rescue is shown to be unnecessary (the OS pathology is cured) or
+   dead (Outcome D below), and then only together.
+4. Spec §E.2 lists nine deliberately accepted behavior deltas (e.g. status
+   lags one MainActor drain; a fast Stop-then-click calls `stop()` twice).
+   Read it before filing any of them as regressions.
+
+### Round 14 (2026-08-26 morning): FIELD-CONFIRMED — the freeze is CURED, and the rescue works
+
+The user ran the historical trigger for real: talking while the app was
+occluded behind another window AND while switching desktops. Trace preserved
+at `traces/2026-08-26-round13-occluded-confirmed.log` (191s, 3 sends).
+
+**Engine — cured, definitively.** ZERO `EVENT LOOP STALL`, ZERO `tick consumer
+lag`, and 18 heartbeats at *exactly* 10.04s intervals with no drift across the
+whole session, straight through occlusion and desktop switches. Calibration
+held at `thr=0.0052-0.0054/cal` with `spN=386`. This is the metric round 11
+set as the success criterion, met in the field. The user's words came through
+"in one clean flow" — no choppy fragments, no lost turns.
+
+**The UI rescue WORKS — outcome B.** This was the ~45%-confidence bet, and it
+paid: SwiftUI does paint from data applied on the NSEvent-monitor path while
+MainActor jobs starve.
+- `ui rescue leading n=3..9 for=1.0..7.3s` × 10 — the pump starved for
+  stretches up to **7.3 seconds** and the rescue kept the mirror moving.
+- `ui pump revived after rescue covered n=N frames` × 6 — clean handoff back.
+- `ui snapshot lag` = **0**: no frame ever sat unapplied >1s. The mirror was
+  never stale, despite the pump starving repeatedly.
+- `pumpGaps=0`, `received=719/posted=720` — the monitor ran throughout, so the
+  round-11 premise generalizes. `loopObs` climbed to 8189 (~250-800 per 10s):
+  common-mode `.beforeWaiting` observers fire, so CA commits are possible —
+  which is *why* rendering worked.
+
+**The seq guard earned its place.** `skips=` climbed 2→3→4→5→6→11: eleven times
+a starved pump resumed holding an OLDER frame and tried to apply it after the
+rescue had already applied a newer one. Without the monotonic `seq` guard added
+in design review, the transcript would have visibly rolled BACKWARD eleven
+times in this one session.
+
+**Residual bug (deferred by the user): a reply is spoken but its bubble never
+appears.** Seen on the final turn. Important: this is NOT MainActor starvation
+— the trace is completely clean there. Last `ui` line is at 105.8s; the missing
+turn ran 164.7-186.4s with zero rescue activity, zero lag, `ui render stale`=0.
+The engine's view of that turn is *complete and correct*: deltas streamed,
+`clde turnDone err=false` at 164.65, three sentences played to 186.36. So the
+transcript held the text and the snapshot carried it, yet no bubble.
+Next steps when picking this up, in order:
+1. Suspect the render leg, not the data leg. `ui render stale` never fired,
+   which means the `pendingRender` bookkeeping never armed for that frame —
+   find out why (is it armed only on transcript-revision change? did the final
+   `markAssistantTurnComplete` bump `revision` but not `structureRevision`?).
+2. Check `ChatView`'s `.animation(value: transcript.map(\.id))` and
+   `.onChange(of: viewModel.transcript)` — an assistant turn that GROWS by
+   deltas keeps the same id, so a view keyed on ids may not re-render growth
+   while occluded (occluded-window update throttling was flagged as an
+   ambiguity in the round-13 audit and is the leading suspect).
+3. Only then consider forcing a display update from the monitor.
+
+#### Round 14 addendum: quit-during-active-session (B3 fully CLOSED, two limitations found)
+
+The user ran the last open check — Cmd+Q with a LIVE engine. Trace:
+`traces/2026-08-26-round14-quit-during-active-session.log`.
+
+**Subprocess cleanup CONFIRMED.** `pgrep -fl tts_worker` during the session
+showed the Kokoro worker running; immediately after the quit it was empty.
+Spec finding B3 is now closed in full: SwiftUI forwards
+`applicationShouldTerminate`, `.terminateLater` does not deadlock, and the
+terminal `stop()` really does reap the subprocesses.
+
+**But the user observed: "it waited, TTS started talking, then it cut off and
+quit."** The trace explains it exactly, and it is NOT a termination bug — it is
+MainActor starvation again, in a place we had not considered:
+
+- The pump was starved **18.8 seconds continuously** (12.1s → 30.9s:
+  `ui pump revived after rescue covered n=5 frames for=18.8s`).
+- Throughout that window the ENGINE was flawless (0 stalls, 0 consumer lag):
+  it endpointed at 23.98, SENT, got claude's reply, and started playing at
+  29.25 — all AFTER the user had asked to quit.
+- The MainActor drained at 30.89, and the engine stopped at 30.89 — the same
+  instant. The quit had been sitting starved the whole time.
+
+Two real limitations follow, both consequences of the refactor working:
+
+1. **The 3-second termination deadline cannot fire during MainActor
+   starvation, because the deadline is itself a MainActor job**
+   (`Task { @MainActor in try? await Task.sleep(...) }`). It protects against a
+   wedged *engine* stop — its design intent per review finding P1 — but NOT
+   against a starved MainActor, which is the more common case. Note
+   `applicationShouldTerminate` itself DOES run promptly: like the NSEvent
+   monitor, it arrives via AppKit's event dispatch, not the queued-job path.
+2. **Nothing tells the engine to stop taking new turns when the user asks to
+   quit.** `isTerminating` (added for review finding F9) gates AppModel
+   construction and auto-restart, but the engine is on its own actor and
+   happily endpointed, sent a fresh utterance to claude, and began speaking a
+   reply ~5s after the quit request.
+
+**Fix when picking this up** (small, and it follows from the architecture):
+since `applicationShouldTerminate` runs promptly even during starvation, have
+it synchronously call a NEW `nonisolated` engine method — same shape as the
+existing control funcs, yielding into the event stream the actor drains
+promptly — that stops playback and refuses new sends immediately. The quit then
+FEELS instant (audio stops at once, no new turn is started) even if process
+exit still waits for the MainActor to drain. Do not try to make the deadline
+itself starvation-proof by hopping it off-main: `reply(toApplicationShouldTerminate:)`
+must be called on the main thread anyway.
+
+### Round 13 (same night): UI rescue path + three-leg UI instrumentation
+
+Round 12's actor refactor worked: a 161s field conversation logged ZERO
+`EVENT LOOP STALL` and ZERO `tick consumer lag`, heartbeats at exactly
+10.04s, calibration locking, endpoints `via=both`, barge-in fine. Voice
+was flawless. **But the user's screen was stuck** — transcript bubbles
+appeared all at once only when they pressed Stop. The MainActor starvation
+(the OS pathology) was never cured and was never claimed to be; the
+refactor moved its cost from voice to display only, as intended. What
+shipped this round attacks the remaining display half.
+
+Mechanism: `EngineViewModel`'s pump is a `Task { @MainActor … for await }`
+— a queued MainActor job, so it starves with everything else. But round-11
+waker-v3 data shows ChatView's NSEvent monitor closure RUNS 4×/s straight
+through freezes (the waker thread computes `posted - received` OFF-main
+every 250ms and saw no gap through a 26.5s freeze). So the engine now also
+publishes every snapshot into a nonisolated `LockedBox`, and the monitor
+calls a synchronous `EngineViewModel.drainLatest()` that applies it through
+the SAME `apply()` — bypassing the starved queue.
+
+**This is instrumentation that happens to carry a plausible cure, not a
+fix.** Whether SwiftUI then actually PAINTS was assessed at ~45% and CANNOT
+be verified without a real talking session. So three legs are measured
+independently, all gated at >1.0s lag and rate-limited 2.0s (so a healthy
+session and both verify scripts emit ZERO new lines):
+
+```
+ui snapshot lag 12.3s via=pump seq=142 rev=57 skips=0 (emitted but not applied)
+ui rescue leading n=12 for=3.1s seq=142 rev=57 (pump starved; rescue moving the mirror)
+ui pump revived after rescue covered n=104 frames for=26.2s skips=1
+ui render stale 8.2s rev=57 (applied but not rendered)
+ui render observed rev=57 after=26.0s emitLag=0.2s
+waker: posted=120 received=118 pumpGaps=0 loopObs=486
+```
+
+- **emit → apply**: `ui snapshot lag`, with `via=pump|rescue` naming which
+  path moved the mirror.
+- **apply → SwiftUI update pass**: `ui render stale` / `ui render
+  observed`, driven by ChatView's `.onChange(of: viewModel.transcript)`,
+  which runs inside the update transaction. Proves the view graph consumed
+  the data — NOT that pixels changed.
+- **commit capability**: `loopObs=` in the waker line counts main-runloop
+  `.beforeWaiting` fires in common modes — the precondition for CA commits.
+  Passive counting only; this is NOT another CFRunLoopWakeUp attempt (that
+  was falsified in rounds 7-8).
+
+Idle false-positive found during implementation and fixed: the engine emits
+only when UI state moved, so in a quiet stretch the rescue box legitimately
+holds a frame many seconds old. Re-applying it 4×/s is a harmless no-op,
+but measuring its `age` is not — it would have logged `ui snapshot lag`
+every 2s throughout every healthy idle period. The lag check is therefore
+gated on `s.seq > lastAppliedSeq` (genuinely new frame), which is also what
+keeps a pump re-delivery of an already-rescued frame from double-counting.
+
+**Silent-success hole found in the adversarial audit and fixed** (this is
+why `ui rescue leading` / `ui pump revived` exist): a WORKING rescue
+applies every frame within ≤250ms of emission, so the `age > 1.0s` lag
+gate can NEVER fire via=rescue — and with `.bufferingNewest(1)` the pump
+has no backlog of old frames to log at freeze end either (its single
+in-flight frame is stale-dropped silently by the seq guard). Net: a fully
+rescued 30s freeze would have produced ZERO lines, making success
+indistinguishable from "no freeze happened". The fix instruments the thing
+that actually distinguishes them: `rescueLeadRun`, a count of consecutive
+genuinely-new frames applied via rescue with NO intervening pump apply.
+A run of 3+ (~750ms of pump silence while frames flow) is starvation by
+definition and unreachable healthy (the pump normally applies within ms of
+each yield; the waker race can cost it a frame once, not thrice). It logs
+`ui rescue leading` rate-limited 2s in REAL TIME (actor-stamped via
+.appNote), and the first pump apply of ANY frame afterwards logs
+`ui pump revived after rescue covered n=… for=…s` — the durable record of
+the freeze's span, stamped exactly at drain. Second audit fix:
+`ui render observed` was gated on `emitLag > 1.0`, but rescue-applied
+frames have emitLag ≈ 0.25s — the promised freeze-end confirmation
+(Outcome C resolving) was unreachable. Now gated on
+`after > 1.0 || emitLag > 1.0` (apply→render stall OR starvation-era
+apply); still silent healthy.
+
+Ordering hazard found in review and fixed: the pump can be resumed with
+frame N, starve, and apply it AFTER the rescue applied N+k — rolling the
+transcript backward. `UISnapshot.seq` + a monotonic `guard s.seq >=
+lastAppliedSeq` in `apply()` prevents it; `skips=` in the lag line proves
+the guard catches real out-of-order frames.
+
+**HOW TO READ THE NEXT TRACE** (user's slice of `engine-debug.log`):
+
+- **A — no freeze.** No `tick consumer lag`, no `ui rescue leading`, no
+  `ui snapshot lag`, no `ui pump revived`. Rescue never exercised; proves
+  nothing about it. (Engine-side result re-confirmed for free.)
+- **B — rescue works.** `ui rescue leading n=… for=…s` lines DURING the
+  conversation (actor-stamped ≈ real time, growing `n`/`for`), NO
+  sustained `ui render stale`, one `ui pump revived after rescue covered
+  n=… for=…s` at the moment the user pressed Stop / focused the window,
+  and the user saw bubbles appear live while occluded. NOTE: `ui snapshot
+  lag via=rescue` will NOT appear in this outcome — a working rescue keeps
+  emit→apply age under ~250ms by construction; its absence is expected,
+  not evidence against. The waker+rescue is the standing UI fix; close
+  the display bug.
+- **C — applies but doesn't render.** `ui rescue leading` during the
+  freeze PLUS repeated `ui render stale Ns rev=…` (both real-time), then
+  at freeze end `ui pump revived …` and a single `ui render observed
+  after=Ns` where `after` ≈ the freeze length. Caveat before concluding C:
+  macOS may throttle SwiftUI update passes for fully-occluded windows even
+  without starvation — if `ui render stale` appears WITHOUT `ui rescue
+  leading` alongside it, suspect occlusion throttling, not the freeze.
+  Split on `loopObs` (waker stats line, off-main, alive during freezes):
+  - grew ~4+/s through the freeze → CA COULD commit; the block is
+    SwiftUI/UpdateCycle scheduling its update as a starved job. Only THEN
+    is the next candidate justified: force the hosting view's update
+    synchronously from the monitor after `drainLatest()`.
+  - flat through the freeze → the loop cycles in a non-common mode that
+    delivers events but never reaches `beforeWaiting`; CA commits are
+    impossible and no SwiftUI-side trick can paint. Document and STOP
+    iterating on rescue variants; the pathology must be attacked at the OS
+    level.
+- **D — monitor didn't run.** No `ui rescue leading` during the freeze; at
+  drain time `ui snapshot lag … via=pump` with a large age (expect 1-2
+  lines, not a burst: `.bufferingNewest(1)` leaves the pump only its one
+  in-flight frame — carrying the freeze-length age — plus the newest;
+  possibly `ui render observed … emitLag=Ns` right after); `pumpGaps` > 0
+  / `received` flat in the waker lines. The round-11 premise did not
+  generalize. The rescue is dead as designed; the pump-side lag line
+  remains as the permanent instrument.
+- **E — pump healthy but UI still reported stale.** No `ui rescue
+  leading`, no lag lines at all, yet a stuck transcript. Check `ui render
+  stale`: present → C's analysis without pump starvation (mind the
+  occlusion caveat above); absent → the whole chain was live, so
+  re-examine the report. **Check `=== engine start` timestamps against the
+  bundle build time FIRST** — running a stale bundle is this project's
+  historical trap.
+
+Cross-checks: `skips=` > 0 (in lag or revived lines) proves the seq guard
+caught a real out-of-order pump frame — expected ~1 per covered freeze
+(the pump's in-flight frame). `ui rescue leading` timestamps should sit
+BETWEEN heartbeats, not bunched at drain — that interleaving is the proof
+the .appNote path stamped them in real time.
+
 ## The state machine (all in Sources/SpeechChatCore/ChatEngine.swift)
 
-Single MainActor event loop; events from detached pumps (mic tap, STT
-results, claude stream-json, TTS play worker, 250ms ticker, key/UI events).
+Event loop runs on the `ChatEngine` **actor** (cooperative pool) since
+round 12; events from detached pumps (mic tap, STT results, claude
+stream-json, TTS play worker, 250ms ticker thread, key/UI events).
 Key state: `finals[]` (finalized STT segments, deduped), `volatileText`
 (display-only, never sent), `speaking` (reply audio playing), `inTurn`
 (claude turn in flight), `lastSentUtterance`/`lastSentFinals` (for
@@ -393,6 +724,22 @@ logging level percentiles per heartbeat for the calibration work.
 
 ## Test recipes (headless)
 
+- **No-audio full loop (preferred; works muted and unattended).** Piped
+  stdin is line-oriented since `34dde1b`: a blank line quits, a
+  whitespace-only line is the Space gesture, anything else is a typed
+  message through the same `userText` path as the app's text field.
+  ```
+  ( { sleep 5; printf 'What is the capital of France?\n'; sleep 30; printf '\n'; } \
+      | ./.build/debug/speechtest chat )
+  ```
+  Exercises SEND → claude → TTS → `play start`/`play end` → reply. Playback
+  still runs while the Mac is muted (muting affects audibility, not the
+  audio graph), so the trace is complete. This skips the mic/STT/endpoint
+  leg — that still needs a human or the acoustic recipe below.
+- Isolate one run's lines from the flight recorder by BYTE OFFSET before and
+  after (the user's bundled app appends to the same file). The overnight
+  round-12 scripts did exactly this; re-create them if the scratchpad was
+  wiped — they are ~40 lines of shell.
 - Mic check: run the scratchpad `mictest` binary (zeros = TCC denied for the
   shell's host app; the user re-grants via System Settings).
 - Voice loop: generate sample (`speechtest speak "…" --out sample.wav`),
