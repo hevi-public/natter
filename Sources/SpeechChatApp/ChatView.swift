@@ -24,6 +24,16 @@ struct ChatView: View {
         VStack(alignment: .leading, spacing: 0) {
             transcriptScrollView
 
+            // Pinned, not inline in the transcript: the claude turn is PARKED
+            // on this answer, so the prompt must not be scrollable away — and
+            // it has to still be obvious to someone who walked off and came
+            // back. The transcript records the outcome as a notice turn.
+            if let ask = viewModel.pendingApprovals.first {
+                approvalCard(ask, queued: viewModel.pendingApprovals.count - 1)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             // Always-present slot: appearing/disappearing text must not resize
             // the transcript above it (that visibly swallowed the bottom of
             // the last reply and made the line flicker in and out).
@@ -45,6 +55,9 @@ struct ChatView: View {
             controlsRow
         }
         .padding()
+        // Drives the approval card's insert/remove transition. Keyed on the
+        // ids, not the array, so a re-published equal list animates nothing.
+        .animation(.snappy(duration: 0.25), value: viewModel.pendingApprovals.map(\.id))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -55,7 +68,11 @@ struct ChatView: View {
             }
         }
         .sheet(isPresented: $showingSettings) {
-            SettingsSheet(config: model.effectiveConfig) { newConfig in
+            SettingsSheet(
+                config: model.effectiveConfig,
+                permissions: model.permissions,
+                onRevoke: { model.revokeAlwaysAllow($0) }
+            ) { newConfig in
                 model.apply(config: newConfig)
             }
         }
@@ -262,6 +279,50 @@ struct ChatView: View {
         }
     }
 
+    // MARK: - Tool-permission approval
+
+    private func approvalCard(_ ask: PermissionAsk, queued: Int) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "lock.badge.clock")
+                    .foregroundStyle(.orange)
+                Text("\(ask.friendlyName) needs your approval")
+                    .font(.callout.weight(.semibold))
+                Spacer(minLength: 8)
+                if queued > 0 {
+                    Text("+\(queued) more")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(ask.inputSummary)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                Button("Allow once") { model.decide(ask, .allowOnce) }
+                    .buttonStyle(.glassProminent)
+                Button("Always allow") { model.decide(ask, .allowAlways) }
+                    .buttonStyle(.glass)
+                Button("Deny") { model.decide(ask, .deny) }
+                    .buttonStyle(.glass)
+                    .tint(.red)
+                Spacer()
+                Text("or say “yes” / “no”")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(
+            .regular.tint(.orange.opacity(0.22)),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+    }
+
     private enum BubbleStyle { case user, assistant }
 
     private func bubble(_ text: String, style: BubbleStyle) -> some View {
@@ -322,6 +383,16 @@ struct ChatView: View {
 
     @ViewBuilder
     private var statusIcon: some View {
+        if awaitingApproval, !isFailed {
+            Image(systemName: "lock.badge.clock")
+                .symbolEffect(.pulse, options: .repeating)
+        } else {
+            pipelineStatusIcon
+        }
+    }
+
+    @ViewBuilder
+    private var pipelineStatusIcon: some View {
         switch viewModel.status {
         case .idle:
             Image(systemName: "moon.zzz")
@@ -339,14 +410,17 @@ struct ChatView: View {
         }
     }
 
+    private var awaitingApproval: Bool { !viewModel.pendingApprovals.isEmpty }
+
     private var statusForeground: Color {
         switch viewModel.status {
         case .failed: return .red
-        default: return .secondary
+        default: return awaitingApproval ? .primary : .secondary
         }
     }
 
     private var statusGlass: Glass {
+        if awaitingApproval, !isFailed { return .regular.tint(.orange.opacity(0.35)) }
         switch viewModel.status {
         case .failed: return .regular.tint(.red.opacity(0.35))
         case .listening: return .regular.tint(.green.opacity(0.25))
@@ -355,7 +429,18 @@ struct ChatView: View {
         }
     }
 
+    private var isFailed: Bool {
+        if case .failed = viewModel.status { return true }
+        return false
+    }
+
     private var statusLabel: String {
+        // The claude turn is parked on the answer — say so instead of
+        // "Thinking…", which reads as "nothing is needed from you".
+        if awaitingApproval, !isFailed {
+            let count = viewModel.pendingApprovals.count
+            return count > 1 ? "Waiting for your approval (\(count))" : "Waiting for your approval"
+        }
         switch viewModel.status {
         case .idle: return "Idle"
         case .starting: return "Starting…"

@@ -16,6 +16,9 @@ enum Earcons {
         case failure
         /// Mic recovered after an audio device change.
         case recovered
+        /// A tool is waiting on the user's approval — the conversation is
+        /// parked until they answer, so this must be unmistakable.
+        case approvalNeeded
     }
 
     /// Cue playback never runs on the caller's thread: `play` is called from
@@ -32,6 +35,7 @@ enum Earcons {
         case .replyDone: (name, volume) = ("Tink", 0.3)
         case .failure: (name, volume) = ("Basso", 0.7)
         case .recovered: (name, volume) = ("Purr", 0.5)
+        case .approvalNeeded: (name, volume) = ("Submarine", 0.5)
         }
         queue.async {
             guard let sound = NSSound(named: name) else { return }

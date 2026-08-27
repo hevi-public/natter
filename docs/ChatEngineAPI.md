@@ -20,14 +20,56 @@ public struct ChatConfig: Sendable {
     public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
     public var capability: CapabilityLevel = .readOnly
     public var privateFolders: [String]           // never-readable paths (defaults provided)
+    public var alwaysAllowedTools: Set<String>    // seed for the approval flow (see below)
     public init()
 }
 
 public enum CapabilityLevel: String, Sendable, Codable, CaseIterable, Identifiable {
-    case readOnly = "read-only"   // permission-needing tools auto-denied (claude -p default)
+    case readOnly = "read-only"   // nothing pre-granted: every ask reaches the user
     case editWorkspace = "edit"   // --permission-mode acceptEdits (workspace-scoped edits)
     case fullAgent = "full"       // + Bash under macOS Seatbelt sandbox
                                   //   (--settings sandbox.enabled, allowUnsandboxedCommands:false)
+}
+// At EVERY level, a tool that is not pre-granted raises an approval prompt
+// rather than being auto-denied. Private-folder deny rules still short-circuit
+// to refusal with no prompt.
+
+/// One parked tool-permission request. The claude subprocess blocks its turn
+/// until it is answered, so a pending ask means "waiting for you", never
+/// "stuck". See Sources/SpeechChatCore/ToolPermission.swift.
+public struct PermissionAsk: Identifiable, Sendable, Equatable {
+    public let requestID: String     // echoed back in the control response
+    public let toolName: String      // e.g. "Bash", "mcp__github__get_me" — the rule key
+    public let displayName: String
+    public let inputSummary: String  // one line: what the tool wants to do
+    public let askedAt: Date
+    public var friendlyName: String { get }
+    public var spokenAnnouncement: String { get }
+}
+
+public enum PermissionDecision: String, Sendable, Codable {
+    case allowOnce, allowAlways, deny
+}
+
+/// Short spoken/typed answers. `parse` returns nil for anything that is not
+/// an unambiguous answer, so a pending prompt never swallows a real sentence.
+public enum PermissionVoiceAnswer: Sendable, Equatable {
+    case yes, always, no
+    public static func parse(_ text: String) -> PermissionVoiceAnswer?
+}
+
+/// Why the app is speaking — this picks the voice, so the user can tell
+/// "Claude answered" from "the app needs something from me" before parsing a
+/// word. Add a case when the app gains another thing to say for itself; the
+/// synthesis path needs no changes.
+public enum SpeechType: String, Sendable, CaseIterable, Codable {
+    case reply          // Claude's words, in ChatConfig.ttsVoice
+    case announcement   // the app as itself (currently: an approval request)
+
+    /// Voice id for this type, or nil for the engine default. Announcements
+    /// skip any candidate equal to `conversationVoice`, so a user who already
+    /// picked the alternate still hears a contrast.
+    public func voice(engine: String, conversationVoice: String?) -> String?
 }
 
 public enum ChatStatus: Sendable, Equatable {
@@ -101,6 +143,7 @@ public actor ChatEngine {
     public nonisolated func micRelease()
     public nonisolated func micToggle()
     public nonisolated func sendText(_ text: String)
+    public nonisolated func decidePermission(requestID: String, _ decision: PermissionDecision)
     public nonisolated func noteExternal(_ line: String)
 }
 
@@ -114,6 +157,7 @@ public final class EngineViewModel: ObservableObject {
     @Published public private(set) var partialText: String   // display-only
     @Published public private(set) var micOpen: Bool
     @Published public private(set) var claudeSessionID: String?
+    @Published public private(set) var pendingApprovals: [PermissionAsk]
     /// Display/debug only — stale by design under coalescing. For swap
     /// correctness use `EngineFinalState.pendingSpeechText` from `stop()`.
     @Published public private(set) var pendingSpeechText: String?
@@ -159,14 +203,46 @@ Isolation rules that callers must respect:
 7. **TTS worker:** persistent `Resources/tts_worker.py` process (JSON lines,
    one request in flight). Locate `.venv/bin/python` and `Resources/` by
    walking up from the binary and CWD. The "apple" engine uses
-   AVSpeechSynthesizer rendering to file instead.
+   AVSpeechSynthesizer rendering to file instead. Every utterance is queued
+   through `speak(_:as:epoch:)` carrying a `SpeechType`, which resolves the
+   voice — the ONLY place `turnSentenceCount` is incremented, so the
+   end-of-speech cue's accounting cannot drift from what was queued. The
+   announcement voice is resolved once per engine and logged (`say
+   announcement voice=…`), because the Apple path scans installed system
+   voices and this runs on the latency-critical actor.
 8. **No AEC fallback:** when `echoCancellation` is false, ignore mic input
    while speaking and for 2s after playback ends.
+9. **Tool-permission approvals.** The claude subprocess runs with
+   `--permission-prompt-tool stdio`, so a tool it may not use yet arrives as a
+   `can_use_tool` control request instead of being auto-denied, and its turn
+   PARKS until answered (verified: a 20s hold then allow still ran the tool in
+   the same turn). Asks queue in `pendingApprovals`; the first is announced
+   aloud and cued with `Earcons.approvalNeeded`. Rules:
+   - A tool in `alwaysAllowed` (seeded from `alwaysAllowedTools`, grown by
+     `.allowAlways`) is answered immediately and recorded as a notice turn —
+     an automatic approval is never invisible.
+   - The announcement is spoken as `SpeechType.announcement`, i.e. in a
+     DIFFERENT voice from the reply (kokoro `bf_emma`, qwen `ryan`, apple's
+     best male voice). The app asking for something must not sound like
+     Claude answering.
+   - The voice answer is intercepted in the `.transcript` handler ABOVE the
+     backchannel guard ("yes"/"ok"/"sure" are on that list) and ABOVE the
+     barge-in branch (whose `count >= 4` gate discards "yes"). Only a short,
+     unambiguous utterance counts.
+   - While an ask is pending, a transcript that is a fragment of the
+     announcement we just spoke is DROPPED — it must neither answer the
+     prompt (the app approving itself) nor barge in and deny it. Observed in
+     a headless probe: the announcement comes back as a FINAL ~5s later.
+   - Barge-in, continuation repair, and teardown all deny everything parked
+     BEFORE interrupting or killing the process, so the subprocess is never
+     left waiting and a resumed session has no dangling `tool_use`.
+   - Denial is a normal outcome: the model gets the message as a tool result
+     and continues; the turn still ends with `is_error = false`.
 
 ## Target layout
 
 - `Sources/SpeechChatCore/` — ChatEngine.swift plus ClaudeStream, TTSWorker,
-  LocalTTS, STT/TTS helpers moved from the CLI target (types made public as
+  LocalTTS, ToolPermission(+Store), STT/TTS helpers moved from the CLI target (types made public as
   needed by the contract; helpers stay internal where possible).
 - `Sources/speechtest/` — CLI: Main/Commands/voices/speak/transcribe/listen
   unchanged in behavior; `chat` renders ChatEngine state in the terminal

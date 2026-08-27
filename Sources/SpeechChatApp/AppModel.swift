@@ -22,6 +22,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var config: ChatConfig
 
     private let store: ChatStore
+    /// Standing "always allow" rules and the decision history behind the
+    /// settings list. Global, per tool name — see ToolPermissionStore.
+    let permissions = ToolPermissionStore()
     private var transcriptSink: AnyCancellable?
     private var sessionIDSink: AnyCancellable?
     /// AirPods stem / media-key routing for gated mic modes. Activated while
@@ -147,7 +150,7 @@ final class AppModel: ObservableObject {
 
         let initial = loaded[0]
         selectedConversationID = initial.id
-        let initialConfig = Self.engineConfig(for: initial, base: config)
+        let initialConfig = engineConfig(for: initial, base: config)
         let (newEngine, newVM) = ChatEngine.make(config: initialConfig, restoredTranscript: initial.turns)
         engine = newEngine
         viewModel = newVM
@@ -316,7 +319,7 @@ final class AppModel: ObservableObject {
             // miss a .claudeReady still in flight through the mirror. (H5)
             cfg.resumeSessionID = final?.claudeSessionID ?? convo.claudeSessionID
             let (newEngine, newVM) = ChatEngine.make(
-                config: Self.withDefaultWorkspace(cfg),
+                config: self.engineReadyConfig(cfg),
                 restoredTranscript: convo.turns,
                 restoredPendingSpeech: self.takeCarriedSpeech(for: id)
             )
@@ -335,6 +338,22 @@ final class AppModel: ObservableObject {
             // op's execution is honored.
             if self.desiredRunning { self.start() }   // enqueues the start op AFTER this one — FIFO
         }
+    }
+
+    // MARK: - Tool permissions
+
+    /// Answers a pending approval prompt: the engine unblocks the parked
+    /// claude turn, and the store records the decision (and the standing
+    /// rule, for "always allow") so the next session honors it.
+    func decide(_ ask: PermissionAsk, _ decision: PermissionDecision) {
+        engine?.decidePermission(requestID: ask.requestID, decision)
+        permissions.record(ask, decision: decision)
+    }
+
+    /// Drops a standing rule. Engines already running keep their in-session
+    /// copy — the settings UI says so rather than forcing an engine swap.
+    func revokeAlwaysAllow(_ toolName: String) {
+        permissions.revoke(toolName)
     }
 
     // MARK: - Conversation management
@@ -415,7 +434,7 @@ final class AppModel: ObservableObject {
             }
             guard self.swapEpoch == myEpoch, !self.isTerminating else { return }
             guard let convo = self.conversations.first(where: { $0.id == id }) else { return }
-            let engineConfig = Self.engineConfig(for: convo, base: self.config)
+            let engineConfig = self.engineConfig(for: convo, base: self.config)
             // restoredPendingSpeech is deliberately nil: carried speech is a
             // SAME-conversation config-swap mechanism. Selection changes
             // surface unsent words as a notice in the conversation they
@@ -518,10 +537,21 @@ final class AppModel: ObservableObject {
         store.scheduleSave(conversations)
     }
 
-    private static func engineConfig(for conversation: Conversation, base: ChatConfig) -> ChatConfig {
+    private func engineConfig(for conversation: Conversation, base: ChatConfig) -> ChatConfig {
         var cfg = conversation.configSnapshot?.makeConfig() ?? base
         cfg.resumeSessionID = conversation.claudeSessionID
-        return withDefaultWorkspace(cfg)
+        return engineReadyConfig(cfg)
+    }
+
+    /// The last stop before an engine is built: workspace defaulting plus the
+    /// standing permission rules. EVERY construction site goes through here,
+    /// so none can forget the rules. Deliberately not part of
+    /// `ConversationConfigSnapshot` — a stale per-chat snapshot must never
+    /// resurrect rules the user has since revoked.
+    private func engineReadyConfig(_ config: ChatConfig) -> ChatConfig {
+        var cfg = Self.withDefaultWorkspace(config)
+        cfg.alwaysAllowedTools = permissions.alwaysAllowed
+        return cfg
     }
 
     /// The claude subprocess keys its session store to its working

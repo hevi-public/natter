@@ -109,6 +109,39 @@ recognizer keeps running while Claude talks, and speech from you cuts the
 playback off (barge-in). Claude keeps conversation context via
 `claude -p --output-format json --resume <session_id>`.
 
+## Tool approvals
+
+When Claude reaches for a tool the conversation hasn't granted — a shell
+command, an edit, a GitHub MCP call — the session no longer dead-ends on a
+silent auto-denial. The subprocess runs with `--permission-prompt-tool stdio`,
+so the request comes back to the app and its turn **parks** until answered:
+
+- The app shows a pinned approval card (**Allow once / Always allow / Deny**),
+  plays the `approvalNeeded` cue, and speaks the request **in a different
+  voice** from Claude's replies, so "the app needs something" is audible
+  before you've parsed the words. The CLI prints an `[approval]` line and
+  takes `y` / `a` / `n`.
+- **You can answer out loud.** A short "yes", "no" or "always" while a prompt
+  is pending answers it instead of being sent to Claude.
+- **Deny is a normal outcome**: Claude is told the tool was refused and carries
+  on; nothing wedges.
+- **Always allow** is remembered globally per tool name in
+  `~/Library/Application Support/SpeechChat/tool-permissions.json`, and is
+  listed (and revocable) under Settings → Tool permissions. Rules are never
+  written into your project's `.claude/` settings.
+
+This applies at every capability level — read-only pre-grants nothing, so
+everything asks. Private folders stay hard-denied with no prompt.
+
+Headless check, no microphone or clicking needed:
+
+```sh
+scripts/verify-permission.sh y        # allow once
+scripts/verify-permission.sh n        # deny, conversation continues
+scripts/verify-permission.sh a        # always allow + a second session that must not ask
+scripts/verify-permission.sh voice    # answers by speaking (needs audible speakers)
+```
+
 ## Permissions (important for CLI tools)
 
 Because this is an unbundled command-line tool, the usage-description strings

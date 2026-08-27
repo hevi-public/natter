@@ -53,8 +53,21 @@ func runChat(_ args: [String]) async throws {
 }
 
 @MainActor
-private func runChatLoop(config: ChatConfig) async throws {
+private func runChatLoop(config configIn: ChatConfig) async throws {
+    var config = configIn
+    // Same standing rules the app honors — a tool the user chose "always
+    // allow" for does not re-prompt here either.
+    let permissions = ToolPermissionStore()
+    config.alwaysAllowedTools = permissions.alwaysAllowed
     let (engine, viewModel) = ChatEngine.make(config: config)
+    /// Answers the oldest pending prompt and records it, exactly as the app's
+    /// AppModel.decide does. Returns false when nothing is pending.
+    @MainActor func answerApproval(_ decision: PermissionDecision) -> Bool {
+        guard let ask = viewModel.pendingApprovals.first else { return false }
+        engine.decidePermission(requestID: ask.requestID, decision)
+        permissions.record(ask, decision: decision)
+        return true
+    }
     let renderer = TerminalChatRenderer()
     let (quitEvents, quitBuilder) = AsyncStream<Void>.makeStream()
 
@@ -64,6 +77,10 @@ private func runChatLoop(config: ChatConfig) async throws {
         .store(in: &cancellables)
     viewModel.$partialText
         .sink { renderer.renderPartial($0) }
+        .store(in: &cancellables)
+    viewModel.$pendingApprovals
+        .removeDuplicates()
+        .sink { renderer.renderApprovals($0) }
         .store(in: &cancellables)
     viewModel.$status
         .dropFirst()
@@ -128,6 +145,10 @@ private func runChatLoop(config: ChatConfig) async throws {
                 await MainActor.run {
                     if trimmed.isEmpty {
                         config.micMode == .open ? engine.sendNow() : engine.micToggle()
+                    } else if let decision = approvalDecision(forKey: trimmed),
+                              answerApproval(decision) {
+                        // A parked approval owns a bare y/a/n line; anything
+                        // else is a message, exactly as before.
                     } else {
                         engine.sendText(trimmed)
                     }
@@ -140,6 +161,12 @@ private func runChatLoop(config: ChatConfig) async throws {
             guard count > 0 else {
                 quitBuilder.yield(())
                 return
+            }
+            // A pending approval claims y/a/n before anything else — the
+            // conversation is parked on it.
+            if let decision = approvalDecision(forKey: String(UnicodeScalar(byte))),
+               await MainActor.run(body: { answerApproval(decision) }) {
+                continue
             }
             switch byte {
             case 0x20:
@@ -179,6 +206,16 @@ private func runChatLoop(config: ChatConfig) async throws {
     print("\nbye")
 }
 
+/// y = allow once, a = always allow, n = deny. nil for anything else.
+private func approvalDecision(forKey key: String) -> PermissionDecision? {
+    switch key.lowercased() {
+    case "y": return .allowOnce
+    case "a": return .allowAlways
+    case "n": return .deny
+    default: return nil
+    }
+}
+
 // MARK: - terminal renderer
 
 /// Diff-renders `ChatEngine.transcript` / `partialText` into the same output
@@ -207,6 +244,27 @@ private final class TerminalChatRenderer {
                 completedTurns.insert(turn.id)
                 endLine()
             }
+        }
+    }
+
+    /// Announces newly-parked approval requests. The engine holds the claude
+    /// turn open until one is answered, so a silent CLI would look hung.
+    private var announcedApprovals: Set<String> = []
+
+    func renderApprovals(_ asks: [PermissionAsk]) {
+        let live = Set(asks.map(\.requestID))
+        announcedApprovals.formIntersection(live)
+        for ask in asks where !announcedApprovals.contains(ask.requestID) {
+            announcedApprovals.insert(ask.requestID)
+            endLine()
+            print("[approval] \(ask.friendlyName): \(ask.inputSummary)")
+            print("[approval] (y)es once / (a)lways / (n)o — or say yes / no")
+            // The conversation is PARKED on this answer. Through a pipe
+            // stdout is block-buffered, so without an explicit flush the
+            // question sits in the buffer and any script driving the CLI
+            // waits for a prompt it cannot see (observed: a 60s probe
+            // timeout on a prompt that had arrived at t+8s).
+            fflush(stdout)
         }
     }
 

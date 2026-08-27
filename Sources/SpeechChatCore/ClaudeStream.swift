@@ -49,6 +49,12 @@ final class ClaudeStream {
         case delta(String)
         case blockDone
         case toolUse(name: String)
+        /// A tool needs the user's permission. The subprocess PARKS the turn
+        /// until `respond(permission:...)` answers — verified: an ask held
+        /// for 20s then allowed still ran the tool in the same turn.
+        case permissionAsk(PermissionAsk)
+        /// The CLI withdrew a pending ask (its turn was interrupted).
+        case permissionCancelled(requestID: String)
         case turnDone(isError: Bool, message: String?)
         case died(String)
     }
@@ -186,10 +192,17 @@ final class ClaudeStream {
         privateFolders: [String],
         workspaceDirectory: String?
     ) -> [String] {
-        var arguments: [String] = []
+        // Route every permission ASK to this app instead of letting the CLI
+        // auto-deny it (the dead-end this flow exists to fix). This is the
+        // same wire the Agent SDK's canUseTool rides on — the CLI refuses to
+        // accept both at once — but it is NOT in `claude --help`. If a future
+        // CLI drops it, asks revert to today's silent auto-deny: a behavior
+        // regression, not a crash.
+        var arguments: [String] = ["--permission-prompt-tool", "stdio"]
         switch capability {
         case .readOnly:
-            // claude -p's default: every permission-needing tool call is denied.
+            // Nothing is pre-granted: every permission-needing tool call
+            // reaches the user as an approval prompt.
             break
         case .editWorkspace:
             // Auto-approve file edits inside the working directory only;
@@ -276,6 +289,26 @@ final class ClaudeStream {
             default:
                 break
             }
+        case "control_request":
+            guard let request = json["request"] as? [String: Any],
+                  request["subtype"] as? String == "can_use_tool",
+                  let requestID = json["request_id"] as? String,
+                  let toolName = request["tool_name"] as? String
+            else { break }
+            let input = request["input"] as? [String: Any] ?? [:]
+            builder.yield(.permissionAsk(PermissionAsk(
+                requestID: requestID,
+                toolName: toolName,
+                displayName: request["display_name"] as? String ?? toolName,
+                inputSummary: PermissionAsk.summarize(
+                    description: request["description"] as? String,
+                    input: input
+                )
+            )))
+        case "control_cancel_request":
+            if let requestID = json["request_id"] as? String {
+                builder.yield(.permissionCancelled(requestID: requestID))
+            }
         case "result":
             builder.yield(.turnDone(
                 isError: json["is_error"] as? Bool ?? false,
@@ -290,6 +323,23 @@ final class ClaudeStream {
         write([
             "type": "user",
             "message": ["role": "user", "content": [["type": "text", "text": text]]],
+        ])
+    }
+
+    /// Answers a parked `can_use_tool` request. `allow` lets the tool run in
+    /// the same turn; a denial hands `message` to the model as the tool
+    /// result, which it acknowledges and continues from. Responding to an
+    /// id the CLI already withdrew is a harmless no-op on its side.
+    func respond(permission requestID: String, allow: Bool, message: String? = nil) {
+        var decision: [String: Any] = ["behavior": allow ? "allow" : "deny"]
+        if !allow { decision["message"] = message ?? "The user denied this tool." }
+        write([
+            "type": "control_response",
+            "response": [
+                "subtype": "success",
+                "request_id": requestID,
+                "response": decision,
+            ],
         ])
     }
 

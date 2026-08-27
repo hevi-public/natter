@@ -18,6 +18,10 @@ public struct ChatConfig: Sendable {
     public var resumeSessionID: String? = nil     // resume an existing claude session
     public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
     public var capability: CapabilityLevel = .readOnly
+    /// Tools the user has already chosen "always allow" for. Seed only —
+    /// the engine keeps its own copy and grows it during the session; the
+    /// app owns persistence (see ToolPermissionStore).
+    public var alwaysAllowedTools: Set<String> = []
     /// Folders the claude session may never read, at any capability level.
     /// Enforced via permission deny rules (Read tool) and, for the full-agent
     /// level, additionally via the OS sandbox's denyRead (shell commands).
@@ -132,6 +136,24 @@ public actor ChatEngine {
     /// session's init event arrives (same id when resuming). Reaches the app
     /// through UISnapshot / EngineFinalState.
     private var claudeSessionID: String? { didSet { uiDirty = true } }
+    /// Tool-permission asks parked on the user, oldest first. The claude
+    /// subprocess is blocked on each one, so this list is the difference
+    /// between "waiting for you" and "stuck".
+    private var pendingApprovals: [PermissionAsk] = [] { didSet { uiDirty = true } }
+    /// Tools answered with "always allow": seeded from the app's persisted
+    /// rules and grown in-session, so the same prompt never repeats.
+    private var alwaysAllowed: Set<String> = []
+    /// The approval announcement we just spoke, normalized, and how long its
+    /// echo may still be arriving. The announcement ends in "allow it?", and
+    /// with AEC residue the recognizer can hand that phrase straight back
+    /// (the known self-barge-in path) — approving on it would let the app
+    /// approve itself. A fragment of our own announcement is refused inside
+    /// this window; a user's "yes" is unaffected, being absent from it.
+    private var announcementEcho: (normalized: String, until: Date)?
+    /// Lazily resolved announcement voice (see voice(for:)). Config is fixed
+    /// for an engine's lifetime, so one resolution per engine is enough.
+    private var announcementVoice: String?
+    private var announcementVoiceResolved = false
 
     // MARK: snapshot stream (see UIBridge.swift)
     public nonisolated let snapshots: AsyncStream<UISnapshot>
@@ -155,6 +177,7 @@ public actor ChatEngine {
                 restoredTranscript: [ChatTurn] = [],
                 restoredPendingSpeech: String? = nil) {
         self.config = config
+        self.alwaysAllowed = config.alwaysAllowedTools
         self.transcriptLog = TranscriptLog(restored: Self.normalizeRestored(restoredTranscript))
         let (stream, continuation) =
             AsyncStream<UISnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -212,6 +235,7 @@ public actor ChatEngine {
             partialText: pending ?? "",
             micOpen: true,
             claudeSessionID: nil,
+            pendingApprovals: [],
             pendingSpeechText: pending,
             seq: 0,                    // first real emission is 1 (see apply's seq guard)
             emittedAt: Date()
@@ -261,6 +285,9 @@ public actor ChatEngine {
         case claudeDelta(String)
         case claudeBlockDone
         case claudeToolUse(name: String)
+        case permissionAsk(PermissionAsk)
+        case permissionCancelled(requestID: String)
+        case permissionDecision(requestID: String, decision: PermissionDecision)
         case claudeTurnDone(isError: Bool, message: String?)
         case claudeFailed(String)
         case sttFailed(String)
@@ -289,7 +316,7 @@ public actor ChatEngine {
     /// stopInternal; yield on a finished/cleared stream is a safe no-op. (G1)
     private nonisolated let eventBox = LockedBox<AsyncStream<Event>.Continuation?>(nil)
     private var inputBuilder: AsyncStream<AnalyzerInput>.Continuation?
-    private var sentenceBuilder: AsyncStream<(String, Int)>.Continuation?
+    private var sentenceBuilder: AsyncStream<SpeechRequest>.Continuation?
     private var tasks: [Task<Void, Never>] = []
     /// Interruption epoch: bumping it invalidates every queued/playing sentence.
     private let epoch = Epoch()
@@ -401,10 +428,25 @@ public actor ChatEngine {
     private let startedAt = Date()
 
     private func openDebugLog() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("SpeechChat", isDirectory: true)
-        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        let url = base.appendingPathComponent("engine-debug.log")
+        // Overridable so a probe can own its recorder outright. The shared
+        // default is written by the GUI app AND every CLI session at once,
+        // and rotation DELETES it (below) — so a script trying to isolate its
+        // own run by byte offset gets a truncated or foreign slice whenever
+        // the app happens to be open. Verified the hard way: two false
+        // regressions in a row from a log the running app was appending to.
+        let url: URL
+        if let override = ProcessInfo.processInfo.environment["SPEECHCHAT_DEBUG_LOG"],
+           !override.isEmpty {
+            url = URL(fileURLWithPath: override)
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("SpeechChat", isDirectory: true)
+            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            url = base.appendingPathComponent("engine-debug.log")
+        }
         if let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int,
            size > 2_000_000 {
             try? FileManager.default.removeItem(at: url)
@@ -450,6 +492,12 @@ public actor ChatEngine {
             log("clde blockDone")
         case .claudeToolUse(let name):
             log("clde tool \(name)")
+        case .permissionAsk(let ask):
+            log("perm ASK \(ask.toolName) [\(ask.requestID.prefix(8))] \(String(ask.inputSummary.prefix(60)))")
+        case .permissionCancelled(let requestID):
+            log("perm cancelled [\(requestID.prefix(8))]")
+        case .permissionDecision(let requestID, let decision):
+            log("perm decide \(decision.rawValue) [\(requestID.prefix(8))]")
         case .claudeTurnDone(let isError, _):
             log("clde turnDone err=\(isError)")
         case .claudeFailed(let reason):
@@ -683,6 +731,13 @@ public actor ChatEngine {
         return joined.isEmpty ? nil : joined
     }
 
+    /// Answers a pending tool-permission prompt. Same shape as the other
+    /// control funcs: yields into the event stream, so it is delivered even
+    /// while the actor is busy.
+    public nonisolated func decidePermission(requestID: String, _ decision: PermissionDecision) {
+        eventBox.get()?.yield(.permissionDecision(requestID: requestID, decision: decision))
+    }
+
     /// Send a typed message (bypasses STT) — used by the app's text field.
     public nonisolated func sendText(_ text: String) {
         eventBox.get()?.yield(.userText(text))
@@ -806,6 +861,8 @@ public actor ChatEngine {
                 case .delta(let text): eventBuilder.yield(.claudeDelta(text))
                 case .blockDone: eventBuilder.yield(.claudeBlockDone)
                 case .toolUse(let name): eventBuilder.yield(.claudeToolUse(name: name))
+                case .permissionAsk(let ask): eventBuilder.yield(.permissionAsk(ask))
+                case .permissionCancelled(let requestID): eventBuilder.yield(.permissionCancelled(requestID: requestID))
                 case .turnDone(let isError, let message): eventBuilder.yield(.claudeTurnDone(isError: isError, message: message))
                 case .died(let reason): eventBuilder.yield(.claudeFailed(reason))
                 }
@@ -814,24 +871,23 @@ public actor ChatEngine {
 
         // TTS pipeline: sentences → (generate wav) → wavs → (play). Two stages
         // so the next sentence is synthesized while the current one plays.
-        let (sentences, sentenceBuilder) = AsyncStream<(String, Int)>.makeStream()
+        let (sentences, sentenceBuilder) = AsyncStream<SpeechRequest>.makeStream()
         let (wavs, wavBuilder) = AsyncStream<(URL, Int)>.makeStream()
         self.sentenceBuilder = sentenceBuilder
 
         let epoch = self.epoch
-        let ttsVoice = config.ttsVoice
         tasks.append(Task.detached(priority: .userInitiated) {
-            for await (sentence, sentenceEpoch) in sentences {
-                guard sentenceEpoch == epoch.current() else { continue }
+            for await request in sentences {
+                guard request.epoch == epoch.current() else { continue }
                 let generated: URL?
                 if let ttsWorker {
-                    generated = try? await ttsWorker.generate(text: sentence, voice: ttsVoice)
+                    generated = try? await ttsWorker.generate(text: request.text, voice: request.voice)
                 } else {
-                    generated = try? await appleGenerateWav(text: sentence, voiceID: ttsVoice)
+                    generated = try? await appleGenerateWav(text: request.text, voiceID: request.voice)
                 }
                 guard let wav = generated else { continue }
-                if sentenceEpoch == epoch.current() {
-                    wavBuilder.yield((wav, sentenceEpoch))
+                if request.epoch == epoch.current() {
+                    wavBuilder.yield((wav, request.epoch))
                 } else {
                     try? FileManager.default.removeItem(at: wav)
                 }
@@ -1067,6 +1123,14 @@ public actor ChatEngine {
         inputBuilder?.finish()
         sentenceBuilder?.finish()
         eventBox.get()?.finish()
+        // Answer anything still parked BEFORE killing the process, so the
+        // session transcript closes its tool_use cleanly and a later
+        // --resume doesn't reopen on a dangling request.
+        denyPendingApprovals(
+            reason: "engine stop",
+            message: "The conversation ended before the user answered.",
+            note: nil
+        )
         claude?.shutdown()
         ttsWorker?.shutdown()
         for task in tasks { task.cancel() }
@@ -1082,6 +1146,7 @@ public actor ChatEngine {
         markAssistantTurnComplete()
         speaking = false
         inTurn = false
+        announcementEcho = nil
         finals.removeAll()
         volatileText = ""
         replyBuffer = ""
@@ -1137,6 +1202,7 @@ public actor ChatEngine {
             partialText: partialText,
             micOpen: micOpen,
             claudeSessionID: claudeSessionID,
+            pendingApprovals: pendingApprovals,
             pendingSpeechText: pendingSpeechText,
             seq: snapshotSeq,
             emittedAt: Date()
@@ -1160,6 +1226,35 @@ public actor ChatEngine {
                 // the EVENT only. (The old code wiped finals wholesale here,
                 // erasing accumulated user speech — audited data loss.)
                 return
+            }
+            // A pending approval owns the next short yes/no. This MUST sit
+            // above the backchannel guard ("yes", "ok", "sure" are all on
+            // that list and would be dropped) and above the barge-in branch
+            // (its `text.count >= 4` gate discards "yes" outright). Only a
+            // short, unambiguous utterance counts — anything else falls
+            // through and reaches claude as ordinary speech.
+            if !pendingApprovals.isEmpty {
+                // Our own announcement, back through the mic. Observed in a
+                // headless probe: "The agent wants to use Bash, allow it."
+                // arrives as a FINAL a few seconds after it plays. It must
+                // neither answer the prompt (the app approving itself) nor
+                // reach the barge-in branch below, which would deny the
+                // prompt the app just asked. Drop the event outright.
+                if isOwnAnnouncementEcho(text) {
+                    // Finals only: the recognizer emits a volatile per word
+                    // and logging each one buries the trace (9 lines for one
+                    // sentence, observed).
+                    if isFinal { log("perm own-announcement echo dropped: \(String(text.prefix(40)))") }
+                    return
+                }
+                if isFinal, !speaking, let answer = PermissionVoiceAnswer.parse(text) {
+                    let ask = pendingApprovals[0]
+                    finals.removeAll()
+                    volatileText = ""
+                    partialText = ""
+                    resolve(ask, decision: answer.decision, via: "voice")
+                    return
+                }
             }
             // Backchannels while a reply is playing or pending ("mm-hmm",
             // "yeah", "okay") are the user following along, not an
@@ -1466,6 +1561,11 @@ public actor ChatEngine {
         case .userText(let text):
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
+            // Typed "yes"/"no" answers a pending prompt too (no echo risk here).
+            if let ask = pendingApprovals.first, let answer = PermissionVoiceAnswer.parse(trimmed) {
+                resolve(ask, decision: answer.decision, via: "typed")
+                return
+            }
             // Typed text feeds the same send path as finalized speech: it
             // merges with any pending finals, and repairs an eager send the
             // same way resumed speech would.
@@ -1487,8 +1587,7 @@ public actor ChatEngine {
                 let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
                 replyBuffer = ""
                 if !rest.isEmpty {
-                    sentenceBuilder?.yield((cleanForSpeech(rest), turnEpoch))
-                    turnSentenceCount += 1
+                    speak(rest, as: .reply, epoch: turnEpoch)
                 }
             }
 
@@ -1498,6 +1597,36 @@ public actor ChatEngine {
                 appendNotice("[\(name)…]")
             }
 
+        case .permissionAsk(let ask):
+            // Already granted forever: answer immediately and say so in the
+            // transcript, so an auto-approval is never invisible.
+            if alwaysAllowed.contains(ask.toolName) {
+                claude?.respond(permission: ask.requestID, allow: true)
+                log("perm auto-allow \(ask.toolName)")
+                appendTurnsIfNeeded()
+                appendNotice("[\(ask.friendlyName) — allowed automatically]")
+                return
+            }
+            pendingApprovals.append(ask)
+            if config.auditoryCues { Earcons.play(.approvalNeeded) }
+            // Only the first pending ask is announced: a burst of parallel
+            // tool calls must not turn into a burst of speech.
+            if pendingApprovals.count == 1 { announce(ask) }
+
+        case .permissionCancelled(let requestID):
+            // The CLI withdrew the ask (its turn was interrupted). Drop it —
+            // responding to a withdrawn id is a no-op on its side anyway.
+            pendingApprovals.removeAll { $0.requestID == requestID }
+
+        case .permissionDecision(let requestID, let decision):
+            // A stale id (double click, a card the CLI already withdrew) is
+            // simply not found — never an error.
+            guard let ask = pendingApprovals.first(where: { $0.requestID == requestID }) else {
+                log("perm decision for unknown id [\(requestID.prefix(8))] ignored")
+                return
+            }
+            resolve(ask, decision: decision, via: "ui")
+
         case .claudeDelta(let text):
             guard inTurn else { return }
             appendTurnsIfNeeded()
@@ -1505,8 +1634,7 @@ public actor ChatEngine {
             guard epoch.current() == turnEpoch else { return }
             replyBuffer += text
             for sentence in extractSentences(from: &replyBuffer) {
-                sentenceBuilder?.yield((cleanForSpeech(sentence), turnEpoch))
-                turnSentenceCount += 1
+                speak(sentence, as: .reply, epoch: turnEpoch)
             }
 
         case .claudeTurnDone(let isError, let message):
@@ -1529,8 +1657,7 @@ public actor ChatEngine {
                     if epoch.current() == turnEpoch {
                         let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !rest.isEmpty {
-                            sentenceBuilder?.yield((cleanForSpeech(rest), turnEpoch))
-                            turnSentenceCount += 1
+                            speak(rest, as: .reply, epoch: turnEpoch)
                         }
                     }
                     markAssistantTurnComplete()
@@ -1742,6 +1869,12 @@ public actor ChatEngine {
     private func bargeIn(cause: String) {
         log("BARGE-IN [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)] via=\(cause)")
         interruptPlayback()
+        // Deny first, THEN interrupt: a parked ask holds the turn open, so
+        // the interrupt alone would not end it. Verified against the CLI —
+        // the subprocess survives this pair and the next turn works.
+        denyPendingApprovals(
+            reason: "barge-in", message: "Interrupted by the user.", note: "interrupted"
+        )
         if inTurn {
             claude?.interrupt()
             pendingInterruptAcks += 1
@@ -1771,6 +1904,9 @@ public actor ChatEngine {
     private func continueUtterance(cause: String) {
         log("CONTINUE [restoring \(lastSentFinals.count) segments, turn=\(inTurn ? 1 : 0)] via=\(cause)")
         interruptPlayback()
+        denyPendingApprovals(
+            reason: "continuation", message: "Interrupted by the user.", note: "interrupted"
+        )
         if inTurn {
             claude?.interrupt()
             pendingInterruptAcks += 1
@@ -1880,8 +2016,95 @@ public actor ChatEngine {
         currentAssistantTurnID = nil
     }
 
+    /// Queues one utterance for synthesis. The single place `turnSentenceCount`
+    /// is incremented, so the end-of-speech cue's accounting
+    /// (`turnAudioFinishedCount >= turnSentenceCount`) cannot drift from what
+    /// was actually queued — including the approval announcement, which plays
+    /// through the same pipeline.
+    private func speak(_ text: String, as type: SpeechType, epoch queuedEpoch: Int) {
+        let voice = self.voice(for: type)
+        // Replies are ~100 sentences a session and would drown the trace;
+        // an announcement is rare and its voice is the thing worth proving.
+        if type != .reply {
+            log("say \(type.rawValue) voice=\(voice ?? "engine default") \(String(text.prefix(40)))")
+        }
+        sentenceBuilder?.yield(SpeechRequest(
+            text: cleanForSpeech(text), type: type, voice: voice, epoch: queuedEpoch
+        ))
+        turnSentenceCount += 1
+    }
+
+    /// The voice for a speech type. `.announcement` is resolved once and
+    /// cached: on the Apple engine it scans the installed system voices, and
+    /// this runs on the latency-critical actor.
+    private func voice(for type: SpeechType) -> String? {
+        guard type != .reply else { return config.ttsVoice }
+        if !announcementVoiceResolved {
+            announcementVoiceResolved = true
+            announcementVoice = type.voice(
+                engine: config.ttsEngine, conversationVoice: config.ttsVoice
+            )
+        }
+        return announcementVoice
+    }
+
     private func appendNotice(_ text: String) {
         transcriptLog.append(ChatTurn(id: UUID(), role: .notice, text: text, isComplete: true))
+    }
+
+    // MARK: tool-permission approvals
+
+    /// Speaks the approval request, and remembers what was said so the
+    /// recognizer cannot feed it back to us as an answer.
+    private func announce(_ ask: PermissionAsk) {
+        let line = ask.spokenAnnouncement
+        announcementEcho = (Self.dedupNormalize(line), Date().addingTimeInterval(6))
+        // Current epoch, NOT turnEpoch: the ask can outlive the epoch its
+        // turn started in, and a stale epoch would silently drop the audio.
+        speak(line, as: .announcement, epoch: epoch.current())
+    }
+
+    private func isOwnAnnouncementEcho(_ text: String) -> Bool {
+        guard let echo = announcementEcho, Date() < echo.until else { return false }
+        let candidate = Self.dedupNormalize(text)
+        return !candidate.isEmpty && echo.normalized.contains(candidate)
+    }
+
+    /// Answers one ask and records what happened. `allowAlways` also grows
+    /// the in-session rule set, so the same tool stops prompting immediately
+    /// — the app persists it in parallel for the next session.
+    private func resolve(_ ask: PermissionAsk, decision: PermissionDecision, via: String) {
+        pendingApprovals.removeAll { $0.requestID == ask.requestID }
+        if decision == .allowAlways { alwaysAllowed.insert(ask.toolName) }
+        claude?.respond(
+            permission: ask.requestID,
+            allow: decision.isAllow,
+            message: decision.isAllow ? nil : "The user denied this tool."
+        )
+        log("perm \(decision.rawValue) \(ask.toolName) via=\(via)")
+        appendTurnsIfNeeded()
+        appendNotice("[\(ask.friendlyName) — \(decision.displayName.lowercased())]")
+        // The next queued ask (parallel tool calls) gets its own announcement.
+        if let next = pendingApprovals.first { announce(next) }
+    }
+
+    /// Refuses everything still parked, so the subprocess is never left
+    /// waiting — and a resumed session has no dangling tool_use. Used by
+    /// barge-in, continuation repair, and teardown.
+    ///
+    /// `note` is nil only at teardown, where the transcript is about to be
+    /// settled and a trailing notice would be noise. Everywhere else the
+    /// user must be able to see that their interruption also refused a tool
+    /// — a silently-dropped prompt looks like the app forgot the question.
+    private func denyPendingApprovals(reason: String, message: String, note: String?) {
+        guard !pendingApprovals.isEmpty else { return }
+        log("perm deny-all (\(reason)) n=\(pendingApprovals.count)")
+        for ask in pendingApprovals {
+            claude?.respond(permission: ask.requestID, allow: false, message: message)
+            if let note { appendNotice("[\(ask.friendlyName) — denied (\(note))]") }
+        }
+        pendingApprovals.removeAll()
+        announcementEcho = nil
     }
 
     private func failAndStop(_ message: String) {

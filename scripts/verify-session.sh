@@ -16,7 +16,11 @@
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-LOG="$HOME/Library/Application Support/SpeechChat/engine-debug.log"
+# Own the recorder outright: the default one is shared with the running GUI
+# app and every other CLI session, and it DELETES itself past ~2MB — byte-offset
+# isolation silently returns a foreign or truncated slice when either happens.
+export SPEECHCHAT_DEBUG_LOG=$(mktemp -t speechchat-enginelog).log
+LOG="$SPEECHCHAT_DEBUG_LOG"
 SECS=${1:-25}
 shift || true
 OUT=$(mktemp -t speechchat-verify)
@@ -39,6 +43,11 @@ RC=$?
 sleep 1
 AFTER=0
 [ -f "$LOG" ] && AFTER=$(wc -c < "$LOG" | tr -d ' ')
+# The recorder DELETES itself past ~2MB on engine start (see openDebugLog).
+# When that happens mid-run the byte offset points past the new, smaller file
+# and the slice comes back empty or truncated — which reads as a failed run.
+# A shrunken log means it rotated: take the whole thing instead.
+[ "$AFTER" -lt "$BEFORE" ] && BEFORE=0
 
 SLICE=$(mktemp -t speechchat-slice)
 if [ "$AFTER" -gt "$BEFORE" ]; then
