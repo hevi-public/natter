@@ -74,8 +74,21 @@ public enum LocalTTS {
     /// The venv lives next to Package.swift; walk up from the binary so the
     /// tool also works when invoked from another directory.
     static func findPython() throws -> String {
+        // Overridable so a venv that does not sit next to Package.swift can
+        // still be used — a shared one, or a checkout whose layout the walk
+        // below does not anticipate (parity with SPEECHCHAT_PREFERENCES_FILE
+        // / SPEECHCHAT_PERMISSIONS_FILE).
+        if let override = ProcessInfo.processInfo.environment["SPEECHCHAT_VENV"],
+           !override.isEmpty {
+            let python = URL(fileURLWithPath: override, isDirectory: true)
+                .appendingPathComponent("bin/python").path
+            guard FileManager.default.isExecutableFile(atPath: python) else {
+                throw CLIError("SPEECHCHAT_VENV=\(override) has no executable bin/python")
+            }
+            return python
+        }
         guard let path = locate(".venv/bin/python", executable: true) else {
-            throw CLIError(".venv/bin/python not found — run from the project root, or: uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile")
+            throw CLIError(".venv/bin/python not found — run from the project root, point SPEECHCHAT_VENV at one, or: uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile")
         }
         return path
     }
@@ -92,9 +105,22 @@ public enum LocalTTS {
     private static func locate(_ relativePath: String, executable: Bool) -> String? {
         var candidates = [URL(fileURLWithPath: FileManager.default.currentDirectoryPath)]
         var dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        // 5 levels is exactly the deepest supported layout —
+        // dist/SpeechChat.app/Contents/MacOS/SpeechChat → project root.
         for _ in 0..<5 {
             candidates.append(dir)
             dir.deleteLastPathComponent()
+        }
+        // A git worktree (.claude/worktrees/<name>/) is a full checkout, so it
+        // has its own Resources/ — but .venv is gitignored, which means it
+        // exists only in the main clone, three levels further up and out of
+        // the walk's reach. Fall back to the main clone instead of simply
+        // walking further: it lands on the right directory whatever the
+        // worktree's depth, and never on an unrelated .venv that happens to
+        // sit above the project. Worktree-local files still win — the main
+        // clone is appended last.
+        if let mainClone = candidates.lazy.compactMap(mainCheckout(of:)).first {
+            candidates.append(mainClone)
         }
         for base in candidates {
             let url = base.appendingPathComponent(relativePath)
@@ -104,6 +130,25 @@ public enum LocalTTS {
             if found { return url.path }
         }
         return nil
+    }
+
+    /// The main clone behind a git worktree, or nil if `dir` is not one.
+    /// A worktree's `.git` is a *file* reading
+    /// `gitdir: <main>/.git/worktrees/<name>`; a plain checkout has a `.git`
+    /// directory, which reads as nil here and needs no fallback anyway.
+    private static func mainCheckout(of dir: URL) -> URL? {
+        guard let contents = try? String(contentsOf: dir.appendingPathComponent(".git"), encoding: .utf8),
+              let line = contents.split(whereSeparator: \.isNewline).first,
+              line.hasPrefix("gitdir:")
+        else { return nil }
+        let gitDir = URL(
+            fileURLWithPath: String(line.dropFirst("gitdir:".count)).trimmingCharacters(in: .whitespaces),
+            relativeTo: dir
+        ).standardizedFileURL
+        let worktrees = gitDir.deletingLastPathComponent()
+        guard worktrees.lastPathComponent == "worktrees" else { return nil }
+        // <main>/.git/worktrees/<name> → <main>
+        return worktrees.deletingLastPathComponent().deletingLastPathComponent()
     }
 
     private static func run(_ launchPath: String, _ args: [String], quiet: Bool = false) throws {
