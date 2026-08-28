@@ -8,7 +8,10 @@
 # The bundle MUST live inside the project (dist/): the app resolves the
 # Python venv (.venv/) and Resources/ by walking up from its own binary
 # path, and dist/SpeechChat.app/Contents/MacOS is exactly within reach of
-# that walk. Copying the .app elsewhere breaks TTS (venv lookup).
+# that walk. Copying the .app elsewhere breaks TTS (venv lookup) unless
+# SPEECHCHAT_VENV is set. Building in a worktree is fine: .venv is
+# gitignored and so missing there, but the venv lookup follows the
+# worktree's .git file back to the main clone's .venv.
 set -e
 cd "$(dirname "$0")"
 

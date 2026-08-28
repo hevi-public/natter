@@ -54,7 +54,8 @@ Three things that surprise people:
   did nothing.
 - **The bundle must stay in `dist/`.** The app locates `.venv/` and
   `Resources/` by walking up from its own binary, so copying the `.app` to
-  `/Applications` silently breaks TTS.
+  `/Applications` silently breaks TTS — unless you point `SPEECHCHAT_VENV`
+  at a venv, which skips the search entirely.
 - **The build you launch is the build in *that* checkout.** Running
   `make-app.sh` from a worktree and then opening `dist/SpeechChat.app` from
   the main clone (or the reverse) is the easiest way to spend an hour
@@ -74,13 +75,13 @@ from inside it:
 cd .claude/worktrees/<name> && ./make-app.sh && open dist/SpeechChat.app
 ```
 
-A fresh worktree has no `.venv` (it is gitignored, so it is not copied), and
-the app will fail with *".venv/bin/python not found"*. Link the main clone's
-instead of installing a second copy:
+A fresh worktree has no `.venv` — it is gitignored, so it is not copied —
+but you do not need to make one. The venv lookup reads the worktree's `.git`
+file, finds the main clone behind it, and uses the `.venv` there. Everything
+else (`Resources/`, the sources) *is* tracked, so the worktree has its own.
 
-```sh
-ln -s ../../../.venv .venv
-```
+To use some other venv, set `SPEECHCHAT_VENV` to its directory (the one
+containing `bin/python`); it wins over the search.
 
 After the branch is merged, remove the worktree — it does not go away on its
 own:

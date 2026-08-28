@@ -13,11 +13,26 @@ open dist/SpeechChat.app
 ```
 
 The bundle **must stay at `dist/` inside the project**: the app finds the
-Python venv (`.venv/`) and `Resources/` by walking up a few directories
-from its own binary, and `dist/SpeechChat.app/Contents/MacOS/` is within
-reach of that walk. Copy the .app elsewhere and local TTS breaks (the venv
-lookup fails). `tts_worker.py` also rides inside the bundle at
+Python venv (`.venv/`) and `Resources/` by walking up five directories
+from its own binary, and `dist/SpeechChat.app/Contents/MacOS/` is exactly
+within reach of that walk. Copy the .app elsewhere and local TTS breaks (the
+venv lookup fails). `tts_worker.py` also rides inside the bundle at
 `Contents/Resources/`, which the same walk resolves.
+
+Two things extend that search, both for the venv only:
+
+- **Git worktrees.** `.venv` is gitignored, so a worktree under
+  `.claude/worktrees/<name>/` does not have one, and the main clone is three
+  levels above the walk's reach. So if a directory along the walk is a
+  worktree — its `.git` is a *file* reading `gitdir: <main>/.git/worktrees/<name>`
+  — the main clone it names is searched last, after the worktree itself.
+  A worktree-local `.venv` still wins if you make one.
+- **`SPEECHCHAT_VENV`.** Set it to a venv directory (the one containing
+  `bin/python`) and the search is skipped. A value with no executable
+  `bin/python` is an error, not a silent fall-through to the walk.
+
+`Resources/` needs neither: it is tracked, so every worktree has its own
+copy, and the bundle carries `tts_worker.py` internally besides.
 
 First launch of the bundle will prompt for microphone (and speech
 recognition) access again — the bundle is a new identity to TCC. Expected,
