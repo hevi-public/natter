@@ -218,6 +218,31 @@ public actor ChatEngine {
     /// approve itself. A fragment of our own announcement is refused inside
     /// this window; a user's "yes" is unaffected, being absent from it.
     private var announcementEcho: (normalized: String, until: Date)?
+    /// When the "still waiting on you" tick may next sound, and when it gives
+    /// up. `.distantFuture` = nothing is parked, so the tick loop's check
+    /// costs one comparison.
+    ///
+    /// The cue is bounded rather than endless on purpose: NSSound bypasses the
+    /// engine's audio graph, so AEC does NOT cancel it and the recognizer
+    /// hears every tick. A prompt the user walked away from would otherwise
+    /// feed the energy calibration forever. Past the window the orange card is
+    /// still on screen — only the sound gives up.
+    ///
+    /// The bound is a DURATION, not a tick count, so that retuning the
+    /// interval changes only the rhythm. Expressed as a count, halving the
+    /// interval would silently halve how long the app waits on the user —
+    /// two unrelated things moving together.
+    private var nextApprovalHoldCueAt = Date.distantFuture
+    private var approvalHoldCueUntil = Date.distantPast
+    private var approvalHoldCuesPlayed = 0
+    /// The first tick comes sooner than the rest. After the announcement
+    /// stops, a full interval of silence reads as "nothing is happening"
+    /// rather than "you are being waited on" — the reminder has to catch the
+    /// end of the question. Once it has, the slower rhythm is what keeps it
+    /// from nagging.
+    private static let approvalHoldCueLeadIn = 1.5
+    private static let approvalHoldCueInterval = 2.5
+    private static let approvalHoldCueWindow = 120.0
     /// Lazily resolved announcement voice (see voice(for:)). Config is fixed
     /// for an engine's lifetime, so one resolution per engine is enough.
     private var announcementVoice: String?
@@ -687,7 +712,7 @@ public actor ChatEngine {
                 // Once per activation — the pipeline is up and the mic is
                 // live. Deliberately here and not in openMic(): a gated-mode
                 // unmute happens per utterance and must stay silent.
-                if config.auditoryCues { Earcons.play(.ready) }
+                if config.auditoryCues { Earcons.play(.session(.ready)) }
             }
         } catch is StartAborted {
             // stop() ran while startPipeline() was suspended; stopInternal()
@@ -1193,7 +1218,7 @@ public actor ChatEngine {
             energyInformative = true
             lastLoggedThreshold = -1
             log("calibration reset (input device changed)")
-            if config.auditoryCues { Earcons.play(.recovered) }
+            if config.auditoryCues { Earcons.play(.session(.recovered)) }
         } catch {
             log("audio restart FAILED: \(error.localizedDescription)")
             failAndStop("audio device changed and restart failed: \(error.localizedDescription)")
@@ -1257,6 +1282,9 @@ public actor ChatEngine {
         speaking = false
         inTurn = false
         announcementEcho = nil
+        nextApprovalHoldCueAt = .distantFuture
+        approvalHoldCueUntil = .distantPast
+        approvalHoldCuesPlayed = 0
         finals.removeAll()
         volatileText = ""
         replyBuffer = ""
@@ -1583,6 +1611,25 @@ public actor ChatEngine {
                 log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1) tIdle=\(String(format: "%.1f", Date().timeIntervalSince(lastActivity))) vIdle=\(String(format: "%.1f", vIdleStamp)) floor=\(fmt4(noiseFloor)) lvl50=\(fmt4(Self.percentile(sorted, 0.5))) lvl95=\(fmt4(Self.percentile(sorted, 0.95))) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) trips=\(voiceTripCount) spN=\(speechLevels.count)]")
                 voiceTripCount = 0
             }
+            // "Still waiting on you." Sits ABOVE the guard below on purpose:
+            // a parked ask holds the turn open, so `inTurn` is true the whole
+            // time the user is being waited on and nothing past that guard
+            // would ever run. Rides the tick rather than its own timer —
+            // every other hosting of a periodic job in this app froze in the
+            // field (see the ticker-thread comment in start()).
+            if !pendingApprovals.isEmpty, config.auditoryCues, !speaking,
+               Date() >= nextApprovalHoldCueAt, Date() < approvalHoldCueUntil {
+                Earcons.play(.approval(.waiting))
+                approvalHoldCuesPlayed += 1
+                nextApprovalHoldCueAt = Date().addingTimeInterval(Self.approvalHoldCueInterval)
+                // Traced, so the spacing and the "never over speech" rule are
+                // checkable from a recorder slice instead of by ear. Self
+                // rate-limiting at one per interval, and it stops with the
+                // window — which the last line says outright, so a trace can
+                // be read without timing arithmetic.
+                let last = nextApprovalHoldCueAt >= approvalHoldCueUntil
+                log("perm hold cue \(approvalHoldCuesPlayed)\(last ? " (last — window closed)" : "")")
+            }
             guard !speaking, !inTurn else { return }
             // Which modes let silence decide the send, and when, lives on
             // MicMode itself (see endpoints(micArmed:)).
@@ -1753,15 +1800,21 @@ public actor ChatEngine {
                 return
             }
             pendingApprovals.append(ask)
-            if config.auditoryCues { Earcons.play(.approvalNeeded) }
+            if config.auditoryCues { Earcons.play(.approval(.requested)) }
             // Only the first pending ask is announced: a burst of parallel
             // tool calls must not turn into a burst of speech.
-            if pendingApprovals.count == 1 { announce(ask) }
+            if pendingApprovals.count == 1 {
+                announce(ask)
+                // Head-only for the same reason: an ask queued behind the one
+                // on screen must not restart the hold already counting for it.
+                rearmApprovalHoldCue()
+            }
 
         case .permissionCancelled(let requestID):
             // The CLI withdrew the ask (its turn was interrupted). Drop it —
             // responding to a withdrawn id is a no-op on its side anyway.
             pendingApprovals.removeAll { $0.requestID == requestID }
+            rearmApprovalHoldCue()
 
         case .permissionDecision(let requestID, let decision):
             // A stale id (double click, a card the CLI already withdrew) is
@@ -1847,6 +1900,15 @@ public actor ChatEngine {
             // exactly the echo the mute exists to prevent back in.
             speechMuteUntil = Date().addingTimeInterval(Self.speechMuteTailSeconds)
             refreshMicGate()
+            // Restart the hold cue's lead-in after anything spoken.
+            // `speaking` flaps per SENTENCE, so the tick loop's `!speaking`
+            // check alone would let a tick land in an inter-sentence gap — on
+            // top of the announcement asking the question it is meant to be
+            // waiting on. Sentences within an utterance are queued back to
+            // back (~10ms apart), so the lead-in clears them comfortably.
+            if !pendingApprovals.isEmpty {
+                nextApprovalHoldCueAt = Date().addingTimeInterval(Self.approvalHoldCueLeadIn)
+            }
             // A cancelled sentence was not heard — crediting it disabled
             // legitimate continuations (audited).
             if !cancelled {
@@ -2026,7 +2088,7 @@ public actor ChatEngine {
               turnAudioFinishedCount > 0,
               turnAudioFinishedCount >= turnSentenceCount else { return }
         endOfSpeechCuePending = false
-        if config.auditoryCues { Earcons.play(.replyDone) }
+        if config.auditoryCues { Earcons.play(.turn(.replyDone)) }
     }
 
     private func interruptPlayback() {
@@ -2153,7 +2215,7 @@ public actor ChatEngine {
 
     private func sendUtterance(_ utterance: String, segments: [String]) {
         log("SEND \(String(utterance.prefix(80)))")
-        if config.auditoryCues { Earcons.play(.sent) }
+        if config.auditoryCues { Earcons.play(.turn(.sent)) }
         inTurn = true
         turnEpoch = epoch.current()
         replyBuffer = ""
@@ -2250,7 +2312,16 @@ public actor ChatEngine {
     /// the in-session rule set, so the same tool stops prompting immediately
     /// — the app persists it in parallel for the next session.
     private func resolve(_ ask: PermissionAsk, decision: PermissionDecision, via: String) {
+        // Before the respond() round trip: eyes-free, the confirmation is the
+        // answer landing, and it has to follow the user's "yes" immediately
+        // enough to read as a response to it. Approved and denied are
+        // deliberately different sounds — "did it register" and "which way
+        // did it go" are the same question when you can't see the card.
+        if config.auditoryCues {
+            Earcons.play(.approval(decision.isAllow ? .granted : .denied))
+        }
         pendingApprovals.removeAll { $0.requestID == ask.requestID }
+        rearmApprovalHoldCue()
         if decision == .allowAlways { alwaysAllowed.insert(ask.toolName) }
         claude?.respond(
             permission: ask.requestID,
@@ -2275,16 +2346,36 @@ public actor ChatEngine {
     private func denyPendingApprovals(reason: String, message: String, note: String?) {
         guard !pendingApprovals.isEmpty else { return }
         log("perm deny-all (\(reason)) n=\(pendingApprovals.count)")
+        // Once for the batch, not per ask, and on exactly the condition the
+        // visible note uses: an interruption that also refused a tool must
+        // not be silent, but teardown (note == nil) has no one left to tell.
+        if note != nil, config.auditoryCues { Earcons.play(.approval(.denied)) }
         for ask in pendingApprovals {
             claude?.respond(permission: ask.requestID, allow: false, message: message)
             if let note { appendNotice("[\(ask.friendlyName) — denied (\(note))]") }
         }
         pendingApprovals.removeAll()
+        rearmApprovalHoldCue()
         announcementEcho = nil
     }
 
+    /// Single writer for the hold-cue schedule, following `refreshMicGate`'s
+    /// rule: every change to `pendingApprovals` comes through here, so the
+    /// cue cannot outlive the ask it belongs to. Each newly-parked ask gets
+    /// its own budget — it is its own unanswered question.
+    private func rearmApprovalHoldCue() {
+        approvalHoldCuesPlayed = 0
+        guard !pendingApprovals.isEmpty else {
+            nextApprovalHoldCueAt = .distantFuture
+            approvalHoldCueUntil = .distantPast
+            return
+        }
+        nextApprovalHoldCueAt = Date().addingTimeInterval(Self.approvalHoldCueLeadIn)
+        approvalHoldCueUntil = Date().addingTimeInterval(Self.approvalHoldCueWindow)
+    }
+
     private func failAndStop(_ message: String) {
-        if config.auditoryCues { Earcons.play(.failure) }
+        if config.auditoryCues { Earcons.play(.session(.failure)) }
         stopInternal()
         status = .failed(message)
     }

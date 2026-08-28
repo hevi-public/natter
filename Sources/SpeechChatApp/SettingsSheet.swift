@@ -106,8 +106,18 @@ struct SettingsSheet: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("Feedback") {
-                    Toggle("Auditory cues (ready / sent / reply done / failure / mic recovery)", isOn: $draft.auditoryCues)
+                Section {
+                    Toggle("Auditory cues", isOn: $draft.auditoryCues)
+                } header: {
+                    Text("Feedback")
+                } footer: {
+                    // The old label listed every cue by name, which stopped
+                    // fitting once the approval family arrived. The footer
+                    // names the groups instead, and calls out the one cue
+                    // that repeats — the only one anybody wonders about.
+                    Text("Short sounds for session state, each turn, and tool approvals — including a soft tick while a tool is waiting on your answer, and different sounds for approved and denied.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section {

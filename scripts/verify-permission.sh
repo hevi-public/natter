@@ -24,6 +24,14 @@
 #
 # Usage: scripts/verify-permission.sh [answer] [extra speechtest args...]
 #          answer: y (allow once, default) | a (always) | n (deny) | voice
+#
+# SPEECHCHAT_HOLD=<seconds> sits on the prompt before answering, which is the
+# only way to see the "waiting for your approval" cue — an instant answer
+# never reaches it. The slice then carries `perm hold cue n` lines (the last
+# one marked "window closed"), so the lead-in (~1.5s), the spacing (~2.5s),
+# the "never over the announcement" rule and the 2-minute window are all
+# checkable from the trace rather than by ear:
+#   SPEECHCHAT_HOLD=30 scripts/verify-permission.sh y
 # Exit:  0 = the ask/answer round trip was observed; 1 = otherwise.
 
 set -uo pipefail
