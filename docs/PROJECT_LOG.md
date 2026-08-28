@@ -12,7 +12,8 @@ is a voice-driven Claude Code client with a sandboxed coding mode.
 mic ─ AVAudioEngine (voice processing / AEC, device-change recovery)
    ─ SpeechAnalyzer/SpeechTranscriber (on-device, macOS 26 API)
       ─ turn-taking: eager send (0.8s pause) + continuation repair
-         + barge-in (mic energy ~350ms, transcript backstop)
+         + barge-in (mic energy ~350ms, transcript backstop), switchable
+           live to speech-only or off (mic paused while Claude speaks)
          ─ claude -p (persistent stream-json session, resumable, per-chat
             model / workspace / capability / private-folder restrictions)
             ─ sentence-chunked TTS (persistent Kokoro MLX worker ~170ms/sentence)
@@ -27,7 +28,8 @@ mic ─ AVAudioEngine (voice processing / AEC, device-change recovery)
 - **SpeechChatApp** — SwiftUI macOS app (SwiftPM executable, no signing
   needed): multi-conversation sidebar, persisted transcripts, resumable
   claude sessions, Liquid Glass design, live partial line, quick controls
-  (model / capability / workspace), settings sheet, auditory cues.
+  (barge-in / mic mode / model / capability / workspace), settings sheet,
+  auditory cues.
 - **`SpeechChatCore`** — shared engine library behind both, governed by
   [ChatEngineAPI.md](ChatEngineAPI.md) (the contract that let parallel
   workflow agents build against each other without drift).
@@ -66,7 +68,9 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
   2026-08-25 while stall bugs were being chased. Candidate to re-enable.
 - **Speaker filtering**: the mic hears the whole room (Rain World deaths
   included). Push-to-talk rejected; voice fingerprinting is the plan of
-  record *only if* noisy-environment use becomes real. Quiet room assumed.
+  record *only if* noisy-environment use becomes real. Quiet room assumed —
+  with `BargeInMode.off` (2026-08-28) as the manual escape hatch for when it
+  isn't, which may be enough to keep fingerprinting deferred indefinitely.
 
 ## Plan forward (rough priority)
 
@@ -106,3 +110,19 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
   picker, smart pause, UI fixes); flight recorder added; device-change
   stall root-caused and fixed; smart pause disabled per user; duplication
   eliminated at the true source; auditory cues (sent / failure / recovery).
+- **2026-08-28 (barge-in modes, [#18](https://github.com/hevi-public/natter/issues/18))**
+  — turn-taking config became two enums that own their policy
+  (`MicMode.isGated` / `endpoints(micArmed:)`, new `BargeInMode`), replacing
+  the `energyBargeIn` Bool and the pattern-matching scattered across the
+  engine, the app and the CLI. `BargeInMode.off` takes the mic out of
+  interrupting entirely and holds the gate shut while reply audio plays, so
+  the recognizer never hears Claude at all. Changeable LIVE
+  (`ChatEngine.setBargeIn`) — the only config field that doesn't cost an
+  engine swap, because it's the one you reach for mid-reply. Probed against
+  a genuinely noisy room (music playing): the control run had the music
+  hijack an utterance through continuation repair twice, the `.off` run
+  played all five sentences untouched and dropped the echo that would have
+  self-barged (`barge-in off: mic ignored [spk=1 turn=0]`). Manual escape
+  hatch while [#4](https://github.com/hevi-public/natter/issues/4) (AEC/noise
+  false barge-in) and [#17](https://github.com/hevi-public/natter/issues/17)
+  (interrupted-TTS recovery) are open.

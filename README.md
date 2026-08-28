@@ -169,6 +169,14 @@ recognizer keeps running while Claude talks, and speech from you cuts the
 playback off (barge-in). Claude keeps conversation context via
 `claude -p --output-format json --resume <session_id>`.
 
+In a noisy room that backfires: the noise keeps cutting Claude off. The
+**Barge-in** control in the chat's button row (also `⌘B`, or `--barge-in` on
+the CLI) turns that down without restarting the session — **On** is the
+default, **Speech only** ignores noise but still reacts to words, and **Off**
+means nothing you say interrupts and the mic is paused outright while Claude
+speaks. The Interrupt button, typing, and the talk key still cut in at every
+setting.
+
 ## Tool approvals
 
 When Claude reaches for a tool the conversation hasn't granted — a shell

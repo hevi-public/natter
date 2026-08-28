@@ -14,7 +14,9 @@ public struct ChatConfig: Sendable {
     public var pauseSeconds: Double = 0.8         // silence that ends an utterance
     public var newThoughtSeconds: Double = 4.0    // continuation window after a send
     public var echoCancellation: Bool = true      // voice processing on the input node
-    public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
+    public var bargeIn: BargeInMode = .full       // may the MIC interrupt the assistant
+                                                  // (seed only — the engine owns it live)
+    public var micMode: MicMode = .open           // who decides the user's turn is over
     public var model: String? = nil               // claude model alias (opus|sonnet|haiku), nil = CLI default
     public var resumeSessionID: String? = nil     // resume an existing claude session
     public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
@@ -70,6 +72,31 @@ public enum SpeechType: String, Sendable, CaseIterable, Codable {
     /// skip any candidate equal to `conversationVoice`, so a user who already
     /// picked the alternate still hears a contrast.
     public func voice(engine: String, conversationVoice: String?) -> String?
+}
+
+/// The two turn-taking axes, each owning its own policy so the engine asks
+/// the mode a question instead of pattern-matching config fields inline.
+/// They stay separate on purpose: MicMode governs the USER's turn, BargeInMode
+/// the ASSISTANT's, and collapsing them yields a six-case product.
+public enum MicMode: String, Sendable, Codable, CaseIterable, Identifiable {
+    case open, pushToTalk = "ptt", toggle
+
+    var isGated: Bool                          // user opens the mic themselves
+    var isHoldToTalk: Bool                     // key-UP sends
+    func endpoints(micArmed: Bool) -> Bool     // does silence decide the send now?
+}
+
+/// Whether the MICROPHONE may end the assistant's turn. Explicit gestures —
+/// Interrupt, typing, the talk key / stem — cut in at EVERY level; this
+/// governs only what the mic may do on its own.
+public enum BargeInMode: String, Sendable, Codable, CaseIterable, Identifiable {
+    case full = "full"          // energy (~350ms) + transcript backstop. Default.
+    case speechOnly = "speech"  // words only; room noise can no longer trip it
+    case off = "off"            // nothing from the mic; mic paused during playback
+
+    var allowsSpeechInterrupt: Bool    // barge-in AND continuation repair
+    var allowsEnergyInterrupt: Bool    // the fast VAD path (was `energyBargeIn`)
+    var pausesMicWhileSpeaking: Bool   // gate held shut while reply audio plays
 }
 
 public enum ChatStatus: Sendable, Equatable {
@@ -189,6 +216,17 @@ Isolation rules that callers must respect:
 4. **Barge-in:** transcript text ≥ 4 chars or ~350ms of mic energy above 6×
    noise floor while `speaking` (energy path only when `echoCancellation`).
    Past the continuation window it interrupts; within it, it continues.
+   Both paths are governed by `BargeInMode`, which the app may change LIVE via
+   `setBargeIn(_:)` — the one setting that must not cost an engine swap, since
+   it is what the user reaches for when the room turns noisy (issue #18):
+   - `.speechOnly` drops the energy path only.
+   - `.off` means nothing the mic hears may interrupt, continue, or even
+     accumulate while `speaking || inTurn`: the transcript is dropped with a
+     rate-limited `barge-in off: mic ignored` line. Words kept there would
+     surface as a spurious follow-up turn the moment the reply ended.
+     Explicit gestures (`manualInterrupt`, `userText`, `micPress`) still
+     interrupt, and a parked permission ask still owns the next "yes"/"no",
+     because that interception sits ABOVE this branch.
 5. **Epoch invalidation:** bumping the epoch drops queued sentences and wavs;
    the play worker polls the epoch every 100ms rather than trusting
    completion callbacks. `AVAudioPlayerNode.scheduleFile` must be called with
@@ -212,6 +250,15 @@ Isolation rules that callers must respect:
    voices and this runs on the latency-critical actor.
 8. **No AEC fallback:** when `echoCancellation` is false, ignore mic input
    while speaking and for 2s after playback ends.
+8b. **Mic gate has TWO owners.** `micArmed` (the user's mic mode) and the
+   barge-in-off playback mute both close it, and `refreshMicGate()` is the only
+   writer — writing `micGate` directly drops whichever reason the writer
+   forgot. With `.off`, the gate shuts at `spokenStart` and reopens
+   `speechMuteTailSeconds` (0.4s) after the last `spokenEnd`, expired by the
+   tick loop. The tail is load-bearing: `speaking` flaps per SENTENCE, so
+   without it the gate flicks open in every inter-sentence gap. It is also why
+   the mute cannot get stuck — it decays even if a sentence fails to
+   synthesize and never reports an end.
 9. **Tool-permission approvals.** The claude subprocess runs with
    `--permission-prompt-tool stdio`, so a tool it may not use yet arrives as a
    `can_use_tool` control request instead of being auto-denied, and its turn

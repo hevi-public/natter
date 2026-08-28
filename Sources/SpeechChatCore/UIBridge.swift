@@ -39,7 +39,13 @@ public struct UISnapshot: Sendable {
     /// Mirror of the mic gate for the talk button. The gate itself is
     /// `micGate` (an NSLock'd flag read on the audio thread) — this value can
     /// lag without any effect on whether the mic is actually live.
+    /// False during reply playback when `bargeIn` is `.off`.
     public let micOpen: Bool
+
+    /// The engine's LIVE barge-in policy, which the app can change
+    /// mid-session without a rebuild — so `ChatConfig.bargeIn` is only ever
+    /// the seed, and this is what the UI must display.
+    public let bargeIn: BargeInMode
 
     public let claudeSessionID: String?
 
@@ -73,7 +79,7 @@ public struct UISnapshot: Sendable {
     public init(
         status: ChatStatus, transcript: [ChatTurn],
         transcriptRevision: UInt64, structureRevision: UInt64,
-        partialText: String, micOpen: Bool,
+        partialText: String, micOpen: Bool, bargeIn: BargeInMode,
         claudeSessionID: String?, activeModel: String?,
         pendingApprovals: [PermissionAsk],
         pendingSpeechText: String?,
@@ -85,6 +91,7 @@ public struct UISnapshot: Sendable {
         self.structureRevision = structureRevision
         self.partialText = partialText
         self.micOpen = micOpen
+        self.bargeIn = bargeIn
         self.claudeSessionID = claudeSessionID
         self.activeModel = activeModel
         self.pendingApprovals = pendingApprovals
@@ -170,6 +177,8 @@ public final class EngineViewModel: ObservableObject {
     @Published public private(set) var transcript: [ChatTurn]
     @Published public private(set) var partialText: String
     @Published public private(set) var micOpen: Bool
+    /// The engine's live barge-in policy — what the UI's control reflects.
+    @Published public private(set) var bargeIn: BargeInMode
     @Published public private(set) var claudeSessionID: String?
     /// The concrete model this session resolved to (see UISnapshot).
     @Published public private(set) var activeModel: String?
@@ -232,6 +241,7 @@ public final class EngineViewModel: ObservableObject {
         structureRevision = seed.structureRevision
         partialText = seed.partialText
         micOpen = seed.micOpen
+        bargeIn = seed.bargeIn
         claudeSessionID = seed.claudeSessionID
         activeModel = seed.activeModel
         pendingApprovals = seed.pendingApprovals
@@ -333,6 +343,7 @@ public final class EngineViewModel: ObservableObject {
         }
         if partialText != s.partialText { partialText = s.partialText }
         if micOpen != s.micOpen { micOpen = s.micOpen }
+        if bargeIn != s.bargeIn { bargeIn = s.bargeIn }
         if claudeSessionID != s.claudeSessionID { claudeSessionID = s.claudeSessionID }
         if activeModel != s.activeModel { activeModel = s.activeModel }
         if pendingApprovals != s.pendingApprovals { pendingApprovals = s.pendingApprovals }

@@ -225,7 +225,7 @@ struct ChatView: View {
         // bound for it too — without the check, typing "my chat" loses the
         // space and toggles the microphone instead.
         guard !model.isRenamingChat,
-              micMode != .open, running,
+              micMode.isGated, running,
               !draftFieldFocused || draftText.isEmpty,
               event.keyCode == 49 /* space */,
               event.modifierFlags.intersection([.command, .option, .control]).isEmpty
@@ -233,13 +233,13 @@ struct ChatView: View {
         switch event.type {
         case .keyDown:
             guard !event.isARepeat else { return nil }
-            if micMode == .pushToTalk {
+            if micMode.isHoldToTalk {
                 liveEngine.micPress()
             } else {
                 liveEngine.micToggle()
             }
         case .keyUp:
-            if micMode == .pushToTalk { liveEngine.micRelease() }
+            if micMode.isHoldToTalk { liveEngine.micRelease() }
         default:
             break
         }
@@ -523,14 +523,18 @@ struct ChatView: View {
         case .idle: return "Idle"
         case .starting: return "Starting…"
         case .listening:
-            guard micMode == .open || viewModel.micOpen else {
-                return micMode == .pushToTalk
+            guard !micMode.isGated || viewModel.micOpen else {
+                return micMode.isHoldToTalk
                     ? "Mic off — hold Space to talk"
                     : "Mic muted — press Space or the stem to talk"
             }
             return "Listening"
-        case .thinking: return "Thinking…"
-        case .speaking: return "Speaking"
+        case .thinking:
+            return viewModel.bargeIn == .off ? "Thinking… — mic ignored" : "Thinking…"
+        case .speaking:
+            // Without this the muted mic reads as a bug ("it stopped hearing
+            // me") rather than the setting the user chose.
+            return viewModel.bargeIn == .off ? "Speaking — mic paused" : "Speaking"
         case .failed(let message): return "Failed: \(message)"
         }
     }
@@ -567,7 +571,7 @@ struct ChatView: View {
                     .buttonStyle(.glass)
                     .tint(isRunning ? .red : .accentColor)
 
-                    if micMode != .open {
+                    if micMode.isGated {
                         talkButton
                     }
 
@@ -582,7 +586,7 @@ struct ChatView: View {
                     // space. In gated mic modes Space belongs to the talk key
                     // (the NSEvent monitor above).
                     .keyboardShortcut(
-                        (draftFieldFocused || model.isRenamingChat || micMode != .open)
+                        (draftFieldFocused || model.isRenamingChat || micMode.isGated)
                             ? nil : KeyboardShortcut(.space, modifiers: [])
                     )
                     .buttonStyle(.glass)
@@ -633,7 +637,7 @@ struct ChatView: View {
 
     @ViewBuilder
     private var talkButton: some View {
-        if micMode == .pushToTalk {
+        if micMode.isHoldToTalk {
             talkLabel(viewModel.micOpen ? "Talking…" : "Hold to Talk")
                 .gesture(
                     DragGesture(minimumDistance: 0)
@@ -676,6 +680,22 @@ struct ChatView: View {
     /// the global defaults.
     private var quickConfigControls: some View {
         HStack(spacing: 8) {
+            // Deliberately in the always-visible controls row rather than the
+            // settings sheet: this is the switch you reach for the moment the
+            // room gets noisy, mid-reply (issue #18). It is also the only one
+            // here that does NOT rebuild the engine.
+            Picker(selection: bargeInBinding) {
+                ForEach(BargeInMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            } label: {
+                Label("Barge-in",
+                      systemImage: model.currentBargeIn == .off ? "ear.slash" : "ear")
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .help(bargeInHint)
+
             Picker(selection: micModeBinding) {
                 ForEach(MicMode.allCases) { mode in
                     Text(mode.displayName).tag(mode)
@@ -750,6 +770,24 @@ struct ChatView: View {
                 model.applyToSelectedChat(cfg)
             }
         )
+    }
+
+    private var bargeInBinding: Binding<BargeInMode> {
+        Binding(
+            get: { model.currentBargeIn },
+            set: { newMode in
+                guard model.currentBargeIn != newMode else { return }
+                model.setBargeIn(newMode)
+            }
+        )
+    }
+
+    private var bargeInHint: String {
+        switch model.currentBargeIn {
+        case .full: return "Talking over Claude interrupts it (⌘B to turn off)"
+        case .speechOnly: return "Only recognized words interrupt, not noise (⌘B to turn off)"
+        case .off: return "Claude finishes its reply; the mic is paused while it speaks (⌘B to turn back on)"
+        }
     }
 
     private var micModeBinding: Binding<MicMode> {

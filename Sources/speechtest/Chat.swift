@@ -23,7 +23,16 @@ func runChat(_ args: [String]) async throws {
         config.newThoughtSeconds = window
     }
     config.echoCancellation = opts.named["aec"] != "off"
-    config.energyBargeIn = opts.named["vad"] != "off"
+    // Whether the MIC may interrupt a reply. `--vad off` is the old name for
+    // "no fast energy path", which is exactly what `speech` means now.
+    if let mode = opts.named["barge-in"] {
+        guard let parsed = BargeInMode(rawValue: mode) else {
+            throw CLIError("unknown --barge-in '\(mode)' (full | speech | off)")
+        }
+        config.bargeIn = parsed
+    } else if opts.named["vad"] == "off" {
+        config.bargeIn = .speechOnly
+    }
     // Turn-taking control: open (endpointing), ptt / toggle (user-gated mic).
     // In a terminal there are no key-up events, so both gated modes behave as
     // toggle: Space opens the mic, Space again closes it and sends.
@@ -68,6 +77,15 @@ private func runChatLoop(config configIn: ChatConfig) async throws {
         permissions.record(ask, decision: decision)
         return true
     }
+    // Cycled live by the `b` key / a bare `b` line — the headless way to
+    // exercise the runtime path that the app's picker drives.
+    var bargeIn = config.bargeIn
+    @MainActor func cycleBargeIn() {
+        let all = BargeInMode.allCases
+        bargeIn = all[(all.firstIndex(of: bargeIn)! + 1) % all.count]
+        engine.setBargeIn(bargeIn)
+        print("\nbarge-in: \(bargeIn.rawValue)")
+    }
     let renderer = TerminalChatRenderer()
     let (quitEvents, quitBuilder) = AsyncStream<Void>.makeStream()
 
@@ -97,7 +115,7 @@ private func runChatLoop(config configIn: ChatConfig) async throws {
         throw CLIError(message)
     }
 
-    print("chat ready (tts: \(config.ttsEngine), streaming claude session, echo cancellation: \(config.echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"))")
+    print("chat ready (tts: \(config.ttsEngine), streaming claude session, echo cancellation: \(config.echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"), barge-in: \(config.bargeIn.rawValue))")
     if config.micMode == .open {
         print("speak when ready; pause \(String(format: "%.1f", config.pauseSeconds))s (or Space) to send — keep talking to continue your thought; talk over the bot to interrupt; Return to quit\n")
     } else if config.micMode == .toggle {
@@ -144,7 +162,9 @@ private func runChatLoop(config configIn: ChatConfig) async throws {
                 }
                 await MainActor.run {
                     if trimmed.isEmpty {
-                        config.micMode == .open ? engine.sendNow() : engine.micToggle()
+                        config.micMode.isGated ? engine.micToggle() : engine.sendNow()
+                    } else if trimmed == "b" {
+                        cycleBargeIn()
                     } else if let decision = approvalDecision(forKey: trimmed),
                               answerApproval(decision) {
                         // A parked approval owns a bare y/a/n line; anything
@@ -171,12 +191,14 @@ private func runChatLoop(config configIn: ChatConfig) async throws {
             switch byte {
             case 0x20:
                 await MainActor.run {
-                    if config.micMode == .open {
-                        engine.sendNow()
-                    } else {
+                    if config.micMode.isGated {
                         engine.micToggle()
+                    } else {
+                        engine.sendNow()
                     }
                 }
+            case UInt8(ascii: "b"):
+                await MainActor.run { cycleBargeIn() }
             case 0x0A, 0x0D, UInt8(ascii: "q"):
                 quitBuilder.yield(())
                 return
