@@ -29,7 +29,7 @@ mic ─ AVAudioEngine (voice processing / AEC, device-change recovery)
   needed): multi-conversation sidebar, persisted transcripts, resumable
   claude sessions, Liquid Glass design, live partial line, quick controls
   (barge-in / mic mode / model / capability / workspace), settings sheet,
-  auditory cues.
+  auditory cues (session / turn / tool-approval families).
 - **`SpeechChatCore`** — shared engine library behind both, governed by
   [ChatEngineAPI.md](ChatEngineAPI.md) (the contract that let parallel
   workflow agents build against each other without drift).
@@ -126,3 +126,20 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
   hatch while [#4](https://github.com/hevi-public/natter/issues/4) (AEC/noise
   false barge-in) and [#17](https://github.com/hevi-public/natter/issues/17)
   (interrupted-TTS recovery) are open.
+- **2026-08-28 (approval cues, [#23](https://github.com/hevi-public/natter/issues/23))**
+  — the tool-approval loop became audible end to end. It used to make exactly
+  one sound (the ask) and then go silent through the two moments that actually
+  need feedback: a soft `Ping` now starts 1.5s after the question and repeats every 2.5s
+  while the ask is parked, and
+  `resolve` opens with `Glass` (approved) or `Funk` (denied) before the
+  subprocess round trip, on all three answer paths. The hold cue rides the
+  0.25s tick above its `!inTurn` guard (a parked ask holds the turn open) and
+  is bounded at 2 min — NSSound bypasses the audio graph, so AEC does not
+  cancel it and the live mic hears every tick. That bound is a duration, not
+  a tick count, so retuning the rhythm cannot silently change how long the
+  app waits on you. Two silences kept on purpose:
+  an auto-approval was never parked, and teardown has no one left to tell.
+  `Earcons.Cue` went hierarchical at the same time
+  (`.session` / `.turn` / `.approval`), which is what makes the four approval
+  sounds read as one family instead of the ninth entry in a flat list; the
+  Settings toggle stopped enumerating cue names it could no longer fit.

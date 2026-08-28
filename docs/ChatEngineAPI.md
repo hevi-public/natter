@@ -264,7 +264,7 @@ Isolation rules that callers must respect:
    `can_use_tool` control request instead of being auto-denied, and its turn
    PARKS until answered (verified: a 20s hold then allow still ran the tool in
    the same turn). Asks queue in `pendingApprovals`; the first is announced
-   aloud and cued with `Earcons.approvalNeeded`. Rules:
+   aloud and cued with `Earcons.approval(.requested)`. Rules:
    - A tool in `alwaysAllowed` (seeded from `alwaysAllowedTools`, grown by
      `.allowAlways`) is answered immediately and recorded as a notice turn —
      an automatic approval is never invisible.
@@ -285,6 +285,33 @@ Isolation rules that callers must respect:
      left waiting and a resumed session has no dangling `tool_use`.
    - Denial is a normal outcome: the model gets the message as a tool result
      and continues; the turn still ends with `is_error = false`.
+   - **The approval loop is audible end to end**, because silence at any of
+     its three points is ambiguous eyes-free (waiting? registered? which
+     way?). `.approval(.requested)` on arrival; `.approval(.waiting)` softly
+     1.5s after the announcement stops and every 2.5s after that while parked; `.approval(.granted)` / `.approval(.denied)` at
+     the top of `resolve`, BEFORE the `respond()` round trip, so the
+     confirmation follows the user's "yes" closely enough to read as an
+     answer to it. All three answer paths (voice, typed, card) funnel through
+     `resolve`, so there is exactly one place that cue lives.
+   - The hold cue rides the 0.25s tick and sits ABOVE its
+     `guard !speaking, !inTurn` — a parked ask holds the turn open, so
+     nothing past that guard runs while the user is being waited on. It is
+     rescheduled to `approvalHoldCueLeadIn` on every `spokenEnd` (`speaking`
+     flaps per SENTENCE, so `!speaking` alone would drop a tick into an
+     inter-sentence gap of the announcement; queued sentences are ~10ms
+     apart, so the lead-in clears them). The lead-in is shorter than the
+     interval on purpose: a full interval of silence after the question
+     reads as nothing-is-happening rather than you-are-being-waited-on and bounded by `approvalHoldCueWindow` (2 min): NSSound
+     bypasses the audio graph, so AEC does NOT cancel it and the recognizer
+     hears every tick. That bound is a DURATION, not a tick count, so
+     retuning `approvalHoldCueInterval` changes only the rhythm and not how
+     long the app waits on the user. `rearmApprovalHoldCue()` is its single
+     writer, the same rule `refreshMicGate()` follows.
+   - Two deliberate silences. An `alwaysAllowed` auto-approval gets NO cue —
+     nothing was ever parked, so there is no waiting state to resolve, and
+     the notice turn already records it. `denyPendingApprovals` cues once for
+     the batch and only when `note != nil`: an interruption that also refused
+     a tool must not be silent, but teardown has no one left to tell.
 
 ## Target layout
 

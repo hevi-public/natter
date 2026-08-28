@@ -24,6 +24,10 @@ EXPECT_ASK = os.environ.get("SPEECHCHAT_EXPECT_ASK", "1") != "0"
 # processing on, the engine's own AEC cancels the `say` output and the mic
 # hears nothing at all (verified).
 ANSWER_MODE = os.environ.get("SPEECHCHAT_ANSWER_MODE", "typed")
+# Seconds to sit on the prompt before answering. The point of a hold is the
+# "waiting for your approval" cue, which only exists once the ask has been
+# parked a while — an instant answer never sees it.
+HOLD = float(os.environ.get("SPEECHCHAT_HOLD", "0"))
 VOICE_WORD = {"y": "yes", "a": "always allow", "n": "no"}
 
 # --mic toggle starts with the mic gated shut, so room audio cannot barge in
@@ -76,7 +80,9 @@ if not saw_prompt.wait(ASK_TIMEOUT):
     proc.wait(timeout=20)
     sys.exit(1)
 print(f"[driver] prompt seen at t+{time.time() - start:.1f}s, answering '{ANSWER}'"
-      f" ({ANSWER_MODE})", flush=True)
+      f" ({ANSWER_MODE}) after {HOLD:.0f}s hold", flush=True)
+if HOLD:
+    time.sleep(HOLD)
 if ANSWER_MODE == "voice":
     # Wait out the spoken announcement (and, with --aec off, the 2s echo
     # cooldown that follows it) before talking over it.
