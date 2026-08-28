@@ -54,7 +54,9 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         config.workspaceDirectory = workspaceDirectory
         config.capability = capability ?? .readOnly
         config.privateFolders = privateFolders ?? ChatConfig.defaultPrivateFolders
-        config.model = model
+        // Pre-alias snapshots hold exact ids; fold them onto a tier so the
+        // picker still has a row to select. (nil = follow the default.)
+        config.model = ModelCatalog.normalized(model)
         config.auditoryCues = auditoryCues ?? true
         config.micMode = micMode.flatMap(MicMode.init(rawValue:)) ?? .open
         return config

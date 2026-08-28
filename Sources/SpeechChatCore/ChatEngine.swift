@@ -13,7 +13,9 @@ public struct ChatConfig: Sendable {
     public var newThoughtSeconds: Double = 4.0    // continuation window after a send
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
-    public var model: String? = nil               // claude model alias, nil = CLI default
+    public var model: String? = nil               // exact claude model id; nil = the
+                                                  // caller's default (CLI: no --model
+                                                  // flag; app: the configured default)
     public var auditoryCues: Bool = true          // soft sounds for the conversation states
     public var resumeSessionID: String? = nil     // resume an existing claude session
     public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
@@ -136,6 +138,10 @@ public actor ChatEngine {
     /// session's init event arrives (same id when resuming). Reaches the app
     /// through UISnapshot / EngineFinalState.
     private var claudeSessionID: String? { didSet { uiDirty = true } }
+    /// What the CLI resolved this session's model to, from the init event.
+    /// The app launches by alias ("sonnet"), so this is the only place the
+    /// concrete id (and hence which generation is running) can be learned.
+    private var activeModel: String? { didSet { uiDirty = true } }
     /// Tool-permission asks parked on the user, oldest first. The claude
     /// subprocess is blocked on each one, so this list is the difference
     /// between "waiting for you" and "stuck".
@@ -235,6 +241,7 @@ public actor ChatEngine {
             partialText: pending ?? "",
             micOpen: true,
             claudeSessionID: nil,
+            activeModel: nil,
             pendingApprovals: [],
             pendingSpeechText: pending,
             seq: 0,                    // first real emission is 1 (see apply's seq guard)
@@ -281,7 +288,7 @@ public actor ChatEngine {
         case micRelease
         case micToggle
         case userText(String)
-        case claudeReady(session: String)
+        case claudeReady(session: String, model: String?)
         case claudeDelta(String)
         case claudeBlockDone
         case claudeToolUse(name: String)
@@ -486,8 +493,8 @@ public actor ChatEngine {
             log("key  micToggle")
         case .userText(let text):
             log("text \(String(text.prefix(60)))")
-        case .claudeReady(let session):
-            log("clde ready \(session.prefix(8))")
+        case .claudeReady(let session, let model):
+            log("clde ready \(session.prefix(8)) model=\(model ?? "?")")
         case .claudeBlockDone:
             log("clde blockDone")
         case .claudeToolUse(let name):
@@ -857,7 +864,8 @@ public actor ChatEngine {
         tasks.append(Task.detached(priority: .userInitiated) {
             for await streamEvent in claude.events {
                 switch streamEvent {
-                case .ready(let session): eventBuilder.yield(.claudeReady(session: session))
+                case .ready(let session, let model):
+                    eventBuilder.yield(.claudeReady(session: session, model: model))
                 case .delta(let text): eventBuilder.yield(.claudeDelta(text))
                 case .blockDone: eventBuilder.yield(.claudeBlockDone)
                 case .toolUse(let name): eventBuilder.yield(.claudeToolUse(name: name))
@@ -1202,6 +1210,7 @@ public actor ChatEngine {
             partialText: partialText,
             micOpen: micOpen,
             claudeSessionID: claudeSessionID,
+            activeModel: activeModel,
             pendingApprovals: pendingApprovals,
             pendingSpeechText: pendingSpeechText,
             seq: snapshotSeq,
@@ -1673,10 +1682,11 @@ public actor ChatEngine {
             cueIfSpeechFinished()
             if running, !speaking { status = .listening }
 
-        case .claudeReady(let session):
+        case .claudeReady(let session, let model):
             // Arrives on every init event: resume keeps the same id, a fresh
             // session delivers a new one.
             claudeSessionID = session
+            if let model { activeModel = model }
 
         case .claudeFailed(let reason):
             failAndStop("claude process died: \(reason)")

@@ -7,22 +7,34 @@ import SpeechChatCore
 struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: ChatConfig
+    /// Not part of `draft`: which model "Default" maps to is an app-level
+    /// preference, not a property of this conversation's engine. It still
+    /// travels with Apply like the rest of the form.
+    @State private var draftDefaultModel: String
     /// Tool-permission rules are NOT part of the ChatConfig draft: they are
     /// global and take effect immediately, with no Apply and no engine swap.
     @ObservedObject var permissions: ToolPermissionStore
 
-    private let onApply: (ChatConfig) -> Void
+    /// What the selected chat's session reported it is actually running —
+    /// read-only, and nil until that chat has started one.
+    private let activeModel: String?
+
+    private let onApply: (ChatConfig, String) -> Void
     private let onRevoke: (String) -> Void
 
     private static let engines = ["kokoro", "qwen", "apple"]
 
     init(
         config: ChatConfig,
+        defaultModel: String,
+        activeModel: String?,
         permissions: ToolPermissionStore,
         onRevoke: @escaping (String) -> Void,
-        onApply: @escaping (ChatConfig) -> Void
+        onApply: @escaping (ChatConfig, String) -> Void
     ) {
         _draft = State(initialValue: config)
+        _draftDefaultModel = State(initialValue: defaultModel)
+        self.activeModel = activeModel
         self.permissions = permissions
         self.onRevoke = onRevoke
         self.onApply = onApply
@@ -88,6 +100,36 @@ struct SettingsSheet: View {
                 }
 
                 Section {
+                    Picker("Default model", selection: $draftDefaultModel) {
+                        ForEach(ModelCatalog.all) { choice in
+                            Text(choice.name).tag(choice.id)
+                        }
+                    }
+                    HStack {
+                        Text("This chat is running")
+                        Spacer()
+                        Text(activeModel ?? "not started yet")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } header: {
+                    Text("Model")
+                } footer: {
+                    Text(
+                        "New chats start on this model, and so does every chat whose picker "
+                        + "shows \"(Default)\" — this one right away, the others next time you "
+                        + "open them. A single chat can be pointed somewhere else from the "
+                        + "model picker above the message field.\n\n"
+                        + "Each choice is a tier rather than a fixed version, so a chat always "
+                        + "gets the newest model in it — the line above is the one this "
+                        + "session actually got."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+
+                Section {
                     HStack {
                         Text(workspaceLabel)
                             .lineLimit(1)
@@ -135,7 +177,7 @@ struct SettingsSheet: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Apply") {
-                    onApply(draft)
+                    onApply(draft, draftDefaultModel)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

@@ -75,10 +75,12 @@ struct ChatView: View {
         .sheet(isPresented: $showingSettings) {
             SettingsSheet(
                 config: model.effectiveConfig,
+                defaultModel: model.preferences.defaultModel,
+                activeModel: viewModel.activeModel,
                 permissions: model.permissions,
                 onRevoke: { model.revokeAlwaysAllow($0) }
-            ) { newConfig in
-                model.apply(config: newConfig)
+            ) { newConfig, newDefaultModel in
+                model.apply(config: newConfig, defaultModel: newDefaultModel)
             }
         }
         .onAppear { installKeyMonitor() }
@@ -685,14 +687,16 @@ struct ChatView: View {
             .fixedSize()
 
             Picker(selection: modelBinding) {
-                ForEach(ChatView.modelChoices, id: \.alias) { choice in
-                    Text(choice.name).tag(choice.alias)
+                ForEach(ModelCatalog.all) { choice in
+                    Text(ModelCatalog.menuTitle(for: choice, default: model.preferences.defaultModel))
+                        .tag(choice.id)
                 }
             } label: {
                 Label("Model", systemImage: "cpu")
             }
             .pickerStyle(.menu)
             .fixedSize()
+            .help(runningModelHint)
 
             Picker(selection: capabilityBinding) {
                 ForEach(CapabilityLevel.allCases) { level in
@@ -720,25 +724,27 @@ struct ChatView: View {
         }
     }
 
-    /// Aliases understood by `claude --model`; "" means no flag, i.e. the
-    /// user's Claude Code default model.
-    // Exact model IDs, not aliases: alias resolution (and the settings.json
-    // default "claude-fable-5[1m]") started 404ing after an account re-login
-    // (2026-08-25), while exact IDs kept working.
-    private static let modelChoices: [(name: String, alias: String)] = [
-        ("Default", ""),          // no --model flag → ~/.claude/settings.json "model"
-        ("Fable 5", "claude-fable-5"),
-        ("Opus 5", "claude-opus-5"),
-        ("Sonnet 5", "claude-sonnet-5"),
-        ("Haiku 4.5", "claude-haiku-4-5-20251001"),
-    ]
+    /// The menu has no separate "Default" row (it would list the default
+    /// model twice): the row marked "(Default)" IS the follow-the-default
+    /// row. So a chat that hasn't pinned a model reads as whichever model is
+    /// currently the default, and picking that row stores nil — following the
+    /// default — rather than pinning the same id.
+    /// The rows name a tier, not a version — only the session's init event
+    /// says which model actually answered. On hover, because the row itself
+    /// has to stay short enough for the toolbar.
+    private var runningModelHint: String {
+        guard let active = viewModel.activeModel else {
+            return "Model — confirmed once this chat starts a session."
+        }
+        return "Running \(active)"
+    }
 
     private var modelBinding: Binding<String> {
         Binding(
-            get: { model.effectiveConfig.model ?? "" },
-            set: { newAlias in
+            get: { model.effectiveConfig.model ?? model.preferences.defaultModel },
+            set: { newID in
                 var cfg = model.effectiveConfig
-                let newModel = newAlias.isEmpty ? nil : newAlias
+                let newModel = newID == model.preferences.defaultModel ? nil : newID
                 guard cfg.model != newModel else { return }
                 cfg.model = newModel
                 model.applyToSelectedChat(cfg)

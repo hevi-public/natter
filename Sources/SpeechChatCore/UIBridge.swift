@@ -43,6 +43,11 @@ public struct UISnapshot: Sendable {
 
     public let claudeSessionID: String?
 
+    /// The concrete model id the CLI reported for this session, nil until its
+    /// init event arrives. The launch argument may be an alias, so this is
+    /// what "which model am I actually talking to" has to be read from.
+    public let activeModel: String?
+
     /// Tool-permission requests parked on the user's answer, oldest first.
     /// The claude subprocess is blocked on each of these, so a non-empty
     /// list means the conversation is waiting, not stuck.
@@ -69,7 +74,8 @@ public struct UISnapshot: Sendable {
         status: ChatStatus, transcript: [ChatTurn],
         transcriptRevision: UInt64, structureRevision: UInt64,
         partialText: String, micOpen: Bool,
-        claudeSessionID: String?, pendingApprovals: [PermissionAsk],
+        claudeSessionID: String?, activeModel: String?,
+        pendingApprovals: [PermissionAsk],
         pendingSpeechText: String?,
         seq: UInt64, emittedAt: Date
     ) {
@@ -80,6 +86,7 @@ public struct UISnapshot: Sendable {
         self.partialText = partialText
         self.micOpen = micOpen
         self.claudeSessionID = claudeSessionID
+        self.activeModel = activeModel
         self.pendingApprovals = pendingApprovals
         self.pendingSpeechText = pendingSpeechText
         self.seq = seq
@@ -164,6 +171,8 @@ public final class EngineViewModel: ObservableObject {
     @Published public private(set) var partialText: String
     @Published public private(set) var micOpen: Bool
     @Published public private(set) var claudeSessionID: String?
+    /// The concrete model this session resolved to (see UISnapshot).
+    @Published public private(set) var activeModel: String?
     /// Tool approvals waiting on the user, oldest first. Published: the
     /// approval card and the CLI renderer both key off it, and it changes
     /// only when an ask arrives or is answered.
@@ -224,6 +233,7 @@ public final class EngineViewModel: ObservableObject {
         partialText = seed.partialText
         micOpen = seed.micOpen
         claudeSessionID = seed.claudeSessionID
+        activeModel = seed.activeModel
         pendingApprovals = seed.pendingApprovals
         pendingSpeechText = seed.pendingSpeechText
         lastAppliedSeq = seed.seq
@@ -324,6 +334,7 @@ public final class EngineViewModel: ObservableObject {
         if partialText != s.partialText { partialText = s.partialText }
         if micOpen != s.micOpen { micOpen = s.micOpen }
         if claudeSessionID != s.claudeSessionID { claudeSessionID = s.claudeSessionID }
+        if activeModel != s.activeModel { activeModel = s.activeModel }
         if pendingApprovals != s.pendingApprovals { pendingApprovals = s.pendingApprovals }
         pendingSpeechText = s.pendingSpeechText           // plain var, no publish
     }
