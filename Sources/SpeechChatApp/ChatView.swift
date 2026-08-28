@@ -13,6 +13,10 @@ struct ChatView: View {
     @State private var draftText = ""
     @State private var showingSettings = false
     @State private var showingFolderPicker = false
+    /// Seeded at the bottom edge so a chat opens on its newest turn — this
+    /// view's identity is the conversation id (SpeechChatApp.swift), so the
+    /// seed re-applies on every chat switch, not just at launch.
+    @State private var scrollPosition = ScrollPosition(edge: .bottom)
     @State private var isPinnedToBottom = true
     @State private var keyMonitor: Any?
     @State private var talkButtonPressed = false
@@ -250,78 +254,93 @@ struct ChatView: View {
 
     private var transcriptScrollView: some View {
         GeometryReader { outer in
-            ScrollViewReader { scrollProxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(viewModel.transcript) { turn in
-                            turnRow(turn, maxBubbleWidth: outer.size.width * 0.65)
-                                .id(turn.id)
-                                .transition(.asymmetric(
-                                    insertion: .move(edge: .bottom).combined(with: .opacity),
-                                    removal: .opacity
-                                ))
-                        }
-                    }
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .scrollIndicators(.hidden)
-                // Animate only structural changes (turns added/removed), not
-                // every streamed text delta — keying on the full transcript
-                // restarted a 0.25s layout animation on each delta while a
-                // reply streamed, which is visible jank.
-                .animation(.snappy(duration: 0.25), value: viewModel.transcript.map(\.id))
-                .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { oldGeometry, newGeometry in
-                    // Content growth (a streaming reply, a new bubble) moves
-                    // the bottom away from the viewport before the pin-scroll
-                    // catches up — if that height change were allowed to
-                    // unpin, the auto-follow would stop after the first
-                    // delta. Only user scrolling (height unchanged) may
-                    // change the pin.
-                    guard oldGeometry.contentSize.height == newGeometry.contentSize.height else { return }
-                    isPinnedToBottom = newGeometry.contentOffset.y
-                        >= newGeometry.contentSize.height - newGeometry.containerSize.height - 60
-                }
-                .onChange(of: viewModel.transcript) { oldValue, newValue in
-                    // Render-leg confirmation: this closure runs inside a
-                    // SwiftUI update transaction, so reaching it proves the
-                    // view graph consumed the applied transcript. BEFORE the
-                    // guard — the proof must stand even when unpinned.
-                    viewModel.noteRenderPass()
-                    guard let last = newValue.last, isPinnedToBottom else { return }
-                    if oldValue.map(\.id) != newValue.map(\.id) {
-                        // A turn was added/removed: animate the scroll to it.
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            scrollProxy.scrollTo(last.id, anchor: .bottom)
-                        }
-                    } else {
-                        // Streaming delta in an existing turn: keep pinned to
-                        // the bottom, but without spinning up (and repeatedly
-                        // restarting) a scroll animation per delta.
-                        scrollProxy.scrollTo(last.id, anchor: .bottom)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(viewModel.transcript) { turn in
+                        turnRow(turn, maxBubbleWidth: outer.size.width * 0.65)
+                            .id(turn.id)
+                            .transition(.asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity),
+                                removal: .opacity
+                            ))
                     }
                 }
-                .onAppear {
-                    guard let last = viewModel.transcript.last else { return }
-                    scrollProxy.scrollTo(last.id, anchor: .bottom)
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if !isPinnedToBottom && !viewModel.transcript.isEmpty {
-                        jumpToBottomButton(scrollProxy: scrollProxy)
-                            .padding(10)
-                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                    }
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+            // Animate only structural changes (turns added/removed), not
+            // every streamed text delta — keying on the full transcript
+            // restarted a 0.25s layout animation on each delta while a
+            // reply streamed, which is visible jank.
+            .animation(.snappy(duration: 0.25), value: viewModel.transcript.map(\.id))
+            .scrollPosition($scrollPosition)
+            // FOLLOW. Keyed on the layout SETTLING AT A NEW SIZE rather than on
+            // the transcript value: that single rule covers streamed deltas, new
+            // turns, window resizes and the partial/approval slots resizing the
+            // viewport — and it runs after layout, so the bottom it scrolls to is
+            // the real one (scrolling from onChange(of: transcript) targeted the
+            // pre-growth geometry and always landed short).
+            // Observing only the two heights — never the offset — is what keeps
+            // this from feeding itself: scrolling to the bottom changes neither.
+            .onScrollGeometryChange(for: TranscriptMetrics.self) {
+                TranscriptMetrics(content: $0.contentSize.height, container: $0.containerSize.height)
+            } action: { _, _ in
+                guard isPinnedToBottom else { return }
+                scrollPosition.scrollTo(edge: .bottom)
+            }
+            // UNPIN, signal 1 of 2: the scroll phase. Only a person's scroll may
+            // move the pin. Geometry alone CANNOT be used here — measured: while
+            // a reply streams, the offset lags the content it is chasing and the
+            // turn-insertion animation briefly walks it backwards, so "not at the
+            // bottom with the heights holding still" describes an ordinary
+            // mid-follow frame just as well as a user scroll. That is the old
+            // code's bug: it unpinned itself ~2s into the first reply and the
+            // follow never came back.
+            .onScrollPhaseChange { oldPhase, newPhase, context in
+                guard newPhase.isUserDriven || (newPhase == .idle && oldPhase.isUserDriven) else { return }
+                isPinnedToBottom = context.geometry.isAtBottom
+            }
+            // UNPIN, signal 2 of 2: SwiftUI's own "the user took the wheel" flag,
+            // in case AppKit reports no user-driven phase for some input device.
+            // Safe to add precisely because it is inert while the app scrolls —
+            // measured at zero of every geometry frame across a streamed
+            // conversation — so it cannot reintroduce the self-unpin above.
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
+                guard scrollPosition.isPositionedByUser,
+                      old.contentSize.height == new.contentSize.height,
+                      old.containerSize.height == new.containerSize.height else { return }
+                isPinnedToBottom = new.isAtBottom
+            }
+            .onChange(of: viewModel.transcript) { _, _ in
+                // Render-leg confirmation: this closure runs inside a SwiftUI
+                // update transaction, so reaching it proves the view graph
+                // consumed the applied transcript. Unconditional — and no longer
+                // shared with the scroll, which the FOLLOW rule above owns.
+                viewModel.noteRenderPass()
+            }
+            .onAppear { scrollPosition.scrollTo(edge: .bottom) }
+            .overlay(alignment: .bottomTrailing) {
+                if !isPinnedToBottom && !viewModel.transcript.isEmpty {
+                    jumpToBottomButton
+                        .padding(10)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
+            // The overlay's transition needs a driver; nothing else animates
+            // this state, so without it the button popped in and out.
+            .animation(.easeOut(duration: 0.15), value: isPinnedToBottom)
         }
     }
 
-    private func jumpToBottomButton(scrollProxy: ScrollViewProxy) -> some View {
+    private var jumpToBottomButton: some View {
         Button {
-            guard let last = viewModel.transcript.last else { return }
-            withAnimation(.easeOut(duration: 0.25)) {
-                scrollProxy.scrollTo(last.id, anchor: .bottom)
-            }
+            // Un-animated on purpose. Both unpin signals should filter an
+            // animated jump out, but an animated one walks the offset across
+            // frames that look exactly like a user scroll if either ever fails
+            // to — and this is the same instant jump the streaming follow makes,
+            // so the two agree rather than needing to be told apart.
+            scrollPosition.scrollTo(edge: .bottom)
             isPinnedToBottom = true
         } label: {
             Image(systemName: "arrow.down")
@@ -835,6 +854,34 @@ struct ChatView: View {
         guard !trimmed.isEmpty else { return }
         engine.sendText(trimmed)
         draftText = ""
+    }
+}
+
+// MARK: - Scroll-follow support
+
+/// The only two numbers the transcript's follow rule reacts to. Deliberately
+/// excludes `contentOffset`: including it would make every programmatic scroll
+/// retrigger the scroll that caused it.
+private struct TranscriptMetrics: Equatable {
+    var content: CGFloat
+    var container: CGFloat
+}
+
+private extension ScrollPhase {
+    /// Phases a person causes. `.animating` — a programmatic scroll — is
+    /// deliberately absent: the pin must never be re-derived from geometry the
+    /// view itself is in the middle of changing.
+    var isUserDriven: Bool {
+        self == .tracking || self == .interacting || self == .decelerating
+    }
+}
+
+private extension ScrollGeometry {
+    /// Within a bubble's worth of the end of the content. `visibleRect` is used
+    /// rather than `contentOffset` + `containerSize` because it already accounts
+    /// for the scroll view's content insets.
+    var isAtBottom: Bool {
+        visibleRect.maxY >= contentSize.height - 40
     }
 }
 
