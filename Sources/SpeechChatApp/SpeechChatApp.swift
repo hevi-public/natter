@@ -112,5 +112,16 @@ struct SpeechChatApp: App {
         }
         .defaultSize(width: 900, height: 560)
         .windowResizability(.contentSize)
+        .commands {
+            // In the menu bar rather than hidden behind the controls row, so
+            // the shortcut is discoverable — and so it still works while a
+            // text field owns focus. The title is deliberately static: it
+            // hangs off the engine's live value, which this builder does not
+            // observe, so a state-dependent label would go stale.
+            CommandGroup(after: .toolbar) {
+                Button("Toggle Barge-in") { model.toggleBargeIn() }
+                    .keyboardShortcut("b", modifiers: [.command])
+            }
+        }
     }
 }

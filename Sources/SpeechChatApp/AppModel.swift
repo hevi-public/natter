@@ -279,8 +279,52 @@ final class AppModel: ObservableObject {
             preferences.defaultModel = defaultModel
             preferencesStore.save(preferences)
         }
+        // Barge-in is the one field the engine takes live, so a sheet whose
+        // ONLY change is barge-in must not restart the session. Compared via
+        // the snapshot because ChatConfig isn't Equatable — and the snapshot
+        // is exactly the set of fields the sheet can edit.
+        var withoutBargeIn = newConfig
+        withoutBargeIn.bargeIn = effectiveConfig.bargeIn
+        if ConversationConfigSnapshot(withoutBargeIn) == ConversationConfigSnapshot(effectiveConfig) {
+            config = newConfig
+            setBargeIn(newConfig.bargeIn)
+            return
+        }
         config = newConfig
         applyToSelectedChat(newConfig)
+    }
+
+    /// The barge-in setting the UI must show and toggle from.
+    ///
+    /// Deliberately the CONFIG, not `viewModel.bargeIn`: the engine's live
+    /// value only moves while an engine is running, so a picker bound to it
+    /// is frozen at the seed in a stopped chat and snaps back on every
+    /// selection (field bug). `setBargeIn` writes the config synchronously
+    /// and the engine follows, so this is correct in both states — and it is
+    /// what the mic-mode / model / capability pickers already read.
+    var currentBargeIn: BargeInMode { effectiveConfig.bargeIn }
+
+    /// ⌘B / menu: straight to off and back, skipping `.speechOnly` — the
+    /// picker in the controls row is right there for the middle setting, and
+    /// the shortcut exists for the moment the room gets loud mid-reply.
+    func toggleBargeIn() {
+        setBargeIn(currentBargeIn == .off ? .full : .off)
+    }
+
+    /// The one config field with a live path: the engine takes it through its
+    /// event stream, so barge-in flips mid-reply with no teardown, no claude
+    /// restart, and no lost speech. Everything else costs an engine swap —
+    /// which is precisely the experience issue #18 asked us to avoid for the
+    /// setting you reach for when the room suddenly gets noisy.
+    func setBargeIn(_ mode: BargeInMode) {
+        config.bargeIn = mode                     // the base new chats inherit
+        engine?.setBargeIn(mode)
+        guard let id = selectedConversationID else { return }
+        updateConversation(id) { convo in
+            var cfg = convo.configSnapshot?.makeConfig() ?? config
+            cfg.bargeIn = mode
+            convo.configSnapshot = ConversationConfigSnapshot(cfg)
+        }
     }
 
     /// Stops the current engine and replaces it with a fresh one built from

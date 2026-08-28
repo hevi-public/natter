@@ -59,8 +59,12 @@ struct SpeechTest {
               Live microphone transcription. Press Return to stop.
 
           speechtest chat [--engine kokoro|qwen|apple] [--voice <name>] [--locale en-US]
+                          [--mic open|ptt|toggle] [--barge-in full|speech|off]
               Voice conversation with Claude (via claude -p). Speak, pause, and
               Claude answers aloud; talk over it to interrupt. Return to quit.
+              --barge-in says whether the MIC may interrupt: full (energy +
+              speech), speech (words only, noise can't), off (nothing does —
+              the mic is paused while Claude speaks). `b` cycles it live.
 
         EXAMPLES:
           speechtest speak "Hello from Apple speech synthesis"

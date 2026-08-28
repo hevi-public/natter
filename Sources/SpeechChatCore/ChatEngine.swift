@@ -12,7 +12,7 @@ public struct ChatConfig: Sendable {
     public var pauseSeconds: Double = 1.4         // silence that ends an utterance
     public var newThoughtSeconds: Double = 4.0    // continuation window after a send
     public var echoCancellation: Bool = true      // voice processing on the input node
-    public var energyBargeIn: Bool = true         // fast VAD interrupt while speaking
+    public var bargeIn: BargeInMode = .full       // may the MIC interrupt the assistant
     public var model: String? = nil               // exact claude model id; nil = the
                                                   // caller's default (CLI: no --model
                                                   // flag; app: the configured default)
@@ -63,6 +63,68 @@ public enum MicMode: String, Sendable, Codable, CaseIterable, Identifiable {
         case .open: return "Open mic"
         case .pushToTalk: return "Push to talk"
         case .toggle: return "Toggle"
+        }
+    }
+
+    /// The user gates the mic themselves: it starts shut and nothing is heard
+    /// until they open it. The distinction almost every call site wants.
+    public var isGated: Bool { self != .open }
+
+    /// Held to talk, released to send — the only mode with a key-UP gesture,
+    /// and so the only one where a release means "send".
+    public var isHoldToTalk: Bool { self == .pushToTalk }
+
+    /// Does silence endpointing decide the send right now?
+    ///
+    /// Toggle means "control when it listens", not "hold the turn open
+    /// forever": once unmuted it endpoints exactly like open mic (field
+    /// report — they expected the end of talk to be recognized).
+    /// Push-to-talk keeps the user in charge of the boundary.
+    public func endpoints(micArmed: Bool) -> Bool {
+        switch self {
+        case .open: return true
+        case .toggle: return micArmed
+        case .pushToTalk: return false
+        }
+    }
+}
+
+/// Whether the MICROPHONE may end the assistant's turn.
+///
+/// One ordered scale rather than two booleans: the fast energy path only ever
+/// meant anything while barge-in was allowed at all, so it was a sub-switch of
+/// a switch. Explicit gestures — the Interrupt control, typing, the talk key /
+/// stem — cut in at EVERY level; this governs only what the mic is allowed to
+/// do on its own.
+public enum BargeInMode: String, Sendable, Codable, CaseIterable, Identifiable {
+    /// ~350ms of mic energy above the noise floor interrupts, with recognized
+    /// text as the backstop. The default.
+    case full = "full"
+    /// Transcript only. Room noise at the right level can no longer cut in;
+    /// recognized words still do, ~1.5s later (recognition lags the audio).
+    case speechOnly = "speech"
+    /// Nothing the mic hears interrupts, and the mic is paused outright while
+    /// reply audio plays — so the assistant's own voice never reaches the
+    /// recognizer either. The manual escape hatch for a noisy room.
+    case off = "off"
+
+    public var id: String { rawValue }
+
+    /// May recognized speech interrupt — or reclaim, via continuation repair —
+    /// an in-flight reply?
+    public var allowsSpeechInterrupt: Bool { self != .off }
+
+    /// May sustained mic energy interrupt, without waiting for text?
+    public var allowsEnergyInterrupt: Bool { self == .full }
+
+    /// Is the mic gate held shut while reply audio plays?
+    public var pausesMicWhileSpeaking: Bool { self == .off }
+
+    public var displayName: String {
+        switch self {
+        case .full: return "On"
+        case .speechOnly: return "Speech only"
+        case .off: return "Off"
         }
     }
 }
@@ -184,6 +246,7 @@ public actor ChatEngine {
                 restoredPendingSpeech: String? = nil) {
         self.config = config
         self.alwaysAllowed = config.alwaysAllowedTools
+        self.bargeInMode = config.bargeIn
         self.transcriptLog = TranscriptLog(restored: Self.normalizeRestored(restoredTranscript))
         let (stream, continuation) =
             AsyncStream<UISnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -230,7 +293,8 @@ public actor ChatEngine {
     /// a non-nil seed would push a redundant store write on every selection).
     public nonisolated static func seedSnapshot(
         restoredTranscript: [ChatTurn],
-        restoredPendingSpeech: String?
+        restoredPendingSpeech: String?,
+        bargeIn: BargeInMode = .full
     ) -> UISnapshot {
         let pending = normalizePending(restoredPendingSpeech)
         return UISnapshot(
@@ -240,6 +304,7 @@ public actor ChatEngine {
             structureRevision: 0,
             partialText: pending ?? "",
             micOpen: true,
+            bargeIn: bargeIn,
             claudeSessionID: nil,
             activeModel: nil,
             pendingApprovals: [],
@@ -259,7 +324,8 @@ public actor ChatEngine {
     ) -> (engine: ChatEngine, viewModel: EngineViewModel) {
         let viewModel = EngineViewModel(seed: seedSnapshot(
             restoredTranscript: restoredTranscript,
-            restoredPendingSpeech: restoredPendingSpeech
+            restoredPendingSpeech: restoredPendingSpeech,
+            bargeIn: config.bargeIn
         ))
         let engine = ChatEngine(
             config: config,
@@ -284,6 +350,7 @@ public actor ChatEngine {
         case tick(produced: Date)
         case forceSend
         case manualInterrupt
+        case setBargeIn(BargeInMode)
         case micPress
         case micRelease
         case micToggle
@@ -401,8 +468,28 @@ public actor ChatEngine {
     /// Mic gate for push-to-talk / toggle: when closed, the tap drops buffers
     /// before STT and level metering (read on the audio thread, flipped on
     /// the engine actor). Always open in `.open` mode.
+    ///
+    /// TWO independent reasons close it, combined in `refreshMicGate()`:
+    /// `micArmed` (the user's mic mode) and `speechMuted` (barge-in off, reply
+    /// audio playing). Never write the gate directly — the other reason would
+    /// be silently dropped.
     private let micGate = GateFlag(open: true)
     private var micArmed = true
+    /// Live barge-in policy. Seeded from `config.bargeIn` and then owned here:
+    /// the app flips it mid-session through `setBargeIn`, without the engine
+    /// rebuild a config change would cost. (Same seed-only contract as
+    /// `alwaysAllowedTools`.) Named `bargeInMode` because `bargeIn(cause:)` is
+    /// a method on this type.
+    private var bargeInMode: BargeInMode { didSet { uiDirty = true } }
+    /// With barge-in off, the mic is held shut while reply audio plays. The
+    /// deadline outlives the last `spokenEnd` by `speechMuteTailSeconds`
+    /// because `speaking` flaps per SENTENCE — without the tail the gate
+    /// flicks open in every inter-sentence gap. It is also why the mute cannot
+    /// get stuck: it decays on its own even if a sentence fails to synthesize
+    /// and never reports an end at all.
+    private var speechMuteUntil = Date.distantPast
+    private var speechMuted = false
+    private static let speechMuteTailSeconds = 0.4
     /// Interrupt acks still expected from claude — every `interrupt()` we
     /// issue comes back as a `turnDone err=true`. A late ack must not be
     /// misattributed to the NEXT turn: a field trace showed one arriving
@@ -424,6 +511,10 @@ public actor ChatEngine {
     private var lastTickAt = Date.distantPast
     private var lastHoldLogAt = Date.distantPast
     private var lastLagLogAt = Date.distantPast
+    /// Rate limit for "the mic said something and barge-in off dropped it" —
+    /// one line per couple of seconds is enough to diagnose "it stopped
+    /// hearing me" without burying the trace under a noisy room.
+    private var lastBargeOffLogAt = Date.distantPast
 
     // MARK: debug log
     //
@@ -485,6 +576,8 @@ public actor ChatEngine {
             log("key  forceSend")
         case .manualInterrupt:
             log("key  manualInterrupt")
+        case .setBargeIn(let mode):
+            log("key  setBargeIn \(mode.rawValue)")
         case .micPress:
             log("key  micPress")
         case .micRelease:
@@ -576,10 +669,10 @@ public actor ChatEngine {
         log("darwin-bg clamp: before=\(clampBefore) after=\(getpriority(PRIO_DARWIN_PROCESS, 0))")
         // Push-to-talk / toggle sessions start with the mic gated shut — the
         // user opens it per utterance. Open mode listens from the start.
-        micArmed = config.micMode == .open
-        micGate.set(micArmed)
-        micOpen = micArmed
-        if config.micMode != .open { log("mic mode \(config.micMode.rawValue): starting gated") }
+        micArmed = !config.micMode.isGated
+        refreshMicGate()
+        if config.micMode.isGated { log("mic mode \(config.micMode.rawValue): starting gated") }
+        if bargeInMode != .full { log("barge-in \(bargeInMode.rawValue)") }
         flushSnapshotIfDirty()   // .starting + micOpen reach the UI before the long startup
         return gen
     }
@@ -700,6 +793,15 @@ public actor ChatEngine {
     /// Manual barge-in: stop playback and cancel the in-flight reply.
     public nonisolated func interrupt() {
         eventBox.get()?.yield(.manualInterrupt)
+    }
+
+    /// Change the barge-in policy mid-session — no engine rebuild, no claude
+    /// restart, so it can be flipped in the middle of a reply. Every other
+    /// ChatConfig field costs an engine swap; this one is a control call
+    /// because the point of it is being reachable the moment the room gets
+    /// noisy (see issue #18).
+    public nonisolated func setBargeIn(_ mode: BargeInMode) {
+        eventBox.get()?.yield(.setBargeIn(mode))
     }
 
     /// Push-to-talk press: opens the mic (and interrupts a playing reply).
@@ -1173,12 +1275,15 @@ public actor ChatEngine {
         micGate.set(true)
         micArmed = true
         micOpen = true
+        speechMuteUntil = .distantPast
+        speechMuted = false
         pendingInterruptAcks = 0
         micClosePendingAt = nil
         lastTranscriptEventAt = .distantPast
         lastFinalAt = .distantPast
         lastTickAt = .distantPast
         lastHoldLogAt = .distantPast
+        lastBargeOffLogAt = .distantPast
     }
 
     // MARK: snapshot publication
@@ -1209,6 +1314,7 @@ public actor ChatEngine {
             structureRevision: transcriptLog.structureRevision,
             partialText: partialText,
             micOpen: micOpen,
+            bargeIn: bargeInMode,
             claudeSessionID: claudeSessionID,
             activeModel: activeModel,
             pendingApprovals: pendingApprovals,
@@ -1273,7 +1379,7 @@ public actor ChatEngine {
                 log("backchannel ignored [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)]: \(String(text.prefix(30)))")
                 return
             }
-            if config.micMode != .open, !micArmed {
+            if config.micMode.isGated, !micArmed {
                 // Tail results for PRE-close audio, arriving after the gated
                 // send (the recognizer lags by seconds). These are the user's
                 // words, not new input: they must never barge into or cancel
@@ -1285,10 +1391,14 @@ public actor ChatEngine {
                     log("gated tail duplicate dropped: \(String(text.prefix(40)))")
                     return
                 }
-                if isContinuation(), isFinal || text.count >= 4 {
+                if isContinuation(), isFinal || text.count >= 4,
+                   bargeInMode.allowsSpeechInterrupt {
                     // Nothing of the reply has been heard yet — reclaim the
                     // sent fragment, merge the tail in, and let the
-                    // close-flush re-send the whole thought.
+                    // close-flush re-send the whole thought. With barge-in
+                    // off nothing from the mic may cancel a reply, so the
+                    // tail falls through to the follow-up leg below instead:
+                    // the words still land, just after the turn ends.
                     continueUtterance(cause: "gated tail")
                     micClosePendingAt = Date()
                 } else if isFinal, !text.isEmpty {
@@ -1298,6 +1408,21 @@ public actor ChatEngine {
                 }
                 // Fall through to the shared accumulation below.
             } else if speaking || inTurn {
+                // Barge-in off: while the assistant has the floor the mic
+                // cannot interrupt it, reclaim it, OR accumulate — the whole
+                // point of the switch is that a noisy room cannot reach the
+                // reply, and words kept here would surface as a spurious
+                // follow-up turn the moment it ended. The user waits the
+                // reply out; explicit gestures (Interrupt, talk key, typing)
+                // still cut in, and a parked permission ask still owns the
+                // next "yes"/"no" (handled above this branch).
+                guard bargeInMode.allowsSpeechInterrupt else {
+                    if Date().timeIntervalSince(lastBargeOffLogAt) > 2.0 {
+                        lastBargeOffLogAt = Date()
+                        log("barge-in off: mic ignored [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)] \(String(text.prefix(40)))")
+                    }
+                    return
+                }
                 // Without echo cancellation the bot hears its own voice while
                 // audio plays — ignore the mic in that mode. Short fragments
                 // are ignored as echo/noise everywhere.
@@ -1312,11 +1437,15 @@ public actor ChatEngine {
                 } else {
                     bargeIn(cause: "speech \"\(String(text.suffix(24)))\"")
                 }
-            } else if isContinuation(), text.count >= 4 {
+            } else if isContinuation(), text.count >= 4,
+                      bargeInMode.allowsSpeechInterrupt {
                 // Turn already completed but its audio hasn't reached the
                 // user yet (still synthesizing / queued): resuming speech
                 // reclaims the utterance the same way — the reply is
                 // discarded unheard and the merged thought re-sends.
+                // Skipped with barge-in off; the words fall through to the
+                // accumulation below as a fresh utterance, since the turn
+                // itself is already over here.
                 continueUtterance(cause: "speech \"\(String(text.suffix(24)))\"")
             }
             // Empty volatile updates (background noise the recognizer decides
@@ -1389,7 +1518,7 @@ public actor ChatEngine {
                     voiceTripCount += 1
                 }
                 loudBufferCount = 0
-            } else if config.energyBargeIn, aecActive, energyInformative {
+            } else if bargeInMode.allowsEnergyInterrupt, aecActive, energyInformative {
                 // Fast barge-in: sustained energy well above the noise floor
                 // while the bot talks means the user is speaking — stop now
                 // instead of waiting ~1.5s for the recognizer to produce text.
@@ -1438,6 +1567,11 @@ public actor ChatEngine {
                 }
             }
             lastTickAt = Date()
+            // The only thing that expires the post-playback mute tail: the
+            // last spokenEnd set a deadline, and nothing else is guaranteed
+            // to fire after it. Cheap and self-limiting — once the mute
+            // clears, this stops doing anything.
+            if speechMuted { refreshMicGate() }
             recalibrateVoiceThreshold()
             // Heartbeat (~10s): proves in traces that the event loop is alive,
             // and carries the mic-level stats calibration runs on (percentiles
@@ -1450,15 +1584,9 @@ public actor ChatEngine {
                 voiceTripCount = 0
             }
             guard !speaking, !inTurn else { return }
-            // Endpointing runs with an open mic in .open mode AND in .toggle
-            // mode while unmuted — toggle means "control when it listens",
-            // not "hold the turn open forever": the user unmutes, talks, and
-            // pauses end turns exactly like open mic (field report: they
-            // expected the end of talk to be recognized). Push-to-talk keeps
-            // the user in charge of the boundary (release = send).
-            let endpointing = config.micMode == .open
-                || (config.micMode == .toggle && micArmed)
-            guard endpointing else {
+            // Which modes let silence decide the send, and when, lives on
+            // MicMode itself (see endpoints(micArmed:)).
+            guard config.micMode.endpoints(micArmed: micArmed) else {
                 // Gated close-flush: send once the recognizer has delivered
                 // the tail of the pre-close audio, or when it has clearly
                 // gone quiet, or at a hard ceiling.
@@ -1550,6 +1678,14 @@ public actor ChatEngine {
             guard speaking || inTurn else { return }
             bargeIn(cause: "manual")
 
+        case .setBargeIn(let mode):
+            guard mode != bargeInMode else { return }
+            log("barge-in \(bargeInMode.rawValue) -> \(mode.rawValue)")
+            bargeInMode = mode
+            // Takes effect on the reply already playing: switching to .off
+            // shuts the mic now, switching away reopens it now.
+            refreshMicGate()
+
         case .micPress:
             switch config.micMode {
             case .open:
@@ -1561,10 +1697,10 @@ public actor ChatEngine {
             }
 
         case .micRelease:
-            if config.micMode == .pushToTalk, micArmed { closeMicAndSend() }
+            if config.micMode.isHoldToTalk, micArmed { closeMicAndSend() }
 
         case .micToggle:
-            guard config.micMode != .open else { return }
+            guard config.micMode.isGated else { return }
             micArmed ? closeMicAndSend() : openMic()
 
         case .userText(let text):
@@ -1699,10 +1835,18 @@ public actor ChatEngine {
 
         case .spokenStart:
             speaking = true
+            // Barge-in off: the mic goes deaf for the duration, so the
+            // assistant's own voice never reaches the recognizer at all.
+            refreshMicGate()
             if running { status = .speaking }
 
         case .spokenEnd(let cancelled):
             speaking = false
+            // Hold the mute a beat past the sentence: `speaking` flaps per
+            // sentence, and unmuting in every inter-sentence gap would let
+            // exactly the echo the mute exists to prevent back in.
+            speechMuteUntil = Date().addingTimeInterval(Self.speechMuteTailSeconds)
+            refreshMicGate()
             // A cancelled sentence was not heard — crediting it disabled
             // legitimate continuations (audited).
             if !cancelled {
@@ -1723,13 +1867,28 @@ public actor ChatEngine {
         }
     }
 
-    // MARK: mic gate (push-to-talk / toggle)
+    // MARK: mic gate (push-to-talk / toggle, barge-in mute)
+
+    /// The ONLY writer of the mic gate. Two independent reasons can hold it
+    /// shut and both have to be honored at once: `micArmed` (the user's mic
+    /// mode) and the barge-in-off mute (reply audio is playing, so the mic
+    /// must not hear the assistant's own voice). Writing `micGate` directly
+    /// anywhere else silently drops whichever reason the writer forgot.
+    private func refreshMicGate() {
+        let muted = bargeInMode.pausesMicWhileSpeaking
+            && (speaking || Date() < speechMuteUntil)
+        if muted != speechMuted {
+            log("mic \(muted ? "MUTED (barge-in off, reply playing)" : "unmuted (reply over)")")
+            speechMuted = muted
+        }
+        let open = micArmed && !muted
+        micGate.set(open)
+        micOpen = open
+    }
 
     private func openMic() {
         guard !micArmed else { return }
         micArmed = true
-        micGate.set(true)
-        micOpen = true
         // Reopening cancels a pending close-flush — the user is talking
         // again, so their words merge into one utterance instead of racing a
         // timer (the audited un-cancellable 600ms fuse).
@@ -1744,6 +1903,9 @@ public actor ChatEngine {
                 bargeIn(cause: "mic press")
             }
         }
+        // AFTER the interrupt above: a barge-in clears the playback mute, and
+        // the gate has to reflect both that and the arming done here.
+        refreshMicGate()
         // Fresh utterance boundary for the silence bookkeeping.
         lastActivity = Date()
         if running, !speaking { status = .listening }
@@ -1752,8 +1914,7 @@ public actor ChatEngine {
     private func closeMicAndSend() {
         guard micArmed else { return }
         micArmed = false
-        micGate.set(false)
-        micOpen = false
+        refreshMicGate()
         log("mic CLOSED — waiting for the recognizer tail, then send")
         // The recognizer lags the audio by seconds; the gate now feeds it
         // silence so it can flush what it already heard. The tick loop sends
@@ -1874,6 +2035,11 @@ public actor ChatEngine {
         speaking = false
         endOfSpeechCuePending = false
         replyBuffer = ""
+        // The reply is over as far as the mic is concerned: drop the tail so
+        // the user is heard immediately, not 0.4s from now. (Every caller
+        // here is an explicit gesture or a barge-in — the user is talking.)
+        speechMuteUntil = .distantPast
+        refreshMicGate()
     }
 
     private func bargeIn(cause: String) {

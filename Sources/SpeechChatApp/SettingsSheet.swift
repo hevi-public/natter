@@ -90,9 +90,20 @@ struct SettingsSheet: View {
                     }
                 }
 
-                Section("Barge-in") {
+                Section {
                     Toggle("Echo cancellation", isOn: $draft.echoCancellation)
-                    Toggle("Energy-based barge-in", isOn: $draft.energyBargeIn)
+                    Picker("Interrupting", selection: $draft.bargeIn) {
+                        ForEach(BargeInMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Barge-in")
+                } footer: {
+                    Text(bargeInFootnote)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("Feedback") {
@@ -287,6 +298,17 @@ struct SettingsSheet: View {
             return "Hold Space (or the talk button) while speaking; release to send. Space types instead only once you've started writing in the message field. An AirPods stem press toggles instead (hold is reserved by Siri)."
         case .toggle:
             return "Press Space, the talk button, or the AirPods stem to unmute; while unmuted it listens and sends on pauses like open mic. Press again to mute (anything pending is sent). Space types instead only once you've started writing in the message field."
+        }
+    }
+
+    private var bargeInFootnote: String {
+        switch draft.bargeIn {
+        case .full:
+            return "Talk over Claude to cut it off — a moment of sound is enough, so a reply stops almost as soon as you start. Best in a quiet room."
+        case .speechOnly:
+            return "Only recognized words interrupt, never noise alone. About a second and a half slower to react, but the TV and the dishwasher stop cutting Claude off."
+        case .off:
+            return "Nothing you say interrupts, and the mic is paused entirely while Claude speaks — so you also can't be misheard over its own voice. The Interrupt button, typing, and the talk key still cut in."
         }
     }
 

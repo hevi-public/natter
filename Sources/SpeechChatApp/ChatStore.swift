@@ -15,8 +15,15 @@ struct ConversationConfigSnapshot: Codable, Equatable {
     var pauseSeconds: Double
     var newThoughtSeconds: Double
     var echoCancellation: Bool
-    var energyBargeIn: Bool
     // Optional so conversations saved before these fields existed still decode.
+    /// `BargeInMode.rawValue`. nil in snapshots written before barge-in
+    /// became a three-way mode — `makeConfig()` folds `energyBargeIn` in then.
+    var bargeIn: String?
+    /// LEGACY, decode-only: the pre-enum "fast VAD" switch. Never written any
+    /// more (init leaves it nil, so the key drops out on the next save), but
+    /// it must stay declared or a chat saved with it set to false would come
+    /// back as fully interruptible.
+    var energyBargeIn: Bool?
     var workspaceDirectory: String?
     var capability: CapabilityLevel?
     var privateFolders: [String]?
@@ -31,7 +38,8 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         pauseSeconds = config.pauseSeconds
         newThoughtSeconds = config.newThoughtSeconds
         echoCancellation = config.echoCancellation
-        energyBargeIn = config.energyBargeIn
+        bargeIn = config.bargeIn.rawValue
+        energyBargeIn = nil
         workspaceDirectory = config.workspaceDirectory
         capability = config.capability
         privateFolders = config.privateFolders
@@ -50,7 +58,11 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         config.pauseSeconds = pauseSeconds
         config.newThoughtSeconds = newThoughtSeconds
         config.echoCancellation = echoCancellation
-        config.energyBargeIn = energyBargeIn
+        // Pre-enum snapshots carry only the old sub-switch: "no fast VAD"
+        // is exactly what .speechOnly means now, and its absence is the
+        // default. A stored mode always wins over the legacy flag.
+        config.bargeIn = bargeIn.flatMap(BargeInMode.init(rawValue:))
+            ?? ((energyBargeIn ?? true) ? .full : .speechOnly)
         config.workspaceDirectory = workspaceDirectory
         config.capability = capability ?? .readOnly
         config.privateFolders = privateFolders ?? ChatConfig.defaultPrivateFolders
