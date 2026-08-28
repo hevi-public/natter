@@ -853,10 +853,23 @@ struct ConversationSidebarView: View {
     @State private var draftName = ""
     @FocusState private var nameFieldFocused: Bool
 
+    /// The row a Delete gesture is waiting on confirmation for. One slot for
+    /// the whole list (same reasoning as `draftName`) — and the dialog hangs
+    /// off the List, not the rows, so there is one of it rather than one per
+    /// conversation.
+    @State private var pendingDeletion: Conversation?
+
     private var selection: Binding<UUID?> {
         Binding(
             get: { model.selectedConversationID },
             set: { model.select($0) }
+        )
+    }
+
+    private var deletionConfirmationShown: Binding<Bool> {
+        Binding(
+            get: { pendingDeletion != nil },
+            set: { if !$0 { pendingDeletion = nil } }
         )
     }
 
@@ -875,13 +888,24 @@ struct ConversationSidebarView: View {
                     .contextMenu {
                         Button("Rename") { beginRename(conversation) }
                         Button("Delete", role: .destructive) {
-                            model.delete(conversation.id)
+                            pendingDeletion = conversation
                         }
                     }
             }
         }
         .listStyle(.sidebar)
         .navigationTitle("Conversations")
+        .confirmationDialog(
+            deletionTitle,
+            isPresented: deletionConfirmationShown,
+            titleVisibility: .visible,
+            presenting: pendingDeletion
+        ) { conversation in
+            Button("Delete", role: .destructive) { confirmDeletion(conversation) }
+            Button("Cancel", role: .cancel) {}
+        } message: { conversation in
+            Text(deletionMessage(for: conversation))
+        }
         .onChange(of: nameFieldFocused) { _, focused in
             model.isRenamingChat = focused
             if !focused { commitRename() }   // click-away commits, Finder-style
@@ -925,6 +949,48 @@ struct ConversationSidebarView: View {
         renamingID = nil
         nameFieldFocused = false
         model.isRenamingChat = false
+    }
+
+    // MARK: - Delete
+
+    /// Read outside the dialog's `presenting:` closure, so it has to tolerate
+    /// a nil pending row — SwiftUI evaluates the modifier on every update,
+    /// dialog shown or not. `displayTitle` keeps an unnamed chat from reading
+    /// as an empty pair of quotes.
+    private var deletionTitle: String {
+        guard let conversation = pendingDeletion else { return "" }
+        return "Delete “\(conversation.displayTitle)”?"
+    }
+
+    /// The running-session sentence only appears for the live chat: there is
+    /// only ever ONE engine and it belongs to the selected conversation, so
+    /// any other row has nothing to stop. `AppModel.delete` stops it before
+    /// removing the record.
+    private func deletionMessage(for conversation: Conversation) -> String {
+        let base = "Its transcript and this chat’s own settings go with it. This can’t be undone."
+        return isRunning(conversation) ? "The running session will be stopped first. " + base : base
+    }
+
+    /// Matched case by case rather than `!= .idle` so a `.failed` engine —
+    /// which has nothing left to stop — is not described as running.
+    private func isRunning(_ conversation: Conversation) -> Bool {
+        guard conversation.id == model.selectedConversationID,
+              let status = model.viewModel?.status
+        else { return false }
+        switch status {
+        case .starting, .listening, .thinking, .speaking: return true
+        case .idle, .failed: return false
+        }
+    }
+
+    private func confirmDeletion(_ conversation: Conversation) {
+        // A rename in flight on THIS row would otherwise commit as a write
+        // against a UUID that no longer exists a moment later. Cancelling
+        // here also releases `isRenamingChat` without relying on the focus
+        // teardown that removing the row happens to trigger.
+        if renamingID == conversation.id { cancelRename() }
+        pendingDeletion = nil
+        model.delete(conversation.id)
     }
 }
 

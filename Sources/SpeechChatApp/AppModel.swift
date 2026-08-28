@@ -588,7 +588,14 @@ final class AppModel: ObservableObject {
         conversations.removeAll { $0.id == id }
         store.scheduleSave(conversations)
 
-        if selectedConversationID == nil, let next = sortedConversations.first {
+        if conversations.isEmpty {
+            // Parity with init, which seeds a conversation when the store is
+            // empty: deleting the last chat must not leave the app in a
+            // chat-less state that only exists mid-session. Also covers the
+            // list emptying while nothing is selected, which the fallback
+            // below silently does nothing for.
+            newConversation()
+        } else if selectedConversationID == nil, let next = sortedConversations.first {
             select(next.id)   // its op enqueues AFTER the stop op above — FIFO
         }
     }

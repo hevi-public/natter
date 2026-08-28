@@ -143,3 +143,23 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
   (`.session` / `.turn` / `.approval`), which is what makes the four approval
   sounds read as one family instead of the ninth entry in a flat list; the
   Settings toggle stopped enumerating cue names it could no longer fit.
+- **2026-08-28 (delete a chat, [#27](https://github.com/hevi-public/natter/issues/27))**
+  — the sidebar's Delete stopped being a one-click cliff: it now routes through
+  a confirmation dialog that names the chat and says what goes with it, and
+  deleting the last chat seeds a fresh one instead of leaving the app
+  chat-less mid-session (the state `AppModel.init` already refuses to launch
+  into). The engine half of the issue turned out to be done already — and the
+  reason is worth keeping: there is only ever ONE `ChatEngine`, belonging to
+  the selected conversation, so a non-selected chat has nothing running and
+  `delete` was already stopping the selected one before removing the record.
+  "Block or stop first" was therefore never open; the dialog just says so when
+  the target is mid-session (matched case by case, so a `.failed` engine isn't
+  described as running). Per-chat cleanup needed nothing new either:
+  transcript and settings live INSIDE the `Conversation` value, TTS audio is
+  temp-only and caller-deleted, `engine-debug.log` is app-wide, and tool
+  permissions are global per tool name by design. claude's own session
+  transcripts under `~/.claude/projects/` are deliberately left alone — the
+  path encoding is an undocumented CLI detail, the directory is shared with
+  the user's own Claude Code sessions for that workspace, and a resumed chat
+  can fork into a chain of files `claudeSessionID` doesn't track, so a partial
+  reach into another tool's store would buy nothing.
