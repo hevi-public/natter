@@ -187,3 +187,11 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
   keeps the truncated title and is invisible; a chat that fails is not retried
   automatically for the rest of the session, because the trigger fires on every
   streaming delta and a fast failure would otherwise respawn in a tight loop.
+  Field-tested the same day, which surfaced the one thing the plan missed: with
+  no in-progress state, clearing a name put the truncation back on screen for
+  the ~3s the call takes and then swapped it — indistinguishable from a glitch.
+  A published "Naming…" state (header spinner, sidebar row) fixed it, and the
+  header gained a `sparkles` button beside the pencil so naming is a gesture
+  and not only a context menu. `sparkles` rather than a robot glyph: it is the
+  platform's own "generate this for me" mark, which keeps the pencil next to it
+  unambiguously the manual edit.
