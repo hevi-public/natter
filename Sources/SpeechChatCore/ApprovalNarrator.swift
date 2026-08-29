@@ -53,7 +53,12 @@ actor ApprovalNarrator {
     /// the user can switch it on, and the model finishes downloading — so
     /// those are re-checked on every ask.
     private var ineligible = false
-    private var loggedUnavailable = false
+    /// The last reason written to the recorder, so a CHANGE gets logged but a
+    /// repeat does not. Latching on the first one hid the transition: a
+    /// session that starts at modelNotReady and later becomes
+    /// appleIntelligenceNotEnabled reads as the former forever, which points
+    /// the next person at the wrong cause.
+    private var lastUnavailableLogged: String?
     private let log: @Sendable (String) -> Void
     /// Read once: `ProcessInfo.environment` materialises the whole environment
     /// on every access, and this is on the path the announcement deadline is
@@ -91,8 +96,10 @@ actor ApprovalNarrator {
         // Same reasoning as MCP, for an unknown tool whose input matches no
         // key we understand: a paraphrase of a raw argument object invents
         // meaning it cannot have ({"foo":"bar"} came back as "foo is bar").
-        // The tool's own name is the only honest thing left to say.
-        guard !argument.hasPrefix("{") else { return nil }
+        // The tool's own name is the only honest thing left to say. The flag
+        // comes from where the decision was made — testing for a leading "{"
+        // here also caught shell brace groups, which are perfectly nameable.
+        guard !ask.rawArgumentIsStructured else { return nil }
         guard let session = makeSession() else { return nil }
         // A Write's `content` can be a whole file. The prompt is capped well
         // before that: what makes a phrase is the head of the argument.
@@ -192,6 +199,13 @@ actor ApprovalNarrator {
         return LanguageModelSession(instructions: Self.instructions)
     }
 
+    /// Logs a reason once per change, not once per session.
+    private func noteUnavailable(_ reason: String) {
+        guard lastUnavailableLogged != reason else { return }
+        lastUnavailableLogged = reason
+        log("narrate unavailable: \(reason)")
+    }
+
     /// False when there is no usable model right now.
     private func available() -> Bool {
         // The template line is what plays on every Mac without Apple
@@ -199,22 +213,19 @@ actor ApprovalNarrator {
         // (parity with SPEECHCHAT_HOLD as a probe seam — see
         // scripts/verify-permission.sh).
         if disabledByEnvironment {
-            if !loggedUnavailable {
-                loggedUnavailable = true
-                log("narrate off (SPEECHCHAT_NO_NARRATOR)")
-            }
+            noteUnavailable("off (SPEECHCHAT_NO_NARRATOR)")
             return false
         }
         guard !ineligible else { return false }
         switch SystemLanguageModel.default.availability {
         case .available:
+            // So a later unavailability logs again rather than reading as a
+            // repeat of one the model has since recovered from.
+            lastUnavailableLogged = nil
             return true
         case .unavailable(let reason):
             if reason == .deviceNotEligible { ineligible = true }
-            if !loggedUnavailable {
-                loggedUnavailable = true
-                log("narrate unavailable: \(reason)")
-            }
+            noteUnavailable("\(reason)")
             // A transient reason may clear, so nothing latches but
             // deviceNotEligible; the anchor goes either way.
             warmAnchor = nil
@@ -249,12 +260,14 @@ public enum ApprovalNarrationPreview {
         guard let input = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw CLIError("input must be a JSON object, e.g. '{\"command\":\"ls\"}'")
         }
+        let argument = PermissionAsk.rawArgument(input: input)
         let ask = PermissionAsk(
             requestID: "preview",
             toolName: toolName,
             displayName: toolName,
             inputSummary: PermissionAsk.summarize(description: input["description"] as? String, input: input),
-            rawArgument: PermissionAsk.rawArgument(input: input)
+            rawArgument: argument.text,
+            rawArgumentIsStructured: argument.isStructured
         )
         let narrator = ApprovalNarrator(log: { fputs("  [\($0)]\n", stderr) })
         await narrator.prewarm()

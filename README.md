@@ -208,6 +208,10 @@ so the request comes back to the app and its turn **parks** until answered:
   ```sh
   speechtest narrate Bash '{"command":"git push --force origin main"}'
   ```
+
+  The phrasing rules are pinned by `scripts/verify-narration.sh` — the
+  deterministic layer asserted exactly, plus the invariants that must hold
+  whichever layer speaks (no paths, no flags, the program named).
 - **You can answer out loud.** A short "yes", "no" or "always" while a prompt
   is pending answers it instead of being sent to Claude.
 - **Deny is a normal outcome**: Claude is told the tool was refused and carries

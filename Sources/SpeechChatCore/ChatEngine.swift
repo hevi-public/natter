@@ -262,9 +262,13 @@ public actor ChatEngine {
     private lazy var narrator = ApprovalNarrator(log: { [weak self] line in
         Task { await self?.log(line) }
     })
-    /// The in-flight narration, so a newly-announced ask does not leave the
-    /// previous one's model call running behind it.
-    private var narrationTask: Task<Void, Never>?
+    /// The in-flight narration and the ask it belongs to, so a newly-announced
+    /// ask does not leave the previous one's model call running behind it, and
+    /// a withdrawn ask takes its narration with it.
+    ///
+    /// Kept here rather than in `tasks`: that array lives for the whole
+    /// session and would collect one dead entry per approval.
+    private var narration: (requestID: String, task: Task<Void, Never>)?
     /// How long the announcement waits on the narrator before speaking the
     /// deterministic line instead. Measured warm latency is ~0.3-0.75s, and
     /// the `approvalNeeded` cue has already sounded at t=0, so this is a
@@ -1302,6 +1306,10 @@ public actor ChatEngine {
         )
         claude?.shutdown()
         ttsWorker?.shutdown()
+        // Unconditional, unlike the denyPendingApprovals call above: an ask
+        // withdrawn mid-narration leaves nothing parked but the model call
+        // still running, and it is not in `tasks` to be swept below.
+        cancelNarration()
         for task in tasks { task.cancel() }
         tasks.removeAll()
         inputBuilder = nil
@@ -1849,6 +1857,11 @@ public actor ChatEngine {
             // The CLI withdrew the ask (its turn was interrupted). Drop it —
             // responding to a withdrawn id is a no-op on its side anyway.
             pendingApprovals.removeAll { $0.requestID == requestID }
+            // Its narration goes with it. Nothing else would stop it: this
+            // path can empty pendingApprovals, and denyPendingApprovals —
+            // the only other cancel site, including at teardown — returns
+            // early when the list is already empty.
+            cancelNarration(for: requestID)
             rearmApprovalHoldCue()
 
         case .permissionDecision(let requestID, let decision):
@@ -2354,14 +2367,23 @@ public actor ChatEngine {
     /// start to turn the tool's argument into speakable words; whatever it
     /// has by the deadline — possibly nothing — is what gets spoken.
     private func announce(_ ask: PermissionAsk) {
-        narrationTask?.cancel()
+        cancelNarration()
         // ApprovalNarrator is an actor, so the child tasks can hold it
         // directly instead of hopping back through the engine for it.
         let narrator = self.narrator
-        narrationTask = Task { [weak self] in
+        narration = (ask.requestID, Task { [weak self] in
             let object = await Self.narrate(ask, with: narrator)
             await self?.speakAnnouncement(for: ask, object: object)
-        }
+        })
+    }
+
+    /// Drops the in-flight narration. `requestID` cancels only the narration
+    /// belonging to that ask; nil cancels whatever is running.
+    private func cancelNarration(for requestID: String? = nil) {
+        guard let narration else { return }
+        if let requestID, narration.requestID != requestID { return }
+        narration.task.cancel()
+        self.narration = nil
     }
 
     /// The narrator's phrase, or nil if it did not have one in time. Losing
@@ -2474,8 +2496,7 @@ public actor ChatEngine {
         // Nothing is left to announce. speakAnnouncement would refuse anyway
         // (its ask is gone), but a model call still running for a question
         // no one will be asked is pure waste.
-        narrationTask?.cancel()
-        narrationTask = nil
+        cancelNarration()
     }
 
     /// Single writer for the hold-cue schedule, following `refreshMicGate`'s

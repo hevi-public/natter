@@ -299,6 +299,7 @@ final class ClaudeStream {
                   let toolName = request["tool_name"] as? String
             else { break }
             let input = request["input"] as? [String: Any] ?? [:]
+            let argument = PermissionAsk.rawArgument(input: input)
             builder.yield(.permissionAsk(PermissionAsk(
                 requestID: requestID,
                 toolName: toolName,
@@ -307,7 +308,8 @@ final class ClaudeStream {
                     description: request["description"] as? String,
                     input: input
                 ),
-                rawArgument: PermissionAsk.rawArgument(input: input)
+                rawArgument: argument.text,
+                rawArgumentIsStructured: argument.isStructured
             )))
         case "control_cancel_request":
             if let requestID = json["request_id"] as? String {

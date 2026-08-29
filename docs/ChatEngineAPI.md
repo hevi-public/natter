@@ -45,6 +45,7 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     public let displayName: String
     public let inputSummary: String  // one line for the eye: what the tool wants to do
     public let rawArgument: String   // for the ear: the command/path/URL, unprettified
+    public let rawArgumentIsStructured: Bool  // true = it is the argument object as JSON
     public let askedAt: Date
     public var friendlyName: String { get }
     public var isMCP: Bool { get }
@@ -58,6 +59,9 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     public func spokenAnnouncement(object: String?) -> String
     public var spokenLeadIn: String { get }
     public var spokenObjectFallback: String { get }
+    /// The binary a shell command runs. Spoken alongside any paraphrase,
+    /// because a paraphrase summarises text the gated agent wrote.
+    public var commandProgram: String? { get }
 }
 
 public enum PermissionDecision: String, Sendable, Codable {

@@ -22,6 +22,14 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     /// speech needs the raw thing so it can take a basename or a host, and so
     /// the narrator paraphrases the call rather than a paraphrase of it.
     public let rawArgument: String
+    /// True when no key we recognize matched and `rawArgument` is the whole
+    /// argument object as JSON — a thing to paraphrase, never to read out.
+    ///
+    /// Carried from where that decision is made rather than sniffed back out
+    /// of the text: `hasPrefix("{")` is also true of a shell brace group, so
+    /// `{ echo start; make build; }` was being treated as an unnameable
+    /// argument object and losing its announcement entirely.
+    public let rawArgumentIsStructured: Bool
     public let askedAt: Date
 
     public var id: String { requestID }
@@ -32,6 +40,7 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
         displayName: String,
         inputSummary: String,
         rawArgument: String = "",
+        rawArgumentIsStructured: Bool = false,
         askedAt: Date = Date()
     ) {
         self.requestID = requestID
@@ -39,6 +48,7 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
         self.displayName = displayName
         self.inputSummary = inputSummary
         self.rawArgument = rawArgument
+        self.rawArgumentIsStructured = rawArgumentIsStructured
         self.askedAt = askedAt
     }
 
@@ -81,20 +91,26 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
 
     /// mcp__<server>__<tool>. Its name is already a human sentence, which is
     /// why the narrator leaves these alone.
-    public var isMCP: Bool {
+    public var isMCP: Bool { Self.mcpParts(of: toolName) != nil }
+
+    /// ("github", "get me") for "mcp__github__get_me", nil otherwise.
+    ///
+    /// The single place the MCP name shape is asserted — it was spelled out
+    /// in four, which is three chances for them to drift apart.
+    static func mcpParts(of toolName: String) -> (server: String, tool: String)? {
         let parts = toolName.components(separatedBy: "__")
-        return parts.count >= 3 && parts[0] == "mcp"
+        guard parts.count >= 3, parts[0] == "mcp" else { return nil }
+        return (parts[1], parts[2...].joined(separator: " "))
     }
 
     /// The verb, fixed here and never by the narrator. Unknown tools keep the
     /// old "use <name>" shape, which is the honest thing to say when we know
     /// nothing about what the tool does.
     public var spokenLeadIn: String {
-        let parts = toolName.components(separatedBy: "__")
         // The server is what the user recognizes, and the tool words are the
         // action — "use GitHub to create pull request".
-        if isMCP {
-            return "use \(Self.humanize(parts[1])) to"
+        if let mcp = Self.mcpParts(of: toolName) {
+            return "use \(Self.humanize(mcp.server)) to"
         }
         switch toolName {
         case "Bash", "BashOutput": return "run"
@@ -114,14 +130,13 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     /// whole point is that this gets spoken — a read-aloud absolute path is
     /// the thing the announcement is trying to stop being.
     public var spokenObjectFallback: String {
-        let parts = toolName.components(separatedBy: "__")
-        if isMCP {
+        if let mcp = Self.mcpParts(of: toolName) {
             // Servers commonly repeat their own name in every tool
             // ("obsidian__obsidian_daily_append"), and the lead-in has just
             // said it: "use Obsidian to daily append", not "to obsidian
             // daily append".
-            let action = Self.humanize(parts[2...].joined(separator: " ")).lowercased()
-            let server = Self.humanize(parts[1]).lowercased()
+            let action = Self.humanize(mcp.tool).lowercased()
+            let server = Self.humanize(mcp.server).lowercased()
             if action.hasPrefix(server + " "), action.count > server.count + 1 {
                 return String(action.dropFirst(server.count + 1))
             }
@@ -133,7 +148,7 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
         // exists to avoid — an empty Bash `command` fell through to here and
         // spoke the JSON. Empty, so the announcement drops the verb too and
         // says "use Bash": "run Bash" is not a sentence.
-        guard !rawArgument.isEmpty, !rawArgumentIsBlob else { return "" }
+        guard !rawArgument.isEmpty, !rawArgumentIsStructured else { return "" }
         switch toolName {
         case "Read", "NotebookRead", "Write", "Edit", "NotebookEdit", "MultiEdit":
             return Self.basename(rawArgument)
@@ -250,13 +265,17 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
              "WebFetch", "WebSearch", "Glob", "Grep":
             return nil
         default:
-            guard !rawArgument.isEmpty, !rawArgumentIsBlob else { return nil }
+            guard !rawArgument.isEmpty, !rawArgumentIsStructured else { return nil }
             let firstClause = rawArgument
                 .components(separatedBy: CharacterSet(charactersIn: "|&;\n")).first ?? rawArgument
-            // `FOO=bar cmd` — the assignment is not the program.
+            // `FOO=bar cmd` — the assignment is not the program. Nor is the
+            // brace of a `{ echo start; … }` group: pure punctuation is
+            // shell syntax, and "run open-brace" is not a sentence.
             let head = firstClause
                 .split(whereSeparator: { $0 == " " || $0 == "\t" })
-                .first { !$0.contains("=") }
+                .first { token in
+                    !token.contains("=") && token.contains(where: { $0.isLetter || $0.isNumber })
+                }
             guard let head else { return nil }
             let name = head.split(separator: "/").last.map(String.init) ?? String(head)
             let cleaned = name.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`("))
@@ -313,6 +332,9 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
             // is worse than "swift build". The risk markers, not this, are
             // what keep a meaningful flag like --force in the sentence.
             .filter { !$0.hasPrefix("-") && !$0.contains(">") && !$0.contains("<") }
+            // Bare shell punctuation — the "{" of a brace group, a stray ")".
+            // Nothing here is a word, and each one is read out as one.
+            .filter { $0.contains(where: { $0.isLetter || $0.isNumber }) }
             .map { token -> String in
                 token.contains("/") ? basename(token) : token
             }
@@ -362,13 +384,13 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     /// `pattern` and `query` come BEFORE `path` here, unlike `summarize`'s
     /// order: what a Grep is looking FOR is the interesting half, and "search
     /// your files for Sources" names the haystack instead of the needle.
-    static func rawArgument(input: [String: Any]) -> String {
+    static func rawArgument(input: [String: Any]) -> (text: String, isStructured: Bool) {
         for key in ["command", "url", "pattern", "query", "file_path", "path", "prompt"] {
             if let value = input[key] as? String, !value.isEmpty {
-                return value
+                return (value, false)
             }
         }
-        guard !input.isEmpty else { return "" }
+        guard !input.isEmpty else { return ("", false) }
         // No key we recognize — an MCP tool's own argument object, typically.
         // Compact JSON rather than "key: value, key: value": the narrator
         // paraphrases JSON well and the prose-ish join badly (it read one
@@ -376,18 +398,13 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
         // Nothing downstream speaks this verbatim; see spokenObjectFallback.
         guard let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8)
-        else { return "" }
-        return json
+        else { return ("", false) }
+        return (json, true)
     }
 
-    /// True for the compact-JSON `rawArgument` above — a blob to paraphrase,
-    /// never something to read out.
-    private var rawArgumentIsBlob: Bool { rawArgument.hasPrefix("{") }
-
     static func friendlyName(toolName: String, displayName: String) -> String {
-        let parts = toolName.components(separatedBy: "__")
-        if parts.count >= 3, parts[0] == "mcp" {
-            return Self.humanize(parts[1]) + " " + Self.humanize(parts[2...].joined(separator: " "))
+        if let mcp = Self.mcpParts(of: toolName) {
+            return Self.humanize(mcp.server) + " " + Self.humanize(mcp.tool)
         }
         return displayName.isEmpty ? toolName : displayName
     }
