@@ -43,10 +43,21 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     public let requestID: String     // echoed back in the control response
     public let toolName: String      // e.g. "Bash", "mcp__github__get_me" — the rule key
     public let displayName: String
-    public let inputSummary: String  // one line: what the tool wants to do
+    public let inputSummary: String  // one line for the eye: what the tool wants to do
+    public let rawArgument: String   // for the ear: the command/path/URL, unprettified
     public let askedAt: Date
     public var friendlyName: String { get }
+    public var isMCP: Bool { get }
+    /// "The agent wants to run force push to main. Allow it?" — a verb chosen
+    /// from the tool name and an object naming what it is pointed at, plus
+    /// any risk the object failed to mention (", as root").
     public var spokenAnnouncement: String { get }
+    /// The same line with the narrator's paraphrase of `rawArgument` as the
+    /// object; nil object = the deterministic one. The narrator never supplies
+    /// the verb. See Sources/SpeechChatCore/ApprovalNarrator.swift.
+    public func spokenAnnouncement(object: String?) -> String
+    public var spokenLeadIn: String { get }
+    public var spokenObjectFallback: String { get }
 }
 
 public enum PermissionDecision: String, Sendable, Codable {

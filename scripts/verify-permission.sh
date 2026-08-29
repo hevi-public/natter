@@ -32,6 +32,12 @@
 # the "never over the announcement" rule and the 2-minute window are all
 # checkable from the trace rather than by ear:
 #   SPEECHCHAT_HOLD=30 scripts/verify-permission.sh y
+#
+# SPEECHCHAT_NO_NARRATOR=1 makes the approval line skip the on-device
+# paraphrase, which is what every Mac without Apple Intelligence gets. The
+# slice then carries `perm narrate template` instead of `perm narrate model`,
+# so the fallback is checkable on a machine that HAS the model:
+#   SPEECHCHAT_NO_NARRATOR=1 SPEECHCHAT_HOLD=10 scripts/verify-permission.sh y
 # Exit:  0 = the ask/answer round trip was observed; 1 = otherwise.
 
 set -uo pipefail

@@ -33,3 +33,19 @@ func runListen(_ args: [String]) async throws {
         throw CLIError("listen: unknown --api '\(other)' (use classic or modern)")
     }
 }
+
+/// `speechtest narrate <tool> <input-json>` — what a tool-permission ask
+/// would be announced as, both layers shown. See ApprovalNarrationPreview.
+func runNarrate(_ args: [String]) async throws {
+    let opts = Options(args)
+    guard opts.positional.count >= 2 else {
+        throw CLIError(#"narrate: needs a tool and its input, e.g. narrate Bash '{"command":"ls"}'"#)
+    }
+    let result = try await ApprovalNarrationPreview.run(
+        toolName: opts.positional[0],
+        inputJSON: opts.positional[1]
+    )
+    print("template: \(result.template)")
+    print("narrated: \(result.narrated)")
+    print("phrase:   \(result.phrase ?? "(none — template used)") [\(result.milliseconds)ms]")
+}

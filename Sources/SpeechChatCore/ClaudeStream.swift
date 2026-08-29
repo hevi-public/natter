@@ -306,7 +306,8 @@ final class ClaudeStream {
                 inputSummary: PermissionAsk.summarize(
                     description: request["description"] as? String,
                     input: input
-                )
+                ),
+                rawArgument: PermissionAsk.rawArgument(input: input)
             )))
         case "control_cancel_request":
             if let requestID = json["request_id"] as? String {

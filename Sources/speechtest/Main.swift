@@ -22,6 +22,8 @@ struct SpeechTest {
                 try await runListen(args)
             case "chat":
                 try await runChat(args)
+            case "narrate":
+                try await runNarrate(args)
             case "help", "-h", "--help":
                 printUsage()
             default:
@@ -66,8 +68,14 @@ struct SpeechTest {
               speech), speech (words only, noise can't), off (nothing does —
               the mic is paused while Claude speaks). `b` cycles it live.
 
+          speechtest narrate <tool> <input-json>
+              Print the approval line a tool-permission ask would be announced
+              with — the deterministic one, and the on-device narrator's, so
+              phrasing can be swept without driving a voice session.
+
         EXAMPLES:
           speechtest speak "Hello from Apple speech synthesis"
+          speechtest narrate Bash '{"command":"sudo rm -rf ~/Library/Caches/x"}'
           speechtest speak "Round trip test" --out /tmp/tts.caf
           speechtest transcribe /tmp/tts.caf --api modern
           speechtest listen --api classic

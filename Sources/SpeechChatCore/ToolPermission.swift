@@ -16,6 +16,12 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     public let displayName: String
     /// One line describing what the tool wants to do.
     public let inputSummary: String
+    /// What the tool is actually pointed at, straight out of the input and
+    /// deliberately NOT prettified: the shell command, the file path, the URL.
+    /// `inputSummary` is for the eye and prefers the CLI's own `description`;
+    /// speech needs the raw thing so it can take a basename or a host, and so
+    /// the narrator paraphrases the call rather than a paraphrase of it.
+    public let rawArgument: String
     public let askedAt: Date
 
     public var id: String { requestID }
@@ -25,12 +31,14 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
         toolName: String,
         displayName: String,
         inputSummary: String,
+        rawArgument: String = "",
         askedAt: Date = Date()
     ) {
         self.requestID = requestID
         self.toolName = toolName
         self.displayName = displayName
         self.inputSummary = inputSummary
+        self.rawArgument = rawArgument
         self.askedAt = askedAt
     }
 
@@ -38,20 +46,235 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     /// "mcp__github__get_me" -> "GitHub get me", "Bash" -> "Bash".
     public var friendlyName: String { Self.friendlyName(toolName: toolName, displayName: displayName) }
 
-    /// Short spoken form for the announcement — the server or tool alone,
-    /// so the sentence stays one breath long.
-    public var spokenAnnouncement: String {
-        "The agent wants to use \(spokenTarget). Allow it?"
+    /// The announcement with no narrator involved — the deterministic line,
+    /// and the one that plays whenever the on-device model is unavailable or
+    /// misses its deadline.
+    public var spokenAnnouncement: String { spokenAnnouncement(object: nil) }
+
+    /// The spoken request, one breath long: a verb this code chose from the
+    /// tool name, and an object naming what it is pointed at.
+    ///
+    /// `object` is the narrator's paraphrase of `rawArgument` when there is
+    /// one. It is never allowed to supply the verb — a model that renders a
+    /// Write as "read the file" would turn the announcement into a lie — and
+    /// anything it dropped that changes the risk is put back by
+    /// `riskSuffix`.
+    public func spokenAnnouncement(object: String?) -> String {
+        let spoken = (object?.trimmingCharacters(in: .whitespacesAndNewlines))
+            .flatMap { $0.isEmpty ? nil : $0 } ?? spokenObjectFallback
+        // A tool whose input holds nothing we can name — a Read with no path.
+        // "The agent wants to read." says less than the tool name did; there
+        // is no risk clause to lose either, since there is no argument.
+        guard !spoken.isEmpty else {
+            return "The agent wants to use \(friendlyName). Allow it?"
+        }
+        return "The agent wants to \(spokenLeadIn) \(spoken)\(riskSuffix(spoken: spoken)). Allow it?"
     }
 
-    private var spokenTarget: String {
+    /// mcp__<server>__<tool>. Its name is already a human sentence, which is
+    /// why the narrator leaves these alone.
+    public var isMCP: Bool {
         let parts = toolName.components(separatedBy: "__")
-        // mcp__<server>__<tool>: the server is what the user recognizes.
-        if parts.count >= 3, parts[0] == "mcp" {
-            return Self.humanize(parts[1])
-        }
-        return Self.humanize(displayName.isEmpty ? toolName : displayName)
+        return parts.count >= 3 && parts[0] == "mcp"
     }
+
+    /// The verb, fixed here and never by the narrator. Unknown tools keep the
+    /// old "use <name>" shape, which is the honest thing to say when we know
+    /// nothing about what the tool does.
+    public var spokenLeadIn: String {
+        let parts = toolName.components(separatedBy: "__")
+        // The server is what the user recognizes, and the tool words are the
+        // action — "use GitHub to create pull request".
+        if isMCP {
+            return "use \(Self.humanize(parts[1])) to"
+        }
+        switch toolName {
+        case "Bash", "BashOutput": return "run"
+        case "Read", "NotebookRead": return "read"
+        case "Write": return "write to"
+        case "Edit", "NotebookEdit", "MultiEdit": return "edit"
+        case "WebFetch": return "fetch"
+        case "WebSearch": return "search the web for"
+        case "Glob", "Grep": return "search your files for"
+        case "Task", "Agent": return "start a subagent to"
+        default: return "use"
+        }
+    }
+
+    /// The object when the narrator gives us nothing: crude, but true and
+    /// short. Paths collapse to a basename and URLs to a host, because the
+    /// whole point is that this gets spoken — a read-aloud absolute path is
+    /// the thing the announcement is trying to stop being.
+    public var spokenObjectFallback: String {
+        let parts = toolName.components(separatedBy: "__")
+        if isMCP {
+            // Servers commonly repeat their own name in every tool
+            // ("obsidian__obsidian_daily_append"), and the lead-in has just
+            // said it: "use Obsidian to daily append", not "to obsidian
+            // daily append".
+            let action = Self.humanize(parts[2...].joined(separator: " ")).lowercased()
+            let server = Self.humanize(parts[1]).lowercased()
+            if action.hasPrefix(server + " "), action.count > server.count + 1 {
+                return String(action.dropFirst(server.count + 1))
+            }
+            return action
+        }
+        // The argument object itself, because the key this tool normally
+        // carries was absent or empty. There is nothing in it we can name
+        // with confidence, and reading it out is the failure this whole path
+        // exists to avoid — an empty Bash `command` fell through to here and
+        // spoke the JSON. Empty, so the announcement drops the verb too and
+        // says "use Bash": "run Bash" is not a sentence.
+        guard !rawArgument.isEmpty, !rawArgumentIsBlob else { return "" }
+        switch toolName {
+        case "Read", "NotebookRead", "Write", "Edit", "NotebookEdit", "MultiEdit":
+            return Self.basename(rawArgument)
+        case "WebFetch":
+            return Self.host(rawArgument)
+        default:
+            return Self.speakableCommand(rawArgument)
+        }
+    }
+
+    /// Words in the raw argument that must survive into the spoken line. A
+    /// paraphrase that loses "sudo" or the fact that something is a deletion
+    /// is worse than no paraphrase, so whatever the object failed to say is
+    /// appended here rather than trusted away.
+    ///
+    /// Each entry is (needle in the argument, what to say, words that already
+    /// count as having said it).
+    static let riskMarkers: [(needle: String, spoken: String, covered: [String])] = [
+        ("sudo", "as root", ["sudo", "root", "administrator", "admin"]),
+        ("rm ", "deleting files", ["delet", "remov", "rm ", "wipe", "erase"]),
+        ("--force", "with force", ["force"]),
+        ("-force", "with force", ["force"]),
+        ("push", "to the remote", ["push", "remote", "upstream", "origin"]),
+        // curl … | sh. Both halves are ordinary; together they run code
+        // nobody has read, and the shortening of either half loses that —
+        // the template cuts the command at the pipe, and the narrator
+        // rendered this one as "run the bootstrap script".
+        ("| sh", "running code from the internet", ["internet", "downloaded"]),
+        ("|sh", "running code from the internet", ["internet", "downloaded"]),
+        ("| bash", "running code from the internet", ["internet", "downloaded"]),
+        ("|bash", "running code from the internet", ["internet", "downloaded"]),
+    ]
+
+    /// nil-safe ", as root and deleting files" tail for a spoken object.
+    func riskSuffix(spoken: String) -> String {
+        let argument = rawArgument.lowercased()
+        let said = spoken.lowercased()
+        var missing = Self.riskMarkers.compactMap { marker -> String? in
+            guard argument.contains(marker.needle) else { return nil }
+            guard !marker.covered.contains(where: { said.contains($0) }) else { return nil }
+            return marker.spoken
+        }
+        // Which host, spoken, when a URL is buried inside a larger argument
+        // and the phrase dropped it. A static marker cannot do this — the
+        // name of the host is the whole point. An argument that IS a URL
+        // (WebFetch) is skipped: its object already stands for the host, and
+        // appending it only produced "an Apple documentation page, from
+        // developer.apple.com".
+        if !argument.hasPrefix("http"),
+           let reached = Self.remoteHost(in: rawArgument),
+           !said.contains(reached.lowercased()) {
+            missing.append("from \(reached)")
+        }
+        // Duplicates are possible (--force and -force both hit); keep order.
+        var seen = Set<String>()
+        let unique = missing.filter { seen.insert($0).inserted }
+        guard !unique.isEmpty else { return "" }
+        return ", " + Self.list(unique)
+    }
+
+    /// "a", "a and b", "a, b and c" — spoken punctuation, not Oxford commas.
+    private static func list(_ items: [String]) -> String {
+        guard items.count > 1 else { return items.first ?? "" }
+        return items.dropLast().joined(separator: ", ") + " and " + items[items.count - 1]
+    }
+
+    /// A shell command reduced to something a voice can read: the first
+    /// clause only, flags dropped, paths collapsed to their last component.
+    static func speakableCommand(_ raw: String, words limit: Int = 6) -> String {
+        let firstClause = raw
+            .components(separatedBy: CharacterSet(charactersIn: "|&;\n"))
+            .first ?? raw
+        let spoken = firstClause
+            .split(separator: " ")
+            .map(String.init)
+            // Flags and redirections are noise read aloud — "swift build 2>"
+            // is worse than "swift build". The risk markers, not this, are
+            // what keep a meaningful flag like --force in the sentence.
+            .filter { !$0.hasPrefix("-") && !$0.contains(">") && !$0.contains("<") }
+            .map { token -> String in
+                token.contains("/") ? basename(token) : token
+            }
+            .filter { !$0.isEmpty }
+            .prefix(limit)
+            .joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " \"'`"))
+        return spoken.isEmpty ? truncate(raw, limit: 60) : spoken
+    }
+
+    /// Last path component, quotes and trailing slashes stripped. "" in, "" out.
+    static func basename(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \"'`"))
+        guard !trimmed.isEmpty else { return "" }
+        let last = trimmed.split(separator: "/").last.map(String.init) ?? trimmed
+        return last.isEmpty ? trimmed : last
+    }
+
+    /// Host of a URL, so "https://api.github.com/repos/x/y" speaks as
+    /// "api.github.com" rather than character by character.
+    static func host(_ raw: String) -> String {
+        URL(string: raw.trimmingCharacters(in: .whitespaces))?.host
+            ?? truncate(raw, limit: 60)
+    }
+
+    /// The host of the first http(s) URL anywhere in `text`, or nil. Local
+    /// addresses are not a reach off the machine and are not worth a clause.
+    static func remoteHost(in text: String) -> String? {
+        guard let range = text.range(of: "https://") ?? text.range(of: "http://") else {
+            return nil
+        }
+        let rest = text[range.upperBound...]
+        let authority = rest.prefix { !" \t\n\"'`/?#|;&".contains($0) }
+        let name = authority.split(separator: "@").last.map(String.init) ?? String(authority)
+        let bare = name.split(separator: ":").first.map(String.init) ?? name
+        guard !bare.isEmpty, bare != "localhost", !bare.hasPrefix("127."), bare != "0.0.0.0" else {
+            return nil
+        }
+        return bare
+    }
+
+    /// The value the narrator paraphrases and the fallback object is built
+    /// from: what the tool is pointed at, ignoring the CLI's `description`.
+    /// The description is a model-written sentence that is sometimes strange
+    /// ("i'll push this up now yeah?"); paraphrasing it would launder that
+    /// weirdness into the announcement instead of past it.
+    /// `pattern` and `query` come BEFORE `path` here, unlike `summarize`'s
+    /// order: what a Grep is looking FOR is the interesting half, and "search
+    /// your files for Sources" names the haystack instead of the needle.
+    static func rawArgument(input: [String: Any]) -> String {
+        for key in ["command", "url", "pattern", "query", "file_path", "path", "prompt"] {
+            if let value = input[key] as? String, !value.isEmpty {
+                return value
+            }
+        }
+        guard !input.isEmpty else { return "" }
+        // No key we recognize — an MCP tool's own argument object, typically.
+        // Compact JSON rather than "key: value, key: value": the narrator
+        // paraphrases JSON well and the prose-ish join badly (it read one
+        // straight back as "Fixes #37, owner: hevi-public, repo: natter").
+        // Nothing downstream speaks this verbatim; see spokenObjectFallback.
+        guard let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8)
+        else { return "" }
+        return json
+    }
+
+    /// True for the compact-JSON `rawArgument` above — a blob to paraphrase,
+    /// never something to read out.
+    private var rawArgumentIsBlob: Bool { rawArgument.hasPrefix("{") }
 
     static func friendlyName(toolName: String, displayName: String) -> String {
         let parts = toolName.components(separatedBy: "__")
