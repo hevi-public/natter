@@ -87,10 +87,20 @@ public enum LocalTTS {
             }
             return python
         }
-        guard let path = locate(".venv/bin/python", executable: true) else {
-            throw CLIError(".venv/bin/python not found — run from the project root, point SPEECHCHAT_VENV at one, or: uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile")
-        }
-        return path
+        if let path = locate(".venv/bin/python", executable: true) { return path }
+        // Last, the venv the app builds for itself (VenvSetup): a bundle
+        // handed to someone else has no checkout under it, so this is the
+        // only candidate that exists there. A checkout's own .venv still
+        // wins above — a developer's environment is not second-guessed.
+        let managed = VenvSetup.python(of: VenvSetup.managedVenv)
+        if FileManager.default.isExecutableFile(atPath: managed) { return managed }
+        throw CLIError("local voices are not set up — start a conversation in SpeechChat and it installs them, or, from a checkout: uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile")
+    }
+
+    /// `findPython` as a question rather than an error — the app asks before
+    /// deciding whether it needs to run setup.
+    public static func locatePython() -> String? {
+        try? findPython()
     }
 
     /// Finds a file from the project's Resources directory with the same

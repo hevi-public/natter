@@ -25,14 +25,23 @@ freezes — the story and the fix live in
 ### First run
 
 ```sh
-uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile
+./make-app.sh && open dist/SpeechChat.app
 ```
 
-Only needed once, and only for the local neural voices (kokoro/qwen) — the
-`apple` engine needs no Python at all. Then build and launch:
+That is the whole install. The local neural voices (kokoro/qwen) need a
+Python environment, and **the app builds its own on the first conversation**
+— it needs `uv` or a Python 3.10–3.12 on the machine and does the rest
+itself, showing progress in the status capsule. Expect a one-time download
+of about a gigabyte; the conversation starts when it finishes. The `apple`
+engine needs no Python at all.
+
+Working in a checkout, you can still make the venv yourself — it is found
+first, so nothing is downloaded twice:
 
 ```sh
-./make-app.sh && open dist/SpeechChat.app
+uv venv --seed .venv \
+  && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile \
+  && .venv/bin/python -m spacy download en_core_web_sm
 ```
 
 ### Rebuild after pulling changes
@@ -52,10 +61,11 @@ Three things that surprise people:
 - **`make-app.sh` quits any running SpeechChat first.** That is deliberate:
   otherwise you keep looking at the previous build and conclude your change
   did nothing.
-- **The bundle must stay in `dist/`.** The app locates `.venv/` and
-  `Resources/` by walking up from its own binary, so copying the `.app` to
-  `/Applications` silently breaks TTS — unless you point `SPEECHCHAT_VENV`
-  at a venv, which skips the search entirely.
+- **The bundle is best kept in `dist/`.** The app locates a checkout's
+  `.venv/` by walking up from its own binary, so a copy in `/Applications`
+  does not see the one you already built — it falls back to the venv it
+  manages in Application Support, and builds that on first use if it has to.
+  `SPEECHCHAT_VENV` skips the search entirely and wins over both.
 - **The build you launch is the build in *that* checkout.** Running
   `make-app.sh` from a worktree and then opening `dist/SpeechChat.app` from
   the main clone (or the reverse) is the easiest way to spend an hour
@@ -81,7 +91,9 @@ file, finds the main clone behind it, and uses the `.venv` there. Everything
 else (`Resources/`, the sources) *is* tracked, so the worktree has its own.
 
 To use some other venv, set `SPEECHCHAT_VENV` to its directory (the one
-containing `bin/python`); it wins over the search.
+containing `bin/python`); it wins over the search. A venv the app does not
+own is never written to — if it is missing packages the app says so and
+prints the command, rather than installing into it.
 
 After the branch is merged, remove the worktree — it does not go away on its
 own:
@@ -130,7 +142,7 @@ speechtest chat --capability full --workspace ~/Projects/myapp
 
 ## Text-to-speech engines
 
-- **kokoro** (default) — Kokoro-82M on Apple's MLX via `mlx-audio` in `.venv`.
+- **kokoro** (default) — Kokoro-82M on Apple's MLX via `mlx-audio` in the venv.
   Small (~350 MB), fast, very smooth narrator prosody. Voices are prefixed by
   accent/gender: `af_heart`, `af_bella` (American female), `bf_emma`,
   `bf_isabella` (British female), `am_adam` (American male), …
@@ -143,13 +155,17 @@ speechtest chat --capability full --workspace ~/Projects/myapp
   Content). `speak --out` uses `synthesizer.write(_:toBufferCallback:)` to
   capture the PCM buffers into a file instead of playing them.
 
-Local-engine setup (one-time) — the same command as [First run](#first-run).
-`soundfile` is not optional: `tts_worker.py` imports it, and without it the
-worker dies at startup rather than at first use.
+Local-engine setup is one-time and the app does it for you (see
+[First run](#first-run)); `VenvSetup` is the code that does it. Two of those
+packages are easy to leave out by hand and both fail late:
 
-```sh
-uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile
-```
+- `soundfile` — `tts_worker.py` imports it, so without it the worker dies at
+  startup rather than at first use.
+- `en_core_web_sm` — misaki's English G2P calls `spacy.load` on it, and no
+  package above pulls it in. Without it kokoro raises `E050` on **every**
+  sentence. misaki offers to download it at runtime and reports success, but
+  it shells out to a `pip` that a `uv venv` does not have unless it was
+  created with `--seed` — so the report is false and the model never appears.
 
 Models download from Hugging Face into `~/.cache/huggingface` on first use.
 

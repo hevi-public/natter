@@ -12,14 +12,17 @@ licence** are involved at any step.
 open dist/SpeechChat.app
 ```
 
-The bundle **must stay at `dist/` inside the project**: the app finds the
+The bundle **belongs at `dist/` inside the project**: the app finds the
 Python venv (`.venv/`) and `Resources/` by walking up five directories
 from its own binary, and `dist/SpeechChat.app/Contents/MacOS/` is exactly
-within reach of that walk. Copy the .app elsewhere and local TTS breaks (the
-venv lookup fails). `tts_worker.py` also rides inside the bundle at
+within reach of that walk. `tts_worker.py` also rides inside the bundle at
 `Contents/Resources/`, which the same walk resolves.
 
-Two things extend that search, both for the venv only:
+Copying the .app elsewhere no longer breaks local TTS — it stops finding the
+checkout's `.venv` and falls back to the one the app manages (below) — but
+it does mean a second copy of ~1.1 GB of torch/mlx on disk.
+
+Three things extend that search, all for the venv only:
 
 - **Git worktrees.** `.venv` is gitignored, so a worktree under
   `.claude/worktrees/<name>/` does not have one, and the main clone is three
@@ -27,6 +30,9 @@ Two things extend that search, both for the venv only:
   worktree — its `.git` is a *file* reading `gitdir: <main>/.git/worktrees/<name>`
   — the main clone it names is searched last, after the worktree itself.
   A worktree-local `.venv` still wins if you make one.
+- **The app-managed venv** at `~/Library/Application Support/SpeechChat/venv`,
+  searched last. This is the one a delivered bundle uses, and the only one
+  the app ever writes to — see [Provisioning the venv](#provisioning-the-venv).
 - **`SPEECHCHAT_VENV`.** Set it to a venv directory (the one containing
   `bin/python`) and the search is skipped. A value with no executable
   `bin/python` is an error, not a silent fall-through to the walk.
@@ -41,6 +47,68 @@ one-time (see signing, below, for the "per rebuild" caveat).
 `swift run SpeechChatApp` still works for quick dev checks — the
 `EventLoopWaker` workaround (below) arms itself automatically there and
 no-ops inside the bundle.
+
+## Provisioning the venv
+
+The setup deliberately does **not** live in `make-app.sh`: whoever receives
+the bundle never runs that script, so a build-time install would leave every
+copy but the developer's broken. `VenvSetup` (SpeechChatCore) does it at
+runtime instead, the first time a conversation starts on a local voice:
+
+1. `LocalTTS.findPython()` finds nothing → the engine reports
+   `.installing(progress)` instead of `.starting`, and blocks the session
+   start. It does not quietly substitute the `apple` voice — a voice that
+   changes on its own reads as a bug.
+2. A toolchain is chosen: `uv` first (from `/opt/homebrew/bin`,
+   `/usr/local/bin`, `~/.local/bin`, `~/.cargo/bin`, `~/.pyenv/shims`, then
+   `PATH`), otherwise a Python **3.10–3.12**. Candidates are validated by
+   *running* them, because a GUI app launched from Finder inherits only
+   `/usr/bin:/bin:/usr/sbin:/sbin` and some of what lives in those
+   directories is a shim that does not survive that.
+3. `uv venv --seed`, then the packages, then `spacy download en_core_web_sm`.
+   Progress lines stream into the status capsule; pressing Stop terminates
+   the child.
+
+Sharp edges the implementation exists to handle:
+
+- **`/usr/bin/python3` is useless here.** It is 3.9.6 on macOS 26; mlx-audio
+  and soundfile need ≥ 3.10 and misaki caps at < 3.13. "There is a python3 on
+  the machine" is never sufficient — which is why `uv`, which downloads its
+  own CPython, is preferred over any interpreter that happens to be present.
+- **`--seed` is load-bearing.** `spacy download` is a pip front end, and
+  `uv venv` creates no pip. Without the seed the model never installs, and
+  misaki's runtime fallback prints "Download and installation successful"
+  while installing nothing — kokoro then raises `E050` on every sentence.
+- **Nothing half-built survives.** A failed or cancelled install deletes the
+  venv, because a directory with `bin/python` and no packages would be found
+  on the next start, skip setup, and fail deep inside the TTS worker instead.
+  For the same reason readiness is an import check (`find_spec`), not a
+  file-exists check.
+- **Only the managed venv is written to.** A checkout's `.venv` or a
+  `SPEECHCHAT_VENV` that is missing packages produces a message with the
+  command to run, never a silent mutation of someone else's environment.
+
+### The alternative: shipping the venv inside the bundle
+
+`make-app.sh` could instead build the venv into `Contents/Resources/venv` and
+sign it in, making the .app self-contained — no first-run download, no
+toolchain needed on the receiving Mac, and TTS that works wherever the bundle
+is dragged. It was not taken, and the trade is worth knowing before revisiting:
+
+- The bundle grows from a few MB to **~1.1 GB** (torch and mlx dominate), and
+  every rebuild re-copies it.
+- venvs are not relocatable by default — `pyvenv.cfg`'s `home`, the shebangs
+  in `bin/`, and absolute paths baked into console scripts all point at the
+  interpreter that created them. `uv venv --relocatable` plus invoking
+  `bin/python` by path (which the app already does) covers most of it, but
+  the bundled interpreter itself must also come from somewhere relocatable.
+- Signing has to cover thousands of nested Mach-O files. `codesign --deep`
+  over that much is slow, and on another Mac an unnotarized bundle carrying
+  them is far more likely to be stopped by Gatekeeper than a lone binary is.
+
+Worth doing if the app is ever handed to people who do not have (and should
+not have to install) a Python toolchain; the runtime path stays the better
+default while the audience is developers.
 
 ## Why the bundle exists: the freeze, and how it was solved
 

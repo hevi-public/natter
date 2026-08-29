@@ -155,6 +155,7 @@ public enum CapabilityLevel: String, Sendable, Codable, CaseIterable, Identifiab
 public enum ChatStatus: Sendable, Equatable {
     case idle          // engine not started or stopped
     case starting      // permissions, model warmup, claude launch
+    case installing(String)  // one-time local-voice setup, with its progress
     case listening     // waiting for / accumulating user speech
     case thinking      // utterance sent, reply not yet audible
     case speaking      // reply audio playing
@@ -903,7 +904,68 @@ public actor ChatEngine {
         guard running, generation == gen else { throw StartAborted() }
     }
 
+    /// Makes sure the Python environment behind kokoro/qwen exists, building
+    /// it if it does not. Blocking rather than falling back to the `apple`
+    /// voice: a silently substituted voice reads as a bug, and the wait is
+    /// once per machine.
+    private func ensureLocalVoicesInstalled(_ gen: Int) async throws {
+        guard config.ttsEngine != "apple" else { return }
+        switch VenvSetup.resolve() {
+        case .ready:
+            return
+        case .incomplete(let python, isManaged: false):
+            // Someone else's venv (a checkout's, or SPEECHCHAT_VENV): say what
+            // is wrong with it, never write to it. The command goes in a notice
+            // because the status capsule is one truncating line.
+            appendNotice("The venv at \(python) is missing voice packages:\n"
+                + VenvSetup.manualInstall(python: python))
+            throw CLIError("the venv at \(python) is missing voice packages — see the note above")
+        case .incomplete, .missing:
+            break
+        }
+        // Checked before the notice below promises a download: with nothing to
+        // build a venv with, "setting up…" followed by a failure is a worse
+        // story than the instructions on their own.
+        guard VenvSetup.findToolchain() != nil else {
+            appendNotice(VenvSetup.toolchainGuidance)
+            throw CLIError("local voices cannot be set up on this Mac — see the note above")
+        }
+        log("local voices: no usable venv, provisioning \(VenvSetup.managedVenv.path)")
+        appendNotice("Setting up the local voices — a one-time download of about a gigabyte. "
+            + "The conversation starts as soon as it finishes.")
+        status = .installing("Setting up local voices…")
+        flushSnapshotIfDirty()
+        for try await line in VenvSetup.provision() {
+            try checkStillStarting(gen)
+            log("venv: \(line)")
+            status = .installing("Setting up local voices — \(Self.abbreviate(line))")
+            flushSnapshotIfDirty()
+        }
+        try checkStillStarting(gen)
+        // Cancelling the consuming task ends the stream *normally* rather than
+        // throwing, so "the loop ended" is not proof the install finished —
+        // and an aborted install has just deleted its own half-built venv.
+        // Ask the disk instead of trusting the loop.
+        guard case .ready = VenvSetup.resolve() else {
+            throw CLIError("local voice setup did not finish")
+        }
+        log("local voices: ready")
+        appendNotice("Local voices are ready.")
+        status = .starting
+        flushSnapshotIfDirty()
+    }
+
+    /// The status capsule is one truncating line, and pip/uv progress lines
+    /// are long — keep the informative head of one.
+    private static func abbreviate(_ line: String) -> String {
+        line.count <= 48 ? line : String(line.prefix(47)) + "…"
+    }
+
     private func startPipeline(generation gen: Int) async throws {
+        // Before anything else: a first install is a multi-minute download,
+        // and holding an open mic and a warmed analyzer through it would be
+        // pure waste.
+        try await ensureLocalVoicesInstalled(gen)
         try await ensureMicrophoneAuthorization()
         try checkStillStarting(gen)
 
