@@ -89,6 +89,12 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
 5. **If TTS latency itches again**: raw-PCM handoff from the worker, or a
    streaming-synthesis model (Marvis-class) for mid-sentence audio start.
 6. **If the room gets loud**: voice-fingerprint speaker filtering.
+7. **Grow the dev loop** (`scripts/dev-loop.sh`, v1 landed 2026-08-29) — the
+   review/fix cycle first, where a code-review agent with a fresh context
+   reviews the open PR and hands findings back to the implementing session.
+   Then the project board as the real state machine, a dedicated macOS user
+   for blast radius, live mic-and-speaker verification, and only then a
+   launchd timer.
 
 ## Session log
 
@@ -163,3 +169,20 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
   the user's own Claude Code sessions for that workspace, and a resumed chat
   can fork into a chain of files `claudeSessionID` doesn't track, so a partial
   reach into another tool's store would buy nothing.
+
+- **2026-08-29 (dev loop v1)** — `scripts/dev-loop.sh`: oldest `ready`-labelled
+  issue to an open PR, headless, unattended, run by hand. Labels stand in for
+  the project board (`ready` → `in-progress` → `in-review`/`needs-input`); one
+  global lockfile, stolen once older than the leash, because the audio hardware
+  a later version needs is exclusive and one crash would otherwise wedge the
+  loop forever. macOS has neither `timeout(1)` nor `flock(1)`, so both are
+  hand-rolled — the leash puts the agent in its own process group so the kill
+  reaches an orphaned `swift build`. The **script** opens the PR, never the
+  agent, so the success path and the leash-fired draft path share one piece of
+  code. A red gate is retried by **resuming the same session** rather than
+  starting a fresh one: the agent that wrote the code holds the context for why
+  it looks that way. Gates on `swift build` + `verify-narration.sh` only —
+  `verify-typed.sh` and `verify-session.sh` judge by byte-slicing a flight
+  recorder a running `SpeechChat.app` also writes to, so unattended they fail
+  confidently and wrongly. v1 stops at "PR opened"; no review cycle, no board,
+  no dedicated user, no timer.
