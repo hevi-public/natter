@@ -235,17 +235,20 @@ public actor ChatEngine {
     private var nextApprovalHoldCueAt = Date.distantFuture
     private var approvalHoldCueUntil = Date.distantPast
     private var approvalHoldCuesPlayed = 0
-    /// The lead-in for a cue that follows something OTHER than the
-    /// announcement — reply audio still draining before the question plays.
-    /// It buys the announcement room: `speaking` flaps per sentence, so
-    /// without it a tick lands in an inter-sentence gap and pings over the
-    /// very question it is waiting on.
+    /// The first tick comes sooner than the rest. After the announcement
+    /// stops, a full interval of silence reads as "nothing is happening"
+    /// rather than "you are being waited on" — the reminder has to catch the
+    /// end of the question. Once it has, the slower rhythm is what keeps it
+    /// from nagging.
     ///
-    /// The announcement's own end does NOT use it. That cue is the only sound
-    /// the user gets after the prompt, so they read it as "your turn" — and a
-    /// turn signal 1.5s after the mic opens is a lie that costs them the
-    /// answer they already gave. It fires at the end of the question instead
-    /// (see the `.spokenEnd` handler).
+    /// Deliberately still a lead-in, and not zero, now that the mic opens the
+    /// instant the question ends: this cue is the REMINDER, not the turn
+    /// signal. The turn signal is the end of "Allow it?" itself, which is
+    /// finally a truthful one — before, the mic stayed shut ~0.5s past it and
+    /// this ping was the only honest-looking marker, which is what taught
+    /// answering after the chime. Moving it to the re-arm would drop it into
+    /// the middle of the answer, and it plays through NSSound, outside the
+    /// graph AEC covers.
     private static let approvalHoldCueLeadIn = 1.5
     private static let approvalHoldCueInterval = 2.5
     private static let approvalHoldCueWindow = 120.0
@@ -1929,24 +1932,18 @@ public actor ChatEngine {
                     : Date().addingTimeInterval(Self.speechMuteTailSeconds)
             }
             refreshMicGate()
-            // The hold cue is also the only sound after the prompt — the
-            // end-of-reply cue is suppressed while a parked ask holds the turn
-            // open (cueIfSpeechFinished guards on !inTurn) — so the user reads
-            // the first ping as "your turn". It therefore has to land when the
-            // mic actually opens rather than 1.5s later, which is what taught
-            // the answer-after-the-chime habit in the first place. The tick
-            // still owns playing it, so there stays exactly one cue site.
-            //
-            // Anything else spoken restarts the lead-in instead: `speaking`
-            // flaps per SENTENCE, so the tick loop's `!speaking` check alone
-            // would let a tick land in an inter-sentence gap — on top of the
-            // announcement asking the question it is meant to be waiting on.
-            // Sentences within an utterance are queued back to back (~10ms
-            // apart), so the lead-in clears them comfortably.
+            // Restart the hold cue's lead-in after anything spoken — the
+            // announcement included, deliberately (see approvalHoldCueLeadIn:
+            // the question's own ending is the turn signal now, and this ping
+            // is not AEC-cancelled, so at the re-arm it would sound straight
+            // into the answer).
+            // `speaking` flaps per SENTENCE, so the tick loop's `!speaking`
+            // check alone would let a tick land in an inter-sentence gap — on
+            // top of the announcement asking the question it is meant to be
+            // waiting on. Sentences within an utterance are queued back to
+            // back (~10ms apart), so the lead-in clears them comfortably.
             if !pendingApprovals.isEmpty {
-                nextApprovalHoldCueAt = answerExpected
-                    ? Date()
-                    : Date().addingTimeInterval(Self.approvalHoldCueLeadIn)
+                nextApprovalHoldCueAt = Date().addingTimeInterval(Self.approvalHoldCueLeadIn)
             }
             // A cancelled sentence was not heard — crediting it disabled
             // legitimate continuations (audited).
