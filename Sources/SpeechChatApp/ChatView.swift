@@ -293,21 +293,39 @@ struct ChatView: View {
                 guard isPinnedToBottom, !followCoalescer.queued else { return }
                 // OUT OF THE LAYOUT PASS (issue #31). This action runs inside
                 // NSHostingView.layout(). Writing `scrollPosition` here dirties
-                // the very pass that is running, so AppKit lays out again — and
-                // because the approval card animates the viewport's height, the
-                // re-run reports a *different* container height and fires this
-                // rule again. Measured in a harness at 267 re-entries in one
-                // pass, which trips AppKit's runaway-layout guard: an uncaught
-                // NSException and a hard crash, roughly 13 minutes into a chat.
-                // Hopping to the next main-actor turn leaves the follow
-                // behaviour identical (measured: still pinned, 0pt gap) while
-                // letting layout finish. `followCoalescer` is a plain box rather
-                // than observable state precisely so this bookkeeping cannot
-                // itself invalidate from inside the layout pass.
+                // the pass that is currently running, so AppKit lays out again,
+                // and the re-run reports a slightly different height because
+                // something is mid-animation — so this fires again, and again.
+                // Measured in a harness: 94 re-entries in a single pass from
+                // the transcript's own insertion animation, 267 once approval
+                // cards are also animating the viewport. That trips AppKit's
+                // runaway-layout guard — an uncaught NSException and a hard
+                // crash, roughly 13 minutes into a chat.
+                //
+                // The hop is RUNLOOP-dispatched, deliberately not
+                // `Task { @MainActor }`: queued MainActor jobs are precisely
+                // what starves for 12-54s in the freeze family (see
+                // EventLoopWaker), while the waker's rescue path keeps firing
+                // this action throughout one. A starved hop would leave
+                // `queued` latched and stop the transcript following for the
+                // whole freeze. Runloop dispatch rides the same wakeups the
+                // waker exists to guarantee.
+                //
+                // `followCoalescer` is a plain box rather than observable state
+                // precisely so this bookkeeping cannot itself invalidate from
+                // inside the layout pass.
                 followCoalescer.queued = true
-                Task { @MainActor in
-                    followCoalescer.queued = false
-                    scrollPosition.scrollTo(edge: .bottom)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        // Cleared first and unconditionally: a latch that
+                        // outlived its hop would silently disable the follow.
+                        followCoalescer.queued = false
+                        // Re-read here rather than trusted from queue time — a
+                        // user scroll landing in between must not be yanked
+                        // back to the bottom.
+                        guard isPinnedToBottom else { return }
+                        scrollPosition.scrollTo(edge: .bottom)
+                    }
                 }
             }
             // UNPIN, signal 1 of 2: the scroll phase. Only a person's scroll may
@@ -892,7 +910,7 @@ private struct TranscriptMetrics: Equatable {
 /// A `@State` flag would invalidate the view from inside the layout pass — the
 /// exact failure the FOLLOW rule's hop exists to avoid — so the flag lives in a
 /// plain reference box whose mutation SwiftUI never observes.
-final class ScrollFollowCoalescer {
+private final class ScrollFollowCoalescer {
     var queued = false
 }
 
