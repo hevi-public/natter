@@ -163,3 +163,35 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
   the user's own Claude Code sessions for that workspace, and a resumed chat
   can fork into a chain of files `claudeSessionID` doesn't track, so a partial
   reach into another tool's store would buy nothing.
+- **2026-08-28 (AI chat titles, [#12](https://github.com/hevi-public/natter/issues/12))**
+  — the sidebar's 40-character truncation of the first user message is now a
+  *fallback*; a small model reads the opening
+  exchange and names the chat in 3–5 words, a follow-up to the manual rename
+  in [#11](https://github.com/hevi-public/natter/issues/11). Two things worth
+  remembering:
+  - **The titler is its own process.** Asking the conversation's
+    `ClaudeStream` would put the request in the visible transcript and spend
+    session context, so `ChatTitler` runs a short-lived `claude -p` — no
+    `--resume`, no MCP servers, tools disallowed, cwd pinned to the temp dir
+    so no project `CLAUDE.md` or hooks load. Pinned to Haiku regardless of the
+    chat's model picker; `--model` is not optional, since headless `claude -p`
+    otherwise inherits the configured default (fable-5 here).
+  - **`titleSource` needed three cases, not two.** The issue proposed
+    `auto | user`; that re-titles on every reply and every relaunch, because
+    the trigger rides the transcript sink and restored turns come back
+    complete. `.generated` is the state that makes it fire once.
+  Measured cost is not the "few hundred tokens" the transcript slice suggests
+  — the CLI's own ~22k-token preamble dominates: ~$0.047 for the first call in
+  a cache window, ~$0.015 after. `MAX_THINKING_TOKENS=0` in the child cut a
+  212-token thinking pass (and ~1s) off a four-word answer. Every failure path
+  keeps the truncated title and is invisible; a chat that fails is not retried
+  automatically for the rest of the session, because the trigger fires on every
+  streaming delta and a fast failure would otherwise respawn in a tight loop.
+  Field-tested the same day, which surfaced the one thing the plan missed: with
+  no in-progress state, clearing a name put the truncation back on screen for
+  the ~3s the call takes and then swapped it — indistinguishable from a glitch.
+  A published "Naming…" state (header spinner, sidebar row) fixed it, and the
+  header gained a `sparkles` button beside the pencil so naming is a gesture
+  and not only a context menu. `sparkles` rather than a robot glyph: it is the
+  platform's own "generate this for me" mark, which keeps the pencil next to it
+  unambiguously the manual edit.
