@@ -565,7 +565,7 @@ struct ChatView: View {
         switch viewModel.status {
         case .idle:
             Image(systemName: "moon.zzz")
-        case .starting, .thinking:
+        case .starting, .installing, .thinking:
             ProgressView()
                 .controlSize(.small)
         case .listening:
@@ -613,6 +613,7 @@ struct ChatView: View {
         switch viewModel.status {
         case .idle: return "Idle"
         case .starting: return "Starting…"
+        case .installing(let detail): return detail
         case .listening:
             guard !micMode.isGated || viewModel.micOpen else {
                 return micMode.isHoldToTalk
@@ -1097,7 +1098,7 @@ struct ConversationSidebarView: View {
               let status = model.viewModel?.status
         else { return false }
         switch status {
-        case .starting, .listening, .thinking, .speaking: return true
+        case .starting, .installing, .listening, .thinking, .speaking: return true
         case .idle, .failed: return false
         }
     }
