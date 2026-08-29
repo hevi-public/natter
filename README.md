@@ -206,6 +206,28 @@ so the request comes back to the app and its turn **parks** until answered:
   voice** from Claude's replies, so "the app needs something" is audible
   before you've parsed the words. The CLI prints an `[approval]` line and
   takes `y` / `a` / `n`.
+- **The spoken request says what the tool will do**, not just its name — "the
+  agent wants to run force push to main" rather than "wants to use Bash", so
+  approving eyes-free is an informed decision. Only the *wording* of the
+  argument is a paraphrase, made **on-device** by Apple's `FoundationModels`,
+  so a file path or a file's contents never leaves the machine. Everything
+  load-bearing is decided by rule, not by the model: the verb comes from the
+  tool name, the program a command runs is always named, and the risk words
+  (`sudo`, deletion, force, a remote host, piping into a shell) are put back
+  if the paraphrase drops them. That split is deliberate — the argument is
+  written by the very agent being gated, so a paraphrase of it can be steered,
+  and "run **dd**, check disk usage" still tells you which binary runs.
+  Without Apple Intelligence — or if the paraphrase is slow or unusable — a
+  deterministic line says the same thing more plainly.
+  Preview any line without starting a session:
+
+  ```sh
+  speechtest narrate Bash '{"command":"git push --force origin main"}'
+  ```
+
+  The phrasing rules are pinned by `scripts/verify-narration.sh` — the
+  deterministic layer asserted exactly, plus the invariants that must hold
+  whichever layer speaks (no paths, no flags, the program named).
 - **You can answer out loud.** A short "yes", "no" or "always" while a prompt
   is pending answers it instead of being sent to Claude.
 - **Deny is a normal outcome**: Claude is told the tool was refused and carries

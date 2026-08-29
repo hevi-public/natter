@@ -257,6 +257,25 @@ public actor ChatEngine {
     /// for an engine's lifetime, so one resolution per engine is enough.
     private var announcementVoice: String?
     private var announcementVoiceResolved = false
+    /// Paraphrases a tool argument into words the announcement can speak. On
+    /// device, so a file path or a file's contents never leaves the machine
+    /// to become a sentence.
+    private lazy var narrator = ApprovalNarrator(log: { [weak self] line in
+        Task { await self?.log(line) }
+    })
+    /// The in-flight narration and the ask it belongs to, so a newly-announced
+    /// ask does not leave the previous one's model call running behind it, and
+    /// a withdrawn ask takes its narration with it.
+    ///
+    /// Kept here rather than in `tasks`: that array lives for the whole
+    /// session and would collect one dead entry per approval.
+    private var narration: (requestID: String, task: Task<Void, Never>)?
+    /// How long the announcement waits on the narrator before speaking the
+    /// deterministic line instead. Measured warm latency is ~0.3-0.75s, and
+    /// the `approvalNeeded` cue has already sounded at t=0, so this is a
+    /// pause after a signal rather than silence. It is a ceiling, not a
+    /// delay: a phrase that arrives in 300ms is spoken at 300ms.
+    private static let narrationDeadline = 0.8
 
     // MARK: snapshot stream (see UIBridge.swift)
     public nonisolated let snapshots: AsyncStream<UISnapshot>
@@ -1186,6 +1205,12 @@ public actor ChatEngine {
         // Strong self is deliberate: stopInternal's finish()+cancel() ends
         // the loop deterministically, releasing the actor. (G5)
         tasks.append(Task { await self.run(events: events, generation: gen) })
+
+        // Warm the approval narrator alongside the rest of startup. Cold, the
+        // first phrase costs ~1.5s and would be paid by the first approval —
+        // exactly the moment the user is waiting on the question.
+        let narrator = self.narrator
+        tasks.append(Task.detached { await narrator.prewarm() })
     }
 
     private func run(events: AsyncStream<Event>, generation gen: Int) async {
@@ -1343,6 +1368,10 @@ public actor ChatEngine {
         )
         claude?.shutdown()
         ttsWorker?.shutdown()
+        // Unconditional, unlike the denyPendingApprovals call above: an ask
+        // withdrawn mid-narration leaves nothing parked but the model call
+        // still running, and it is not in `tasks` to be swept below.
+        cancelNarration()
         for task in tasks { task.cancel() }
         tasks.removeAll()
         inputBuilder = nil
@@ -1877,18 +1906,24 @@ public actor ChatEngine {
             pendingApprovals.append(ask)
             if config.auditoryCues { Earcons.play(.approval(.requested)) }
             // Only the first pending ask is announced: a burst of parallel
-            // tool calls must not turn into a burst of speech.
+            // tool calls must not turn into a burst of speech, and an ask
+            // queued behind the one on screen must not restart the hold
+            // already counting for it. (That re-arm now lives in
+            // speakAnnouncement, which runs when the question is actually
+            // queued rather than merely started.)
             if pendingApprovals.count == 1 {
                 announce(ask)
-                // Head-only for the same reason: an ask queued behind the one
-                // on screen must not restart the hold already counting for it.
-                rearmApprovalHoldCue()
             }
 
         case .permissionCancelled(let requestID):
             // The CLI withdrew the ask (its turn was interrupted). Drop it —
             // responding to a withdrawn id is a no-op on its side anyway.
             pendingApprovals.removeAll { $0.requestID == requestID }
+            // Its narration goes with it. Nothing else would stop it: this
+            // path can empty pendingApprovals, and denyPendingApprovals —
+            // the only other cancel site, including at teardown — returns
+            // early when the list is already empty.
+            cancelNarration(for: requestID)
             rearmApprovalHoldCue()
 
         case .permissionDecision(let requestID, let decision):
@@ -2390,14 +2425,79 @@ public actor ChatEngine {
 
     // MARK: tool-permission approvals
 
+    /// Starts the approval announcement. The narrator gets a bounded head
+    /// start to turn the tool's argument into speakable words; whatever it
+    /// has by the deadline — possibly nothing — is what gets spoken.
+    private func announce(_ ask: PermissionAsk) {
+        cancelNarration()
+        // ApprovalNarrator is an actor, so the child tasks can hold it
+        // directly instead of hopping back through the engine for it.
+        let narrator = self.narrator
+        narration = (ask.requestID, Task { [weak self] in
+            let object = await Self.narrate(ask, with: narrator)
+            await self?.speakAnnouncement(for: ask, object: object)
+        })
+    }
+
+    /// Drops the in-flight narration. `requestID` cancels only the narration
+    /// belonging to that ask; nil cancels whatever is running.
+    private func cancelNarration(for requestID: String? = nil) {
+        guard let narration else { return }
+        if let requestID, narration.requestID != requestID { return }
+        narration.task.cancel()
+        self.narration = nil
+    }
+
+    /// The narrator's phrase, or nil if it did not have one in time. Losing
+    /// the race is a normal outcome, not a failure: the template line is a
+    /// complete announcement on its own.
+    private static func narrate(_ ask: PermissionAsk, with narrator: ApprovalNarrator) async -> String? {
+        let race = FirstAnswer()
+        // Unstructured on purpose. A task group awaits every child before it
+        // returns, so the deadline would only bound anything if the narrator
+        // honoured cancellation promptly — measured, a child that does not
+        // turns a 0.8s deadline into a 4.0s wait. These two are abandoned
+        // instead of awaited, so the deadline is the deadline.
+        let work = Task { await race.offer(await narrator.phrase(for: ask)) }
+        let timer = Task {
+            try? await Task.sleep(nanoseconds: UInt64(narrationDeadline * 1_000_000_000))
+            await race.offer(nil)
+        }
+        let answer = await race.value()
+        // The loser is dropped, not waited on. A narration still generating
+        // finishes into a settled race and is discarded; it holds its own
+        // session (see ApprovalNarrator.makeSession), so it cannot block or
+        // pollute the next ask's.
+        work.cancel()
+        timer.cancel()
+        return answer
+    }
+
     /// Speaks the approval request, and remembers what was said so the
     /// recognizer cannot feed it back to us as an answer.
-    private func announce(_ ask: PermissionAsk) {
-        let line = ask.spokenAnnouncement
+    private func speakAnnouncement(for ask: PermissionAsk, object: String?) {
+        // The narrator's head start is time the user can act in: a spoken
+        // "yes", a click, a withdrawn request and a barge-in all land through
+        // the same actor. Asking about an ask that is no longer the one in
+        // front of the user is worse than not asking at all.
+        guard pendingApprovals.first?.requestID == ask.requestID else {
+            log("perm narrate dropped (ask gone) [\(ask.requestID.prefix(8))]")
+            return
+        }
+        let line = ask.spokenAnnouncement(object: object)
+        log("perm narrate \(object == nil ? "template" : "model") \(line)")
         announcementEcho = (Self.dedupNormalize(line), Date().addingTimeInterval(6))
         // Current epoch, NOT turnEpoch: the ask can outlive the epoch its
         // turn started in, and a stale epoch would silently drop the audio.
+        // Read HERE and not when the ask arrived — the narrator's head start
+        // is long enough for an interruption to bump it in between.
         speak(line, as: .announcement, epoch: epoch.current())
+        // The hold cue's lead-in is measured from the QUESTION, not from the
+        // ask landing (see approvalHoldCueLeadIn). With the narrator's head
+        // start in between the two, re-arming at arrival would start the
+        // count up to a deadline early and drop the ping onto the
+        // announcement it is supposed to wait behind.
+        rearmApprovalHoldCue()
     }
 
     private func isOwnAnnouncementEcho(_ text: String) -> Bool {
@@ -2455,6 +2555,10 @@ public actor ChatEngine {
         pendingApprovals.removeAll()
         rearmApprovalHoldCue()
         announcementEcho = nil
+        // Nothing is left to announce. speakAnnouncement would refuse anyway
+        // (its ask is gone), but a model call still running for a question
+        // no one will be asked is pure waste.
+        cancelNarration()
     }
 
     /// Single writer for the hold-cue schedule, following `refreshMicGate`'s
