@@ -66,12 +66,13 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     ///
     /// `object` is the narrator's paraphrase of `rawArgument` when there is
     /// one. It is never allowed to supply the verb — a model that renders a
-    /// Write as "read the file" would turn the announcement into a lie — and
-    /// anything it dropped that changes the risk is put back by
-    /// `riskSuffix`.
+    /// Write as "read the file" would turn the announcement into a lie — the
+    /// deterministic anchor is spoken ahead of it, and anything it dropped
+    /// that changes the risk is put back by `riskSuffix`.
     public func spokenAnnouncement(object: String?) -> String {
-        let spoken = (object?.trimmingCharacters(in: .whitespacesAndNewlines))
-            .flatMap { $0.isEmpty ? nil : $0 } ?? spokenObjectFallback
+        let phrase = (object?.trimmingCharacters(in: .whitespacesAndNewlines))
+            .flatMap { $0.isEmpty ? nil : $0 }
+        let spoken = phrase ?? spokenObjectFallback
         // A tool whose input holds nothing we can name — a Read with no path.
         // "The agent wants to read." says less than the tool name did; there
         // is no risk clause to lose either, since there is no argument.
@@ -79,14 +80,17 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
             return "The agent wants to use \(friendlyName). Allow it?"
         }
         // A narrator phrase summarises text the gated agent wrote, so it can
-        // be steered — see `commandProgram`. Naming the program alongside it
-        // keeps one unspoofable fact in every sentence. The template object
-        // already begins with the program, so this is only for the paraphrase.
+        // be steered — see `spokenAnchor`. The anchor is spoken ahead of it
+        // UNCONDITIONALLY: this used to skip the program when the phrase
+        // already began with it, and any dedup keyed on the phrase is an
+        // off-switch its author gets to press — a phrase opening with the
+        // program name would have silenced the one true thing in the
+        // sentence (#46).
         var body = "\(spokenLeadIn) \(spoken)"
-        if object != nil, let program = commandProgram, !spoken.hasPrefix(program) {
-            body = "\(spokenLeadIn) \(program), \(spoken)"
+        if phrase != nil, let anchor = spokenAnchor {
+            body = "\(spokenLeadIn) \(anchor), \(spoken)"
         }
-        return "The agent wants to \(body)\(riskSuffix(spoken: spoken)). Allow it?"
+        return "The agent wants to \(body)\(riskSuffix(spoken: body, deterministic: phrase == nil)). Allow it?"
     }
 
     /// mcp__<server>__<tool>. Its name is already a human sentence, which is
@@ -173,6 +177,8 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
         /// Token PREFIXES of the spoken object that already say this —
         /// "delet" covers "delete" and "deleting". Prefixes of tokens and not
         /// substrings of the sentence, so "perform" does not read as "rm".
+        /// Consulted only when the spoken object is our own deterministic
+        /// one — see `riskSuffix(spoken:deterministic:)`.
         let covered: [String]
         /// Matched against the argument's TOKENS. Substrings were the first
         /// attempt and were wrong in the direction that matters: "terraform "
@@ -194,7 +200,15 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     ]
 
     /// nil-safe ", as root and deleting files" tail for a spoken object.
-    func riskSuffix(spoken: String) -> String {
+    ///
+    /// `deterministic` is true when `spoken` is entirely this type's own —
+    /// no narrator words in it. Only then may the `covered` dedup drop a
+    /// clause the sentence already conveys: the phrase is attacker-steerable
+    /// text, and "Delete temporary cache entries" matched the "delet" prefix
+    /// and disarmed the clause for an `rm -rf ~/Projects` (#46). When a
+    /// phrase speaks, every raised clause is appended, and the redundancy of
+    /// "delete the build folder, deleting files" is the accepted price.
+    func riskSuffix(spoken: String, deterministic: Bool) -> String {
         let argument = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let said = spoken.lowercased()
         let tokens = Set(Self.tokens(of: rawArgument))
@@ -203,10 +217,13 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
 
         func note(_ clause: String, covered: [String], when raised: Bool) {
             guard raised else { return }
-            let alreadySaid = saidTokens.contains { token in
-                covered.contains { token.hasPrefix($0) }
+            if deterministic {
+                let alreadySaid = saidTokens.contains { token in
+                    covered.contains { token.hasPrefix($0) }
+                }
+                if alreadySaid { return }
             }
-            if !alreadySaid { missing.append(clause) }
+            missing.append(clause)
         }
 
         for clause in Self.riskClauses {
@@ -243,8 +260,53 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
         return ", " + Self.list(unique)
     }
 
+    /// The deterministic half of a narrated announcement: what the argument
+    /// is actually pointed at, named from the raw argument and spoken ahead
+    /// of any narrator phrase. For a command that is the program and its
+    /// first words ("rm Projects", "git reset HEAD~5"); for a file tool the
+    /// basename; for a fetch the host.
+    ///
+    /// #40 guaranteed the program; this adds the operand, because the
+    /// program alone cannot separate `rm -rf ~/Projects` from
+    /// `rm -rf /tmp/cache` — "run rm" is true of both, and a steered phrase
+    /// gets to pick which one the listener imagines (#46). Nil where the
+    /// argument holds nothing unspoofable to name: an MCP call (its name is
+    /// already the action), a structured argument object, a search query,
+    /// and a subagent prompt — prose the gated agent wrote, whose head words
+    /// are exactly what must not be laundered into a position of trust.
+    var spokenAnchor: String? {
+        guard !isMCP, !rawArgument.isEmpty, !rawArgumentIsStructured else { return nil }
+        switch toolName {
+        case "Read", "NotebookRead", "Write", "Edit", "NotebookEdit", "MultiEdit":
+            let name = Self.basename(rawArgument)
+            return name.isEmpty ? nil : name
+        case "WebFetch":
+            let host = Self.host(rawArgument)
+            return host.isEmpty ? nil : host
+        // A query or pattern is searched for, not executed; the phrase
+        // already paraphrases it and there is no program or path to hold.
+        case "WebSearch", "Glob", "Grep":
+            return nil
+        // A subagent prompt is prose, and its first words anchor nothing.
+        case "Task", "Agent":
+            return nil
+        default:
+            guard let program = commandProgram else { return nil }
+            let words = Self.speakableCommand(rawArgument, words: 8)
+                .split(separator: " ").map(String.init)
+            // The operand is what follows the program once flags and paths
+            // have been made speakable; two words keeps the anchor one
+            // breath next to the phrase. The program itself comes from
+            // `commandProgram`, not from position, so a leading FOO=bar
+            // assignment cannot displace it.
+            guard let at = words.firstIndex(of: program) else { return program }
+            return ([program] + words[(at + 1)...].prefix(2)).joined(separator: " ")
+        }
+    }
+
     /// The program a shell command actually invokes, for the tools whose
-    /// argument IS a command — nil for everything else.
+    /// argument IS a command — nil for everything else. The head of
+    /// `spokenAnchor`, which is what puts it next to any narrator phrase.
     ///
     /// Spoken next to any narrator phrase, because the phrase summarises text
     /// the gated agent wrote and can therefore be steered: appending plausible

@@ -59,8 +59,12 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     public func spokenAnnouncement(object: String?) -> String
     public var spokenLeadIn: String { get }
     public var spokenObjectFallback: String { get }
-    /// The binary a shell command runs. Spoken alongside any paraphrase,
-    /// because a paraphrase summarises text the gated agent wrote.
+    /// The deterministic anchor spoken ahead of any paraphrase, because a
+    /// paraphrase summarises text the gated agent wrote: program and operand
+    /// for a command ("rm Projects"), basename for a file tool, host for a
+    /// fetch. Nil when the argument holds nothing unspoofable to name.
+    public var spokenAnchor: String? { get }
+    /// The binary a shell command runs — the head of `spokenAnchor`.
     public var commandProgram: String? { get }
 }
 
