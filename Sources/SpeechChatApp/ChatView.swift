@@ -18,6 +18,9 @@ struct ChatView: View {
     /// seed re-applies on every chat switch, not just at launch.
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     @State private var isPinnedToBottom = true
+    /// `@State` only to give the box a stable identity across updates; the flag
+    /// *inside* it is deliberately not observable. See the FOLLOW rule below.
+    @State private var followCoalescer = ScrollFollowCoalescer()
     @State private var keyMonitor: Any?
     @State private var talkButtonPressed = false
     @State private var isEditingTitle = false
@@ -281,13 +284,31 @@ struct ChatView: View {
             // viewport — and it runs after layout, so the bottom it scrolls to is
             // the real one (scrolling from onChange(of: transcript) targeted the
             // pre-growth geometry and always landed short).
-            // Observing only the two heights — never the offset — is what keeps
-            // this from feeding itself: scrolling to the bottom changes neither.
+            // Observing only the two heights — never the offset — keeps the rule
+            // from re-triggering on the scroll it just performed. That is
+            // necessary but NOT sufficient, hence the hop below.
             .onScrollGeometryChange(for: TranscriptMetrics.self) {
                 TranscriptMetrics(content: $0.contentSize.height, container: $0.containerSize.height)
             } action: { _, _ in
-                guard isPinnedToBottom else { return }
-                scrollPosition.scrollTo(edge: .bottom)
+                guard isPinnedToBottom, !followCoalescer.queued else { return }
+                // OUT OF THE LAYOUT PASS (issue #31). This action runs inside
+                // NSHostingView.layout(). Writing `scrollPosition` here dirties
+                // the very pass that is running, so AppKit lays out again — and
+                // because the approval card animates the viewport's height, the
+                // re-run reports a *different* container height and fires this
+                // rule again. Measured in a harness at 267 re-entries in one
+                // pass, which trips AppKit's runaway-layout guard: an uncaught
+                // NSException and a hard crash, roughly 13 minutes into a chat.
+                // Hopping to the next main-actor turn leaves the follow
+                // behaviour identical (measured: still pinned, 0pt gap) while
+                // letting layout finish. `followCoalescer` is a plain box rather
+                // than observable state precisely so this bookkeeping cannot
+                // itself invalidate from inside the layout pass.
+                followCoalescer.queued = true
+                Task { @MainActor in
+                    followCoalescer.queued = false
+                    scrollPosition.scrollTo(edge: .bottom)
+                }
             }
             // UNPIN, signal 1 of 2: the scroll phase. Only a person's scroll may
             // move the pin. Geometry alone CANNOT be used here — measured: while
@@ -865,6 +886,14 @@ struct ChatView: View {
 private struct TranscriptMetrics: Equatable {
     var content: CGFloat
     var container: CGFloat
+}
+
+/// Holds "a follow scroll is already queued" outside SwiftUI's dependency graph.
+/// A `@State` flag would invalidate the view from inside the layout pass — the
+/// exact failure the FOLLOW rule's hop exists to avoid — so the flag lives in a
+/// plain reference box whose mutation SwiftUI never observes.
+final class ScrollFollowCoalescer {
+    var queued = false
 }
 
 private extension ScrollPhase {
