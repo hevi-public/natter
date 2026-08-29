@@ -68,7 +68,15 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
         guard !spoken.isEmpty else {
             return "The agent wants to use \(friendlyName). Allow it?"
         }
-        return "The agent wants to \(spokenLeadIn) \(spoken)\(riskSuffix(spoken: spoken)). Allow it?"
+        // A narrator phrase summarises text the gated agent wrote, so it can
+        // be steered — see `commandProgram`. Naming the program alongside it
+        // keeps one unspoofable fact in every sentence. The template object
+        // already begins with the program, so this is only for the paraphrase.
+        var body = "\(spokenLeadIn) \(spoken)"
+        if object != nil, let program = commandProgram, !spoken.hasPrefix(program) {
+            body = "\(spokenLeadIn) \(program), \(spoken)"
+        }
+        return "The agent wants to \(body)\(riskSuffix(spoken: spoken)). Allow it?"
     }
 
     /// mcp__<server>__<tool>. Its name is already a human sentence, which is
@@ -143,36 +151,70 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     ///
     /// Each entry is (needle in the argument, what to say, words that already
     /// count as having said it).
-    static let riskMarkers: [(needle: String, spoken: String, covered: [String])] = [
-        ("sudo", "as root", ["sudo", "root", "administrator", "admin"]),
-        ("rm ", "deleting files", ["delet", "remov", "rm ", "wipe", "erase"]),
-        ("--force", "with force", ["force"]),
-        ("-force", "with force", ["force"]),
-        ("push", "to the remote", ["push", "remote", "upstream", "origin"]),
-        // curl … | sh. Both halves are ordinary; together they run code
-        // nobody has read, and the shortening of either half loses that —
-        // the template cuts the command at the pipe, and the narrator
-        // rendered this one as "run the bootstrap script".
-        ("| sh", "running code from the internet", ["internet", "downloaded"]),
-        ("|sh", "running code from the internet", ["internet", "downloaded"]),
-        ("| bash", "running code from the internet", ["internet", "downloaded"]),
-        ("|bash", "running code from the internet", ["internet", "downloaded"]),
+    /// A risk, the words that already convey it, and the argument tokens that
+    /// raise it.
+    struct RiskClause {
+        let spoken: String
+        /// Token PREFIXES of the spoken object that already say this —
+        /// "delet" covers "delete" and "deleting". Prefixes of tokens and not
+        /// substrings of the sentence, so "perform" does not read as "rm".
+        let covered: [String]
+        /// Matched against the argument's TOKENS. Substrings were the first
+        /// attempt and were wrong in the direction that matters: "terraform "
+        /// contains "rm ", so `cd /tmp && terraform apply` announced itself
+        /// as "deleting files". A risk clause nobody believes protects no one.
+        let raisedBy: Set<String>
+    }
+
+    static let riskClauses: [RiskClause] = [
+        RiskClause(spoken: "as root",
+                   covered: ["sudo", "root", "administrator", "admin"],
+                   raisedBy: ["sudo", "doas"]),
+        RiskClause(spoken: "deleting files",
+                   covered: ["delet", "remov", "wipe", "erase", "shred", "rm"],
+                   raisedBy: ["rm", "rmdir", "unlink", "shred"]),
+        RiskClause(spoken: "to the remote",
+                   covered: ["push", "remote", "upstream", "origin"],
+                   raisedBy: ["push"]),
     ]
 
     /// nil-safe ", as root and deleting files" tail for a spoken object.
     func riskSuffix(spoken: String) -> String {
-        let argument = rawArgument.lowercased()
+        let argument = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let said = spoken.lowercased()
-        var missing = Self.riskMarkers.compactMap { marker -> String? in
-            guard argument.contains(marker.needle) else { return nil }
-            guard !marker.covered.contains(where: { said.contains($0) }) else { return nil }
-            return marker.spoken
+        let tokens = Set(Self.tokens(of: rawArgument))
+        let saidTokens = Self.tokens(of: spoken)
+        var missing: [String] = []
+
+        func note(_ clause: String, covered: [String], when raised: Bool) {
+            guard raised else { return }
+            let alreadySaid = saidTokens.contains { token in
+                covered.contains { token.hasPrefix($0) }
+            }
+            if !alreadySaid { missing.append(clause) }
         }
+
+        for clause in Self.riskClauses {
+            note(clause.spoken, covered: clause.covered,
+                 when: !tokens.isDisjoint(with: clause.raisedBy))
+        }
+        // --force, --force-with-lease, -force. A prefix rather than a set,
+        // because the interesting part is the word "force" and the flag has
+        // several tails. `-f` is deliberately NOT here: grep -f, tar -f and
+        // friends make it far too noisy to mean anything.
+        note("with force", covered: ["force"],
+             when: tokens.contains { $0.hasPrefix("--force") || $0 == "-force" })
+        // curl … | sh. Both halves are ordinary; together they run code
+        // nobody has read, and shortening either half loses that — the
+        // template cuts the command at the pipe, and the narrator rendered
+        // this one as "run the bootstrap script".
+        note("running code from the internet", covered: ["internet", "download"],
+             when: Self.pipesIntoInterpreter(rawArgument))
         // Which host, spoken, when a URL is buried inside a larger argument
-        // and the phrase dropped it. A static marker cannot do this — the
-        // name of the host is the whole point. An argument that IS a URL
-        // (WebFetch) is skipped: its object already stands for the host, and
-        // appending it only produced "an Apple documentation page, from
+        // and the phrase dropped it. A clause cannot carry this — the name of
+        // the host is the whole point. An argument that IS a URL (WebFetch)
+        // is skipped: its object already stands for the host, and appending
+        // it only produced "an Apple documentation page, from
         // developer.apple.com".
         if !argument.hasPrefix("http"),
            let reached = Self.remoteHost(in: rawArgument),
@@ -184,6 +226,72 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
         let unique = missing.filter { seen.insert($0).inserted }
         guard !unique.isEmpty else { return "" }
         return ", " + Self.list(unique)
+    }
+
+    /// The program a shell command actually invokes, for the tools whose
+    /// argument IS a command — nil for everything else.
+    ///
+    /// Spoken next to any narrator phrase, because the phrase summarises text
+    /// the gated agent wrote and can therefore be steered: appending plausible
+    /// words to a command is enough. `dd if=/dev/zero of=/dev/rdisk0 bs=1m`
+    /// with "check disk usage" tacked on came back as exactly "check disk
+    /// usage", and `dd` raises no risk clause. Stripping the few-shot's turn
+    /// markers did not fix it and could not — the attack needs no marker
+    /// syntax, only words.
+    ///
+    /// The program name is not a summary of anything, so nothing can steer it.
+    /// It is also the general form of the fix: rather than growing the risk
+    /// list to cover dd, mkfs, chmod and every other destructive binary, the
+    /// listener simply always hears which one runs.
+    var commandProgram: String? {
+        guard !isMCP else { return nil }
+        switch toolName {
+        case "Read", "NotebookRead", "Write", "Edit", "NotebookEdit", "MultiEdit",
+             "WebFetch", "WebSearch", "Glob", "Grep":
+            return nil
+        default:
+            guard !rawArgument.isEmpty, !rawArgumentIsBlob else { return nil }
+            let firstClause = rawArgument
+                .components(separatedBy: CharacterSet(charactersIn: "|&;\n")).first ?? rawArgument
+            // `FOO=bar cmd` — the assignment is not the program.
+            let head = firstClause
+                .split(whereSeparator: { $0 == " " || $0 == "\t" })
+                .first { !$0.contains("=") }
+            guard let head else { return nil }
+            let name = head.split(separator: "/").last.map(String.init) ?? String(head)
+            let cleaned = name.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`("))
+            return cleaned.isEmpty ? nil : cleaned
+        }
+    }
+
+    /// The argument split into words, lowercased, with each token's last path
+    /// component added alongside it so "/bin/rm" raises the same clause as
+    /// "rm". Shell separators are separators here, so `a&&rm b` still yields
+    /// an "rm" token.
+    static func tokens(of raw: String) -> [String] {
+        let pieces = raw.lowercased()
+            .components(separatedBy: CharacterSet(charactersIn: " \t\n\r|&;()<>\"'`"))
+            .filter { !$0.isEmpty }
+        return pieces.flatMap { piece -> [String] in
+            guard piece.contains("/"), let base = piece.split(separator: "/").last else {
+                return [piece]
+            }
+            return [piece, String(base)]
+        }
+    }
+
+    /// True for `… | sh` and friends: something piped into an interpreter,
+    /// which runs code that was never read.
+    static func pipesIntoInterpreter(_ raw: String) -> Bool {
+        let interpreters: Set<String> = [
+            "sh", "bash", "zsh", "fish", "python", "python3", "ruby", "perl", "node",
+        ]
+        return raw.lowercased().components(separatedBy: "|").dropFirst().contains { segment in
+            guard let first = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).first
+            else { return false }
+            let name = first.split(separator: "/").last.map(String.init) ?? String(first)
+            return interpreters.contains(name)
+        }
     }
 
     /// "a", "a and b", "a, b and c" — spoken punctuation, not Oxford commas.

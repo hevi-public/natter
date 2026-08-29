@@ -2368,16 +2368,25 @@ public actor ChatEngine {
     /// the race is a normal outcome, not a failure: the template line is a
     /// complete announcement on its own.
     private static func narrate(_ ask: PermissionAsk, with narrator: ApprovalNarrator) async -> String? {
-        await withTaskGroup(of: String?.self) { group in
-            group.addTask { await narrator.phrase(for: ask) }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(narrationDeadline * 1_000_000_000))
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
+        let race = FirstAnswer()
+        // Unstructured on purpose. A task group awaits every child before it
+        // returns, so the deadline would only bound anything if the narrator
+        // honoured cancellation promptly — measured, a child that does not
+        // turns a 0.8s deadline into a 4.0s wait. These two are abandoned
+        // instead of awaited, so the deadline is the deadline.
+        let work = Task { await race.offer(await narrator.phrase(for: ask)) }
+        let timer = Task {
+            try? await Task.sleep(nanoseconds: UInt64(narrationDeadline * 1_000_000_000))
+            await race.offer(nil)
         }
+        let answer = await race.value()
+        // The loser is dropped, not waited on. A narration still generating
+        // finishes into a settled race and is discarded; it holds its own
+        // session (see ApprovalNarrator.makeSession), so it cannot block or
+        // pollute the next ask's.
+        work.cancel()
+        timer.cancel()
+        return answer
     }
 
     /// Speaks the approval request, and remembers what was said so the
