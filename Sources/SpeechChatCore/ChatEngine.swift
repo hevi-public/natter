@@ -240,6 +240,15 @@ public actor ChatEngine {
     /// rather than "you are being waited on" — the reminder has to catch the
     /// end of the question. Once it has, the slower rhythm is what keeps it
     /// from nagging.
+    ///
+    /// Deliberately still a lead-in, and not zero, now that the mic opens the
+    /// instant the question ends: this cue is the REMINDER, not the turn
+    /// signal. The turn signal is the end of "Allow it?" itself, which is
+    /// finally a truthful one — before, the mic stayed shut ~0.5s past it and
+    /// this ping was the only honest-looking marker, which is what taught
+    /// answering after the chime. Moving it to the re-arm would drop it into
+    /// the middle of the answer, and it plays through NSSound, outside the
+    /// graph AEC covers.
     private static let approvalHoldCueLeadIn = 1.5
     private static let approvalHoldCueInterval = 2.5
     private static let approvalHoldCueWindow = 120.0
@@ -392,7 +401,7 @@ public actor ChatEngine {
         case sttFailed(String)
         case audioConfigChanged
         case spokenStart
-        case spokenEnd(cancelled: Bool)
+        case spokenEnd(cancelled: Bool, type: SpeechType)
         case appNote(String)
     }
 
@@ -512,6 +521,10 @@ public actor ChatEngine {
     /// flicks open in every inter-sentence gap. It is also why the mute cannot
     /// get stuck: it decays on its own even if a sentence fails to synthesize
     /// and never reports an end at all.
+    ///
+    /// Two utterances end without a tail, both because the user is already
+    /// talking into it: a tool-approval announcement (the question is the cue
+    /// to answer) and anything interruptPlayback() cancelled.
     private var speechMuteUntil = Date.distantPast
     private var speechMuted = false
     private static let speechMuteTailSeconds = 0.4
@@ -633,8 +646,8 @@ public actor ChatEngine {
             log("AUDIO CONFIG CHANGED (device/route switch)")
         case .spokenStart:
             log("play start")
-        case .spokenEnd(let cancelled):
-            log("play end\(cancelled ? " (cancelled)" : "")")
+        case .spokenEnd(let cancelled, let type):
+            log("play end \(type.rawValue)\(cancelled ? " (cancelled)" : "")")
         case .appNote:
             break                      // the handler logs it; don't double-log
         }
@@ -1007,7 +1020,7 @@ public actor ChatEngine {
         // TTS pipeline: sentences → (generate wav) → wavs → (play). Two stages
         // so the next sentence is synthesized while the current one plays.
         let (sentences, sentenceBuilder) = AsyncStream<SpeechRequest>.makeStream()
-        let (wavs, wavBuilder) = AsyncStream<(URL, Int)>.makeStream()
+        let (wavs, wavBuilder) = AsyncStream<(URL, Int, SpeechType)>.makeStream()
         self.sentenceBuilder = sentenceBuilder
 
         let epoch = self.epoch
@@ -1022,7 +1035,7 @@ public actor ChatEngine {
                 }
                 guard let wav = generated else { continue }
                 if request.epoch == epoch.current() {
-                    wavBuilder.yield((wav, request.epoch))
+                    wavBuilder.yield((wav, request.epoch, request.type))
                 } else {
                     try? FileManager.default.removeItem(at: wav)
                 }
@@ -1031,7 +1044,7 @@ public actor ChatEngine {
         })
 
         tasks.append(Task.detached(priority: .userInitiated) {
-            for await (wav, wavEpoch) in wavs {
+            for await (wav, wavEpoch, type) in wavs {
                 defer { try? FileManager.default.removeItem(at: wav) }
                 guard wavEpoch == epoch.current() else { continue }
                 guard let buffer = convertWavToBuffer(at: wav, format: playbackFormat) else { continue }
@@ -1054,7 +1067,7 @@ public actor ChatEngine {
                 // cancelled = the epoch bumped mid-sentence; the user did NOT
                 // hear this sentence to completion and it must not count as a
                 // heard reply (that wrongly disabled continuations, audited).
-                eventBuilder.yield(.spokenEnd(cancelled: wavEpoch != epoch.current()))
+                eventBuilder.yield(.spokenEnd(cancelled: wavEpoch != epoch.current(), type: type))
             }
         })
 
@@ -1893,14 +1906,37 @@ public actor ChatEngine {
             refreshMicGate()
             if running { status = .speaking }
 
-        case .spokenEnd(let cancelled):
+        case .spokenEnd(let cancelled, let type):
             speaking = false
-            // Hold the mute a beat past the sentence: `speaking` flaps per
+            // An approval announcement is the ONE utterance the user is meant
+            // to answer the instant it stops, so it does not get the tail.
+            // The tail keeps the mic off a REPLY: `speaking` flaps per
             // sentence, and unmuting in every inter-sentence gap would let
-            // exactly the echo the mute exists to prevent back in.
-            speechMuteUntil = Date().addingTimeInterval(Self.speechMuteTailSeconds)
+            // exactly the echo the mute exists to prevent back in. A parked
+            // ask ends the turn's speech, so the announcement is always the
+            // last thing queued and there is no next sentence to protect —
+            // while 0.4s of tail plus up to a tick of granularity swallowed
+            // the whole of an immediate "yes". Not quietly, either: the tap
+            // feeds the recognizer SILENCE while gated (installMicTap), so
+            // the answer did not arrive faint, it never existed. Same
+            // reasoning and the same line as interruptPlayback() — the user
+            // is talking NOW, not 0.4s from now.
+            let answerExpected = type == .announcement && !pendingApprovals.isEmpty
+            // A cancelled sentence must not re-arm the tail at all: the only
+            // thing that bumps the epoch mid-playback is interruptPlayback(),
+            // which drops the mute deliberately, and this event lands just
+            // after it — re-arming here silently undid that decision.
+            if !cancelled {
+                speechMuteUntil = answerExpected
+                    ? .distantPast
+                    : Date().addingTimeInterval(Self.speechMuteTailSeconds)
+            }
             refreshMicGate()
-            // Restart the hold cue's lead-in after anything spoken.
+            // Restart the hold cue's lead-in after anything spoken — the
+            // announcement included, deliberately (see approvalHoldCueLeadIn:
+            // the question's own ending is the turn signal now, and this ping
+            // is not AEC-cancelled, so at the re-arm it would sound straight
+            // into the answer).
             // `speaking` flaps per SENTENCE, so the tick loop's `!speaking`
             // check alone would let a tick land in an inter-sentence gap — on
             // top of the announcement asking the question it is meant to be
@@ -1940,7 +1976,7 @@ public actor ChatEngine {
         let muted = bargeInMode.pausesMicWhileSpeaking
             && (speaking || Date() < speechMuteUntil)
         if muted != speechMuted {
-            log("mic \(muted ? "MUTED (barge-in off, reply playing)" : "unmuted (reply over)")")
+            log("mic \(muted ? "MUTED (barge-in off, audio playing)" : "unmuted (audio over)")")
             speechMuted = muted
         }
         let open = micArmed && !muted
