@@ -20,6 +20,14 @@ actor ApprovalNarrator {
     /// Few-shot, because instructions alone did not work: told only to shorten
     /// the argument, the model echoed it back verbatim — path, flags and all.
     /// The examples are what taught it to actually rewrite.
+    ///
+    /// They are also all that was needed. This asked for a `@Generable` struct
+    /// until it broke the build on another Mac, whose Xcode could not load the
+    /// `FoundationModelsMacros` plugin — a macro dependency for a feature that
+    /// degrades to a template is a bad trade at any price. Re-probed without
+    /// it: same wording, same latency, so the schema was never what carried
+    /// the quality. `validated` already trims the trailing period a plain
+    /// reply adds.
     private static let instructions = """
     Rewrite a tool argument as a short SPOKEN phrase for a text-to-speech prompt.
     Rules: 3-10 words. Say it the way a person would read it aloud - no file \
@@ -37,13 +45,10 @@ actor ApprovalNarrator {
 
     Argument: https://developer.apple.com/documentation/foundationmodels
     Phrase: an Apple developer documentation page
-    """
 
-    @Generable
-    struct Narration {
-        @Guide(description: "Spoken phrase, 3 to 10 words, plain English words only, no paths, no flags, no punctuation")
-        var phrase: String
-    }
+    Reply with ONLY the phrase: 3 to 10 words, plain English words only, no \
+    paths, no flags, no punctuation.
+    """
 
     /// Holds the model resident after `prewarm`. Never used for a request —
     /// see `makeSession` for why requests get their own.
@@ -107,10 +112,9 @@ actor ApprovalNarrator {
         do {
             let answer = try await session.respond(
                 to: prompt,
-                generating: Narration.self,
                 options: GenerationOptions(temperature: 0.1)
             )
-            return validated(answer.content.phrase, against: ask)
+            return validated(answer.content, against: ask)
         } catch {
             log("narrate failed: \(error.localizedDescription)")
             return nil
@@ -120,8 +124,13 @@ actor ApprovalNarrator {
     /// nil unless the phrase is actually an improvement on the template.
     private func validated(_ raw: String, against ask: PermissionAsk) -> String? {
         let phrase = raw
+            // Double quotes anywhere, not just at the ends: a free-text reply
+            // quotes what it is paraphrasing (`Commit changes with "work in
+            // progress" message`), which the schema used to prevent.
+            // Apostrophes stay — "don't" is a word.
+            .replacingOccurrences(of: "\"", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: ".\"'`"))
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".'`"))
         guard !phrase.isEmpty else { return nil }
         // Long enough to be a sentence is long enough to be a monologue: the
         // announcement has to stay one breath.
