@@ -211,6 +211,33 @@ scripts/verify-permission.sh a        # always allow + a second session that mus
 scripts/verify-permission.sh voice    # answers by speaking (needs audible speakers)
 ```
 
+## Transcript scroll regression check
+
+The transcript's scroll rules once crashed the app (issue #31): two
+`onScrollGeometryChange` actions wrote `@State` from inside
+`NSHostingView.layout()`, which re-dirties the layout pass that is running,
+until AppKit's runaway-layout guard trapped the process. It took ~13 minutes of
+live conversation to hit, so it is worth a harness rather than a memory.
+
+```sh
+scripts/verify-layout-loop.sh           # current shape must stay clean
+scripts/verify-layout-loop.sh 3         # 3 runs per configuration
+scripts/verify-layout-loop.sh --control # also confirm it still detects the old bug
+```
+
+Exit status is the verdict. Two things to know before trusting a pass:
+
+- **It opens real windows.** The bug needs real AppKit layout, so it cannot be
+  headless.
+- **It is stochastic** — the unfixed shape has produced anywhere from 7 to 424
+  writes in one pass, and occasionally a clean run. One clean run proves nothing.
+
+`Sources/LayoutLoopProbe` deliberately duplicates ChatView's modifier stack
+**and the VStack siblings around it** — the bug is a property of the whole
+arrangement, and two earlier harnesses returned false all-clears by omitting
+those. If you change the transcript's scroll rules, the animations near them, or
+what sits beside the transcript, update the harness and re-run with `--control`.
+
 ## Permissions (important for CLI tools)
 
 Because this is an unbundled command-line tool, the usage-description strings
