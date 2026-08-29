@@ -18,9 +18,6 @@ struct ChatView: View {
     /// seed re-applies on every chat switch, not just at launch.
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     @State private var isPinnedToBottom = true
-    /// `@State` only to give the box a stable identity across updates; the flag
-    /// *inside* it is deliberately not observable. See the FOLLOW rule below.
-    @State private var followCoalescer = ScrollFollowCoalescer()
     @State private var keyMonitor: Any?
     @State private var talkButtonPressed = false
     @State private var isEditingTitle = false
@@ -290,7 +287,7 @@ struct ChatView: View {
             .onScrollGeometryChange(for: TranscriptMetrics.self) {
                 TranscriptMetrics(content: $0.contentSize.height, container: $0.containerSize.height)
             } action: { _, _ in
-                guard isPinnedToBottom, !followCoalescer.queued else { return }
+                guard isPinnedToBottom else { return }
                 // OUT OF THE LAYOUT PASS (issue #31). This action runs inside
                 // NSHostingView.layout(). Writing `scrollPosition` here dirties
                 // the pass that is currently running, so AppKit lays out again,
@@ -302,27 +299,28 @@ struct ChatView: View {
                 // runaway-layout guard — an uncaught NSException and a hard
                 // crash, roughly 13 minutes into a chat.
                 //
-                // The hop is RUNLOOP-dispatched, deliberately not
-                // `Task { @MainActor }`: queued MainActor jobs are precisely
-                // what starves for 12-54s in the freeze family (see
-                // EventLoopWaker), while the waker's rescue path keeps firing
-                // this action throughout one. A starved hop would leave
-                // `queued` latched and stop the transcript following for the
-                // whole freeze. Runloop dispatch rides the same wakeups the
-                // waker exists to guarantee.
+                // Deferring the write is the whole fix. The choice of
+                // `DispatchQueue.main.async` over `Task { @MainActor }` is NOT
+                // load-bearing: measured, the two drain on the same runloop
+                // turns, interleaved. (An earlier revision claimed runloop
+                // dispatch survives the freeze family where MainActor jobs
+                // starve. That was not established, and the freeze evidence in
+                // EventLoopWaker concerns the VM pump — a task suspended on an
+                // AsyncStream — which is not the same thing as a one-shot
+                // main-queue enqueue. Do not rely on a difference here.)
                 //
-                // `followCoalescer` is a plain box rather than observable state
-                // precisely so this bookkeeping cannot itself invalidate from
-                // inside the layout pass.
-                followCoalescer.queued = true
+                // Deliberately NOT coalesced behind a "already queued" flag.
+                // Such a flag is cleared by the hop, so any hop that fails to
+                // run leaves it latched and silently disables the follow for
+                // good. Redundant hops are harmless — scrolling to the bottom
+                // twice is idempotent — and measured identical either way
+                // (7 firings per pass, 0pt gap). Prefer the version with no
+                // wedge failure mode.
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        // Cleared first and unconditionally: a latch that
-                        // outlived its hop would silently disable the follow.
-                        followCoalescer.queued = false
-                        // Re-read here rather than trusted from queue time — a
-                        // user scroll landing in between must not be yanked
-                        // back to the bottom.
+                        // Re-read rather than trusted from queue time — a user
+                        // scroll landing in between must not be yanked back to
+                        // the bottom.
                         guard isPinnedToBottom else { return }
                         scrollPosition.scrollTo(edge: .bottom)
                     }
@@ -904,14 +902,6 @@ struct ChatView: View {
 private struct TranscriptMetrics: Equatable {
     var content: CGFloat
     var container: CGFloat
-}
-
-/// Holds "a follow scroll is already queued" outside SwiftUI's dependency graph.
-/// A `@State` flag would invalidate the view from inside the layout pass — the
-/// exact failure the FOLLOW rule's hop exists to avoid — so the flag lives in a
-/// plain reference box whose mutation SwiftUI never observes.
-private final class ScrollFollowCoalescer {
-    var queued = false
 }
 
 private extension ScrollPhase {
