@@ -289,15 +289,22 @@ struct ChatView: View {
             } action: { _, _ in
                 guard isPinnedToBottom else { return }
                 // OUT OF THE LAYOUT PASS (issue #31). This action runs inside
-                // NSHostingView.layout(). Writing `scrollPosition` here dirties
-                // the pass that is currently running, so AppKit lays out again,
-                // and the re-run reports a slightly different height because
-                // something is mid-animation — so this fires again, and again.
-                // Measured in a harness: 94 re-entries in a single pass from
-                // the transcript's own insertion animation, 267 once approval
-                // cards are also animating the viewport. That trips AppKit's
-                // runaway-layout guard — an uncaught NSException and a hard
-                // crash, roughly 13 minutes into a chat.
+                // NSHostingView.layout() — confirmed by dumping the stack from
+                // in here. Writing `scrollPosition` at this point dirties the
+                // pass that is currently running, so AppKit lays out again; the
+                // re-run observes a height that has changed underneath it
+                // (measured: the container alternating between two values 30pt
+                // apart while an insertion animates), so this fires again, and
+                // again. Measured in a harness: 94 re-entries in a single pass
+                // driven by the transcript's own insertion animation, 267 once
+                // approval cards are also animating the viewport. That trips
+                // AppKit's runaway-layout guard, which throws an NSException
+                // that AppKit's own handler turns into a deliberate trap —
+                // recorded as EXC_BREAKPOINT / SIGTRAP, roughly 13 minutes into
+                // a chat. Note the harness reproduction is stochastic and
+                // sensitive to the surrounding view structure: an independent
+                // reviewer's harness could not reproduce it at all, so treat
+                // those two figures as this harness's, not as constants.
                 //
                 // Deferring the write is the whole fix. The choice of
                 // `DispatchQueue.main.async` over `Task { @MainActor }` is NOT
@@ -309,13 +316,24 @@ struct ChatView: View {
                 // AsyncStream — which is not the same thing as a one-shot
                 // main-queue enqueue. Do not rely on a difference here.)
                 //
-                // Deliberately NOT coalesced behind a "already queued" flag.
-                // Such a flag is cleared by the hop, so any hop that fails to
-                // run leaves it latched and silently disables the follow for
-                // good. Redundant hops are harmless — scrolling to the bottom
-                // twice is idempotent — and measured identical either way
-                // (7 firings per pass, 0pt gap). Prefer the version with no
-                // wedge failure mode.
+                // THE TRADE, since deferring is not free: before this, the
+                // scroll happened synchronously inside the layout pass that
+                // EventLoopWaker forces from event dispatch, so it kept up even
+                // while the main queue was starved. Now it rides the main queue,
+                // which the waker drains at ~4Hz during a freeze. Following is
+                // therefore degraded rather than stalled in that regime — an
+                // acceptable price for not crashing, but it IS a change.
+                //
+                // Not coalesced behind an "already queued" flag. To be clear
+                // about why, since an earlier revision gave a wrong reason: a
+                // latch cleared first thing inside the hop self-heals as soon
+                // as the queue drains, so it does NOT risk disabling the follow
+                // for good — a permanent wedge would need a main queue that
+                // never drains, under which this version is equally dead. The
+                // latch is simply not worth its own explanation: it cuts hops
+                // ~7x (measured 549-576 down to 79-90) with layout work
+                // indistinguishable either way (~1000 entries in both). Same
+                // outcome, fewer moving parts.
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         // Re-read rather than trusted from queue time — a user
@@ -347,7 +365,24 @@ struct ChatView: View {
                 guard scrollPosition.isPositionedByUser,
                       old.contentSize.height == new.contentSize.height,
                       old.containerSize.height == new.containerSize.height else { return }
-                isPinnedToBottom = new.isAtBottom
+                // Same layout-pass hazard as the FOLLOW rule above: this action
+                // also runs inside NSHostingView.layout(), and `isPinnedToBottom`
+                // drives both an overlay and an animation, so writing it from
+                // here dirties the pass that is running. It does not run away
+                // today — the observed value is the whole geometry, so a
+                // re-layout that changes nothing does not re-fire it — but
+                // depending on that is precisely the reasoning that produced
+                // #31. Hopped for the same reason, so this file does not
+                // contradict itself sixty lines apart.
+                //
+                // `isAtBottom` is read now rather than inside the hop: the
+                // question this rule answers is where the user left the scroll
+                // at the moment they stopped, not where it happens to be a
+                // runloop turn later.
+                let atBottom = new.isAtBottom
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { isPinnedToBottom = atBottom }
+                }
             }
             .onChange(of: viewModel.transcript) { _, _ in
                 // Render-leg confirmation: this closure runs inside a SwiftUI
