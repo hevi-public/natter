@@ -1007,6 +1007,12 @@ struct ConversationSidebarView: View {
                     .tag(conversation.id)
                     .contextMenu {
                         Button("Rename") { beginRename(conversation) }
+                        // force: this is the one gesture allowed to replace a
+                        // name the user typed — they just asked for it.
+                        Button("Regenerate Name") {
+                            model.regenerateTitle(conversation.id, force: true)
+                        }
+                        .disabled(conversation.titlingSlice == nil)
                         Button("Delete", role: .destructive) {
                             pendingDeletion = conversation
                         }

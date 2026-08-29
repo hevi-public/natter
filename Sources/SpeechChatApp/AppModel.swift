@@ -88,6 +88,18 @@ final class AppModel: ObservableObject {
     /// resurface on a later re-config and auto-send in open mic. (review F2/P5)
     private var carriedSpeech: (conversationID: UUID, text: String)?
 
+    /// Conversations the AUTOMATIC titler must leave alone: one has a titler
+    /// in flight, or one already tried and failed this session.
+    ///
+    /// Both cases need the same treatment, which is why they share a set. The
+    /// trigger sites fire on every transcript update — so without the
+    /// in-flight half, a slow call would spawn a second process on the next
+    /// delta, and without the failed half, a titler that fails FAST (claude
+    /// unreachable) would respawn on every delta for as long as a reply
+    /// streams. "Regenerate Name" clears the entry; success clears it too,
+    /// after which `titleSource == .generated` is what keeps it from re-running.
+    private var autoTitlingBlocked: Set<UUID> = []
+
     /// Enqueues an engine lifecycle op strictly after all previously enqueued
     /// ops. Called synchronously on the MainActor, so chain order == gesture
     /// order.
@@ -119,6 +131,7 @@ final class AppModel: ObservableObject {
             }
             if sessionChanged { convo.claudeSessionID = final.claudeSessionID }
         }
+        if turnsChanged { regenerateTitle(id) }
     }
 
     private func takeCarriedSpeech(for id: UUID) -> String? {
@@ -438,10 +451,11 @@ final class AppModel: ObservableObject {
         select(convo.id)
     }
 
-    /// Gives a conversation a user-chosen name. Submitting an empty name
-    /// clears it and falls back to the automatic one (the first user
-    /// message), so a rename is undoable without a second stored flag —
-    /// `title.isEmpty` stays the "unnamed" sentinel the auto-titler reads.
+    /// Gives a conversation a user-chosen name, and marks it `.user` so no
+    /// titler ever overwrites it. Submitting an empty name clears the claim:
+    /// the chat drops back to `.fallback` with the first-message truncation,
+    /// and is immediately offered to the titler again — "clear the name" means
+    /// "let the app name it", not "leave it blank".
     ///
     /// Deliberately does NOT bump `updatedAt`: `sortedConversations` orders
     /// the sidebar by it, so bumping would yank the row to the top of the
@@ -452,9 +466,61 @@ final class AppModel: ObservableObject {
     func rename(_ id: UUID, to newTitle: String) {
         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         updateConversation(id) { convo in
-            convo.title = trimmed.isEmpty
-                ? (Conversation.autoTitle(from: convo.turns) ?? "")
-                : String(trimmed.prefix(80))
+            if trimmed.isEmpty {
+                convo.title = Conversation.autoTitle(from: convo.turns) ?? ""
+                convo.titleSource = .fallback
+            } else {
+                convo.title = String(trimmed.prefix(80))
+                convo.titleSource = .user
+            }
+        }
+        // force: clearing the name is an explicit "you name it" — it must
+        // retry even if an earlier attempt failed and blocked this chat.
+        if trimmed.isEmpty { regenerateTitle(id, force: true) }
+    }
+
+    /// Names a conversation with a small model, in its own short-lived claude
+    /// process (see `ChatTitler`). Fire-and-forget: a failure leaves whatever
+    /// title the chat already has and is never surfaced to the user.
+    ///
+    /// Called from the transcript sinks on every update, so the guards do the
+    /// real work — only the first COMPLETE assistant reply in a chat that
+    /// still carries a fallback name actually spawns anything. That is also
+    /// what upgrades chats saved before titling existed: they stay truncated
+    /// until the next reply lands in them.
+    ///
+    /// `force` is the explicit "Regenerate Name" gesture — the only thing
+    /// allowed to overwrite a name the user typed.
+    func regenerateTitle(_ id: UUID, force: Bool = false) {
+        if force { autoTitlingBlocked.remove(id) }
+        guard !autoTitlingBlocked.contains(id),
+              let convo = conversations.first(where: { $0.id == id }),
+              force || convo.nameSource == .fallback,
+              // Cheap guards first: this runs on every streaming delta, and
+              // only a chat still eligible for a name pays for the scan.
+              let slice = convo.titlingSlice
+        else { return }
+        let sourceAtLaunch = convo.nameSource
+        autoTitlingBlocked.insert(id)
+        Task { [weak self] in
+            let generated = await ChatTitler.generateTitle(
+                userText: slice.user,
+                assistantText: slice.assistant
+            )
+            // Left blocked on every failure path — see autoTitlingBlocked.
+            guard let self else { return }
+            guard let generated,
+                  let current = self.conversations.first(where: { $0.id == id }),
+                  // Anything that changed the name while the call was in
+                  // flight — a rename, a competing regenerate — wins over a
+                  // result computed before it happened.
+                  current.nameSource == sourceAtLaunch
+            else { return }
+            self.autoTitlingBlocked.remove(id)
+            self.updateConversation(id) { convo in
+                convo.title = generated
+                convo.titleSource = .generated
+            }
         }
     }
 
@@ -613,6 +679,7 @@ final class AppModel: ObservableObject {
                     convo.updatedAt = Date()
                     convo.applyAutoTitleIfNeeded(from: turns)
                 }
+                self.regenerateTitle(conversationID)
             }
 
         sessionIDSink = viewModel.$claudeSessionID
