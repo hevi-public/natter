@@ -314,3 +314,22 @@ swift build
 .build/debug/speechtest transcribe /tmp/tts.caf
 # → The quick brown fox jumps over the lazy dog.
 ```
+
+## The dev loop
+
+`scripts/dev-loop.sh` takes one issue from a `ready` queue to an open PR
+without supervision: it picks the oldest issue labelled `ready`, runs Claude
+Code headless on a branch off `origin/main`, gates the result on a build, and
+opens the PR. Run it by hand — there is no timer.
+
+```sh
+scripts/dev-loop.sh --dry-run   # what it would pick, writes nothing
+scripts/dev-loop.sh             # for real
+```
+
+It needs a `hevi-claudebot` token in `GITHUB_CLAUDEBOT_TOKEN`; setup, the
+labels that stand in for a project board, the leash, and what a run leaves
+behind are in [docs/DEV-LOOP.md](docs/DEV-LOOP.md).
+
+It never touches your checkout — the work happens in a worktree cut from
+`origin/main`, so the loop runs fine while yours is dirty or on another branch.
