@@ -60,6 +60,7 @@ scripts/dev-loop.sh --resume-pr 91 --leash 600  # ...and it sets the resume leas
 DEV_LOOP_REVIEW_LEASH=900 scripts/dev-loop.sh   # a shorter leash for reviews (default 1800)
 DEV_LOOP_MAX_OPEN_PRS=8 scripts/dev-loop.sh
 DEV_LOOP_MODEL=sonnet scripts/dev-loop.sh       # every agent the loop runs, one knob (default opus)
+DEV_LOOP_SUBAGENT_MODEL=opus scripts/dev-loop.sh # the subagents those agents spawn (default sonnet)
 ```
 
 To keep it running without typing the command each time:
@@ -114,6 +115,19 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
    (#92). The reviewer and the resume paths run on the same knob; if the
    reviewer ever deserves a different model, that is a decision to make
    loudly, not a configuration to drift into.
+
+   That knob is the *top-level* agent, which keeps every judgement: what to
+   change, the diff, the PR body, and the whole review verdict. The prompts
+   also tell that agent to hand bulk mechanical work — wide searches, log
+   trawls, reading many files for one narrow fact — to subagents on
+   `DEV_LOOP_SUBAGENT_MODEL` (default `sonnet`), named rather than inherited
+   for the same reason as above (#99). The line is drawn by cost: the CLI
+   preamble is ~22k tokens per subagent, so delegating anything answerable in
+   a couple of tool calls loses money. Delegate what would otherwise pull a
+   lot of material into the main context — the point is as much keeping that
+   context clean as saving tokens. The reviewer is told the same, minus the
+   diff: it may not delegate reading, summarising or judging the change under
+   review, because a reviewer of summaries is not a reviewer.
 7. Gates on `swift build` and `scripts/verify-narration.sh`.
 8. If the gate is red and leash remains, **resumes the same session** with the
    failure output. The agent that wrote the code holds the context for why it
@@ -293,6 +307,13 @@ Everything from a run is under `~/Library/Logs/natter-dev-loop/` —
 review: the full `stream.jsonl`, a human-readable `run.log`, the build and
 gate output, and whatever the agent wrote (PR title and body, or the review
 comment).
+
+`run.log` ends every agent stage with `subagents spawned: N`, counted out of
+the stream rather than taken on trust (#99, #71). It is the check on whether
+the delegation guidance in the prompts is describing what actually happens:
+a persistent `0` means the agents are ignoring it, a reviewer with a high
+count is worth reading closely, and a jump in run times alongside a jump in
+that number means the split is drawn wrong.
 
 An implementing run's worktree is **kept**, not deleted — the fix cycle will
 want it, and you may want to look. Removing it demotes a later `--resume-pr`
