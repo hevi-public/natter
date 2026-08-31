@@ -277,3 +277,30 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
     non-deterministic — it failed on runs where the cue had legitimately ended
     a fraction early. The trace has to be able to state which happened, or the
     check is guessing.
+- **2026-08-31 (thinking cue, first ping, [#63](https://github.com/hevi-public/natter/issues/63))**
+  — living with [#54](https://github.com/hevi-public/natter/issues/54) for an
+  afternoon said the cadence was right but the first ping came too late: 9s of
+  nothing still read as the ambiguous gap the feature exists to close. The ping
+  now lands at 5s.
+  - **The two asks in the issue contradicted each other, and #54's own
+    measurements are why.** It wanted the grace at 4–6s *and* kept "an ordinary
+    short turn must stay completely silent". Measured first-token-to-speech here
+    is 5.3 5.5 5.5 5.9 6.4 7.3 7.3 9.4 12.1 — so 9s reaches 2 of those 9 turns
+    (the complaint), 6s reaches ~6, and 5s reaches all of them. Any value that
+    fixes the complaint fires on ordinary turns; the silence contract could not
+    survive the change that was being asked for. Resolved the way the issue's
+    own second bullet suggested: **decouple the first ping from the start of the
+    rhythm.** One ping at 5s, repeats not until 11s. An ordinary turn gets
+    exactly one, and usually not even that — `speechImminent` defers it when a
+    sentence is already queued and `stopWorking()` cuts it when the reply
+    starts. Measured after: ping at 5.3s, reply at 5.6s, audible for 0.23s.
+  - **`thinkingCueFirstRepeatAt` is an absolute offset, not "one interval after
+    the ping".** Expressed relatively, retuning `thinkingCueInterval` downwards
+    would quietly pull the second ping forward and put the metronome back — the
+    two would move together when the entire point is that they are independent.
+    At today's numbers 5+6=11 makes the `max` a no-op; it exists for the retune.
+  - **The probe's contract changed, deliberately and visibly.** "stayed silent"
+    became "no repeats on a short turn" (at most one ping) plus a new "ping
+    lands early" check, because a loosened assertion that still reads as the old
+    one is worse than no assertion. #54's wording is now wrong about this and
+    #63 supersedes it.

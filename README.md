@@ -222,10 +222,14 @@ mean opposite things: **Ping is waiting on you, Blow is you waiting on it.**
 They are deliberately far apart in character — Ping is a bright sonar blip,
 Blow is a dark slow-attack tone.
 
-`working` stays quiet for a few seconds first, so an ordinary reply never
-becomes a metronome, and it keeps sounding for as long as a think lasts — a
-hang should never be indistinguishable from work. Nothing sounds while a tool
-approval is parked; that state has its own cue.
+`working` pings once about five seconds in — early enough to answer *"did it
+hear me?"* while that is still the open question — and then holds off: repeats
+don't begin until around eleven. So an ordinary reply gets one soft blip at
+most, never a metronome, and often not even the blip, since it is cut the
+instant the reply starts. Once a think is genuinely long the rhythm takes over
+and keeps sounding for as long as it lasts — a hang should never be
+indistinguishable from work. Nothing sounds while a tool approval is parked;
+that state has its own cue.
 
 ```sh
 scripts/verify-thinking.sh
