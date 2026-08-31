@@ -75,12 +75,37 @@ struct ConversationConfigSnapshot: Codable, Equatable {
     }
 }
 
+/// Where a conversation's current name came from.
+///
+/// This replaces the `title.isEmpty` sentinel the manual-rename work used,
+/// which cannot survive AI titles: a generated name FILLS `title`, so under
+/// the old rule the chat would instantly look user-named and could never be
+/// re-titled.
+///
+/// Three cases rather than a plain auto/user pair, because `.generated` is
+/// what makes the trigger idempotent. Titling fires from the transcript sink,
+/// which runs on every reply, and restored turns come back complete
+/// (`ChatEngine.normalizeRestored`) — so with no "already named" state the
+/// titler would re-run on every reply and again on every relaunch.
+enum TitleSource: String, Codable {
+    /// The first-message truncation. Eligible for generation.
+    case fallback
+    /// A model named it. Left alone until the user asks for another.
+    case generated
+    /// The user named it. Final until they clear the name.
+    case user
+}
+
 /// One persisted conversation: its display metadata, the claude session it
 /// resumes into, and the transcript to show immediately on selection (before
 /// / without re-contacting claude).
 struct Conversation: Identifiable, Codable, Equatable {
     let id: UUID
     var title: String
+    /// Optional so conversations saved before this field existed still decode.
+    /// `nil` reads as `.fallback`, which is exactly right for them: their
+    /// truncated titles are the ones worth upgrading.
+    var titleSource: TitleSource?
     var createdAt: Date
     var updatedAt: Date
     var claudeSessionID: String?
@@ -90,6 +115,7 @@ struct Conversation: Identifiable, Codable, Equatable {
     init(
         id: UUID = UUID(),
         title: String = "",
+        titleSource: TitleSource? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
         claudeSessionID: String? = nil,
@@ -98,6 +124,7 @@ struct Conversation: Identifiable, Codable, Equatable {
     ) {
         self.id = id
         self.title = title
+        self.titleSource = titleSource
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.claudeSessionID = claudeSessionID
@@ -118,12 +145,36 @@ struct Conversation: Identifiable, Codable, Equatable {
         return trimmed.isEmpty ? nil : String(trimmed.prefix(40))
     }
 
-    /// Derives a title from the transcript, but only while the chat is
-    /// unnamed. An empty `title` is the sentinel for "the user hasn't named
-    /// this one" — so a rename (which always writes a non-empty title, or
-    /// re-derives) is never clobbered by a later transcript update.
+    /// `titleSource` with the pre-existing-record default applied. Read this,
+    /// never the stored optional.
+    var nameSource: TitleSource { titleSource ?? .fallback }
+
+    /// The opening exchange to summarize, or nil when there is nothing to
+    /// summarize yet. The single definition of "is this chat nameable",
+    /// shared by the automatic trigger and the Regenerate command.
+    ///
+    /// The assistant turn must be COMPLETE: mid-stream it holds one clause of
+    /// a sentence, which names nothing. Empty completed turns (a reply barged
+    /// in on before its first word) are skipped rather than accepted.
+    var titlingSlice: (user: String, assistant: String)? {
+        guard let user = turns.first(where: { $0.role == .user })?.text
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !user.isEmpty
+        else { return nil }
+        guard let assistant = turns.first(where: {
+            $0.role == .assistant && $0.isComplete
+                && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        })?.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        else { return nil }
+        return (user, assistant)
+    }
+
+    /// Derives the fallback title from the transcript, but only while the chat
+    /// still carries a fallback name — a generated or user-set name is never
+    /// clobbered by a later transcript update. Idempotent: `autoTitle` reads
+    /// the first user turn, which does not change as the chat grows.
     mutating func applyAutoTitleIfNeeded(from turns: [ChatTurn]) {
-        guard title.isEmpty, let auto = Self.autoTitle(from: turns) else { return }
+        guard nameSource == .fallback, let auto = Self.autoTitle(from: turns) else { return }
         title = auto
     }
 }

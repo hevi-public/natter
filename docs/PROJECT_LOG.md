@@ -169,7 +169,38 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
   the user's own Claude Code sessions for that workspace, and a resumed chat
   can fork into a chain of files `claudeSessionID` doesn't track, so a partial
   reach into another tool's store would buy nothing.
-
+- **2026-08-28 (AI chat titles, [#12](https://github.com/hevi-public/natter/issues/12))**
+  — the sidebar's 40-character truncation of the first user message is now a
+  *fallback*; a small model reads the opening
+  exchange and names the chat in 3–5 words, a follow-up to the manual rename
+  in [#11](https://github.com/hevi-public/natter/issues/11). Two things worth
+  remembering:
+  - **The titler is its own process.** Asking the conversation's
+    `ClaudeStream` would put the request in the visible transcript and spend
+    session context, so `ChatTitler` runs a short-lived `claude -p` — no
+    `--resume`, no MCP servers, tools disallowed, cwd pinned to the temp dir
+    so no project `CLAUDE.md` or hooks load. Pinned to Haiku regardless of the
+    chat's model picker; `--model` is not optional, since headless `claude -p`
+    otherwise inherits the configured default (fable-5 here).
+  - **`titleSource` needed three cases, not two.** The issue proposed
+    `auto | user`; that re-titles on every reply and every relaunch, because
+    the trigger rides the transcript sink and restored turns come back
+    complete. `.generated` is the state that makes it fire once.
+  Measured cost is not the "few hundred tokens" the transcript slice suggests
+  — the CLI's own ~22k-token preamble dominates: ~$0.047 for the first call in
+  a cache window, ~$0.015 after. `MAX_THINKING_TOKENS=0` in the child cut a
+  212-token thinking pass (and ~1s) off a four-word answer. Every failure path
+  keeps the truncated title and is invisible; a chat that fails is not retried
+  automatically for the rest of the session, because the trigger fires on every
+  streaming delta and a fast failure would otherwise respawn in a tight loop.
+  Field-tested the same day, which surfaced the one thing the plan missed: with
+  no in-progress state, clearing a name put the truncation back on screen for
+  the ~3s the call takes and then swapped it — indistinguishable from a glitch.
+  A published "Naming…" state (header spinner, sidebar row) fixed it, and the
+  header gained a `sparkles` button beside the pencil so naming is a gesture
+  and not only a context menu. `sparkles` rather than a robot glyph: it is the
+  platform's own "generate this for me" mark, which keeps the pencil next to it
+  unambiguously the manual edit.
 - **2026-08-29 (dev loop v1)** — `scripts/dev-loop.sh`: oldest `ready`-labelled
   issue to an open PR, headless, unattended, run by hand. Labels stand in for
   the project board (`ready` → `in-progress` → `in-review`/`needs-input`); one
@@ -186,3 +217,116 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
   recorder a running `SpeechChat.app` also writes to, so unattended they fail
   confidently and wrongly. v1 stops at "PR opened"; no review cycle, no board,
   no dedicated user, no timer.
+  First real run the same day: took [#46](https://github.com/hevi-public/natter/issues/46)
+  to [#48](https://github.com/hevi-public/natter/pull/48) in 11.5 minutes unattended,
+  gate green first time, no draft. The failure paths (leash, retry, no-commits)
+  are tested only in isolation.
+- **2026-08-31 (audible thinking, [#54](https://github.com/hevi-public/natter/issues/54))**
+  — the agent going quiet mid-turn now sounds: a soft `Blow` repeats while it
+  works, escalating once to `Sosumi` if the think runs unusually long. Silence
+  meant four different things at once (working, finished, never heard you,
+  crashed) and in sofa mode there was no way to tell them apart. Rides the tick
+  loop and the `.approval(.waiting)` pattern; nothing new was invented.
+  - **The issue asked to confirm whether the cue existed but misfired. It never
+    existed.** `Earcons.Cue` had no thinking member; the only cue near the
+    boundary was `.turn(.sent)`, a one-shot at t=0 that by construction cannot
+    fire for the post-reply case. The vault's claim that thinking already had a
+    sound traces to background prose in the 2026-08-27 sound-cues *prompt* —
+    an assumption written into a brief, never a fact about the code.
+  - **The grace period had to be split in two, and only measurement showed
+    why.** `speaking` flaps per sentence, so an ungraced cue would fire in
+    every inter-sentence gap. But a single 4s grace then cued on *every*
+    ordinary turn, 1.3s before the reply it was announcing — the same
+    metronome, relocated to the head of the turn, because first-token latency
+    measured 5.3s and 12.1s. The wait before a turn has said anything already
+    has a cue (`.sent` at t=0) and gets 9s; every later stretch gets 4s,
+    because there the last thing heard was speech, which reads as "your turn"
+    — the exact mistake this issue is about. `turnAudioFinishedCount > 0`
+    already means "has the user heard an answer", so it needed no new state.
+  - **Derived from `inTurn`, not from `status`, and re-derived every tick.**
+    `status` is a display value several paths write, and driving conversation
+    state off playback is the bug in [#50](https://github.com/hevi-public/natter/issues/50).
+    Re-deriving in the tick also avoids a single-writer `rearm…()` helper:
+    thinking is entered and left from a dozen sites, and a forgotten call there
+    is a cue that runs over speech or never stops.
+  - **Sounds were chosen by measurement, not by ear.** The two cues it must
+    never be confused with — `Ping` (waiting on you) and `Tink` (your turn) —
+    are both sharp-attack bright blips (~2ms to peak, centroid 1179Hz/731Hz).
+    `Blow` is the opposite on both axes (~98ms attack, 462Hz, the darkest in
+    the set). `Morse`, the obvious "soft tick" candidate, sits at 834Hz right
+    between the two it would have to be told apart from.
+  - **A parked approval suppresses it**, since that state is also
+    thinking-shaped but it is the *user* being waited on, and
+    `.approval(.waiting)` already says so. Verified: 30s parked, 9 hold pings,
+    zero thinking cues.
+  - **It never stops while the app is genuinely blocked** — the one deliberate
+    departure from the approval hold cue, which bounds itself to two minutes so
+    a walked-away-from prompt stops feeding the energy calibration. Going quiet
+    here would hand back the silence the issue is about, and unlike an
+    unanswered prompt this state ends when the subprocess does. The slow late
+    rhythm and the low volume carry the cost instead.
+  - **`scripts/verify-thinking.sh` needed a probe seam.** The escalation is 45s
+    into an unbroken think and no probe can summon that from a live model:
+    `sleep 60` gets backgrounded and the turn *ends* at 14.7s (correct
+    behaviour, useless fixture), and pushing harder reaches for tools that need
+    approval — which suppresses the cue. `SPEECHCHAT_THINK_CUE_SCALE` scales
+    the whole ladder, parity with `SPEECHCHAT_NO_NARRATOR`, and the engine-start
+    line reports it so a slice can never silently lie about which timings ran.
+    The silence contract runs unscaled, because that one is about the real
+    numbers. A run the agent was simply too fast to exercise reports
+    INCONCLUSIVE rather than failing — agent latency is not what is under test.
+  - **Review caught the feature reintroducing its own bug.** The first version
+    held the cue back while `finals` / `volatileText` were non-empty, meaning
+    "the user is mid-utterance, don't play into a live mic". In gated mic modes
+    those buffers cannot drain during a turn: the recognizer's post-close tail
+    lands in them *after* the send, and `flushGatedSend` is reachable only from
+    below the tick's `guard !speaking, !inTurn`. So in `--mic ptt` and
+    `--mic toggle` the cue deferred in 1s steps for the entire turn — silence,
+    the exact thing being fixed, in two of three mic modes. Now keyed on
+    `lastVoiceAt`, a timestamp that expires on its own and cannot wedge. The
+    probe never saw it because it drives typed stdin, so no recognizer tail
+    exists; a live-mic probe (as `verify-permission.sh voice` does with `say`)
+    would be the way to cover it.
+  - **The 1.4s cue outlived the gap it was filling.** `Blow` runs 1.4s and
+    `Earcons.play` was fire-and-forget, so a cue fired 0.3s before the reply
+    kept sounding under its opening words. Holding the cue back when audio is
+    queued (`turnSentenceCount > turnAudioFinishedCount`) turned out to fix
+    only half of it — measured, the cue lands *before* the model has emitted
+    the sentence at all (cue 8.89s, first delta ~9.3s, playback 9.53s), so
+    there is nothing to predict from. The working cue is now retained and cut
+    at `spokenStart`. Both mechanisms earn their place: the trace shows
+    `think cue deferred (speech queued)` when synthesis is already running and
+    `think cue cut (reply starting)` when it is not.
+  - **`stopWorking()` returns three cases, not a Bool.** "Nothing to cut" and
+    "it had already finished" look identical from outside, and only that call
+    can see `isPlaying`. Collapsing them made the probe's overlap check
+    non-deterministic — it failed on runs where the cue had legitimately ended
+    a fraction early. The trace has to be able to state which happened, or the
+    check is guessing.
+- **2026-08-31 (thinking cue, first ping, [#63](https://github.com/hevi-public/natter/issues/63))**
+  — living with [#54](https://github.com/hevi-public/natter/issues/54) for an
+  afternoon said the cadence was right but the first ping came too late: 9s of
+  nothing still read as the ambiguous gap the feature exists to close. The ping
+  now lands at 5s.
+  - **The two asks in the issue contradicted each other, and #54's own
+    measurements are why.** It wanted the grace at 4–6s *and* kept "an ordinary
+    short turn must stay completely silent". Measured first-token-to-speech here
+    is 5.3 5.5 5.5 5.9 6.4 7.3 7.3 9.4 12.1 — so 9s reaches 2 of those 9 turns
+    (the complaint), 6s reaches ~6, and 5s reaches all of them. Any value that
+    fixes the complaint fires on ordinary turns; the silence contract could not
+    survive the change that was being asked for. Resolved the way the issue's
+    own second bullet suggested: **decouple the first ping from the start of the
+    rhythm.** One ping at 5s, repeats not until 11s. An ordinary turn gets
+    exactly one, and usually not even that — `speechImminent` defers it when a
+    sentence is already queued and `stopWorking()` cuts it when the reply
+    starts. Measured after: ping at 5.3s, reply at 5.6s, audible for 0.23s.
+  - **`thinkingCueFirstRepeatAt` is an absolute offset, not "one interval after
+    the ping".** Expressed relatively, retuning `thinkingCueInterval` downwards
+    would quietly pull the second ping forward and put the metronome back — the
+    two would move together when the entire point is that they are independent.
+    At today's numbers 5+6=11 makes the `max` a no-op; it exists for the retune.
+  - **The probe's contract changed, deliberately and visibly.** "stayed silent"
+    became "no repeats on a short turn" (at most one ping) plus a new "ping
+    lands early" check, because a loosened assertion that still reads as the old
+    one is worse than no assertion. #54's wording is now wrong about this and
+    #63 supersedes it.

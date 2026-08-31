@@ -93,6 +93,11 @@ struct ChatView: View {
 
     // MARK: - Chat title
 
+    /// True while this chat's titler is running.
+    private var isTitling: Bool {
+        model.selectedConversationID.map(model.isTitling) ?? false
+    }
+
     /// The open chat's name, editable in place. The detail pane previously
     /// showed nothing identifying the conversation you were in.
     private var chatTitleHeader: some View {
@@ -104,6 +109,17 @@ struct ChatView: View {
                     .focused($titleFieldFocused)
                     .onSubmit(commitTitleEdit)
                     .onKeyPress(.escape) { cancelTitleEdit(); return .handled }
+            } else if isTitling {
+                // The name on screen is the one being replaced. Showing it
+                // through the call and then swapping reads as a glitch — say
+                // what is happening instead.
+                Text("Naming…")
+                    .font(.headline)
+                    .italic()
+                    .foregroundStyle(.secondary)
+                ProgressView()
+                    .controlSize(.small)
+                Spacer()
             } else {
                 Text(model.selectedConversation?.displayTitle ?? "")
                     .font(.headline)
@@ -117,6 +133,17 @@ struct ChatView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .help("Rename this chat")
+
+                // `sparkles` rather than a robot: it is the platform's own
+                // "generate this for me" mark, and the pencil beside it keeps
+                // meaning the manual edit.
+                Button(action: regenerateTitle) {
+                    Image(systemName: "sparkles")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Name this chat automatically")
+                .disabled(model.selectedConversation?.titlingSlice == nil)
 
                 Spacer()
             }
@@ -155,6 +182,13 @@ struct ChatView: View {
         isEditingTitle = false
         titleFieldFocused = false
         model.isRenamingChat = false
+    }
+
+    /// force: the user asked for a name explicitly, so this may replace one
+    /// they typed.
+    private func regenerateTitle() {
+        guard let id = model.selectedConversationID else { return }
+        model.regenerateTitle(id, force: true)
     }
 
     // MARK: - Push-to-talk key handling
@@ -999,6 +1033,7 @@ struct ConversationSidebarView: View {
                 ConversationRow(
                     conversation: conversation,
                     isRenaming: renamingID == conversation.id,
+                    isTitling: model.isTitling(conversation.id),
                     draftName: $draftName,
                     focused: $nameFieldFocused,
                     onCommit: commitRename,
@@ -1007,6 +1042,12 @@ struct ConversationSidebarView: View {
                     .tag(conversation.id)
                     .contextMenu {
                         Button("Rename") { beginRename(conversation) }
+                        // force: this is the one gesture allowed to replace a
+                        // name the user typed — they just asked for it.
+                        Button("Name Automatically") {
+                            model.regenerateTitle(conversation.id, force: true)
+                        }
+                        .disabled(conversation.titlingSlice == nil)
                         Button("Delete", role: .destructive) {
                             pendingDeletion = conversation
                         }
@@ -1117,6 +1158,7 @@ struct ConversationSidebarView: View {
 private struct ConversationRow: View {
     let conversation: Conversation
     let isRenaming: Bool
+    let isTitling: Bool
     @Binding var draftName: String
     @FocusState.Binding var focused: Bool
     let onCommit: () -> Void
@@ -1132,6 +1174,11 @@ private struct ConversationRow: View {
                         .focused($focused)
                         .onSubmit(onCommit)
                         .onKeyPress(.escape) { onCancel(); return .handled }
+                } else if isTitling {
+                    Text("Naming…")
+                        .font(.body)
+                        .italic()
+                        .foregroundStyle(.secondary)
                 } else {
                     Text(conversation.displayTitle)
                         .font(.body)
