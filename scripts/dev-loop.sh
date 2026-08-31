@@ -323,9 +323,21 @@ ping_stuck_pr() {
 # start, so this file is a shortcut back to context, not load-bearing state.
 save_pr_session() {
     local pr=$1 issue=$2 record="$SESSION_DIR/pr-$1.json"
-    local head_sha base_sha session_file
+    local head_sha base_sha session_file written_on
     head_sha=$(git -C "$WT" rev-parse HEAD 2>/dev/null)
     base_sha=$(git -C "$WT" merge-base HEAD "origin/$BASE_BRANCH" 2>/dev/null)
+    # Re-anchoring adds, it does not replace (#94, #96). `model` tracks the
+    # session that last ran and is rewritten every resume; `written_on` is the
+    # model that first wrote the code and survives every rewrite, so the
+    # record answers both "what wrote this?" and "what last touched it?"
+    # instead of only the second. The carry-forward is read from the file
+    # rather than keyed on the call site, which keeps it set-once no matter
+    # who calls this or how often. A record from before this field existed
+    # falls back to its `model`: for one never resumed that IS the writing
+    # model, and for one already resumed it is the closest thing left — the
+    # original was discarded before anything could keep it.
+    written_on=$(jq -r '.written_on // .model // empty' "$record" 2>/dev/null)
+    [ -z "$written_on" ] && written_on="$MODEL"
     # claude keys its transcript store by the session's cwd, munged. Record
     # where this one landed and check it now, so a layout change in claude
     # shows up today as a loud warning, not days later as a silent cold start.
@@ -336,12 +348,14 @@ save_pr_session() {
         --arg worktree "$WT" --arg branch "$BRANCH" --arg run_dir "$RUN_DIR" \
         --arg head_sha "$head_sha" --arg base_sha "$base_sha" \
         --arg session_file "$session_file" --arg model "$MODEL" \
+        --arg written_on "$written_on" \
         --arg saved_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         '{pr: ($pr | tonumber),
           issue: (if $issue == "" then null else ($issue | tonumber) end),
           session_id: $session_id, worktree: $worktree, branch: $branch,
           run_dir: $run_dir, head_sha: $head_sha, base_sha: $base_sha,
-          session_file: $session_file, model: $model, saved_at: $saved_at}' \
+          session_file: $session_file, model: $model, written_on: $written_on,
+          saved_at: $saved_at}' \
         > "$record" 2>>"${RUN_LOG:-/dev/null}"; then
         log "session record: $record (bring the session back with --resume-pr $pr)"
     else
@@ -442,7 +456,7 @@ if [ -n "$RESUME_PR" ]; then
     RECORD="$SESSION_DIR/pr-$RESUME_PR.json"
     COLD_REASON=""
     SESSION_ID=""; SESSION_FILE=""; WT=""; BRANCH=""
-    OLD_HEAD=""; OLD_BASE=""; SAVED_AT=""; ISSUE=""; REC_MODEL=""
+    OLD_HEAD=""; OLD_BASE=""; SAVED_AT=""; ISSUE=""; REC_MODEL=""; REC_WRITTEN_ON=""
     if [ -s "$RECORD" ]; then
         SESSION_ID=$(jq -r '.session_id // empty' "$RECORD" 2>/dev/null)
         SESSION_FILE=$(jq -r '.session_file // empty' "$RECORD" 2>/dev/null)
@@ -453,6 +467,7 @@ if [ -n "$RESUME_PR" ]; then
         SAVED_AT=$(jq -r '.saved_at // empty' "$RECORD" 2>/dev/null)
         ISSUE=$(jq -r '.issue // empty' "$RECORD" 2>/dev/null)
         REC_MODEL=$(jq -r '.model // empty' "$RECORD" 2>/dev/null)
+        REC_WRITTEN_ON=$(jq -r '.written_on // empty' "$RECORD" 2>/dev/null)
         if [ -z "$SESSION_ID" ] || [ -z "$WT" ] || [ -z "$BRANCH" ]; then
             COLD_REASON="the record at $RECORD is incomplete"
         elif [ ! -d "$WT" ]; then
@@ -573,9 +588,15 @@ if [ -n "$RESUME_PR" ]; then
         STARTED=$(date +%s)
         # Switching models mid-session is allowed but never silent (#92):
         # records written before this knob existed carry no model and say
-        # nothing.
+        # nothing. Two facts, logged separately because they answer different
+        # questions and can differ from each other (#96): `model` is what last
+        # ran this session — the switch, if there is one — and `written_on` is
+        # what wrote the code, which a third resume can no longer infer from
+        # `model` at all.
         [ -n "$REC_MODEL" ] && [ "$REC_MODEL" != "$MODEL" ] \
-            && log "NOTE: this session was written on $REC_MODEL, resuming on $MODEL"
+            && log "NOTE: this session last ran on $REC_MODEL, resuming on $MODEL"
+        [ -n "$REC_WRITTEN_ON" ] && [ "$REC_WRITTEN_ON" != "$MODEL" ] \
+            && log "NOTE: this PR was written on $REC_WRITTEN_ON, resuming on $MODEL"
         log "resuming session $SESSION_ID warm on $MODEL (leash ${FIX_LEASH}s)"
         run_leashed "$FIX_LEASH" "$RUN_DIR/leash-fired" fix_warm
         RC=$?

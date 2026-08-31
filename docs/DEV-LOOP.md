@@ -150,6 +150,15 @@ does **not** get you a fresh review — the retry swaps it straight back off,
 and the comment is what stops that reversal being silent (#80, #89). The
 supported route to a fresh review was and remains `--pr N`. Under
 `--dry-run` the retry is reported, never made.
+
+That comment @-mentions you only when the retry **half**-took — `in-review`
+came off but the target label did not, so the hand-fix in the ping is still
+wanted. A retry that heals cleanly still comments, because the ping above
+asked for a fix and the thread should record that it is no longer needed,
+but it tags nobody: a notification that never requires action trains you to
+ignore notifications, and the blip already cost you one ping (#96). Same
+rule as the ping marker itself — visible is necessary, bounded is the rest
+of it (#84).
 The ping shows the exact REST hand-fix, not `gh pr edit`, because the
 escape hatch must not depend on the mechanism that fails silently; fixing
 the labels by hand takes the PR out of the queue, and `--pr N` forces a
@@ -194,10 +203,10 @@ writes a record keyed to the PR number, under
 ~/Library/Application Support/natter-dev-loop/sessions/pr-<N>.json
 ```
 
-— the session id, the model it ran on, the worktree, the transcript path,
-and two git anchors: the branch head and the fork point from `origin/main`
-at the time. A warm resume runs on today's `DEV_LOOP_MODEL`; if that differs
-from the recorded model, the run logs the switch rather than making it
+— the session id, the worktree, the transcript path, two models, and two
+git anchors: the branch head and the fork point from `origin/main` at the
+time. A warm resume runs on today's `DEV_LOOP_MODEL`; if that differs from
+what the record holds, the run logs the switch rather than making it
 silently (#92). Then
 
 ```sh
@@ -227,6 +236,21 @@ decided now rather than discovered on the first stale session:
   the PR that it started cold. Worse than the author answering, but not
   broken, and never silent. The run writes `resume-mode.txt` — `warm`, or
   `cold` plus the reason — for the fix stage to relay into its PR comment.
+
+**Two models, because there are two questions.** `model` is whatever last
+ran the session, rewritten on every resume; `written_on` is the model that
+first wrote the code, set when the record is created and never overwritten.
+Without the second, a PR implemented on Opus and warm-resumed on Sonnet
+records itself as Sonnet, and the Opus origin survives only in one run's
+log line (#96). Keeping both means `pr-<N>.json` alone answers "what wrote
+this?" and "what last touched it?" days later. The general rule these files
+follow: **re-anchoring adds, it does not replace** — the same answer as
+keeping `author_session_id` beside the current session (#94). They are a
+few hundred bytes; the cost of keeping the original is nil and the cost of
+having discarded it is a question you can no longer ask. Records written
+before `written_on` existed take their `model` as the origin on the next
+save, which is right for one never resumed and the best guess left for one
+already resumed.
 
 After the run, the record is re-anchored to whichever session just ran —
 warm or cold — since that one now holds the freshest context, and the next
