@@ -195,3 +195,85 @@ sandbox `denyRead` for shell). Verified by planting a secret and attacking it.
   and not only a context menu. `sparkles` rather than a robot glyph: it is the
   platform's own "generate this for me" mark, which keeps the pencil next to it
   unambiguously the manual edit.
+- **2026-08-31 (audible thinking, [#54](https://github.com/hevi-public/natter/issues/54))**
+  — the agent going quiet mid-turn now sounds: a soft `Blow` repeats while it
+  works, escalating once to `Sosumi` if the think runs unusually long. Silence
+  meant four different things at once (working, finished, never heard you,
+  crashed) and in sofa mode there was no way to tell them apart. Rides the tick
+  loop and the `.approval(.waiting)` pattern; nothing new was invented.
+  - **The issue asked to confirm whether the cue existed but misfired. It never
+    existed.** `Earcons.Cue` had no thinking member; the only cue near the
+    boundary was `.turn(.sent)`, a one-shot at t=0 that by construction cannot
+    fire for the post-reply case. The vault's claim that thinking already had a
+    sound traces to background prose in the 2026-08-27 sound-cues *prompt* —
+    an assumption written into a brief, never a fact about the code.
+  - **The grace period had to be split in two, and only measurement showed
+    why.** `speaking` flaps per sentence, so an ungraced cue would fire in
+    every inter-sentence gap. But a single 4s grace then cued on *every*
+    ordinary turn, 1.3s before the reply it was announcing — the same
+    metronome, relocated to the head of the turn, because first-token latency
+    measured 5.3s and 12.1s. The wait before a turn has said anything already
+    has a cue (`.sent` at t=0) and gets 9s; every later stretch gets 4s,
+    because there the last thing heard was speech, which reads as "your turn"
+    — the exact mistake this issue is about. `turnAudioFinishedCount > 0`
+    already means "has the user heard an answer", so it needed no new state.
+  - **Derived from `inTurn`, not from `status`, and re-derived every tick.**
+    `status` is a display value several paths write, and driving conversation
+    state off playback is the bug in [#50](https://github.com/hevi-public/natter/issues/50).
+    Re-deriving in the tick also avoids a single-writer `rearm…()` helper:
+    thinking is entered and left from a dozen sites, and a forgotten call there
+    is a cue that runs over speech or never stops.
+  - **Sounds were chosen by measurement, not by ear.** The two cues it must
+    never be confused with — `Ping` (waiting on you) and `Tink` (your turn) —
+    are both sharp-attack bright blips (~2ms to peak, centroid 1179Hz/731Hz).
+    `Blow` is the opposite on both axes (~98ms attack, 462Hz, the darkest in
+    the set). `Morse`, the obvious "soft tick" candidate, sits at 834Hz right
+    between the two it would have to be told apart from.
+  - **A parked approval suppresses it**, since that state is also
+    thinking-shaped but it is the *user* being waited on, and
+    `.approval(.waiting)` already says so. Verified: 30s parked, 9 hold pings,
+    zero thinking cues.
+  - **It never stops while the app is genuinely blocked** — the one deliberate
+    departure from the approval hold cue, which bounds itself to two minutes so
+    a walked-away-from prompt stops feeding the energy calibration. Going quiet
+    here would hand back the silence the issue is about, and unlike an
+    unanswered prompt this state ends when the subprocess does. The slow late
+    rhythm and the low volume carry the cost instead.
+  - **`scripts/verify-thinking.sh` needed a probe seam.** The escalation is 45s
+    into an unbroken think and no probe can summon that from a live model:
+    `sleep 60` gets backgrounded and the turn *ends* at 14.7s (correct
+    behaviour, useless fixture), and pushing harder reaches for tools that need
+    approval — which suppresses the cue. `SPEECHCHAT_THINK_CUE_SCALE` scales
+    the whole ladder, parity with `SPEECHCHAT_NO_NARRATOR`, and the engine-start
+    line reports it so a slice can never silently lie about which timings ran.
+    The silence contract runs unscaled, because that one is about the real
+    numbers. A run the agent was simply too fast to exercise reports
+    INCONCLUSIVE rather than failing — agent latency is not what is under test.
+  - **Review caught the feature reintroducing its own bug.** The first version
+    held the cue back while `finals` / `volatileText` were non-empty, meaning
+    "the user is mid-utterance, don't play into a live mic". In gated mic modes
+    those buffers cannot drain during a turn: the recognizer's post-close tail
+    lands in them *after* the send, and `flushGatedSend` is reachable only from
+    below the tick's `guard !speaking, !inTurn`. So in `--mic ptt` and
+    `--mic toggle` the cue deferred in 1s steps for the entire turn — silence,
+    the exact thing being fixed, in two of three mic modes. Now keyed on
+    `lastVoiceAt`, a timestamp that expires on its own and cannot wedge. The
+    probe never saw it because it drives typed stdin, so no recognizer tail
+    exists; a live-mic probe (as `verify-permission.sh voice` does with `say`)
+    would be the way to cover it.
+  - **The 1.4s cue outlived the gap it was filling.** `Blow` runs 1.4s and
+    `Earcons.play` was fire-and-forget, so a cue fired 0.3s before the reply
+    kept sounding under its opening words. Holding the cue back when audio is
+    queued (`turnSentenceCount > turnAudioFinishedCount`) turned out to fix
+    only half of it — measured, the cue lands *before* the model has emitted
+    the sentence at all (cue 8.89s, first delta ~9.3s, playback 9.53s), so
+    there is nothing to predict from. The working cue is now retained and cut
+    at `spokenStart`. Both mechanisms earn their place: the trace shows
+    `think cue deferred (speech queued)` when synthesis is already running and
+    `think cue cut (reply starting)` when it is not.
+  - **`stopWorking()` returns three cases, not a Bool.** "Nothing to cut" and
+    "it had already finished" look identical from outside, and only that call
+    can see `isPlaying`. Collapsing them made the probe's overlap check
+    non-deterministic — it failed on runs where the cue had legitimately ended
+    a fraction early. The trace has to be able to state which happened, or the
+    check is guessing.

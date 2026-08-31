@@ -194,6 +194,43 @@ means nothing you say interrupts and the mic is paused outright while Claude
 speaks. The Interrupt button, typing, and the talk key still cut in at every
 setting.
 
+## Auditory cues
+
+Eyes-free — phone in a pocket, walking around the flat — the sound set *is* the
+interface and the screen is the fallback. So silence has to mean exactly one
+thing: nothing is happening and it's your turn. Every state you can be blocked
+by has its own cue, and they are only ever designed relative to each other
+(`Sources/SpeechChatCore/Earcons.swift`). Turn the lot off with **Auditory
+cues** in settings.
+
+| | cue | sound | means |
+|---|---|---|---|
+| session | `ready` | Bottle | mic live — "I'm listening now" |
+| | `failure` | Basso | the engine broke; the red status has details |
+| | `recovered` | Purr | mic came back after an audio device change |
+| turn | `sent` | Pop | your words went to claude — "I heard you" |
+| | `working` | Blow | thinking, nothing to say yet. Repeats softly |
+| | `workingLate` | Sosumi | still thinking, far longer than usual. Once |
+| | `replyDone` | Tink | the reply played to the end — "your turn" |
+| approval | `requested` | Submarine | a tool is parked on your answer |
+| | `waiting` | Ping | still parked. Repeats until answered |
+| | `granted` | Glass | allowed |
+| | `denied` | Funk | refused — a normal outcome, not a failure |
+
+The two repeating cues are the pair most worth learning apart, because they
+mean opposite things: **Ping is waiting on you, Blow is you waiting on it.**
+They are deliberately far apart in character — Ping is a bright sonar blip,
+Blow is a dark slow-attack tone.
+
+`working` stays quiet for a few seconds first, so an ordinary reply never
+becomes a metronome, and it keeps sounding for as long as a think lasts — a
+hang should never be indistinguishable from work. Nothing sounds while a tool
+approval is parked; that state has its own cue.
+
+```sh
+scripts/verify-thinking.sh
+```
+
 ## Tool approvals
 
 When Claude reaches for a tool the conversation hasn't granted — a shell
