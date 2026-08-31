@@ -547,17 +547,37 @@ if [ -n "$RESUME_PR" ]; then
             if [ -n "$CUR_HEAD" ] && [ "$CUR_HEAD" = "$OLD_HEAD" ]; then
                 printf -- '- Branch head unchanged (`%s`) — the files you touched are as you left them.\n' "$CUR_HEAD"
             else
-                printf -- '- Branch head has MOVED: `%s` when you last ran, `%s` now. Commits you have never seen:\n\n```\n' "$OLD_HEAD" "$CUR_HEAD"
+                UNSEEN=$(git -C "$WT" rev-list --count "$OLD_HEAD..HEAD" 2>/dev/null)
+                printf -- '- Branch head has MOVED: `%s` when you last ran, `%s` now. %s commit(s) you have never seen:\n\n```\n' "$OLD_HEAD" "$CUR_HEAD" "${UNSEEN:-an unknown number of}"
                 git -C "$WT" log --oneline "$OLD_HEAD..HEAD" 2>/dev/null | head -20
                 printf '```\n'
+                # The list is capped; say by how much, so "20 commits" is
+                # never read as "all of them" (#94).
+                if [ -n "$UNSEEN" ] && [ "$UNSEEN" -gt 20 ]; then
+                    printf '\n  Newest 20 only — %s more are not shown. `git log %s..HEAD` in the worktree for the rest.\n' "$(( UNSEEN - 20 ))" "$OLD_HEAD"
+                fi
             fi
             MAIN_AHEAD=$(git -C "$WT" rev-list --count "$OLD_BASE..origin/$BASE_BRANCH" 2>/dev/null)
             if [ -z "$MAIN_AHEAD" ]; then
                 printf -- '- The recorded fork point could not be compared against origin/%s — treat your memory of files outside this branch as suspect, and re-read before you lean on one.\n' "$BASE_BRANCH"
             elif [ "$MAIN_AHEAD" -gt 0 ]; then
-                printf -- '- origin/%s has moved %s commit(s) since your fork point. Files whose remembered contents are now WRONG — re-read any of these before editing it or reasoning from it:\n\n```\n' "$BASE_BRANCH" "$MAIN_AHEAD"
-                git -C "$WT" diff --name-only "$OLD_BASE..origin/$BASE_BRANCH" 2>/dev/null | head -100
-                printf '```\n\n  Files not listed are as you remember them; do not burn the leash re-reading the tree.\n'
+                # Written out in full first: the cap below is a display
+                # limit, and the agent is pointed at the whole list rather
+                # than told the remainder does not exist.
+                MOVED_LIST="$RUN_DIR/moved-since-fork.txt"
+                git -C "$WT" diff --name-only "$OLD_BASE..origin/$BASE_BRANCH" 2>/dev/null > "$MOVED_LIST"
+                MOVED_N=$(wc -l < "$MOVED_LIST" 2>/dev/null | tr -d ' ')
+                MOVED_N=${MOVED_N:-0}
+                printf -- '- origin/%s has moved %s commit(s) since your fork point, touching %s file(s). Files whose remembered contents are now WRONG — re-read any of these before editing it or reasoning from it:\n\n```\n' "$BASE_BRANCH" "$MAIN_AHEAD" "$MOVED_N"
+                head -100 "$MOVED_LIST"
+                printf '```\n\n'
+                if [ "$MOVED_N" -gt 100 ]; then
+                    # The cap has bitten. Anything but an explicit inversion
+                    # here turns a truncation into a false guarantee (#94).
+                    printf '  That list is TRUNCATED at 100 — %s more files changed and are NOT shown. Do not read absence from it as a promise of freshness: your picture of %s is broadly stale, so re-read before trusting anything outside this branch. The full list is in `%s`.\n' "$(( MOVED_N - 100 ))" "$BASE_BRANCH" "$MOVED_LIST"
+                else
+                    printf '  That is the complete list. Files not on it are as you remember them; do not burn the leash re-reading the tree.\n'
+                fi
             else
                 printf -- '- origin/%s has not moved since your fork point — your picture of it is current.\n' "$BASE_BRANCH"
             fi
