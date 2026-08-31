@@ -325,6 +325,7 @@ opens the PR. Run it by hand — there is no timer.
 ```sh
 scripts/dev-loop.sh --dry-run   # what it would pick, writes nothing
 scripts/dev-loop.sh             # for real
+scripts/dev-loop-watch.sh       # keep it running in a terminal you can see
 ```
 
 It needs a `hevi-claudebot` token in `GITHUB_CLAUDEBOT_TOKEN`; setup, the
