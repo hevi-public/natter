@@ -1,18 +1,24 @@
 #!/bin/bash
-# Autonomous dev loop, v1 — one ready issue, start to finish, then exit.
+# Autonomous dev loop — one unit of work per run, then exit.
 #
-# Picks the oldest open issue labelled `ready`, runs Claude Code headless to
-# implement it on a branch off origin/main, gates the result on a build, and
-# opens a PR. Run by hand; there is no timer yet. See docs/DEV-LOOP.md.
+# A run drains the later stage first: if a PR the loop opened is waiting for
+# review, it reviews that — fresh session, one comment — and exits. Otherwise
+# it picks the oldest open issue labelled `ready`, runs Claude Code headless
+# to implement it on a branch off origin/main, gates the result on a build,
+# and opens a PR. Run by hand; there is no timer yet. See docs/DEV-LOOP.md.
 #
-# Usage: dev-loop.sh [--dry-run] [--issue N] [--leash SECONDS]
+# Usage: dev-loop.sh [--dry-run] [--issue N] [--pr N] [--leash SECONDS]
+#
+#   --issue N   implement issue N, skipping the queue and the review drain
+#   --pr N      review PR N regardless of its labels, and exit
 #
 # Exit status is the verdict:
-#   0  a PR was opened, or there was nothing to do
-#   1  a DRAFT PR was opened — the leash fired, or the gate stayed red
+#   0  a PR was opened or a review posted, or there was nothing to do
+#   1  stopped early — a DRAFT PR (leash fired, or the gate stayed red), or
+#      the review stage produced no review and flagged the PR instead
 #   2  nothing was attempted (preflight failed, or another run holds the lock)
 #
-# Three structural choices worth knowing before you change anything here:
+# Four structural choices worth knowing before you change anything here:
 #
 #   The script runs from the main checkout; the agent runs in a worktree.
 #   Bash reads a script lazily, by byte offset, so an agent that edited
@@ -29,7 +35,16 @@
 #   The labels are the state machine. There is no project board in v1, so
 #   `ready` -> `in-progress` -> `in-review`/`needs-input` stands in for the
 #   columns. Swapping the label at pickup is also what stops a second run
-#   grabbing the same issue.
+#   grabbing the same issue. The PR the loop opens now carries `in-review`
+#   itself — that label is the review stage's input queue, and swapping it
+#   to `reviewed` when the comment lands is what stops the same PR being
+#   reviewed twice.
+#
+#   The reviewer is always a fresh session; the fixer is always the same one.
+#   A red gate resumes the session that wrote the code, because it holds the
+#   context for why the code looks that way. A review has to come from a
+#   session holding none of that context, or it is the author marking its
+#   own homework. Same rule, pointed in opposite directions.
 
 set -uo pipefail
 
@@ -48,6 +63,7 @@ fi
 REPO=${DEV_LOOP_REPO:-hevi-public/natter}
 LEASH=${DEV_LOOP_LEASH:-3600}          # wall clock for the agent, both attempts
 GATE_LEASH=${DEV_LOOP_GATE_LEASH:-900} # separate budget: a hung build must not wedge the loop
+REVIEW_LEASH=${DEV_LOOP_REVIEW_LEASH:-1800} # a review is read-and-comment; half the implementing leash
 MAX_OPEN_PRS=${DEV_LOOP_MAX_OPEN_PRS:-5}
 MENTION=${DEV_LOOP_MENTION:-hevi-public}
 BASE_BRANCH=${DEV_LOOP_BASE:-main}
@@ -58,13 +74,15 @@ LOG_ROOT="$HOME/Library/Logs/natter-dev-loop"
 
 DRY_RUN=0
 FORCE_ISSUE=""
+FORCE_PR=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run)  DRY_RUN=1 ;;
         --issue)    FORCE_ISSUE=${2:-}; shift ;;
+        --pr)       FORCE_PR=${2:-}; shift ;;
         --leash)    LEASH=${2:-}; shift ;;
-        -h|--help)  sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)  sed -n '2,47p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)          echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
@@ -195,7 +213,7 @@ run_leashed() {
     return $rc
 }
 
-# ------------------------------------------------------------------- pick a job
+# ---------------------------------------------------------------- lock, labels
 
 take_lock || exit 0
 LOCK_HELD=1
@@ -204,6 +222,155 @@ ensure_label ready       "Blessed for the dev loop — its input queue"   "0e8a1
 ensure_label in-progress "Claimed by the dev loop"                      "fbca04"
 ensure_label in-review   "Dev loop opened a PR"                         "1d76db"
 ensure_label needs-input "Dev loop is blocked and needs Hevi"           "d93f0b"
+ensure_label reviewed    "Dev loop posted its review — over to Hevi"    "5319e7"
+
+# ---------------------------------------------------------------- review stage
+
+# Later stages drain before earlier ones start: a PR waiting for review is
+# looked for BEFORE the ready queue, so work in flight finishes before new
+# work begins and the queue cannot fan out. It also sits before the open-PR
+# cap on purpose — reviewing is how the queue drains, so it must keep running
+# exactly when the cap is refusing new pickups.
+#
+# The queue is the `in-review` label on the PR itself, put there by the PR
+# path below. Draft PRs are excluded: a draft is flagged for Hevi already,
+# and reviewing a run that stopped early is reviewing half a thing.
+
+if [ -n "$FORCE_PR" ]; then
+    REVIEW_JSON=$(gh_ pr view "$FORCE_PR" --repo "$REPO" \
+        --json number,title,body,headRefName 2>/dev/null)
+    [ -z "$REVIEW_JSON" ] && fail "could not read PR #$FORCE_PR"
+elif [ -n "$FORCE_ISSUE" ]; then
+    REVIEW_JSON=""   # --issue asks for that issue; do not hijack the run for a review
+else
+    REVIEW_JSON=$(gh_ pr list --repo "$REPO" --state open --limit 1 \
+        --search "label:in-review draft:false sort:created-asc" \
+        --json number,title,body,headRefName --jq '.[0]' 2>/dev/null)
+fi
+
+if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
+    PR_NUM=$(printf '%s' "$REVIEW_JSON"  | jq -r '.number')
+    PR_TITLE=$(printf '%s' "$REVIEW_JSON" | jq -r '.title')
+    HEAD_REF=$(printf '%s' "$REVIEW_JSON" | jq -r '.headRefName')
+    WT="$MAIN/.claude/worktrees/review-${PR_NUM}-$(date -u +%H%M%S)"
+
+    if [ "$DRY_RUN" = "1" ]; then
+        log "DRY RUN — would review PR #$PR_NUM: $PR_TITLE"
+        log "  branch   $HEAD_REF"
+        log "  worktree $WT   leash ${REVIEW_LEASH}s"
+        exit 0
+    fi
+
+    RUN_DIR="$LOG_ROOT/$(date -u +%Y%m%dT%H%M%SZ)-review-pr-$PR_NUM"
+    mkdir -p "$RUN_DIR"
+    RUN_LOG="$RUN_DIR/run.log"
+    log "reviewing PR #$PR_NUM: $PR_TITLE"
+    log "logs: $RUN_DIR"
+
+    printf '%s' "$REVIEW_JSON" | jq -r '.body' > "$RUN_DIR/pr-body.md"
+
+    # The issue the PR implements, recovered from the loop's own branch naming.
+    # A miss is survivable — the reviewer is told to work from the PR body.
+    ISSUE_NUM=$(printf '%s' "$HEAD_REF" | sed -n 's|^claude/issue-\([0-9]\{1,\}\)-.*|\1|p')
+    if [ -n "$ISSUE_NUM" ]; then
+        gh_ issue view "$ISSUE_NUM" --repo "$REPO" --json body --jq '.body' \
+            > "$RUN_DIR/issue-body.md" 2>/dev/null || ISSUE_NUM=""
+    fi
+
+    # Detached on purpose, twice over: the branch is still checked out in the
+    # implementing run's worktree (which is kept), so a second checkout of it
+    # would be refused — and a reviewer has no business committing anyway.
+    git -C "$MAIN" worktree add --quiet --detach "$WT" "origin/$HEAD_REF" \
+        || fail "could not create worktree $WT at origin/$HEAD_REF"
+    log "worktree $WT detached at origin/$HEAD_REF"
+
+    REVIEW_FILE="$RUN_DIR/review-comment.md"
+    {
+        sed -e "s|{{PR_NUMBER}}|$PR_NUM|g" \
+            -e "s|{{ISSUE_NUMBER}}|${ISSUE_NUM:-unknown}|g" \
+            -e "s|{{HEAD_BRANCH}}|$HEAD_REF|g" \
+            -e "s|{{BASE_BRANCH}}|$BASE_BRANCH|g" \
+            -e "s|{{WORKTREE}}|$WT|g" \
+            -e "s|{{REVIEW_PATH}}|$REVIEW_FILE|g" \
+            -e "s|{{LEASH_MIN}}|$(( REVIEW_LEASH / 60 ))|g" \
+            "$ROOT/scripts/dev-loop-review-prompt.md"
+        # PR and issue text are concatenated, never interpolated — both are
+        # arbitrary text and must not be able to reach the shell.
+        printf '\n\n---\n\n# The PR under review — #%s: %s\n\n' "$PR_NUM" "$PR_TITLE"
+        printf '## What its body claims\n\n'
+        cat "$RUN_DIR/pr-body.md"
+        if [ -n "$ISSUE_NUM" ]; then
+            printf '\n\n---\n\n# The issue it implements — #%s\n\n' "$ISSUE_NUM"
+            cat "$RUN_DIR/issue-body.md"
+        else
+            printf '\n\n---\n\nThe source issue could not be identified from the branch name; review against the PR body alone.\n'
+        fi
+    } > "$RUN_DIR/prompt.md"
+
+    # A fresh session id, and no --resume anywhere near it: this is the whole
+    # point of the stage. The implementing session would defend its own code.
+    SESSION_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
+    review_run() {
+        ( cd "$WT" && claude -p \
+            --session-id "$SESSION_ID" \
+            --permission-mode bypassPermissions \
+            --output-format stream-json --verbose \
+            < "$RUN_DIR/prompt.md" \
+            >> "$RUN_DIR/stream.jsonl" 2>> "$RUN_DIR/agent-stderr.log" )
+    }
+
+    STARTED=$(date +%s)
+    log "running the reviewer (leash ${REVIEW_LEASH}s, fresh session $SESSION_ID)"
+    run_leashed "$REVIEW_LEASH" "$RUN_DIR/leash-fired" review_run
+    REVIEW_RC=$?
+    [ "$LEASH_FIRED" = "1" ] && log "LEASH FIRED after ${REVIEW_LEASH}s — the reviewer was killed"
+    log "reviewer exited $REVIEW_RC after $(( $(date +%s) - STARTED ))s"
+
+    # A reviewer killed mid-thought may still have written the file — post
+    # what exists. The script posts, never the agent, for the same reason the
+    # script opens PRs: every GitHub write on one identity, one code path.
+    if [ -s "$REVIEW_FILE" ]; then
+        {
+            cat "$REVIEW_FILE"
+            printf '\n\n---\n\nReview by natter'"'"'s dev loop (`scripts/dev-loop.sh`), '
+            printf 'in a fresh session that did not write this code. '
+            printf 'It comments only — nothing merges without @%s.\n' "$MENTION"
+        } > "$RUN_DIR/review-final.md"
+        if gh_ pr comment "$PR_NUM" --repo "$REPO" --body-file "$RUN_DIR/review-final.md" >/dev/null 2>&1; then
+            log "review posted on PR #$PR_NUM"
+            # Two calls, add before remove: a --pr-forced review of a PR that
+            # never carried in-review must still end up labelled reviewed.
+            gh_ pr edit "$PR_NUM" --repo "$REPO" --add-label reviewed >/dev/null 2>&1
+            gh_ pr edit "$PR_NUM" --repo "$REPO" --remove-label in-review >/dev/null 2>&1
+            git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null
+            exit 0
+        fi
+        # Leave `in-review` in place: a failed POST is likely transient, and
+        # the label is what makes the next run try again. If GitHub is truly
+        # down, the next run's preflight will say so louder.
+        log "posting the review failed — leaving the PR queued; see $RUN_DIR"
+        git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null
+        exit 1
+    fi
+
+    # No review came back. Flag the PR rather than retrying forever — the
+    # review stage runs before the ready queue, so a PR that reliably breaks
+    # its reviewer would otherwise wedge the whole loop.
+    log "the reviewer produced no comment — flagging PR #$PR_NUM for Hevi"
+    {
+        printf '@%s the dev loop'"'"'s review stage ran on this PR and produced no review.\n\n' "$MENTION"
+        printf 'Reviewer exit %s%s.\n\nRun log: `%s`\n' "$REVIEW_RC" \
+            "$([ "$LEASH_FIRED" = "1" ] && printf ', killed by the %ss leash' "$REVIEW_LEASH")" \
+            "$RUN_DIR"
+    } > "$RUN_DIR/review-failed.md"
+    gh_ pr comment "$PR_NUM" --repo "$REPO" --body-file "$RUN_DIR/review-failed.md" >/dev/null 2>&1
+    gh_ pr edit "$PR_NUM" --repo "$REPO" --add-label needs-input >/dev/null 2>&1
+    gh_ pr edit "$PR_NUM" --repo "$REPO" --remove-label in-review >/dev/null 2>&1
+    git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null
+    exit 1
+fi
+
+# ------------------------------------------------------------------- pick a job
 
 OPEN_PRS=$(gh_ pr list --repo "$REPO" --state open --json number --jq 'length' 2>/dev/null || echo 0)
 if [ "$OPEN_PRS" -ge "$MAX_OPEN_PRS" ]; then
@@ -465,8 +632,13 @@ PR_BODY="$RUN_DIR/pr-body-final.md"
     printf '\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n'
 } > "$PR_BODY"
 
+# A non-draft PR is labelled `in-review` on the PR itself — that label is the
+# review stage's input queue. Drafts are not: they are flagged for Hevi via
+# needs-input on the issue, and the reviewer skips half-finished work.
+PR_LABEL=""
+[ -z "$DRAFT" ] && PR_LABEL="--label in-review"
 PR_URL=$(gh_ pr create --repo "$REPO" --base "$BASE_BRANCH" --head "$BRANCH" \
-    --title "$PR_TITLE" --body-file "$PR_BODY" $DRAFT 2>>"$RUN_LOG")
+    --title "$PR_TITLE" --body-file "$PR_BODY" $DRAFT $PR_LABEL 2>>"$RUN_LOG")
 
 if [ -z "$PR_URL" ]; then
     log "gh pr create produced no URL — see $RUN_LOG"

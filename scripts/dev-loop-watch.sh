@@ -10,7 +10,8 @@
 # Usage: dev-loop-watch.sh [--interval SECONDS] [--max-runs N]
 #
 #   --interval SECONDS   pause between ticks (default 300)
-#   --max-runs N         stop after N issues have been picked up (default: no cap)
+#   --max-runs N         stop after N pickups — an issue implemented or a PR
+#                        reviewed each count as one (default: no cap)
 #
 # Exit status:
 #   0  stopped cleanly — Ctrl-C, or --max-runs reached
@@ -49,7 +50,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --interval) INTERVAL=${2:-}; shift ;;
         --max-runs) MAX_RUNS=${2:-}; shift ;;
-        -h|--help)  sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)          echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
@@ -85,11 +86,11 @@ trap '[ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null' EXIT
 
 # ------------------------------------------------------------------------ ticks
 
-# "Did this tick pick up an issue?" cannot be read off the exit status — 0
-# covers both "PR opened" and "nothing ready". A real pickup always creates a
-# run directory under LOG_ROOT, and nothing else does, so the count before and
-# after is the honest signal. It is what --max-runs counts: issues attempted,
-# not ticks slept through.
+# "Did this tick pick up work?" cannot be read off the exit status — 0 covers
+# both "work done" and "nothing ready". A real pickup always creates a run
+# directory under LOG_ROOT, and nothing else does, so the count before and
+# after is the honest signal. It is what --max-runs counts: units of work
+# attempted (an issue implemented, or a PR reviewed), not ticks slept through.
 run_dirs() { find "$LOG_ROOT" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' '; }
 
 lock_age() {
@@ -141,9 +142,9 @@ while :; do
             if [ "$AFTER" -gt "$BEFORE" ]; then
                 RUNS=$((RUNS + 1))
                 if [ "$RC" -eq 0 ]; then
-                    log "tick $TICK: pickup $RUNS${MAX_RUNS:+ of $MAX_RUNS} done — PR opened"
+                    log "tick $TICK: pickup $RUNS${MAX_RUNS:+ of $MAX_RUNS} done — PR opened or review posted"
                 else
-                    log "tick $TICK: pickup $RUNS${MAX_RUNS:+ of $MAX_RUNS} stopped early — draft or needs-input, see above"
+                    log "tick $TICK: pickup $RUNS${MAX_RUNS:+ of $MAX_RUNS} stopped early — draft, failed review or needs-input; see above"
                 fi
                 if [ -n "$MAX_RUNS" ] && [ "$RUNS" -ge "$MAX_RUNS" ]; then
                     log "stopping: --max-runs $MAX_RUNS reached"

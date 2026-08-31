@@ -1,12 +1,16 @@
 # The dev loop
 
-`scripts/dev-loop.sh` takes one issue from the `ready` queue to an open PR,
-unattended, and exits. Run it by hand, or keep `scripts/dev-loop-watch.sh`
-running in a terminal you can see. There is no launchd timer yet.
+`scripts/dev-loop.sh` does one unit of work, unattended, and exits: it
+reviews a PR the loop opened earlier if one is waiting, and otherwise takes
+one issue from the `ready` queue to an open PR. Run it by hand, or keep
+`scripts/dev-loop-watch.sh` running in a terminal you can see. There is no
+launchd timer yet.
 
 It is deliberately the smallest useful slice of the design in the vault note
 `natter-dev-loop` — the point is to find out whether a headless agent can land
-a decent PR *before* building machinery around it. **v1 stops at "PR opened."**
+a decent PR *before* building machinery around it. v1 stopped at "PR opened";
+stage 2 added the review pass, because that is where the bottleneck moved —
+the loop was opening PRs faster than anyone was looking at them.
 
 ## Setup
 
@@ -45,8 +49,10 @@ scripts/dev-loop.sh
 Useful variations:
 
 ```sh
-scripts/dev-loop.sh --issue 37          # skip the queue, take a specific issue
+scripts/dev-loop.sh --issue 37          # skip the queue AND the review drain, take a specific issue
+scripts/dev-loop.sh --pr 52             # review a specific PR, whatever its labels
 scripts/dev-loop.sh --leash 600         # ten minutes instead of an hour
+DEV_LOOP_REVIEW_LEASH=900 scripts/dev-loop.sh   # a shorter leash for reviews (default 1800)
 DEV_LOOP_MAX_OPEN_PRS=8 scripts/dev-loop.sh
 ```
 
@@ -73,8 +79,8 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
 
 | status | meaning |
 |---|---|
-| `0` | a PR was opened, or there was nothing to do |
-| `1` | a **draft** PR was opened — the leash fired, or the gate stayed red |
+| `0` | a PR was opened or a review posted, or there was nothing to do |
+| `1` | a **draft** PR was opened (leash fired, or the gate stayed red), or the review stage produced nothing and flagged the PR |
 | `2` | nothing was attempted (preflight failed, or another run holds the lock) |
 
 ## What a run does
@@ -83,19 +89,60 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
    hardware these runs will eventually need is exclusive, so runs are serial
    anyway. A lock older than the leash is treated as abandoned and stolen,
    because otherwise one crash wedges the loop forever.
-2. Stops if there are already `DEV_LOOP_MAX_OPEN_PRS` (5) open PRs.
-3. Takes the **oldest** open issue labelled `ready`, so the order you bless
+2. **Drains the review stage first.** If an open, non-draft PR carries the
+   `in-review` label, the run reviews that PR and exits — see below. Work in
+   flight finishes before new work starts, which is what stops the queue
+   fanning out. This check deliberately comes before the open-PR cap:
+   reviewing is how the queue drains, so it keeps running exactly when the
+   cap is refusing new pickups.
+3. Stops if there are already `DEV_LOOP_MAX_OPEN_PRS` (5) open PRs.
+4. Takes the **oldest** open issue labelled `ready`, so the order you bless
    issues in is the order they get done. Immediately swaps `ready` for
    `in-progress` — that claim is what stops a second run taking the same issue.
-4. Cuts `claude/issue-<N>-<slug>-<hex>` from `origin/main` into a worktree
+5. Cuts `claude/issue-<N>-<slug>-<hex>` from `origin/main` into a worktree
    under `.claude/worktrees/`.
-5. Runs Claude Code headless in that worktree, on the prompt in
+6. Runs Claude Code headless in that worktree, on the prompt in
    `scripts/dev-loop-prompt.md`, under a wall-clock leash.
-6. Gates on `swift build` and `scripts/verify-narration.sh`.
-7. If the gate is red and leash remains, **resumes the same session** with the
+7. Gates on `swift build` and `scripts/verify-narration.sh`.
+8. If the gate is red and leash remains, **resumes the same session** with the
    failure output. The agent that wrote the code holds the context for why it
    looks that way, so findings go back to it rather than to a fresh fixer.
-8. Pushes, opens the PR, and moves the label to `in-review`.
+9. Pushes, opens the PR, and moves the issue's label to `in-review`. A
+   non-draft PR gets the `in-review` label itself too — that is the review
+   stage's input queue.
+
+## The review pass (stage 2)
+
+When a run finds a PR to review, it checks the PR's branch out into a
+detached worktree and runs Claude Code headless on
+`scripts/dev-loop-review-prompt.md`, under its own leash
+(`DEV_LOOP_REVIEW_LEASH`, default 1800s). The agent writes one review comment
+to a file; the script posts it — the reviewer never touches GitHub, for the
+same reason the implementing agent never opens the PR. Then the PR's label
+swaps `in-review` → `reviewed`, which is what stops the same PR being
+reviewed twice. Nothing is approved, fixed or merged; branch protection and
+Hevi still decide.
+
+The one non-negotiable is that **the reviewer is a fresh session** — a new
+session id, never a `--resume`. The red-gate retry above deliberately goes
+back to the session that wrote the code, because it holds the context for why
+the code looks that way; a review has to come from a session holding none of
+that context, or it is the author marking its own homework. The prompt tells
+it so: verify the PR's claims rather than accept them (build, re-run what can
+be re-run without audio, compare against the base), separate "does it work"
+from "is this the right amount of change", surface side-effect changes, and
+end with the specific question that needs a human.
+
+If the reviewer produces nothing — killed by its leash, or it simply failed —
+the script posts a short comment saying so and swaps the PR's label to
+`needs-input` instead, so a PR that reliably breaks its reviewer cannot wedge
+the drain (the review stage runs before the ready queue, so an endlessly
+retried review would block all new work). Draft PRs are never picked up: a
+draft is already flagged for Hevi, and reviewing a run that stopped early is
+reviewing half a thing.
+
+PRs opened before stage 2 existed carry no `in-review` label on the PR; give
+them one by hand (or use `--pr N`) if you want the loop to review them.
 
 ## Labels are the state machine
 
@@ -105,8 +152,9 @@ There is no project board in v1, so the labels stand in for its columns:
 |---|---|
 | `ready` | you have blessed it; this is the loop's input queue and its only gate |
 | `in-progress` | claimed by a run |
-| `in-review` | a PR is open |
-| `needs-input` | the run stopped early, or the agent has a question |
+| `in-review` | on an issue: a PR is open. On a PR: the review stage has not looked yet |
+| `reviewed` | on a PR: the loop posted its review; over to Hevi |
+| `needs-input` | the run stopped early, the agent has a question, or a review failed |
 
 The loop never picks up anything you have not labelled `ready` yourself.
 
@@ -123,16 +171,21 @@ question instead of guessing, and it lands in the draft PR body.
 
 ## What it leaves behind
 
-Everything from a run is under `~/Library/Logs/natter-dev-loop/<stamp>-issue-<N>/`:
-the full `stream.jsonl`, a human-readable `run.log`, the build and gate output,
-and the PR title and body the agent wrote.
+Everything from a run is under `~/Library/Logs/natter-dev-loop/` —
+`<stamp>-issue-<N>/` for an implementing run, `<stamp>-review-pr-<N>/` for a
+review: the full `stream.jsonl`, a human-readable `run.log`, the build and
+gate output, and whatever the agent wrote (PR title and body, or the review
+comment).
 
-The worktree is **kept**, not deleted — the review/fix cycle will want it, and
-you may want to look. Remove it when you are done:
+An implementing run's worktree is **kept**, not deleted — the fix cycle will
+want it, and you may want to look. Remove it when you are done:
 
 ```sh
 git worktree remove .claude/worktrees/loop-<N>-<stamp>
 ```
+
+A review run's worktree is removed when the run ends — it was detached, the
+reviewer is forbidden to commit, and there is nothing in it to keep.
 
 ## Three things that surprise people
 
@@ -155,8 +208,10 @@ git worktree remove .claude/worktrees/loop-<N>-<stamp>
 The agent is also told never to run `./make-app.sh` — it force-quits any
 running SpeechChat, which on this machine is a live dogfooding session.
 
-## Not in v1
+## Not here yet
 
-The review/fix cycle, the project board, a dedicated macOS user account, live
-mic-and-speaker verification, and the launchd timer. All of them are described
-in the vault note; none of them are here yet, on purpose.
+The fix half of the review/fix cycle (when it comes, findings should go back
+to the *implementing* session, which has the context — the reverse of the
+fresh-reviewer rule), the project board, a dedicated macOS user account
+(#65), live mic-and-speaker verification, and the launchd timer. All of them
+are described in the vault note; none of them are here yet, on purpose.
