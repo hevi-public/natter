@@ -7,21 +7,25 @@
 # to implement it on a branch off origin/main, gates the result on a build,
 # and opens a PR. Run by hand; there is no timer yet. See docs/DEV-LOOP.md.
 #
-# Usage: dev-loop.sh [--dry-run] [--issue N] [--pr N] [--leash SECONDS]
+# Usage: dev-loop.sh [--dry-run] [--issue N] [--pr N] [--resume-pr N] [--leash SECONDS]
 #
-#   --issue N   implement issue N, skipping the queue and the review drain
-#   --pr N      review PR N regardless of its labels, and exit
+#   --issue N      implement issue N, skipping the queue and the review drain
+#   --pr N         review PR N regardless of its labels, and exit
+#   --resume-pr N  bring back the session that implemented PR N and give it
+#                  the task on stdin (default: a bearings check); degrades to
+#                  a fresh session, and says so, when the stored one is gone
 #
 # Exit status is the verdict:
-#   0  a PR was opened or a review posted, or there was nothing to do — the
-#      queue is empty, the PR cap is hit, or another run holds the lock
+#   0  a PR was opened, a review posted or a resumed session finished clean,
+#      or there was nothing to do — the queue is empty, the PR cap is hit,
+#      or another run holds the lock
 #   1  stopped early and flagged for Hevi — a DRAFT PR (leash fired, or the
 #      gate stayed red), a run that produced no commits, or a review, a label
 #      swap or a push that could not be delivered
 #   2  the script itself failed — bad arguments, preflight, or a step it
 #      depends on, like creating the worktree; never the agent's work
 #
-# Four structural choices worth knowing before you change anything here:
+# Five structural choices worth knowing before you change anything here:
 #
 #   The script runs from the main checkout; the agent runs in a worktree.
 #   Bash reads a script lazily, by byte offset, so an agent that edited
@@ -53,6 +57,15 @@
 #   context for why the code looks that way. A review has to come from a
 #   session holding none of that context, or it is the author marking its
 #   own homework. Same rule, pointed in opposite directions.
+#
+#   The implementing session outlives its run. When the PR opens, its session
+#   id, worktree and two git anchors are written to a per-PR record, because
+#   the fix half of the cycle happens days later in another process and must
+#   go back to the session that wrote the code (#67). The anchors are the
+#   freshness check: a resumed agent's memory is a snapshot, so the briefing
+#   diffs then-vs-now and has it re-read exactly what moved, nothing more. A
+#   record that cannot be resumed degrades to a documented cold start — a
+#   fresh session given the diff, the issue and the PR body — never an error.
 
 set -uo pipefail
 
@@ -72,6 +85,7 @@ REPO=${DEV_LOOP_REPO:-hevi-public/natter}
 LEASH=${DEV_LOOP_LEASH:-3600}          # wall clock for the agent, both attempts
 GATE_LEASH=${DEV_LOOP_GATE_LEASH:-900} # separate budget: a hung build must not wedge the loop
 REVIEW_LEASH=${DEV_LOOP_REVIEW_LEASH:-1800} # a review is read-and-comment; half the implementing leash
+FIX_LEASH=${DEV_LOOP_FIX_LEASH:-1800}  # a resumed session answers a comment, it does not redo the hour
 MAX_OPEN_PRS=${DEV_LOOP_MAX_OPEN_PRS:-5}
 MENTION=${DEV_LOOP_MENTION:-hevi-public}
 BASE_BRANCH=${DEV_LOOP_BASE:-main}
@@ -81,23 +95,35 @@ BOT_LOGIN=${DEV_LOOP_BOT_LOGIN:-hevi-claudebot}
 
 STATE_DIR="$HOME/Library/Application Support/natter-dev-loop"
 LOCK="$STATE_DIR/loop.lock"
+SESSION_DIR="$STATE_DIR/sessions"  # one record per PR — see save_pr_session
 LOG_ROOT="$HOME/Library/Logs/natter-dev-loop"
 
 DRY_RUN=0
 FORCE_ISSUE=""
 FORCE_PR=""
+RESUME_PR=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run)  DRY_RUN=1 ;;
         --issue)    FORCE_ISSUE=${2:-}; shift ;;
         --pr)       FORCE_PR=${2:-}; shift ;;
+        --resume-pr) RESUME_PR=${2:-}; shift ;;
         --leash)    LEASH=${2:-}; shift ;;
-        -h|--help)  sed -n '2,50p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)  sed -n '2,68p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)          echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
 done
+
+if [ -n "$RESUME_PR" ]; then
+    case "$RESUME_PR" in
+        *[!0-9]*|'') echo "--resume-pr needs a PR number, got '$RESUME_PR'" >&2; exit 2 ;;
+    esac
+    if [ -n "$FORCE_ISSUE$FORCE_PR" ]; then
+        echo "--resume-pr cannot be combined with --issue or --pr" >&2; exit 2
+    fi
+fi
 
 # ---------------------------------------------------------------------- logging
 
@@ -129,7 +155,7 @@ fi
 
 gh_ auth status >/dev/null 2>&1 || fail "the token in GITHUB_CLAUDEBOT_TOKEN was rejected by GitHub"
 
-mkdir -p "$STATE_DIR" "$LOG_ROOT" || fail "could not create $STATE_DIR"
+mkdir -p "$STATE_DIR" "$SESSION_DIR" "$LOG_ROOT" || fail "could not create $STATE_DIR"
 
 # The worktrees belong to the MAIN checkout, not to whichever checkout this
 # script was invoked from — running it from inside a worktree would otherwise
@@ -275,6 +301,46 @@ ping_stuck_pr() {
     fi
 }
 
+# --------------------------------------------------------------- session record
+
+# One JSON file per PR, under Application Support: which session implemented
+# it, in which worktree, and where the world stood at the time. This is the
+# half of the reviewer/fixer rule that has to survive the process (#67): the
+# fixer must be the session that wrote the code, and answering a review
+# comment happens days later, in a different process, where v1's in-run
+# --resume has nothing to resume. head_sha and base_sha are the freshness
+# anchors — a resume diffs them against today and re-reads only what moved,
+# instead of paying for the whole tree (the vault's stale-context pattern).
+# Losing a record is never fatal: --resume-pr degrades to a spoken-for cold
+# start, so this file is a shortcut back to context, not load-bearing state.
+save_pr_session() {
+    local pr=$1 issue=$2 record="$SESSION_DIR/pr-$1.json"
+    local head_sha base_sha session_file
+    head_sha=$(git -C "$WT" rev-parse HEAD 2>/dev/null)
+    base_sha=$(git -C "$WT" merge-base HEAD "origin/$BASE_BRANCH" 2>/dev/null)
+    # claude keys its transcript store by the session's cwd, munged. Record
+    # where this one landed and check it now, so a layout change in claude
+    # shows up today as a loud warning, not days later as a silent cold start.
+    session_file="$HOME/.claude/projects/$(printf '%s' "$WT" | sed 's/[^A-Za-z0-9]/-/g')/$SESSION_ID.jsonl"
+    [ -f "$session_file" ] || log "WARNING: no transcript at $session_file — claude's session layout may have changed; --resume-pr $pr will start cold"
+    if jq -n \
+        --arg pr "$pr" --arg issue "$issue" --arg session_id "$SESSION_ID" \
+        --arg worktree "$WT" --arg branch "$BRANCH" --arg run_dir "$RUN_DIR" \
+        --arg head_sha "$head_sha" --arg base_sha "$base_sha" \
+        --arg session_file "$session_file" \
+        --arg saved_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        '{pr: ($pr | tonumber),
+          issue: (if $issue == "" then null else ($issue | tonumber) end),
+          session_id: $session_id, worktree: $worktree, branch: $branch,
+          run_dir: $run_dir, head_sha: $head_sha, base_sha: $base_sha,
+          session_file: $session_file, saved_at: $saved_at}' \
+        > "$record" 2>>"${RUN_LOG:-/dev/null}"; then
+        log "session record: $record (bring the session back with --resume-pr $pr)"
+    else
+        log "WARNING: could not write $record — --resume-pr $pr will start cold"
+    fi
+}
+
 # ------------------------------------------------------------------------- lock
 
 # One global lock, not one per issue: the audio hardware these runs eventually
@@ -338,10 +404,240 @@ run_leashed() {
     return $rc
 }
 
-# ---------------------------------------------------------------- lock, labels
+# ---------------------------------------------------------------- take the lock
 
 take_lock || exit 0
 LOCK_HELD=1
+
+# ------------------------------------------------------------------ resume a PR
+
+# The fix half of the fresh-reviewer rule, made to survive the process (#67):
+# the agent that wrote a PR is the one that should answer for it later,
+# because it holds the context for why the code looks the way it does. This
+# mode brings that session back from its record; the coming fix stage will
+# call it with a review comment on stdin, and until then it is exercisable by
+# hand. It never writes to GitHub — reads only — so the one-identity,
+# one-code-path rule for outbound writes stands untouched.
+#
+# Two decisions live here rather than in the future fix stage, on purpose.
+# A resumed session's memory is a snapshot: main may have moved, other PRs
+# may have merged, and trusting remembered file contents is how it would go
+# wrong. The cheap alternative to re-reading the tree is an anchor check:
+# diff the recorded shas against today and name exactly the files that
+# moved. And sessions do not live forever, so the fallback is decided now:
+# a record, worktree, transcript or startup that fails degrades to a fresh
+# session grounded in the diff, the issue and the PR body — worse, but not
+# broken — and told to say it started cold, so a stranger's answer is never
+# dressed up as the author's.
+
+if [ -n "$RESUME_PR" ]; then
+    RECORD="$SESSION_DIR/pr-$RESUME_PR.json"
+    COLD_REASON=""
+    SESSION_ID=""; SESSION_FILE=""; WT=""; BRANCH=""
+    OLD_HEAD=""; OLD_BASE=""; SAVED_AT=""; ISSUE=""
+    if [ -s "$RECORD" ]; then
+        SESSION_ID=$(jq -r '.session_id // empty' "$RECORD" 2>/dev/null)
+        SESSION_FILE=$(jq -r '.session_file // empty' "$RECORD" 2>/dev/null)
+        WT=$(jq -r '.worktree // empty' "$RECORD" 2>/dev/null)
+        BRANCH=$(jq -r '.branch // empty' "$RECORD" 2>/dev/null)
+        OLD_HEAD=$(jq -r '.head_sha // empty' "$RECORD" 2>/dev/null)
+        OLD_BASE=$(jq -r '.base_sha // empty' "$RECORD" 2>/dev/null)
+        SAVED_AT=$(jq -r '.saved_at // empty' "$RECORD" 2>/dev/null)
+        ISSUE=$(jq -r '.issue // empty' "$RECORD" 2>/dev/null)
+        if [ -z "$SESSION_ID" ] || [ -z "$WT" ] || [ -z "$BRANCH" ]; then
+            COLD_REASON="the record at $RECORD is incomplete"
+        elif [ ! -d "$WT" ]; then
+            COLD_REASON="the implementing worktree $WT is gone"
+        elif [ "$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null)" != "$BRANCH" ]; then
+            COLD_REASON="the worktree at $WT is no longer on $BRANCH"
+        elif [ ! -f "$SESSION_FILE" ]; then
+            COLD_REASON="the session transcript at $SESSION_FILE is gone"
+        fi
+    else
+        COLD_REASON="no session record at $RECORD — the PR predates #67, or the record was cleaned up"
+    fi
+
+    if [ "$DRY_RUN" = "1" ]; then
+        if [ -z "$COLD_REASON" ]; then
+            log "DRY RUN — would resume PR #$RESUME_PR warm: session $SESSION_ID (saved $SAVED_AT) in $WT"
+        else
+            log "DRY RUN — would start PR #$RESUME_PR cold: $COLD_REASON"
+        fi
+        exit 0
+    fi
+
+    RUN_DIR="$LOG_ROOT/$(date -u +%Y%m%dT%H%M%SZ)-resume-pr-$RESUME_PR"
+    mkdir -p "$RUN_DIR"
+    RUN_LOG="$RUN_DIR/run.log"
+    log "resume requested for PR #$RESUME_PR"
+    [ -n "$COLD_REASON" ] && log "warm resume is off the table: $COLD_REASON"
+
+    # The branch outlives everything else in the record — recover it from
+    # GitHub when the record is gone, and recut the worktree when it is. A
+    # recut worktree always means a cold start (the transcript is keyed to
+    # the old path), but the session still needs somewhere to stand.
+    if [ -z "$BRANCH" ]; then
+        BRANCH=$(gh_ pr view "$RESUME_PR" --repo "$REPO" --json headRefName --jq '.headRefName' 2>/dev/null)
+        [ -z "$BRANCH" ] && fail "cannot resume PR #$RESUME_PR: $COLD_REASON, and GitHub would not say which branch it is on"
+    fi
+    if [ -z "$WT" ] || [ ! -d "$WT" ] \
+        || [ "$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null)" != "$BRANCH" ]; then
+        WT="$MAIN/.claude/worktrees/resume-pr-$RESUME_PR-$(date -u +%H%M%S)"
+        git -C "$MAIN" worktree add --quiet "$WT" "$BRANCH" 2>>"$RUN_LOG" \
+            || git -C "$MAIN" worktree add --quiet -b "$BRANCH" "$WT" "origin/$BRANCH" 2>>"$RUN_LOG" \
+            || fail "could not recut a worktree for $BRANCH"
+        log "recut worktree $WT on $BRANCH"
+    fi
+    [ -z "$ISSUE" ] && ISSUE=$(printf '%s' "$BRANCH" | sed -n 's|^claude/issue-\([0-9]\{1,\}\)-.*|\1|p')
+
+    # Today's coordinates, for the briefing to hold against the record's.
+    # base_sha..origin/main is the exact set of files whose remembered
+    # contents are now wrong — the whole freshness check costs two
+    # rev-parses and a diff, not a re-read of the tree.
+    CUR_HEAD=$(git -C "$WT" rev-parse HEAD 2>/dev/null)
+    CUR_BASE=$(git -C "$WT" rev-parse "origin/$BASE_BRANCH" 2>/dev/null)
+    # --verify --quiet, or a branch absent from origin makes rev-parse echo
+    # the ref name back and the "someone pushed" warning fires on garbage.
+    REMOTE_HEAD=$(git -C "$WT" rev-parse --verify --quiet "origin/$BRANCH" 2>/dev/null)
+
+    # The task rides in on stdin. Without one the run becomes a bearings
+    # check, so `--resume-pr N` alone is a safe end-to-end probe of a record.
+    TASK="$RUN_DIR/task.md"
+    [ ! -t 0 ] && cat > "$TASK"
+    if [ ! -s "$TASK" ]; then
+        {
+            printf 'No task came with this resume, so treat it as a bearings check, in text only — change nothing, commit nothing.\n\n'
+            printf 'Say what PR #%s does, in a paragraph. Re-read whichever files from the moved-since list above overlap with it. Then say whether the PR still holds against current origin/%s, or what now needs rework.\n' "$RESUME_PR" "$BASE_BRANCH"
+        } > "$TASK"
+    fi
+
+    standing_rules() {
+        printf '## Standing rules (the same ones every dev-loop run gets)\n\n'
+        printf -- '- Work only in `%s`, on branch `%s`.\n' "$WT" "$BRANCH"
+        printf -- '- Never push, never open or merge a PR, never touch a git remote or gh — the script owns every outbound GitHub action. Local commits are yours.\n'
+        printf -- '- Never run `./make-app.sh` — it force-quits a live SpeechChat session.\n'
+        printf -- '- If you change code, `swift build` must pass before you stop.\n'
+    }
+
+    MODE=""
+    RC=1
+    if [ -z "$COLD_REASON" ]; then
+        {
+            printf '# Resumed: you implemented PR #%s (issue #%s) on `%s`\n\n' "$RESUME_PR" "${ISSUE:-?}" "$BRANCH"
+            printf 'You are the session that wrote this code, brought back on %s; you last ran %s. Your memory of this repository is a snapshot from then, and the world may have moved. Re-read before you edit — but only where the anchors below say your picture is stale. Skipping the full re-read is what the anchors are for.\n\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${SAVED_AT:-at an unrecorded time}"
+            printf '## Anchors, then vs now\n\n'
+            if [ -n "$CUR_HEAD" ] && [ "$CUR_HEAD" = "$OLD_HEAD" ]; then
+                printf -- '- Branch head unchanged (`%s`) — the files you touched are as you left them.\n' "$CUR_HEAD"
+            else
+                printf -- '- Branch head has MOVED: `%s` when you last ran, `%s` now. Commits you have never seen:\n\n```\n' "$OLD_HEAD" "$CUR_HEAD"
+                git -C "$WT" log --oneline "$OLD_HEAD..HEAD" 2>/dev/null | head -20
+                printf '```\n'
+            fi
+            MAIN_AHEAD=$(git -C "$WT" rev-list --count "$OLD_BASE..origin/$BASE_BRANCH" 2>/dev/null)
+            if [ -z "$MAIN_AHEAD" ]; then
+                printf -- '- The recorded fork point could not be compared against origin/%s — treat your memory of files outside this branch as suspect, and re-read before you lean on one.\n' "$BASE_BRANCH"
+            elif [ "$MAIN_AHEAD" -gt 0 ]; then
+                printf -- '- origin/%s has moved %s commit(s) since your fork point. Files whose remembered contents are now WRONG — re-read any of these before editing it or reasoning from it:\n\n```\n' "$BASE_BRANCH" "$MAIN_AHEAD"
+                git -C "$WT" diff --name-only "$OLD_BASE..origin/$BASE_BRANCH" 2>/dev/null | head -100
+                printf '```\n\n  Files not listed are as you remember them; do not burn the leash re-reading the tree.\n'
+            else
+                printf -- '- origin/%s has not moved since your fork point — your picture of it is current.\n' "$BASE_BRANCH"
+            fi
+            if [ -n "$REMOTE_HEAD" ] && [ "$REMOTE_HEAD" != "$CUR_HEAD" ]; then
+                printf -- '- The branch on origin (`%s`) differs from this worktree — someone pushed. Read `git log HEAD..origin/%s`, fast-forward with `git merge --ff-only origin/%s` before editing, and if that refuses, say so and stop rather than force anything.\n' "$REMOTE_HEAD" "$BRANCH" "$BRANCH"
+            fi
+            printf '\n'
+            standing_rules
+            printf '\n---\n\n# Task\n\n'
+            cat "$TASK"
+        } > "$RUN_DIR/prompt.md"
+
+        fix_warm() {
+            ( cd "$WT" && claude -p \
+                --resume "$SESSION_ID" \
+                --permission-mode bypassPermissions \
+                --output-format stream-json --verbose \
+                < "$RUN_DIR/prompt.md" \
+                >> "$RUN_DIR/stream.jsonl" 2>> "$RUN_DIR/agent-stderr.log" )
+        }
+        STARTED=$(date +%s)
+        log "resuming session $SESSION_ID warm (leash ${FIX_LEASH}s)"
+        run_leashed "$FIX_LEASH" "$RUN_DIR/leash-fired" fix_warm
+        RC=$?
+        [ "$LEASH_FIRED" = "1" ] && log "LEASH FIRED after ${FIX_LEASH}s — the agent was killed"
+        log "agent exited $RC after $(( $(date +%s) - STARTED ))s"
+        MODE="warm"
+        # A resume that dies on the launchpad is a stale session, not a
+        # failed task: nothing reached the stream, or claude said outright
+        # it has no such conversation. Only THAT falls through to cold —
+        # a task that failed mid-flight is not rerun by a stranger, which
+        # could double-apply whatever the warm attempt half-did.
+        if [ "$RC" -ne 0 ] && { [ ! -s "$RUN_DIR/stream.jsonl" ] \
+            || grep -q 'No conversation found' "$RUN_DIR/agent-stderr.log" "$RUN_DIR/stream.jsonl" 2>/dev/null; }; then
+            COLD_REASON="claude could not restart session $SESSION_ID (exit $RC — see agent-stderr.log)"
+            log "warm resume failed at startup — degrading: $COLD_REASON"
+            MODE=""
+        fi
+    fi
+
+    if [ -z "$MODE" ]; then
+        # Cold: a fresh session, grounded in what outlives the record — the
+        # issue, the PR body and a diff it reads itself — and told to
+        # disclose the cold start wherever its output ends up.
+        gh_ pr view "$RESUME_PR" --repo "$REPO" --json body --jq '.body' > "$RUN_DIR/pr-body.md" 2>/dev/null
+        [ -n "$ISSUE" ] && gh_ issue view "$ISSUE" --repo "$REPO" --json body --jq '.body' > "$RUN_DIR/issue-body.md" 2>/dev/null
+        MERGE_BASE=$(git -C "$WT" merge-base HEAD "origin/$BASE_BRANCH" 2>/dev/null)
+        SESSION_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
+        {
+            printf '# Cold start on PR #%s — the session that wrote it could not be resumed\n\n' "$RESUME_PR"
+            printf 'Reason: %s.\n\n' "$COLD_REASON"
+            printf 'You are a fresh session: you did NOT write this code and remember nothing about it. Do not bluff otherwise. Ground yourself before the task:\n\n'
+            [ -s "$RUN_DIR/issue-body.md" ] && printf -- '- The issue it implements (#%s): `%s/issue-body.md`\n' "$ISSUE" "$RUN_DIR"
+            [ -s "$RUN_DIR/pr-body.md" ] && printf -- '- What the PR claims: `%s/pr-body.md`\n' "$RUN_DIR"
+            printf -- '- What it actually did: `git log --oneline %s..HEAD` and `git diff %s..HEAD` in the worktree\n' "${MERGE_BASE:-origin/$BASE_BRANCH}" "${MERGE_BASE:-origin/$BASE_BRANCH}"
+            if [ -n "$REMOTE_HEAD" ] && [ "$REMOTE_HEAD" != "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" ]; then
+                printf -- '- The branch on origin differs from this worktree — `git merge --ff-only origin/%s` before editing.\n' "$BRANCH"
+            fi
+            printf '\nIn anything you write that will reach the PR, say plainly that you started cold — the difference between the author answering and a stranger answering must stay visible.\n\n'
+            standing_rules
+            printf '\n---\n\n# Task\n\n'
+            cat "$TASK"
+        } > "$RUN_DIR/prompt.md"
+
+        fix_cold() {
+            ( cd "$WT" && claude -p \
+                --session-id "$SESSION_ID" \
+                --permission-mode bypassPermissions \
+                --output-format stream-json --verbose \
+                < "$RUN_DIR/prompt.md" \
+                >> "$RUN_DIR/stream.jsonl" 2>> "$RUN_DIR/agent-stderr.log" )
+        }
+        STARTED=$(date +%s)
+        log "starting cold session $SESSION_ID (leash ${FIX_LEASH}s)"
+        run_leashed "$FIX_LEASH" "$RUN_DIR/leash-fired" fix_cold
+        RC=$?
+        [ "$LEASH_FIRED" = "1" ] && log "LEASH FIRED after ${FIX_LEASH}s — the agent was killed"
+        log "agent exited $RC after $(( $(date +%s) - STARTED ))s"
+        MODE="cold"
+    fi
+
+    # The fix stage reads this to disclose warm-vs-cold in its PR comment.
+    printf '%s\n' "$MODE${COLD_REASON:+ — $COLD_REASON}" > "$RUN_DIR/resume-mode.txt"
+
+    # Whichever session just ran now holds the freshest context — re-anchor
+    # the record to it, so the next resume of this PR reaches it warm. An
+    # empty stream means nothing ran: the old record, whatever its state,
+    # is still the best pointer there is, so it is left alone.
+    if [ -s "$RUN_DIR/stream.jsonl" ]; then
+        save_pr_session "$RESUME_PR" "$ISSUE"
+    fi
+
+    log "resume of PR #$RESUME_PR finished: $MODE, agent exit $RC — transcript in $RUN_DIR"
+    [ "$RC" -eq 0 ] && exit 0
+    exit 1
+fi
+
+# ----------------------------------------------------------------------- labels
 
 ensure_label ready       "Blessed for the dev loop — its input queue"   "0e8a16"
 ensure_label in-progress "Claimed by the dev loop"                      "fbca04"
@@ -845,6 +1141,15 @@ if [ -z "$PR_URL" ]; then
 fi
 
 log "PR opened: $PR_URL${DRAFT:+ (draft)}"
+
+# The PR number keys the session record — everything a later run needs to
+# bring this session back to answer for its PR (#67). Drafts get one too:
+# a draft flagged for input is exactly the PR whose author will be wanted.
+PR_NUM=${PR_URL##*/}
+case "$PR_NUM" in
+    ''|*[!0-9]*) log "WARNING: no PR number in '$PR_URL' — session record not saved; --resume-pr will start cold" ;;
+    *) save_pr_session "$PR_NUM" "$NUM" ;;
+esac
 
 if [ -n "$DRAFT" ]; then
     gh_ issue edit "$NUM" --repo "$REPO" --remove-label in-progress --add-label needs-input >/dev/null 2>&1
