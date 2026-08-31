@@ -30,7 +30,7 @@ Exporting it from `~/.zshrc` is enough to run by hand. The script also reads
 if it exists — `chmod 600` it. That file is what will matter when the launchd
 timer arrives, because launchd does not source your shell profile.
 
-**2. Nothing else.** The four labels are created on first run if they are
+**2. Nothing else.** The five labels are created on first run if they are
 missing, so a fresh clone or a new machine needs no remembered setup step.
 
 ## Running it
@@ -80,7 +80,7 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
 | status | meaning |
 |---|---|
 | `0` | a PR was opened or a review posted, or there was nothing to do — the queue is empty, the PR cap is hit, or another run holds the lock |
-| `1` | stopped early and flagged for Hevi — a **draft** PR (leash fired, or the gate stayed red), a run that produced no commits, or a review or a push that could not be delivered |
+| `1` | stopped early and flagged for Hevi — a **draft** PR (leash fired, or the gate stayed red), a run that produced no commits, or a review, a label swap or a push that could not be delivered |
 | `2` | the script itself failed — bad arguments, preflight, or a step it depends on, like creating the worktree; never the agent's work |
 
 ## What a run does
@@ -120,8 +120,13 @@ detached worktree and runs Claude Code headless on
 to a file; the script posts it — the reviewer never touches GitHub, for the
 same reason the implementing agent never opens the PR. Then the PR's label
 swaps `in-review` → `reviewed`, which is what stops the same PR being
-reviewed twice. Nothing is approved, fixed or merged; branch protection and
-Hevi still decide.
+reviewed twice. The swap goes through the REST labels API (to which a PR is
+just an issue — `gh pr edit` failed this swap silently on every PR it ever
+touched, #79) and is verified by reading the labels back; if it does not
+take, the run says so in a comment on the PR and exits 1, because a PR still
+carrying `in-review` would be re-reviewed every tick while the ready queue
+starves behind it. Nothing is approved, fixed or merged; branch protection
+and Hevi still decide.
 
 The one non-negotiable is that **the reviewer is a fresh session** — a new
 session id, never a `--resume`. The red-gate retry above deliberately goes

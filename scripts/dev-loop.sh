@@ -16,8 +16,8 @@
 #   0  a PR was opened or a review posted, or there was nothing to do — the
 #      queue is empty, the PR cap is hit, or another run holds the lock
 #   1  stopped early and flagged for Hevi — a DRAFT PR (leash fired, or the
-#      gate stayed red), a run that produced no commits, or a review or a
-#      push that could not be delivered
+#      gate stayed red), a run that produced no commits, or a review, a label
+#      swap or a push that could not be delivered
 #   2  the script itself failed — bad arguments, preflight, or a step it
 #      depends on, like creating the worktree; never the agent's work
 #
@@ -149,8 +149,40 @@ ensure_label() {
         --jq '.[].name' 2>/dev/null | grep -qx "$1" && return 0
     # --dry-run promises to write nothing, and creating a label is a write.
     [ "$DRY_RUN" = "1" ] && { log "would create label: $1"; return 0; }
-    gh_ label create "$1" --repo "$REPO" --description "$2" --color "$3" >/dev/null 2>&1 \
-        && log "created label: $1"
+    if gh_ label create "$1" --repo "$REPO" --description "$2" --color "$3" >/dev/null 2>&1; then
+        log "created label: $1"
+    else
+        log "WARNING: label '$1' is missing and could not be created — swaps that need it will fail"
+    fi
+}
+
+# The review stage's label swap is its dequeue: a PR still carrying in-review
+# is re-reviewed every tick, and because reviews run before pickups, the ready
+# queue starves behind it (#79). The original two `gh pr edit` calls sent
+# their errors to /dev/null and never landed a single label event — gh pr
+# edit pre-fetches PR metadata and has a history of failing on label edits
+# that plain issue edits survive (cli/cli#4631). So: the REST labels API,
+# under which a PR is just an issue — same calls that demonstrably work for
+# the issue swaps — with errors kept, and the outcome judged by reading the
+# labels back. The read-back is the verdict; the writes are only attempts.
+swap_pr_labels() {
+    local pr=$1 add=$2 remove=$3 swap_log="$RUN_DIR/label-swap.log" labels
+    gh_ api --method POST "repos/$REPO/issues/$pr/labels" -f "labels[]=$add" \
+        >>"$swap_log" 2>&1 || log "adding label '$add' to PR #$pr failed — see label-swap.log"
+    # A 404 here only means the label was not on the PR — a --pr-forced review
+    # of a PR that never carried in-review. The read-back below is the arbiter,
+    # so the status is logged but not judged.
+    gh_ api --method DELETE "repos/$REPO/issues/$pr/labels/$remove" >>"$swap_log" 2>&1
+    labels=$(gh_ api "repos/$REPO/issues/$pr/labels" --jq '[.[].name] | join(", ")' 2>>"$swap_log")
+    case ", $labels," in
+        *", $remove,"*)
+            log "LABEL SWAP FAILED on PR #$pr: '$remove' is still on it (labels: $labels)"
+            return 1 ;;
+        *", $add,"*)
+            return 0 ;;
+    esac
+    log "LABEL SWAP FAILED on PR #$pr: '$add' did not stick (labels: ${labels:-unreadable})"
+    return 1
 }
 
 # ------------------------------------------------------------------------- lock
@@ -341,12 +373,24 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
         } > "$RUN_DIR/review-final.md"
         if gh_ pr comment "$PR_NUM" --repo "$REPO" --body-file "$RUN_DIR/review-final.md" >/dev/null 2>&1; then
             log "review posted on PR #$PR_NUM"
-            # Two calls, add before remove: a --pr-forced review of a PR that
-            # never carried in-review must still end up labelled reviewed.
-            gh_ pr edit "$PR_NUM" --repo "$REPO" --add-label reviewed >/dev/null 2>&1
-            gh_ pr edit "$PR_NUM" --repo "$REPO" --remove-label in-review >/dev/null 2>&1
+            if swap_pr_labels "$PR_NUM" reviewed in-review; then
+                log "PR #$PR_NUM dequeued (in-review -> reviewed)"
+                git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null
+                exit 0
+            fi
+            # The review was delivered but the PR is still queued, so every
+            # future run would re-review it and the ready queue starves
+            # behind it. Say so where Hevi looks — comments demonstrably
+            # deliver even when label writes do not — and exit 1.
+            {
+                printf '@%s the review above was posted, but swapping this PR'"'"'s labels failed — the loop still sees it as waiting for review.\n\n' "$MENTION"
+                printf 'Until `in-review` comes off, every run re-reviews this PR and no new work starts (#79). Fix by hand:\n\n'
+                printf '    gh pr edit %s --repo %s --add-label reviewed --remove-label in-review\n\n' "$PR_NUM" "$REPO"
+                printf 'Swap log: `%s/label-swap.log`\n' "$RUN_DIR"
+            } > "$RUN_DIR/swap-failed.md"
+            gh_ pr comment "$PR_NUM" --repo "$REPO" --body-file "$RUN_DIR/swap-failed.md" >/dev/null 2>&1
             git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null
-            exit 0
+            exit 1
         fi
         # Leave `in-review` in place: a failed POST is likely transient, and
         # the label is what makes the next run try again. If GitHub is truly
@@ -367,8 +411,8 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
             "$RUN_DIR"
     } > "$RUN_DIR/review-failed.md"
     gh_ pr comment "$PR_NUM" --repo "$REPO" --body-file "$RUN_DIR/review-failed.md" >/dev/null 2>&1
-    gh_ pr edit "$PR_NUM" --repo "$REPO" --add-label needs-input >/dev/null 2>&1
-    gh_ pr edit "$PR_NUM" --repo "$REPO" --remove-label in-review >/dev/null 2>&1
+    swap_pr_labels "$PR_NUM" needs-input in-review \
+        || log "PR #$PR_NUM is still queued for review and will be retried — see label-swap.log"
     git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null
     exit 1
 fi
