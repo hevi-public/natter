@@ -1,7 +1,8 @@
 # The dev loop
 
 `scripts/dev-loop.sh` takes one issue from the `ready` queue to an open PR,
-unattended, and exits. Run it by hand. There is no timer yet.
+unattended, and exits. Run it by hand, or keep `scripts/dev-loop-watch.sh`
+running in a terminal you can see. There is no launchd timer yet.
 
 It is deliberately the smallest useful slice of the design in the vault note
 `natter-dev-loop` — the point is to find out whether a headless agent can land
@@ -48,6 +49,25 @@ scripts/dev-loop.sh --issue 37          # skip the queue, take a specific issue
 scripts/dev-loop.sh --leash 600         # ten minutes instead of an hour
 DEV_LOOP_MAX_OPEN_PRS=8 scripts/dev-loop.sh
 ```
+
+To keep it running without typing the command each time:
+
+```sh
+scripts/dev-loop-watch.sh                          # a tick every 5 minutes
+scripts/dev-loop-watch.sh --interval 60            # quicker pickup
+scripts/dev-loop-watch.sh --max-runs 3             # do three issues, then stop
+```
+
+The watcher runs the loop in a terminal you can see, prints a timestamped
+line per tick — including "nothing ready", so a quiet terminal is
+distinguishable from a wedged one — and **dies when the window closes**.
+That is a feature: the launchd timer is the step that removes the human from
+the room, and it is gated on isolation (#65) and on the failure paths having
+fired at least once while someone was watching. Ctrl-C stops it immediately,
+in the sleep or mid-run. If the lock is already held it skips the tick
+rather than piling up, and if `dev-loop.sh` itself errors three ticks in a
+row (exit 2 — the script failing, not the agent) it stops instead of looping
+on a broken state. A draft PR is a normal outcome and does not count.
 
 Exit status is the verdict, matching the `verify-*.sh` scripts:
 
