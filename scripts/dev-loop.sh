@@ -51,10 +51,12 @@
 #   twice. Which label it swaps to is the reviewer's verdict: a one-word
 #   file the reviewer writes and the script reads, so `reviewed` means
 #   "nothing blocks" rather than merely "a review happened". A judgement
-#   call goes to `needs-decision`, a defect to `needs-input` (until the fix
-#   stage, #90, exists to take it), and a verdict that is missing, empty or
-#   unrecognised is read as the judgement call — never as clean, because
-#   the failure has to land on a human and not on "merge me" (#80, #104).
+#   call goes to `needs-decision`, a defect to `fix-needed`, and a verdict
+#   that is missing, empty or unrecognised is read as the judgement call —
+#   never as clean, because the failure has to land on a human and not on
+#   "merge me" (#80, #104). `needs-input` stays what it always was: the
+#   loop broke here. A defect found by a review that WORKED is a result,
+#   not a failure, and the two are triaged nothing alike (#110).
 #   A PR whose swap failed is pinged once and then skipped:
 #   the skip keys on the ping comment already sitting on the PR — not on
 #   local state, and not on another label whose own swap could fail — so one
@@ -307,6 +309,7 @@ pr_swap_already_pinged() {
         *"labels[]=reviewed"*)       SWAP_PING_ADD="reviewed" ;;
         *"labels[]=needs-input"*)    SWAP_PING_ADD="needs-input" ;;
         *"labels[]=needs-decision"*) SWAP_PING_ADD="needs-decision" ;;
+        *"labels[]=fix-needed"*)     SWAP_PING_ADD="fix-needed" ;;
     esac
     return 0
 }
@@ -915,6 +918,7 @@ ensure_label in-review      "Dev loop opened a PR"                          "1d7
 ensure_label needs-input    "Dev loop is blocked and needs Hevi"            "d93f0b"
 ensure_label reviewed       "Dev loop reviewed it and found nothing blocking" "5319e7"
 ensure_label needs-decision "Reviewed — waiting on a call only Hevi can make" "e99695"
+ensure_label fix-needed     "Reviewed — a defect to fix, no decision needed"  "e36209"
 
 # ---------------------------------------------------------------- review stage
 
@@ -1114,9 +1118,16 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
         # was posted" and starts meaning "clean as far as the loop can tell".
         # Whitespace and case are forgiven because a trailing newline is not a
         # mistake; anything else is not, because the whole point is that a
-        # verdict is one word. BLOCKING lands in `needs-input` until the fix
-        # stage (#90) exists to consume it — a `fixing` label with nothing
-        # reading it would be a state the loop never leaves.
+        # verdict is one word.
+        #
+        # BLOCKING has its own label rather than sharing `needs-input` with
+        # the failure paths below. Sharing defeated the feature in the case
+        # it exists for: "the loop found a bug in this PR" and "the loop
+        # broke on this PR" are triaged nothing alike, and one label cannot
+        # tell you which you are looking at (#110). Named for the state and
+        # not the stage — `fix-needed` reads correctly whether or not
+        # anything is currently fixing it, so the fix stage (#90) can adopt
+        # it as-is rather than renaming a label the queue keys on.
         #
         # Anything unreadable — file missing, empty, or a sentence where a
         # word should be — is QUESTION, never `reviewed`. A reviewer killed by
@@ -1130,7 +1141,7 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
         [ -f "$DEV_LOOP_VERDICT" ] && VERDICT=$(head -c 4096 "$DEV_LOOP_VERDICT" \
             | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
         case "$VERDICT" in
-            BLOCKING) VERDICT_LABEL="needs-input" ;;
+            BLOCKING) VERDICT_LABEL="fix-needed" ;;
             QUESTION) VERDICT_LABEL="needs-decision" ;;
             ADVISORY) VERDICT_LABEL="reviewed" ;;
             *)

@@ -218,16 +218,21 @@ now writes one word to `$DEV_LOOP_VERDICT` — a file in its run directory,
 
 | verdict | means | label |
 |---|---|---|
-| `BLOCKING` | a defect an agent could fix without asking anyone | `needs-input` |
+| `BLOCKING` | a defect an agent could fix without asking anyone | `fix-needed` |
 | `QUESTION` | finished work, blocked on a preference only you can supply | `needs-decision` |
 | `ADVISORY` | worth knowing, and it would merge as it stands | `reviewed` |
 
 A review that found nothing writes `ADVISORY` too. Giving "clean" a state of
 its own would rebuild the ambiguity being removed — advisory means it does
 not block, and so does clean; the label carries the verdict, the comment
-carries the detail. `BLOCKING` lands in `needs-input` rather than a `fixing`
-state because the fix stage (#90) does not exist yet, and a label nothing
-reads is a state the loop never leaves. `QUESTION` is the common case:
+carries the detail. `BLOCKING` gets a label of its own rather than sharing
+`needs-input` with the failure paths: on a PR that label already meant *the
+review stage broke here*, and adding *the review worked and found a defect*
+to it would have collapsed exactly the distinction the verdict exists to
+draw — those two are triaged nothing alike (#110). It is named for the
+state rather than the stage, so it reads correctly whether or not anything
+is currently fixing it and the fix stage (#90) can adopt it unchanged
+rather than renaming a label the queue keys on. `QUESTION` is the common case:
 nearly every review so far has ended on "do you want X or Y?", which is a
 judgement call and not a defect list.
 
@@ -369,7 +374,12 @@ There is no project board in v1, so the labels stand in for its columns:
 | `in-review` | on an issue: a PR is open. On a PR: the review stage has not looked yet |
 | `reviewed` | on a PR: reviewed, nothing blocking — over to Hevi |
 | `needs-decision` | on a PR: reviewed and finished, but it turns on a call only Hevi can make |
-| `needs-input` | the run stopped early, the agent has a question, a review failed, or a review found a defect |
+| `fix-needed` | on a PR: reviewed, and there is a defect to fix — no decision wanted |
+| `needs-input` | the run stopped early, the agent has a question, or a stage failed |
+
+Which answers *what is waiting on me, and for what*: `needs-decision` wants
+a decision, `fix-needed` wants a fix (the loop's own, once #90 lands),
+`needs-input` means something broke, `reviewed` means merge when you like.
 
 The loop never picks up anything you have not labelled `ready` yourself.
 
