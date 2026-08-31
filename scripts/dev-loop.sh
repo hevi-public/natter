@@ -12,8 +12,9 @@
 #   --issue N      implement issue N, skipping the queue and the review drain
 #   --pr N         review PR N regardless of its labels, and exit
 #   --resume-pr N  bring back the session that implemented PR N and give it
-#                  the task on stdin (default: a bearings check); degrades to
-#                  a fresh session, and says so, when the stored one is gone
+#                  the task on stdin (default: a bearings check); falls back
+#                  to the session that authored the PR, then to a fresh
+#                  session, and says which it got
 #   --leash SECONDS the agent's wall clock; under --resume-pr it sets the
 #                  resume leash (DEV_LOOP_FIX_LEASH) instead
 #
@@ -71,6 +72,10 @@
 #   diffs then-vs-now and has it re-read exactly what moved, nothing more. A
 #   record that cannot be resumed degrades to a documented cold start — a
 #   fresh session given the diff, the issue and the PR body — never an error.
+#   The record names two sessions, not one: whichever ran last, and the one
+#   that authored the PR. A resume walks that chain. Re-anchoring to the
+#   latest alone would let a single startup blip retire the author for good,
+#   and every later resume would reach the stand-in instead (#94).
 
 set -uo pipefail
 
@@ -121,7 +126,7 @@ while [ $# -gt 0 ]; do
         --pr)       FORCE_PR=${2:-}; shift ;;
         --resume-pr) RESUME_PR=${2:-}; shift ;;
         --leash)    LEASH=${2:-}; LEASH_SET=1; shift ;;
-        -h|--help)  sed -n '2,73p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)  sed -n '2,78p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)          echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
@@ -332,6 +337,7 @@ ping_stuck_pr() {
 save_pr_session() {
     local pr=$1 issue=$2 record="$SESSION_DIR/pr-$1.json"
     local head_sha base_sha session_file
+    local author_id author_file author_head author_base author_at
     head_sha=$(git -C "$WT" rev-parse HEAD 2>/dev/null)
     base_sha=$(git -C "$WT" merge-base HEAD "origin/$BASE_BRANCH" 2>/dev/null)
     # claude keys its transcript store by the session's cwd, munged. Record
@@ -339,19 +345,52 @@ save_pr_session() {
     # shows up today as a loud warning, not days later as a silent cold start.
     session_file="$HOME/.claude/projects/$(printf '%s' "$WT" | sed 's/[^A-Za-z0-9]/-/g')/$SESSION_ID.jsonl"
     [ -f "$session_file" ] || log "WARNING: no transcript at $session_file — claude's session layout may have changed; --resume-pr $pr will start cold"
+    # The author is whoever the record already names — never whoever happens
+    # to be writing now. Re-anchoring to the latest session is right (it holds
+    # the freshest context) but must not be the only pointer: one startup blip
+    # promotes a cold stand-in and the session that knows WHY the code looks
+    # this way is never reached again (#94). Its anchors are kept beside it,
+    # because a fallback is only useful if it can be briefed correctly, and
+    # the author's snapshot is older than the latest session's.
+    author_id=""; author_file=""; author_head=""; author_base=""; author_at=""
+    if [ -s "$record" ]; then
+        # `// .session_id` migrates records written before this field existed:
+        # their single session is the best author candidate available.
+        author_id=$(jq -r '.author_session_id // .session_id // empty' "$record" 2>/dev/null)
+        author_file=$(jq -r '.author_session_file // .session_file // empty' "$record" 2>/dev/null)
+        author_head=$(jq -r '.author_head_sha // .head_sha // empty' "$record" 2>/dev/null)
+        author_base=$(jq -r '.author_base_sha // .base_sha // empty' "$record" 2>/dev/null)
+        author_at=$(jq -r '.author_saved_at // .saved_at // empty' "$record" 2>/dev/null)
+    fi
+    # No author yet (the first save, at PR open), or the author is the session
+    # writing now — either way its anchors are today's, not the record's.
+    if [ -z "$author_id" ] || [ "$author_id" = "$SESSION_ID" ]; then
+        author_id=$SESSION_ID; author_file=$session_file
+        author_head=$head_sha; author_base=$base_sha; author_at=""
+    fi
     if jq -n \
         --arg pr "$pr" --arg issue "$issue" --arg session_id "$SESSION_ID" \
         --arg worktree "$WT" --arg branch "$BRANCH" --arg run_dir "$RUN_DIR" \
         --arg head_sha "$head_sha" --arg base_sha "$base_sha" \
         --arg session_file "$session_file" --arg model "$MODEL" \
+        --arg author_id "$author_id" --arg author_file "$author_file" \
+        --arg author_head "$author_head" --arg author_base "$author_base" \
+        --arg author_at "$author_at" \
         --arg saved_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         '{pr: ($pr | tonumber),
           issue: (if $issue == "" then null else ($issue | tonumber) end),
           session_id: $session_id, worktree: $worktree, branch: $branch,
           run_dir: $run_dir, head_sha: $head_sha, base_sha: $base_sha,
-          session_file: $session_file, model: $model, saved_at: $saved_at}' \
+          session_file: $session_file, model: $model, saved_at: $saved_at,
+          author_session_id: $author_id, author_session_file: $author_file,
+          author_head_sha: $author_head, author_base_sha: $author_base,
+          author_saved_at: (if $author_at == "" then $saved_at else $author_at end)}' \
         > "$record" 2>>"${RUN_LOG:-/dev/null}"; then
-        log "session record: $record (bring the session back with --resume-pr $pr)"
+        if [ "$author_id" = "$SESSION_ID" ]; then
+            log "session record: $record (bring the session back with --resume-pr $pr)"
+        else
+            log "session record: $record — now points at $SESSION_ID, keeping author $author_id as the fallback"
+        fi
     else
         log "WARNING: could not write $record — --resume-pr $pr will start cold"
     fi
@@ -446,11 +485,27 @@ LOCK_HELD=1
 # broken — and told to say it started cold, so a stranger's answer is never
 # dressed up as the author's.
 
+# A recorded session can be unwakeable in two ways, and both have to be
+# checked before the briefing is built, not discovered inside it: its
+# transcript may be gone, or its anchors may be empty. An EMPTY anchor is
+# worse than a missing one — `"$OLD_BASE..origin/main"` with an empty left
+# side is legal git for `HEAD..origin/main`, so a degenerate record yields a
+# confident briefing that lists the branch's OWN files as main-side churn
+# (#94). Returns the blocker, or nothing when the session is good to wake.
+session_blocker() {   # id, transcript, head_sha, base_sha
+    local id=$1 file=$2 head=$3 base=$4
+    if [ -z "$id" ]; then printf 'not recorded'; return 0; fi
+    if [ ! -f "$file" ]; then printf 'its transcript at %s is gone' "${file:-an unrecorded path}"; return 0; fi
+    if [ -z "$head" ] || [ -z "$base" ]; then printf 'its git anchors in the record are empty'; return 0; fi
+}
+
 if [ -n "$RESUME_PR" ]; then
     RECORD="$SESSION_DIR/pr-$RESUME_PR.json"
     COLD_REASON=""
     SESSION_ID=""; SESSION_FILE=""; WT=""; BRANCH=""
     OLD_HEAD=""; OLD_BASE=""; SAVED_AT=""; ISSUE=""; REC_MODEL=""
+    AUTHOR_ID=""; AUTHOR_FILE=""; AUTHOR_HEAD=""; AUTHOR_BASE=""; AUTHOR_AT=""
+    LATEST_WHY=""; AUTHOR_WHY=""
     if [ -s "$RECORD" ]; then
         SESSION_ID=$(jq -r '.session_id // empty' "$RECORD" 2>/dev/null)
         SESSION_FILE=$(jq -r '.session_file // empty' "$RECORD" 2>/dev/null)
@@ -461,24 +516,40 @@ if [ -n "$RESUME_PR" ]; then
         SAVED_AT=$(jq -r '.saved_at // empty' "$RECORD" 2>/dev/null)
         ISSUE=$(jq -r '.issue // empty' "$RECORD" 2>/dev/null)
         REC_MODEL=$(jq -r '.model // empty' "$RECORD" 2>/dev/null)
+        # The second link in the chain. Records written before #94 carry no
+        # author fields; the chain is then one long, exactly as it was.
+        AUTHOR_ID=$(jq -r '.author_session_id // empty' "$RECORD" 2>/dev/null)
+        AUTHOR_FILE=$(jq -r '.author_session_file // empty' "$RECORD" 2>/dev/null)
+        AUTHOR_HEAD=$(jq -r '.author_head_sha // empty' "$RECORD" 2>/dev/null)
+        AUTHOR_BASE=$(jq -r '.author_base_sha // empty' "$RECORD" 2>/dev/null)
+        AUTHOR_AT=$(jq -r '.author_saved_at // empty' "$RECORD" 2>/dev/null)
+        # The author IS the latest session in the common case; one link, not
+        # two, so the chain never offers the same session twice.
+        [ "$AUTHOR_ID" = "$SESSION_ID" ] && AUTHOR_ID=""
         if [ -z "$SESSION_ID" ] || [ -z "$WT" ] || [ -z "$BRANCH" ]; then
             COLD_REASON="the record at $RECORD is incomplete"
         elif [ ! -d "$WT" ]; then
             COLD_REASON="the implementing worktree $WT is gone"
         elif [ "$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null)" != "$BRANCH" ]; then
             COLD_REASON="the worktree at $WT is no longer on $BRANCH"
-        elif [ ! -f "$SESSION_FILE" ]; then
-            COLD_REASON="the session transcript at $SESSION_FILE is gone"
+        else
+            LATEST_WHY=$(session_blocker "$SESSION_ID" "$SESSION_FILE" "$OLD_HEAD" "$OLD_BASE")
+            AUTHOR_WHY=$(session_blocker "$AUTHOR_ID" "$AUTHOR_FILE" "$AUTHOR_HEAD" "$AUTHOR_BASE")
+            if [ -n "$LATEST_WHY" ] && [ -n "$AUTHOR_WHY" ]; then
+                COLD_REASON="no session in $RECORD can be woken — the last one ($SESSION_ID): $LATEST_WHY; the author's: $AUTHOR_WHY"
+            fi
         fi
     else
         COLD_REASON="no session record at $RECORD — the PR predates #67, or the record was cleaned up"
     fi
 
     if [ "$DRY_RUN" = "1" ]; then
-        if [ -z "$COLD_REASON" ]; then
-            log "DRY RUN — would resume PR #$RESUME_PR warm: session $SESSION_ID (saved $SAVED_AT) in $WT"
-        else
+        if [ -n "$COLD_REASON" ]; then
             log "DRY RUN — would start PR #$RESUME_PR cold: $COLD_REASON"
+        elif [ -z "$LATEST_WHY" ]; then
+            log "DRY RUN — would resume PR #$RESUME_PR warm: session $SESSION_ID (saved $SAVED_AT) in $WT${AUTHOR_ID:+, with author session $AUTHOR_ID behind it}"
+        else
+            log "DRY RUN — would resume PR #$RESUME_PR warm on the AUTHOR session $AUTHOR_ID in $WT — the last session ($SESSION_ID) is out: $LATEST_WHY"
         fi
         exit 0
     fi
@@ -537,44 +608,49 @@ if [ -n "$RESUME_PR" ]; then
         printf -- '- If you change code, `swift build` must pass before you stop.\n'
     }
 
-    MODE=""
-    RC=1
-    if [ -z "$COLD_REASON" ]; then
+    # The briefing is written per candidate, because which anchors are the
+    # truth depends on which session is being woken: the author's snapshot is
+    # older than the stand-in's, and briefing one against the other's shas
+    # would under-report exactly the churn it exists to report.
+    # Reads CAND_ID / CAND_HEAD / CAND_AT / CAND_INTRO; writes prompt.md.
+    warm_briefing() {
+        local unseen moved_n moved_list
         {
-            printf '# Resumed: you implemented PR #%s (issue #%s) on `%s`\n\n' "$RESUME_PR" "${ISSUE:-?}" "$BRANCH"
-            printf 'You are the session that wrote this code, brought back on %s; you last ran %s. Your memory of this repository is a snapshot from then, and the world may have moved. Re-read before you edit — but only where the anchors below say your picture is stale. Skipping the full re-read is what the anchors are for.\n\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${SAVED_AT:-at an unrecorded time}"
+            printf '# Resumed: you worked on PR #%s (issue #%s) on `%s`\n\n' "$RESUME_PR" "${ISSUE:-?}" "$BRANCH"
+            printf '%s' "$CAND_INTRO"
+            printf 'Your memory of this repository is a snapshot from then, and the world may have moved. Re-read before you edit — but only where the anchors below say your picture is stale. Skipping the full re-read is what the anchors are for.\n\n'
             printf '## Anchors, then vs now\n\n'
-            if [ -n "$CUR_HEAD" ] && [ "$CUR_HEAD" = "$OLD_HEAD" ]; then
+            if [ -n "$CUR_HEAD" ] && [ "$CUR_HEAD" = "$CAND_HEAD" ]; then
                 printf -- '- Branch head unchanged (`%s`) — the files you touched are as you left them.\n' "$CUR_HEAD"
             else
-                UNSEEN=$(git -C "$WT" rev-list --count "$OLD_HEAD..HEAD" 2>/dev/null)
-                printf -- '- Branch head has MOVED: `%s` when you last ran, `%s` now. %s commit(s) you have never seen:\n\n```\n' "$OLD_HEAD" "$CUR_HEAD" "${UNSEEN:-an unknown number of}"
-                git -C "$WT" log --oneline "$OLD_HEAD..HEAD" 2>/dev/null | head -20
+                unseen=$(git -C "$WT" rev-list --count "$CAND_HEAD..HEAD" 2>/dev/null)
+                printf -- '- Branch head has MOVED: `%s` when you last ran, `%s` now. %s commit(s) you have never seen:\n\n```\n' "$CAND_HEAD" "$CUR_HEAD" "${unseen:-an unknown number of}"
+                git -C "$WT" log --oneline "$CAND_HEAD..HEAD" 2>/dev/null | head -20
                 printf '```\n'
                 # The list is capped; say by how much, so "20 commits" is
                 # never read as "all of them" (#94).
-                if [ -n "$UNSEEN" ] && [ "$UNSEEN" -gt 20 ]; then
-                    printf '\n  Newest 20 only — %s more are not shown. `git log %s..HEAD` in the worktree for the rest.\n' "$(( UNSEEN - 20 ))" "$OLD_HEAD"
+                if [ -n "$unseen" ] && [ "$unseen" -gt 20 ]; then
+                    printf '\n  Newest 20 only — %s more are not shown. `git log %s..HEAD` in the worktree for the rest.\n' "$(( unseen - 20 ))" "$CAND_HEAD"
                 fi
             fi
-            MAIN_AHEAD=$(git -C "$WT" rev-list --count "$OLD_BASE..origin/$BASE_BRANCH" 2>/dev/null)
+            MAIN_AHEAD=$(git -C "$WT" rev-list --count "$CAND_BASE..origin/$BASE_BRANCH" 2>/dev/null)
             if [ -z "$MAIN_AHEAD" ]; then
                 printf -- '- The recorded fork point could not be compared against origin/%s — treat your memory of files outside this branch as suspect, and re-read before you lean on one.\n' "$BASE_BRANCH"
             elif [ "$MAIN_AHEAD" -gt 0 ]; then
                 # Written out in full first: the cap below is a display
                 # limit, and the agent is pointed at the whole list rather
                 # than told the remainder does not exist.
-                MOVED_LIST="$RUN_DIR/moved-since-fork.txt"
-                git -C "$WT" diff --name-only "$OLD_BASE..origin/$BASE_BRANCH" 2>/dev/null > "$MOVED_LIST"
-                MOVED_N=$(wc -l < "$MOVED_LIST" 2>/dev/null | tr -d ' ')
-                MOVED_N=${MOVED_N:-0}
-                printf -- '- origin/%s has moved %s commit(s) since your fork point, touching %s file(s). Files whose remembered contents are now WRONG — re-read any of these before editing it or reasoning from it:\n\n```\n' "$BASE_BRANCH" "$MAIN_AHEAD" "$MOVED_N"
-                head -100 "$MOVED_LIST"
+                moved_list="$RUN_DIR/moved-since-fork.txt"
+                git -C "$WT" diff --name-only "$CAND_BASE..origin/$BASE_BRANCH" 2>/dev/null > "$moved_list"
+                moved_n=$(wc -l < "$moved_list" 2>/dev/null | tr -d ' ')
+                moved_n=${moved_n:-0}
+                printf -- '- origin/%s has moved %s commit(s) since your fork point, touching %s file(s). Files whose remembered contents are now WRONG — re-read any of these before editing it or reasoning from it:\n\n```\n' "$BASE_BRANCH" "$MAIN_AHEAD" "$moved_n"
+                head -100 "$moved_list"
                 printf '```\n\n'
-                if [ "$MOVED_N" -gt 100 ]; then
+                if [ "$moved_n" -gt 100 ]; then
                     # The cap has bitten. Anything but an explicit inversion
                     # here turns a truncation into a false guarantee (#94).
-                    printf '  That list is TRUNCATED at 100 — %s more files changed and are NOT shown. Do not read absence from it as a promise of freshness: your picture of %s is broadly stale, so re-read before trusting anything outside this branch. The full list is in `%s`.\n' "$(( MOVED_N - 100 ))" "$BASE_BRANCH" "$MOVED_LIST"
+                    printf '  That list is TRUNCATED at 100 — %s more files changed and are NOT shown. Do not read absence from it as a promise of freshness: your picture of %s is broadly stale, so re-read before trusting anything outside this branch. The full list is in `%s`.\n' "$(( moved_n - 100 ))" "$BASE_BRANCH" "$moved_list"
                 else
                     printf '  That is the complete list. Files not on it are as you remember them; do not burn the leash re-reading the tree.\n'
                 fi
@@ -589,45 +665,104 @@ if [ -n "$RESUME_PR" ]; then
             printf '\n---\n\n# Task\n\n'
             cat "$TASK"
         } > "$RUN_DIR/prompt.md"
+    }
 
-        fix_warm() {
-            ( cd "$WT" && claude -p \
-                --resume "$SESSION_ID" \
-                --model "$MODEL" \
-                --permission-mode bypassPermissions \
-                --output-format stream-json --verbose \
-                < "$RUN_DIR/prompt.md" \
-                >> "$RUN_DIR/stream.jsonl" 2>> "$RUN_DIR/agent-stderr.log" )
-        }
-        STARTED=$(date +%s)
-        # Switching models mid-session is allowed but never silent (#92):
-        # records written before this knob existed carry no model and say
-        # nothing.
-        [ -n "$REC_MODEL" ] && [ "$REC_MODEL" != "$MODEL" ] \
-            && log "NOTE: this session was written on $REC_MODEL, resuming on $MODEL"
-        log "resuming session $SESSION_ID warm on $MODEL (leash ${FIX_LEASH}s)"
-        run_leashed "$FIX_LEASH" "$RUN_DIR/leash-fired" fix_warm
-        RC=$?
-        [ "$LEASH_FIRED" = "1" ] && log "LEASH FIRED after ${FIX_LEASH}s — the agent was killed"
-        log "agent exited $RC after $(( $(date +%s) - STARTED ))s"
-        MODE="warm"
-        # A resume that dies on the launchpad is a stale session, not a
-        # failed task: nothing reached the stream, or claude said outright
-        # it has no such conversation. Only THAT falls through to cold —
-        # a task that failed mid-flight is not rerun by a stranger, which
-        # could double-apply whatever the warm attempt half-did.
-        if [ "$RC" -ne 0 ] && { [ ! -s "$RUN_DIR/stream.jsonl" ] \
-            || grep -q 'No conversation found' "$RUN_DIR/agent-stderr.log" "$RUN_DIR/stream.jsonl" 2>/dev/null; }; then
-            COLD_REASON="claude could not restart session $SESSION_ID (exit $RC — see agent-stderr.log)"
-            log "warm resume failed at startup — degrading: $COLD_REASON"
-            MODE=""
-        fi
+    fix_warm() {
+        ( cd "$WT" && claude -p \
+            --resume "$CAND_ID" \
+            --model "$MODEL" \
+            --permission-mode bypassPermissions \
+            --output-format stream-json --verbose \
+            < "$RUN_DIR/prompt.md" \
+            >> "$RUN_DIR/stream.jsonl" 2>> "$RUN_DIR/agent-stderr.log" )
+    }
+
+    # A dead attempt's output is moved aside rather than appended to, so the
+    # next attempt's startup check reads only its own stream and stderr — a
+    # verdict taken by offset into a shared file is exactly the trap the
+    # verify scripts fell into.
+    rotate_attempt() {
+        local n=$1
+        mv "$RUN_DIR/stream.jsonl"     "$RUN_DIR/stream-attempt-$n.jsonl"    2>/dev/null
+        mv "$RUN_DIR/agent-stderr.log" "$RUN_DIR/agent-stderr-attempt-$n.log" 2>/dev/null
+        mv "$RUN_DIR/prompt.md"        "$RUN_DIR/prompt-attempt-$n.md"       2>/dev/null
+        return 0
+    }
+
+    MODE=""
+    MODE_NOTE=""
+    RC=1
+    # The chain: the session that last did work on this PR, then the session
+    # that wrote it. Latest-wins alone makes a transient startup failure
+    # permanent — the stand-in is recorded, and every later resume reaches it
+    # instead of the agent holding the "why". Keep-author alone ignores that a
+    # stand-in which then did real work holds context the author lacks. So
+    # keep both and resolve in order, cold only if neither wakes (#94).
+    ATTEMPT=0
+    CHAIN_LOG=""
+    if [ -z "$COLD_REASON" ]; then
+        for CAND in latest author; do
+            [ -n "$MODE" ] && break
+            case "$CAND" in
+                latest)
+                    CAND_ID=$SESSION_ID; CAND_HEAD=$OLD_HEAD; CAND_BASE=$OLD_BASE
+                    CAND_AT=$SAVED_AT; CAND_WHY=$LATEST_WHY
+                    if [ -n "$AUTHOR_ID" ]; then
+                        CAND_LABEL="the last session to work on this PR"
+                        CAND_INTRO=$(printf 'You have worked on this PR before, but you did not write it — session `%s` did, and it is the fallback behind you. Brought back on %s; you last ran %s. ' "$AUTHOR_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${CAND_AT:-at an unrecorded time}")
+                    else
+                        CAND_LABEL="the recorded session"
+                        CAND_INTRO=$(printf 'You are the session that wrote this code, brought back on %s; you last ran %s. ' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${CAND_AT:-at an unrecorded time}")
+                    fi ;;
+                author)
+                    CAND_ID=$AUTHOR_ID; CAND_HEAD=$AUTHOR_HEAD; CAND_BASE=$AUTHOR_BASE
+                    CAND_AT=$AUTHOR_AT; CAND_WHY=$AUTHOR_WHY
+                    CAND_LABEL="the author's session"
+                    CAND_INTRO=$(printf 'You are the session that WROTE this code, brought back on %s; you last ran %s. A later session stood in for you on this PR and could not be reached just now, so you are being woken in its place — whatever it did to this branch is in the unseen commits below. ' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${CAND_AT:-at an unrecorded time}") ;;
+            esac
+            if [ -n "$CAND_WHY" ]; then
+                log "skipping $CAND_LABEL: $CAND_WHY"
+                CHAIN_LOG="${CHAIN_LOG:+$CHAIN_LOG; }$CAND_LABEL is unusable ($CAND_WHY)"
+                continue
+            fi
+            [ "$ATTEMPT" -gt 0 ] && { rotate_attempt "$ATTEMPT"; log "falling back to $CAND_LABEL, $CAND_ID"; }
+            ATTEMPT=$(( ATTEMPT + 1 ))
+            warm_briefing
+            STARTED=$(date +%s)
+            # Switching models mid-session is allowed but never silent (#92):
+            # records written before this knob existed carry no model and say
+            # nothing.
+            [ -n "$REC_MODEL" ] && [ "$REC_MODEL" != "$MODEL" ] \
+                && log "NOTE: this session was written on $REC_MODEL, resuming on $MODEL"
+            log "resuming $CAND_LABEL $CAND_ID warm on $MODEL (leash ${FIX_LEASH}s)"
+            run_leashed "$FIX_LEASH" "$RUN_DIR/leash-fired" fix_warm
+            RC=$?
+            [ "$LEASH_FIRED" = "1" ] && log "LEASH FIRED after ${FIX_LEASH}s — the agent was killed"
+            log "agent exited $RC after $(( $(date +%s) - STARTED ))s"
+            # A resume that dies on the launchpad is a stale session, not a
+            # failed task: nothing reached the stream, or claude said outright
+            # it has no such conversation. Only THAT moves down the chain —
+            # a task that failed mid-flight is not rerun by anyone else, which
+            # could double-apply whatever the warm attempt half-did.
+            if [ "$RC" -ne 0 ] && { [ ! -s "$RUN_DIR/stream.jsonl" ] \
+                || grep -q 'No conversation found' "$RUN_DIR/agent-stderr.log" "$RUN_DIR/stream.jsonl" 2>/dev/null; }; then
+                CHAIN_LOG="${CHAIN_LOG:+$CHAIN_LOG; }claude could not restart $CAND_LABEL $CAND_ID (exit $RC)"
+                log "warm resume of $CAND_ID failed at startup"
+                continue
+            fi
+            MODE="warm"
+            SESSION_ID=$CAND_ID
+            [ "$CAND" = "author" ] && MODE_NOTE="woke the author's session $CAND_ID after $CHAIN_LOG"
+        done
+        [ -z "$MODE" ] && COLD_REASON="${CHAIN_LOG:-no session could be woken} — see agent-stderr*.log in $RUN_DIR"
     fi
 
     if [ -z "$MODE" ]; then
         # Cold: a fresh session, grounded in what outlives the record — the
         # issue, the PR body and a diff it reads itself — and told to
         # disclose the cold start wherever its output ends up.
+        [ "$ATTEMPT" -gt 0 ] && { rotate_attempt "$ATTEMPT"
+            log "no session in the chain woke — degrading: $COLD_REASON"; }
         gh_ pr view "$RESUME_PR" --repo "$REPO" --json body --jq '.body' > "$RUN_DIR/pr-body.md" 2>/dev/null
         [ -n "$ISSUE" ] && gh_ issue view "$ISSUE" --repo "$REPO" --json body --jq '.body' > "$RUN_DIR/issue-body.md" 2>/dev/null
         MERGE_BASE=$(git -C "$WT" merge-base HEAD "origin/$BASE_BRANCH" 2>/dev/null)
@@ -667,11 +802,13 @@ if [ -n "$RESUME_PR" ]; then
     fi
 
     # The fix stage reads this to disclose warm-vs-cold in its PR comment.
-    printf '%s\n' "$MODE${COLD_REASON:+ — $COLD_REASON}" > "$RUN_DIR/resume-mode.txt"
+    # First word stays warm/cold; the rest is detail.
+    printf '%s\n' "$MODE${COLD_REASON:+ — $COLD_REASON}${MODE_NOTE:+ — $MODE_NOTE}" > "$RUN_DIR/resume-mode.txt"
 
     # Whichever session just ran now holds the freshest context — re-anchor
-    # the record to it, so the next resume of this PR reaches it warm. An
-    # empty stream means nothing ran: the old record, whatever its state,
+    # the record to it, so the next resume of this PR reaches it warm. The
+    # author it displaces is kept as the fallback, never overwritten (#94).
+    # An empty stream means nothing ran: the old record, whatever its state,
     # is still the best pointer there is, so it is left alone.
     if [ -s "$RUN_DIR/stream.jsonl" ]; then
         save_pr_session "$RESUME_PR" "$ISSUE"
