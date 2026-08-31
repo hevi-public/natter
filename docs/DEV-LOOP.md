@@ -213,8 +213,9 @@ them one by hand (or use `--pr N`) if you want the loop to review them.
 `reviewed` used to record that a review was **posted**, not what it
 concluded, so a review that found a defect and one that found nothing wore
 the same label and you had to open the PR to tell them apart. The reviewer
-now writes one word to `$DEV_LOOP_VERDICT` — a file in its run directory,
-`verdict.txt` — and the script turns that into the label:
+now writes one word to `verdict.txt` in its run directory — the prompt names
+that file by absolute path, interpolated as `{{VERDICT_PATH}}` — and the
+script turns that into the label:
 
 | verdict | means | label |
 |---|---|---|
@@ -242,6 +243,14 @@ reviewers quote code at each other, so a marker matched anywhere in any body
 is exactly the ambiguity that poisoned the ping-skip (#86). Same shape as
 `DEV_LOOP_QUESTION` on the implementing side — agent writes a file, script
 reads it and acts — so it costs almost nothing new.
+
+The path reaches the reviewer **through the prompt, not the environment**.
+The script does export `DEV_LOOP_VERDICT`, but that variable is not visible
+in the reviewer's shell; only the interpolated absolute path is. An
+instruction phrased as *"write to `$DEV_LOOP_VERDICT`"* would expand to
+nothing, leave no verdict, and land on the `QUESTION` default — fail-safe,
+but silently wrong, and wrong in the one way nobody would go looking for.
+Anything added here later, #90 included, has to name the interpolated path.
 
 A verdict that is **missing, empty or unrecognised is read as `QUESTION`**,
 and `run.log` says so. Fail toward you, never toward "clean, merge me": a
@@ -382,6 +391,13 @@ a decision, `fix-needed` wants a fix (the loop's own, once #90 lands),
 `needs-input` means something broke, `reviewed` means merge when you like.
 
 The loop never picks up anything you have not labelled `ready` yourself.
+
+The script creates any label it is missing, but it never edits one that
+exists — so a description reworded in `ensure_label` only reaches a repo
+that did not have the label yet. Changing a live tooltip is a hand-fix:
+
+    gh label edit reviewed --repo hevi-public/natter \
+      --description "Dev loop reviewed it and found nothing blocking"
 
 ## When it stops early
 

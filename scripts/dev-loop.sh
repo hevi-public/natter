@@ -215,6 +215,14 @@ fi
 
 # The label set is created on demand rather than by hand, so a new machine or a
 # fresh clone needs no setup step it can forget.
+#
+# It CREATES, it does not reconcile: a label that already exists keeps the
+# description GitHub has for it, so rewording the string below changes what a
+# fresh repo gets and nothing else. Reword one and the live tooltip needs a
+# `gh label edit --description` by hand, or it goes on saying the old thing
+# (#110). Reconciling here was considered and left alone — every run depends
+# on this function, and an extra write per label per run to fix a tooltip is
+# the wrong trade.
 ensure_label() {
     gh_ label list --repo "$REPO" --search "$1" --json name \
         --jq '.[].name' 2>/dev/null | grep -qx "$1" && return 0
@@ -1064,6 +1072,12 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
     # quote each other, and a marker matched anywhere in any body is exactly
     # the ambiguity that poisoned the ping-skip (#86). Same shape as
     # DEV_LOOP_QUESTION — agent writes a file, script reads it and acts.
+    #
+    # The prompt gets this as an absolute path through {{VERDICT_PATH}}
+    # below, and that is the only channel that works: the export does not
+    # reach the reviewer's shell, so a prompt that said "write to
+    # $DEV_LOOP_VERDICT" would expand to nothing, produce no verdict, and
+    # default to QUESTION — fail-safe, but silently wrong (#110).
     export DEV_LOOP_VERDICT="$RUN_DIR/verdict.txt"
     {
         sed -e "s|{{PR_NUMBER}}|$PR_NUM|g" \
