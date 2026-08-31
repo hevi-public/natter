@@ -486,7 +486,8 @@ count_subagents() {
         n=$(jq -r 'select(.type == "assistant")
                    | .message.content[]?
                    | select(.type == "tool_use")
-                   | .name' "$f" 2>/dev/null             | grep -cE '^(Agent|Task)$')
+                   | .name' "$f" 2>/dev/null \
+            | grep -cE '^(Agent|Task)$')
         total=$(( total + n ))
     done
     printf '%s' "$total"
