@@ -281,7 +281,10 @@ first wrote the code, set when the record is created and never overwritten.
 Without the second, a PR implemented on Opus and warm-resumed on Sonnet
 records itself as Sonnet, and the Opus origin survives only in one run's
 log line (#96). Keeping both means `pr-<N>.json` alone answers "what wrote
-this?" and "what last touched it?" days later. The general rule these files
+this?" and "what last touched it?" days later. A resume logs each of them,
+but only where they say different things: until a *second* resume the two
+fields hold the same model, and the line naming the last one to run has
+already named it, so the origin line is held back rather than repeating it. The general rule these files
 follow: **re-anchoring adds, it does not replace** — the same answer #94
 reaches for session ids. They are a few hundred bytes; the cost of keeping
 the original is nil and the cost of having discarded it is a question you

@@ -802,10 +802,16 @@ if [ -n "$RESUME_PR" ]; then
             # different questions and can differ from each other (#96):
             # `model` is what last ran this session — the switch, if there is
             # one — and `written_on` is what wrote the code, which a third
-            # resume can no longer infer from `model` at all.
+            # resume can no longer infer from `model` at all. Until that
+            # second resume they hold the same value, and the first line has
+            # already named it — so the second is held back rather than
+            # repeating it. It is the first resume that is the common case,
+            # and a line that reliably says nothing new is what teaches you
+            # to skim the ones that do.
             [ -n "$REC_MODEL" ] && [ "$REC_MODEL" != "$MODEL" ] \
                 && log "NOTE: this session last ran on $REC_MODEL, resuming on $MODEL"
             [ -n "$REC_WRITTEN_ON" ] && [ "$REC_WRITTEN_ON" != "$MODEL" ] \
+                && [ "$REC_WRITTEN_ON" != "$REC_MODEL" ] \
                 && log "NOTE: this PR was written on $REC_WRITTEN_ON, resuming on $MODEL"
             log "resuming $CAND_LABEL $CAND_ID warm on $MODEL (leash ${FIX_LEASH}s)"
             run_leashed "$FIX_LEASH" "$RUN_DIR/leash-fired" fix_warm
