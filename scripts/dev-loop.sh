@@ -723,11 +723,23 @@ else
                 RETRY_RC=$?
             fi
             if [ "$RETRY_RC" -eq 0 ] || [ "$RETRY_RC" -eq 2 ]; then
+                # Both outcomes comment; only rc=2 @-mentions. The thread has
+                # to close the loop either way — the ping above said "fix this
+                # by hand", and something should say how that ended — but the
+                # clean heal asks nothing of anyone, and a notification that
+                # never requires action trains you to ignore notifications
+                # (#96). rc=2 is the half-heal: `in-review` came off but the
+                # target label did not, so the ping's hand-fix is still wanted
+                # and the mention is still earned. Log-level for the log,
+                # mention-level for "you're needed" — the same bounding rule
+                # as the one-ping-then-silence marker (#84).
                 if [ "$RETRY_RC" -eq 0 ]; then
                     log "the stuck swap on PR #$CAND_NUM took on retry (in-review -> $SWAP_PING_ADD) — it has dequeued itself"
-                    RETRY_OUTCOME="took: \`in-review\` came off and \`$SWAP_PING_ADD\` is on, so the hand-fix in the ping above is no longer needed"
+                    RETRY_LEAD="The dev loop"
+                    RETRY_OUTCOME="took: \`in-review\` came off and \`$SWAP_PING_ADD\` is on, so the hand-fix in the ping above is no longer needed — no action wanted, which is why this comment does not tag anyone"
                 else
                     log "the retry took 'in-review' off PR #$CAND_NUM though '$SWAP_PING_ADD' did not stick — it has left the queue"
+                    RETRY_LEAD="@$MENTION the dev loop"
                     RETRY_OUTCOME="half-took: \`in-review\` came off, so this PR has left the review queue, but \`$SWAP_PING_ADD\` did not stick — the ping above still shows the hand-fix for adding it"
                 fi
                 # The dequeue is a state change, and if `in-review` was put
@@ -735,7 +747,7 @@ else
                 # either way it gets a signal, not a silent swap (#80, #89).
                 # Bounded: a dequeued PR is never retried again. A failed
                 # comment changes nothing — the labels are already right.
-                gh_ pr comment "$CAND_NUM" --repo "$REPO" --body "@$MENTION the dev loop retried the label swap flagged in the ping above, and it $RETRY_OUTCOME.
+                gh_ pr comment "$CAND_NUM" --repo "$REPO" --body "$RETRY_LEAD retried the label swap flagged in the ping above, and it $RETRY_OUTCOME.
 
 If you had re-added \`in-review\` by hand to ask for a fresh review, this retry is what undid it — on a pinged PR the loop always retries the swap instead of reviewing, so a relabel gets swapped straight back (#89). \`scripts/dev-loop.sh --pr $CAND_NUM\` is the way to force a fresh review." \
                     >/dev/null 2>&1 \
