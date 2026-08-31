@@ -95,6 +95,11 @@ BASE_BRANCH=${DEV_LOOP_BASE:-main}
 # The account gh_ writes as. The ping-skip trusts only comments this account
 # authored — change it if GITHUB_CLAUDEBOT_TOKEN ever belongs to someone else.
 BOT_LOGIN=${DEV_LOOP_BOT_LOGIN:-hevi-claudebot}
+# Every claude -p below names this model. Headless claude otherwise inherits
+# whatever default the machine happens to have configured — invisible in the
+# logs, changeable without touching this repo (#92). Override deliberately,
+# never rely on it being absent.
+MODEL=${DEV_LOOP_MODEL:-opus}
 
 STATE_DIR="$HOME/Library/Application Support/natter-dev-loop"
 LOCK="$STATE_DIR/loop.lock"
@@ -330,13 +335,13 @@ save_pr_session() {
         --arg pr "$pr" --arg issue "$issue" --arg session_id "$SESSION_ID" \
         --arg worktree "$WT" --arg branch "$BRANCH" --arg run_dir "$RUN_DIR" \
         --arg head_sha "$head_sha" --arg base_sha "$base_sha" \
-        --arg session_file "$session_file" \
+        --arg session_file "$session_file" --arg model "$MODEL" \
         --arg saved_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         '{pr: ($pr | tonumber),
           issue: (if $issue == "" then null else ($issue | tonumber) end),
           session_id: $session_id, worktree: $worktree, branch: $branch,
           run_dir: $run_dir, head_sha: $head_sha, base_sha: $base_sha,
-          session_file: $session_file, saved_at: $saved_at}' \
+          session_file: $session_file, model: $model, saved_at: $saved_at}' \
         > "$record" 2>>"${RUN_LOG:-/dev/null}"; then
         log "session record: $record (bring the session back with --resume-pr $pr)"
     else
@@ -437,7 +442,7 @@ if [ -n "$RESUME_PR" ]; then
     RECORD="$SESSION_DIR/pr-$RESUME_PR.json"
     COLD_REASON=""
     SESSION_ID=""; SESSION_FILE=""; WT=""; BRANCH=""
-    OLD_HEAD=""; OLD_BASE=""; SAVED_AT=""; ISSUE=""
+    OLD_HEAD=""; OLD_BASE=""; SAVED_AT=""; ISSUE=""; REC_MODEL=""
     if [ -s "$RECORD" ]; then
         SESSION_ID=$(jq -r '.session_id // empty' "$RECORD" 2>/dev/null)
         SESSION_FILE=$(jq -r '.session_file // empty' "$RECORD" 2>/dev/null)
@@ -447,6 +452,7 @@ if [ -n "$RESUME_PR" ]; then
         OLD_BASE=$(jq -r '.base_sha // empty' "$RECORD" 2>/dev/null)
         SAVED_AT=$(jq -r '.saved_at // empty' "$RECORD" 2>/dev/null)
         ISSUE=$(jq -r '.issue // empty' "$RECORD" 2>/dev/null)
+        REC_MODEL=$(jq -r '.model // empty' "$RECORD" 2>/dev/null)
         if [ -z "$SESSION_ID" ] || [ -z "$WT" ] || [ -z "$BRANCH" ]; then
             COLD_REASON="the record at $RECORD is incomplete"
         elif [ ! -d "$WT" ]; then
@@ -558,13 +564,19 @@ if [ -n "$RESUME_PR" ]; then
         fix_warm() {
             ( cd "$WT" && claude -p \
                 --resume "$SESSION_ID" \
+                --model "$MODEL" \
                 --permission-mode bypassPermissions \
                 --output-format stream-json --verbose \
                 < "$RUN_DIR/prompt.md" \
                 >> "$RUN_DIR/stream.jsonl" 2>> "$RUN_DIR/agent-stderr.log" )
         }
         STARTED=$(date +%s)
-        log "resuming session $SESSION_ID warm (leash ${FIX_LEASH}s)"
+        # Switching models mid-session is allowed but never silent (#92):
+        # records written before this knob existed carry no model and say
+        # nothing.
+        [ -n "$REC_MODEL" ] && [ "$REC_MODEL" != "$MODEL" ] \
+            && log "NOTE: this session was written on $REC_MODEL, resuming on $MODEL"
+        log "resuming session $SESSION_ID warm on $MODEL (leash ${FIX_LEASH}s)"
         run_leashed "$FIX_LEASH" "$RUN_DIR/leash-fired" fix_warm
         RC=$?
         [ "$LEASH_FIRED" = "1" ] && log "LEASH FIRED after ${FIX_LEASH}s — the agent was killed"
@@ -610,13 +622,14 @@ if [ -n "$RESUME_PR" ]; then
         fix_cold() {
             ( cd "$WT" && claude -p \
                 --session-id "$SESSION_ID" \
+                --model "$MODEL" \
                 --permission-mode bypassPermissions \
                 --output-format stream-json --verbose \
                 < "$RUN_DIR/prompt.md" \
                 >> "$RUN_DIR/stream.jsonl" 2>> "$RUN_DIR/agent-stderr.log" )
         }
         STARTED=$(date +%s)
-        log "starting cold session $SESSION_ID (leash ${FIX_LEASH}s)"
+        log "starting cold session $SESSION_ID on $MODEL (leash ${FIX_LEASH}s)"
         run_leashed "$FIX_LEASH" "$RUN_DIR/leash-fired" fix_cold
         RC=$?
         [ "$LEASH_FIRED" = "1" ] && log "LEASH FIRED after ${FIX_LEASH}s — the agent was killed"
@@ -803,6 +816,7 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
     review_run() {
         ( cd "$WT" && claude -p \
             --session-id "$SESSION_ID" \
+            --model "$MODEL" \
             --permission-mode bypassPermissions \
             --output-format stream-json --verbose \
             < "$RUN_DIR/prompt.md" \
@@ -810,7 +824,7 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
     }
 
     STARTED=$(date +%s)
-    log "running the reviewer (leash ${REVIEW_LEASH}s, fresh session $SESSION_ID)"
+    log "running the reviewer (leash ${REVIEW_LEASH}s, fresh session $SESSION_ID, model $MODEL)"
     run_leashed "$REVIEW_LEASH" "$RUN_DIR/leash-fired" review_run
     REVIEW_RC=$?
     [ "$LEASH_FIRED" = "1" ] && log "LEASH FIRED after ${REVIEW_LEASH}s — the reviewer was killed"
@@ -982,6 +996,7 @@ SESSION_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 agent_run() {
     ( cd "$WT" && claude -p \
         --session-id "$SESSION_ID" \
+        --model "$MODEL" \
         --permission-mode bypassPermissions \
         --output-format stream-json --verbose \
         < "$RUN_DIR/prompt.md" \
@@ -991,6 +1006,7 @@ agent_run() {
 agent_resume() {
     ( cd "$WT" && claude -p \
         --resume "$SESSION_ID" \
+        --model "$MODEL" \
         --permission-mode bypassPermissions \
         --output-format stream-json --verbose \
         < "$RUN_DIR/retry.md" \
@@ -998,7 +1014,7 @@ agent_resume() {
 }
 
 STARTED=$(date +%s)
-log "running the agent (leash ${LEASH}s, session $SESSION_ID)"
+log "running the agent (leash ${LEASH}s, session $SESSION_ID, model $MODEL)"
 run_leashed "$LEASH" "$RUN_DIR/leash-fired" agent_run
 AGENT_RC=$?
 AGENT_LEASH_FIRED=$LEASH_FIRED
