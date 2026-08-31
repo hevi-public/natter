@@ -343,7 +343,7 @@ ping_stuck_pr() {
 # start, so this file is a shortcut back to context, not load-bearing state.
 save_pr_session() {
     local pr=$1 issue=$2 record="$SESSION_DIR/pr-$1.json"
-    local head_sha base_sha session_file
+    local head_sha base_sha session_file written_on
     local author_id author_file author_head author_base author_at
     head_sha=$(git -C "$WT" rev-parse HEAD 2>/dev/null)
     base_sha=$(git -C "$WT" merge-base HEAD "origin/$BASE_BRANCH" 2>/dev/null)
@@ -359,7 +359,15 @@ save_pr_session() {
     # this way is never reached again (#94). Its anchors are kept beside it,
     # because a fallback is only useful if it can be briefed correctly, and
     # the author's snapshot is older than the latest session's.
+    # The same rule holds for the model (#96): `model` tracks the session that
+    # last ran and is rewritten every resume, `written_on` is the model that
+    # first wrote the code and survives every rewrite, so the record answers
+    # both "what wrote this?" and "what last touched it?" instead of only the
+    # second. Both facts are carried forward from the file rather than keyed on
+    # the call site, which keeps them set-once no matter who calls this or how
+    # often.
     author_id=""; author_file=""; author_head=""; author_base=""; author_at=""
+    written_on=""
     if [ -s "$record" ]; then
         # `// .session_id` migrates records written before this field existed:
         # their single session is the best author candidate available.
@@ -368,18 +376,35 @@ save_pr_session() {
         author_head=$(jq -r '.author_head_sha // .head_sha // empty' "$record" 2>/dev/null)
         author_base=$(jq -r '.author_base_sha // .base_sha // empty' "$record" 2>/dev/null)
         author_at=$(jq -r '.author_saved_at // .saved_at // empty' "$record" 2>/dev/null)
+        # `// .model` migrates the same way: for a record never resumed that IS
+        # the writing model, and for one already resumed it is the closest
+        # thing left — the original was discarded before anything kept it.
+        written_on=$(jq -r '.written_on // .model // empty' "$record" 2>/dev/null)
     fi
+    # No record, or one too damaged to read: today's model is the only honest
+    # answer, and it is the true one on the save that creates the record.
+    [ -z "$written_on" ] && written_on="$MODEL"
     # No author yet (the first save, at PR open), or the author is the session
     # writing now — either way its anchors are today's, not the record's.
     if [ -z "$author_id" ] || [ "$author_id" = "$SESSION_ID" ]; then
         author_id=$SESSION_ID; author_file=$session_file
         author_head=$head_sha; author_base=$base_sha; author_at=""
     fi
+    # Write through a temp file, never straight over the record. `> "$record"`
+    # truncates before jq runs, so a jq failure — or a kill in that window —
+    # leaves nothing behind, and every carried-forward fact above is read back
+    # out of that nothing on the next save: the author silently becomes
+    # whoever saves next (#94), and `written_on` silently becomes today's
+    # model (#96). Both then read as answers rather than guesses, which is
+    # worse than the fields being absent — a lost record costs a warm resume
+    # and is recoverable, a confidently wrong one is not. mv is atomic within
+    # a filesystem, so a failed save leaves the previous record whole.
     if jq -n \
         --arg pr "$pr" --arg issue "$issue" --arg session_id "$SESSION_ID" \
         --arg worktree "$WT" --arg branch "$BRANCH" --arg run_dir "$RUN_DIR" \
         --arg head_sha "$head_sha" --arg base_sha "$base_sha" \
         --arg session_file "$session_file" --arg model "$MODEL" \
+        --arg written_on "$written_on" \
         --arg author_id "$author_id" --arg author_file "$author_file" \
         --arg author_head "$author_head" --arg author_base "$author_base" \
         --arg author_at "$author_at" \
@@ -388,18 +413,25 @@ save_pr_session() {
           issue: (if $issue == "" then null else ($issue | tonumber) end),
           session_id: $session_id, worktree: $worktree, branch: $branch,
           run_dir: $run_dir, head_sha: $head_sha, base_sha: $base_sha,
-          session_file: $session_file, model: $model, saved_at: $saved_at,
+          session_file: $session_file, model: $model, written_on: $written_on,
+          saved_at: $saved_at,
           author_session_id: $author_id, author_session_file: $author_file,
           author_head_sha: $author_head, author_base_sha: $author_base,
           author_saved_at: (if $author_at == "" then $saved_at else $author_at end)}' \
-        > "$record" 2>>"${RUN_LOG:-/dev/null}"; then
+        > "$record.tmp" 2>>"${RUN_LOG:-/dev/null}" && mv "$record.tmp" "$record"; then
         if [ "$author_id" = "$SESSION_ID" ]; then
             log "session record: $record (bring the session back with --resume-pr $pr)"
         else
             log "session record: $record — now points at $SESSION_ID, keeping author $author_id as the fallback"
         fi
     else
-        log "WARNING: could not write $record — --resume-pr $pr will start cold"
+        # The half-written temp file is the only casualty; the record on disk
+        # is whatever the last good save left, so the warning is about this
+        # save being lost, not about the record being gone.
+        rm -f "$record.tmp"
+        [ -s "$record" ] \
+            && log "WARNING: could not update $record — it still holds the previous save, so --resume-pr $pr reaches an older session" \
+            || log "WARNING: could not write $record — --resume-pr $pr will start cold"
     fi
 }
 
@@ -537,7 +569,7 @@ if [ -n "$RESUME_PR" ]; then
     RECORD="$SESSION_DIR/pr-$RESUME_PR.json"
     COLD_REASON=""
     SESSION_ID=""; SESSION_FILE=""; WT=""; BRANCH=""
-    OLD_HEAD=""; OLD_BASE=""; SAVED_AT=""; ISSUE=""; REC_MODEL=""
+    OLD_HEAD=""; OLD_BASE=""; SAVED_AT=""; ISSUE=""; REC_MODEL=""; REC_WRITTEN_ON=""
     AUTHOR_ID=""; AUTHOR_FILE=""; AUTHOR_HEAD=""; AUTHOR_BASE=""; AUTHOR_AT=""
     LATEST_WHY=""; AUTHOR_WHY=""
     if [ -s "$RECORD" ]; then
@@ -550,6 +582,7 @@ if [ -n "$RESUME_PR" ]; then
         SAVED_AT=$(jq -r '.saved_at // empty' "$RECORD" 2>/dev/null)
         ISSUE=$(jq -r '.issue // empty' "$RECORD" 2>/dev/null)
         REC_MODEL=$(jq -r '.model // empty' "$RECORD" 2>/dev/null)
+        REC_WRITTEN_ON=$(jq -r '.written_on // empty' "$RECORD" 2>/dev/null)
         # The second link in the chain. Records written before #94 carry no
         # author fields; the chain is then one long, exactly as it was.
         AUTHOR_ID=$(jq -r '.author_session_id // empty' "$RECORD" 2>/dev/null)
@@ -765,9 +798,21 @@ if [ -n "$RESUME_PR" ]; then
             STARTED=$(date +%s)
             # Switching models mid-session is allowed but never silent (#92):
             # records written before this knob existed carry no model and say
-            # nothing.
+            # nothing. Two facts, logged separately because they answer
+            # different questions and can differ from each other (#96):
+            # `model` is what last ran this session — the switch, if there is
+            # one — and `written_on` is what wrote the code, which a third
+            # resume can no longer infer from `model` at all. Until that
+            # second resume they hold the same value, and the first line has
+            # already named it — so the second is held back rather than
+            # repeating it. It is the first resume that is the common case,
+            # and a line that reliably says nothing new is what teaches you
+            # to skim the ones that do.
             [ -n "$REC_MODEL" ] && [ "$REC_MODEL" != "$MODEL" ] \
-                && log "NOTE: this session was written on $REC_MODEL, resuming on $MODEL"
+                && log "NOTE: this session last ran on $REC_MODEL, resuming on $MODEL"
+            [ -n "$REC_WRITTEN_ON" ] && [ "$REC_WRITTEN_ON" != "$MODEL" ] \
+                && [ "$REC_WRITTEN_ON" != "$REC_MODEL" ] \
+                && log "NOTE: this PR was written on $REC_WRITTEN_ON, resuming on $MODEL"
             log "resuming $CAND_LABEL $CAND_ID warm on $MODEL (leash ${FIX_LEASH}s)"
             run_leashed "$FIX_LEASH" "$RUN_DIR/leash-fired" fix_warm
             RC=$?
@@ -924,11 +969,23 @@ else
                 RETRY_RC=$?
             fi
             if [ "$RETRY_RC" -eq 0 ] || [ "$RETRY_RC" -eq 2 ]; then
+                # Both outcomes comment; only rc=2 @-mentions. The thread has
+                # to close the loop either way — the ping above said "fix this
+                # by hand", and something should say how that ended — but the
+                # clean heal asks nothing of anyone, and a notification that
+                # never requires action trains you to ignore notifications
+                # (#96). rc=2 is the half-heal: `in-review` came off but the
+                # target label did not, so the ping's hand-fix is still wanted
+                # and the mention is still earned. Log-level for the log,
+                # mention-level for "you're needed" — the same bounding rule
+                # as the one-ping-then-silence marker (#84).
                 if [ "$RETRY_RC" -eq 0 ]; then
                     log "the stuck swap on PR #$CAND_NUM took on retry (in-review -> $SWAP_PING_ADD) — it has dequeued itself"
-                    RETRY_OUTCOME="took: \`in-review\` came off and \`$SWAP_PING_ADD\` is on, so the hand-fix in the ping above is no longer needed"
+                    RETRY_LEAD="The dev loop"
+                    RETRY_OUTCOME="took: \`in-review\` came off and \`$SWAP_PING_ADD\` is on, so the hand-fix in the ping above is no longer needed — no action wanted, which is why this comment does not tag anyone"
                 else
                     log "the retry took 'in-review' off PR #$CAND_NUM though '$SWAP_PING_ADD' did not stick — it has left the queue"
+                    RETRY_LEAD="@$MENTION the dev loop"
                     RETRY_OUTCOME="half-took: \`in-review\` came off, so this PR has left the review queue, but \`$SWAP_PING_ADD\` did not stick — the ping above still shows the hand-fix for adding it"
                 fi
                 # The dequeue is a state change, and if `in-review` was put
@@ -936,7 +993,7 @@ else
                 # either way it gets a signal, not a silent swap (#80, #89).
                 # Bounded: a dequeued PR is never retried again. A failed
                 # comment changes nothing — the labels are already right.
-                gh_ pr comment "$CAND_NUM" --repo "$REPO" --body "@$MENTION the dev loop retried the label swap flagged in the ping above, and it $RETRY_OUTCOME.
+                gh_ pr comment "$CAND_NUM" --repo "$REPO" --body "$RETRY_LEAD retried the label swap flagged in the ping above, and it $RETRY_OUTCOME.
 
 If you had re-added \`in-review\` by hand to ask for a fresh review, this retry is what undid it — on a pinged PR the loop always retries the swap instead of reviewing, so a relabel gets swapped straight back (#89). \`scripts/dev-loop.sh --pr $CAND_NUM\` is the way to force a fresh review." \
                     >/dev/null 2>&1 \

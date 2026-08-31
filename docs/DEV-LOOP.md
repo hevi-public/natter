@@ -165,6 +165,16 @@ does **not** get you a fresh review — the retry swaps it straight back off,
 and the comment is what stops that reversal being silent (#80, #89). The
 supported route to a fresh review was and remains `--pr N`. Under
 `--dry-run` the retry is reported, never made.
+
+That comment @-mentions you only when the retry **half**-took — `in-review`
+came off but the target label did not, so the hand-fix in the ping is still
+wanted. A retry that heals cleanly still comments, because the ping above
+asked for a fix and the thread should record that it is no longer needed,
+but it tags nobody: a notification that never requires action trains you to
+ignore notifications, and the blip already cost you one ping (#96). Same
+rule as the ping marker itself — visible is necessary, bounded is the rest
+of it (#84).
+
 The ping shows the exact REST hand-fix, not `gh pr edit`, because the
 escape hatch must not depend on the mechanism that fails silently; fixing
 the labels by hand takes the PR out of the queue, and `--pr N` forces a
@@ -209,13 +219,13 @@ writes a record keyed to the PR number, under
 ~/Library/Application Support/natter-dev-loop/sessions/pr-<N>.json
 ```
 
-— the session id, the model it ran on, the worktree, the transcript path,
-and two git anchors: the branch head and the fork point from `origin/main`
-at the time. It names **two** sessions, not one: whichever session last did
-work on the PR, and the session that authored it, each with its own
-transcript path and its own anchors (#94). A warm resume runs on today's
-`DEV_LOOP_MODEL`; if that differs from the recorded model, the run logs the
-switch rather than making it silently (#92). Then
+— the session id, the worktree, the transcript path, two models, and two
+git anchors: the branch head and the fork point from `origin/main` at the
+time. It names **two** sessions, not one: whichever session last did work on
+the PR, and the session that authored it, each with its own transcript path
+and its own anchors (#94). A warm resume runs on today's `DEV_LOOP_MODEL`;
+if that differs from what the record holds, the run logs the switch rather
+than making it silently (#92). Then
 
 ```sh
 scripts/dev-loop.sh --resume-pr 91              # bearings check, text only
@@ -264,6 +274,35 @@ now rather than discovered on the first stale session:
   Worse than the author answering, but not broken, and never silent. The run
   writes `resume-mode.txt` — first word `warm` or `cold`, then which session
   answered and why — for the fix stage to relay into its PR comment.
+
+**Two models, because there are two questions.** `model` is whatever last
+ran the session, rewritten on every resume; `written_on` is the model that
+first wrote the code, set when the record is created and never overwritten.
+Without the second, a PR implemented on Opus and warm-resumed on Sonnet
+records itself as Sonnet, and the Opus origin survives only in one run's
+log line (#96). Keeping both means `pr-<N>.json` alone answers "what wrote
+this?" and "what last touched it?" days later. A resume logs each of them,
+but only where they say different things: until a *second* resume the two
+fields hold the same model, and the line naming the last one to run has
+already named it, so the origin line is held back rather than repeating it. The general rule these files
+follow: **re-anchoring adds, it does not replace** — the same answer #94
+reaches for session ids. They are a few hundred bytes; the cost of keeping
+the original is nil and the cost of having discarded it is a question you
+can no longer ask. Records written before `written_on` existed take their
+`model` as the origin on the next save, which is right for one never resumed
+and the best guess left for one already resumed.
+
+**The record is replaced, never truncated in place.** Every carried-forward
+field above — `written_on`, and the author's id and anchors — is read back
+out of the record on the next save, so a save that dies halfway does not
+just lose a record, it launders a guess into an answer: an empty file reads
+as "no origin", and the next save writes today's model and today's session
+as if they were the originals, with nothing saying otherwise. That is worse
+than the fields being absent, and it is precisely the failure they exist to
+prevent — a lost record costs a warm resume, which is recoverable; a
+confidently wrong one is not. So the save renders to `pr-<N>.json.tmp` and
+`mv`s it over, which is atomic within a filesystem: either the new record
+lands whole or the previous one is still there, and the warning says which.
 
 After the run, the record is re-anchored to whichever session just ran —
 warm or cold — since that one now holds the freshest context, and the next
