@@ -174,6 +174,7 @@ but it tags nobody: a notification that never requires action trains you to
 ignore notifications, and the blip already cost you one ping (#96). Same
 rule as the ping marker itself — visible is necessary, bounded is the rest
 of it (#84).
+
 The ping shows the exact REST hand-fix, not `gh pr edit`, because the
 escape hatch must not depend on the mechanism that fails silently; fixing
 the labels by hand takes the PR out of the queue, and `--pr N` forces a
@@ -281,8 +282,8 @@ Without the second, a PR implemented on Opus and warm-resumed on Sonnet
 records itself as Sonnet, and the Opus origin survives only in one run's
 log line (#96). Keeping both means `pr-<N>.json` alone answers "what wrote
 this?" and "what last touched it?" days later. The general rule these files
-follow: **re-anchoring adds, it does not replace** — the same answer as
-keeping `author_session_id` beside the current session (#94). They are a
+follow: **re-anchoring adds, it does not replace** — the same answer #94
+reaches for session ids. They are a
 few hundred bytes; the cost of keeping the original is nil and the cost of
 having discarded it is a question you can no longer ask. Records written
 before `written_on` existed take their `model` as the origin on the next
