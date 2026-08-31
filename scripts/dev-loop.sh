@@ -47,8 +47,15 @@
 #   columns. Swapping the label at pickup is also what stops a second run
 #   grabbing the same issue. The PR the loop opens now carries `in-review`
 #   itself — that label is the review stage's input queue, and swapping it
-#   to `reviewed` when the comment lands is what stops the same PR being
-#   reviewed twice. A PR whose swap failed is pinged once and then skipped:
+#   off when the comment lands is what stops the same PR being reviewed
+#   twice. Which label it swaps to is the reviewer's verdict: a one-word
+#   file the reviewer writes and the script reads, so `reviewed` means
+#   "nothing blocks" rather than merely "a review happened". A judgement
+#   call goes to `needs-decision`, a defect to `needs-input` (until the fix
+#   stage, #90, exists to take it), and a verdict that is missing, empty or
+#   unrecognised is read as the judgement call — never as clean, because
+#   the failure has to land on a human and not on "merge me" (#80, #104).
+#   A PR whose swap failed is pinged once and then skipped:
 #   the skip keys on the ping comment already sitting on the PR — not on
 #   local state, and not on another label whose own swap could fail — so one
 #   stuck PR cannot pin the review stage while the ready queue starves (#84).
@@ -297,8 +304,9 @@ pr_swap_already_pinged() {
         2>/dev/null) || return 1
     [ -n "$body" ] || return 1
     case "$body" in
-        *"labels[]=reviewed"*)    SWAP_PING_ADD="reviewed" ;;
-        *"labels[]=needs-input"*) SWAP_PING_ADD="needs-input" ;;
+        *"labels[]=reviewed"*)       SWAP_PING_ADD="reviewed" ;;
+        *"labels[]=needs-input"*)    SWAP_PING_ADD="needs-input" ;;
+        *"labels[]=needs-decision"*) SWAP_PING_ADD="needs-decision" ;;
     esac
     return 0
 }
@@ -901,11 +909,12 @@ fi
 
 # ----------------------------------------------------------------------- labels
 
-ensure_label ready       "Blessed for the dev loop — its input queue"   "0e8a16"
-ensure_label in-progress "Claimed by the dev loop"                      "fbca04"
-ensure_label in-review   "Dev loop opened a PR"                         "1d76db"
-ensure_label needs-input "Dev loop is blocked and needs Hevi"           "d93f0b"
-ensure_label reviewed    "Dev loop posted its review — over to Hevi"    "5319e7"
+ensure_label ready          "Blessed for the dev loop — its input queue"    "0e8a16"
+ensure_label in-progress    "Claimed by the dev loop"                       "fbca04"
+ensure_label in-review      "Dev loop opened a PR"                          "1d76db"
+ensure_label needs-input    "Dev loop is blocked and needs Hevi"            "d93f0b"
+ensure_label reviewed       "Dev loop reviewed it and found nothing blocking" "5319e7"
+ensure_label needs-decision "Reviewed — waiting on a call only Hevi can make" "e99695"
 
 # ---------------------------------------------------------------- review stage
 
@@ -1046,6 +1055,12 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
     log "worktree $WT detached at origin/$HEAD_REF"
 
     REVIEW_FILE="$RUN_DIR/review-comment.md"
+    # The reviewer's conclusion arrives as a file it writes, never as a marker
+    # parsed out of the comment it posts: this repo's reviewers quote code and
+    # quote each other, and a marker matched anywhere in any body is exactly
+    # the ambiguity that poisoned the ping-skip (#86). Same shape as
+    # DEV_LOOP_QUESTION — agent writes a file, script reads it and acts.
+    export DEV_LOOP_VERDICT="$RUN_DIR/verdict.txt"
     {
         sed -e "s|{{PR_NUMBER}}|$PR_NUM|g" \
             -e "s|{{ISSUE_NUMBER}}|${ISSUE_NUM:-unknown}|g" \
@@ -1053,6 +1068,7 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
             -e "s|{{BASE_BRANCH}}|$BASE_BRANCH|g" \
             -e "s|{{WORKTREE}}|$WT|g" \
             -e "s|{{REVIEW_PATH}}|$REVIEW_FILE|g" \
+            -e "s|{{VERDICT_PATH}}|$DEV_LOOP_VERDICT|g" \
             -e "s|{{LEASH_MIN}}|$(( REVIEW_LEASH / 60 ))|g" \
             -e "s|{{SUBAGENT_MODEL}}|$SUBAGENT_MODEL|g" \
             "$ROOT/scripts/dev-loop-review-prompt.md"
@@ -1094,31 +1110,66 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
     # what exists. The script posts, never the agent, for the same reason the
     # script opens PRs: every GitHub write on one identity, one code path.
     if [ -s "$REVIEW_FILE" ]; then
+        # The verdict picks the label, so `reviewed` stops meaning "a review
+        # was posted" and starts meaning "clean as far as the loop can tell".
+        # Whitespace and case are forgiven because a trailing newline is not a
+        # mistake; anything else is not, because the whole point is that a
+        # verdict is one word. BLOCKING lands in `needs-input` until the fix
+        # stage (#90) exists to consume it — a `fixing` label with nothing
+        # reading it would be a state the loop never leaves.
+        #
+        # Anything unreadable — file missing, empty, or a sentence where a
+        # word should be — is QUESTION, never `reviewed`. A reviewer killed by
+        # its leash, or one that simply forgot, must not hand back a PR marked
+        # as though it had been cleared: that is silent false reassurance, and
+        # it fails toward "merge me" instead of toward the human (#80). Logged
+        # rather than swallowed, so a reviewer that habitually forgets shows up
+        # in the run log instead of quietly defaulting forever (#71).
+        VERDICT=""
+        VERDICT_DEFAULTED=0
+        [ -f "$DEV_LOOP_VERDICT" ] && VERDICT=$(head -c 4096 "$DEV_LOOP_VERDICT" \
+            | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
+        case "$VERDICT" in
+            BLOCKING) VERDICT_LABEL="needs-input" ;;
+            QUESTION) VERDICT_LABEL="needs-decision" ;;
+            ADVISORY) VERDICT_LABEL="reviewed" ;;
+            *)
+                log "NO USABLE VERDICT from the reviewer of PR #$PR_NUM (verdict.txt: $(printf '%.40s' "${VERDICT:-<missing or empty>}")) — reading it as QUESTION"
+                VERDICT="QUESTION"
+                VERDICT_DEFAULTED=1
+                VERDICT_LABEL="needs-decision" ;;
+        esac
+        log "reviewer verdict: $VERDICT -> label '$VERDICT_LABEL' (session $SESSION_ID, model $MODEL)"
         {
             cat "$REVIEW_FILE"
-            printf '\n\n---\n\nReview by natter'"'"'s dev loop (`scripts/dev-loop.sh`), '
+            # The same conclusion the label claims, said once in the thread —
+            # so a human reading the comment can see a mismatch between what
+            # the reviewer argued and what it wrote to the file.
+            printf '\n\n---\n\n**Verdict: %s** — this PR is labelled `%s`.' "$VERDICT" "$VERDICT_LABEL"
+            [ "$VERDICT_DEFAULTED" = "1" ] && printf ' The reviewer wrote no usable verdict, so the loop read it as `QUESTION` rather than as cleared (#80).'
+            printf '\n\nReview by natter'"'"'s dev loop (`scripts/dev-loop.sh`), '
             printf 'in a fresh session that did not write this code. '
             printf 'It comments only — nothing merges without @%s.\n' "$MENTION"
         } > "$RUN_DIR/review-final.md"
         if gh_ pr comment "$PR_NUM" --repo "$REPO" --body-file "$RUN_DIR/review-final.md" >/dev/null 2>&1; then
             log "review posted on PR #$PR_NUM"
-            swap_pr_labels "$PR_NUM" reviewed in-review
+            swap_pr_labels "$PR_NUM" "$VERDICT_LABEL" in-review
             SWAP_RC=$?
             if [ "$SWAP_RC" -eq 0 ]; then
-                log "PR #$PR_NUM dequeued (in-review -> reviewed)"
+                log "PR #$PR_NUM dequeued (in-review -> $VERDICT_LABEL)"
                 git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null
                 exit 0
             fi
             if [ "$SWAP_RC" -eq 2 ]; then
                 # in-review came off, so the loop moves on by itself and
-                # nothing spins — only the `reviewed` marker is missing. The
+                # nothing spins — only the verdict's marker is missing. The
                 # ping must say exactly that and no more: claiming "every run
                 # re-reviews this" here would be a stated fact about
                 # behaviour that is not true (#71).
                 {
-                    printf '@%s the review above was posted and this PR has left the review queue — but adding the `reviewed` label failed, so only that marker is missing.\n\n' "$MENTION"
+                    printf '@%s the review above was posted and this PR has left the review queue — but adding the `%s` label failed, so only that marker is missing.\n\n' "$MENTION" "$VERDICT_LABEL"
                     printf 'Nothing re-reviews this PR. Add the label by hand over REST (`gh pr edit` no-ops silently on PR labels, #82), then read it back:\n\n'
-                    printf '    gh api --method POST repos/%s/issues/%s/labels -f '"'"'labels[]=reviewed'"'"'\n' "$REPO" "$PR_NUM"
+                    printf '    gh api --method POST repos/%s/issues/%s/labels -f '"'"'labels[]=%s'"'"'\n' "$REPO" "$PR_NUM" "$VERDICT_LABEL"
                     printf '    gh api repos/%s/issues/%s/labels --jq '"'"'.[].name'"'"'\n\n' "$REPO" "$PR_NUM"
                     printf 'Swap log: `%s/label-swap.log`\n' "$RUN_DIR"
                 } > "$RUN_DIR/swap-failed.md"
@@ -1129,7 +1180,7 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
                 # label writes do not — exactly once: the marker in the ping
                 # makes every later run skip this PR instead of burning a
                 # review on it, and the ready queue keeps moving (#84).
-                ping_stuck_pr "$PR_NUM" reviewed \
+                ping_stuck_pr "$PR_NUM" "$VERDICT_LABEL" \
                     "the review above was posted, but swapping this PR's labels failed — \`in-review\` is still on it, and without this ping every run would re-review it while the ready queue starves (#79)."
             fi
             git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null
