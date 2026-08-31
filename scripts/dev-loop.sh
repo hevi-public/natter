@@ -45,6 +45,8 @@
 #   the skip keys on the ping comment already sitting on the PR — not on
 #   local state, and not on another label whose own swap could fail — so one
 #   stuck PR cannot pin the review stage while the ready queue starves (#84).
+#   Each later run retries the swap itself before skipping — three API calls,
+#   no review burned — so a transient failure heals on the next tick (#86).
 #
 #   The reviewer is always a fresh session; the fixer is always the same one.
 #   A red gate resumes the session that wrote the code, because it holds the
@@ -73,6 +75,9 @@ REVIEW_LEASH=${DEV_LOOP_REVIEW_LEASH:-1800} # a review is read-and-comment; half
 MAX_OPEN_PRS=${DEV_LOOP_MAX_OPEN_PRS:-5}
 MENTION=${DEV_LOOP_MENTION:-hevi-public}
 BASE_BRANCH=${DEV_LOOP_BASE:-main}
+# The account gh_ writes as. The ping-skip trusts only comments this account
+# authored — change it if GITHUB_CLAUDEBOT_TOKEN ever belongs to someone else.
+BOT_LOGIN=${DEV_LOOP_BOT_LOGIN:-hevi-claudebot}
 
 STATE_DIR="$HOME/Library/Application Support/natter-dev-loop"
 LOCK="$STATE_DIR/loop.lock"
@@ -175,7 +180,9 @@ ensure_label() {
 # still queued and would be re-reviewed; 2 means $remove came off but $add
 # never landed — the PR has LEFT the queue and only the marker is missing.
 swap_pr_labels() {
-    local pr=$1 add=$2 remove=$3 swap_log="$RUN_DIR/label-swap.log" labels
+    # The selection loop's retry calls this before any RUN_DIR exists; under
+    # set -u a bare $RUN_DIR would kill the whole script right there.
+    local pr=$1 add=$2 remove=$3 swap_log="${RUN_DIR:-$LOG_ROOT}/label-swap.log" labels
     gh_ api --method POST "repos/$REPO/issues/$pr/labels" -f "labels[]=$add" \
         >>"$swap_log" 2>&1 || log "adding label '$add' to PR #$pr failed — see label-swap.log"
     # A 404 here only means the label was not on the PR — a --pr-forced review
@@ -201,21 +208,45 @@ swap_pr_labels() {
 # later runs must not burn a full review run and two comments on it every
 # tick — visible is necessary but not sufficient, it also has to be bounded
 # (#84). The "already pinged" fact is derived from GitHub, not stored: the
-# marker below rides invisibly in the ping comment, and the skip greps the
-# PR's comments for it. No local state (labels-plus-comments stay the whole
-# state machine, and it survives a restart), and no dedicated label, whose
-# own swap could fail in exactly the way being handled here.
+# marker below opens the ping comment, and the skip looks for it there. No
+# local state (labels-plus-comments stay the whole state machine, and it
+# survives a restart), and no dedicated label, whose own swap could fail in
+# exactly the way being handled here.
 SWAP_PING_MARKER='<!-- natter-dev-loop: label-swap-failed -->'
 
 # A read that fails errs toward reviewing — that is the status quo, and a
-# skip must never be the product of a network blip. The comments land in a
-# variable rather than a pipe: under pipefail, `grep -q` quitting on the
-# first match can SIGPIPE a still-paginating gh and turn a real match into
-# a nonzero pipeline status.
+# skip must never be the product of a network blip. Two hazards shape the
+# rest (#86). Under pipefail, a reader that quits on the first match (`grep
+# -q`) can SIGPIPE a writer with more than a pipe buffer left and turn a
+# FOUND marker into exit 141 — self-amplifying, because every spin tick then
+# grows the thread that triggers it. So nothing here stops reading early:
+# jq always drains its input. And a substring match anywhere in any comment
+# would let a comment that merely QUOTES the marker poison the queue —
+# likely here, where PRs are routinely about this script and the reviewers
+# are agents that quote code. So a ping counts only when $BOT_LOGIN wrote
+# it and the marker is the very first thing in the body, which is exactly
+# how ping_stuck_pr writes it.
+#
+# On a match, SWAP_PING_ADD is the label the failed swap meant to add,
+# read back out of the ping's own hand-fix command — so the selection loop
+# can retry the swap without knowing which call site pinged.
+SWAP_PING_ADD=""
 pr_swap_already_pinged() {
-    local bodies
-    bodies=$(gh_ api --paginate "repos/$REPO/issues/$1/comments" --jq '.[].body' 2>/dev/null) || return 1
-    printf '%s' "$bodies" | grep -qF "$SWAP_PING_MARKER"
+    local comments body
+    SWAP_PING_ADD=""
+    comments=$(gh_ api --paginate "repos/$REPO/issues/$1/comments" 2>/dev/null) || return 1
+    # --paginate emits one JSON array per page; jq runs the filter once per
+    # array, so a marker on any page comes through.
+    body=$(printf '%s' "$comments" | jq -r \
+        --arg marker "$SWAP_PING_MARKER" --arg bot "$BOT_LOGIN" \
+        '[.[] | select((.user.login == $bot) and (.body | startswith($marker)))][0].body // empty' \
+        2>/dev/null) || return 1
+    [ -n "$body" ] || return 1
+    case "$body" in
+        *"labels[]=reviewed"*)    SWAP_PING_ADD="reviewed" ;;
+        *"labels[]=needs-input"*) SWAP_PING_ADD="needs-input" ;;
+    esac
+    return 0
 }
 
 # The stuck-PR ping: what broke, the hand-fix, and the marker the skip keys
@@ -338,10 +369,11 @@ elif [ -n "$FORCE_ISSUE" ]; then
     REVIEW_JSON=""   # --issue asks for that issue; do not hijack the run for a review
 else
     # Oldest queued PR that has NOT already been pinged for a stuck label
-    # swap. A pinged PR is skipped, not re-reviewed: its review and its ping
-    # are both on the PR already, so another run adds nothing but a burned
-    # review and a longer thread, and skipping lets the loop fall through to
-    # the ready queue and keep doing useful work (#84). --pr N overrides.
+    # swap. A pinged PR gets its swap retried cheaply, then skipped, never
+    # re-reviewed: its review and its ping are both on the PR already, so
+    # another run adds nothing but a burned review and a longer thread, and
+    # skipping lets the loop fall through to the ready queue and keep doing
+    # useful work (#84, #86). --pr N overrides.
     REVIEW_JSON=""
     CANDIDATES=$(gh_ pr list --repo "$REPO" --state open --limit 20 \
         --search "label:in-review draft:false sort:created-asc" \
@@ -352,7 +384,25 @@ else
     while [ "$i" -lt "$N_CANDIDATES" ]; do
         CAND_NUM=$(printf '%s' "$CANDIDATES" | jq -r ".[$i].number")
         if pr_swap_already_pinged "$CAND_NUM"; then
-            log "skipping PR #$CAND_NUM — its label swap failed and was pinged already (--pr $CAND_NUM forces a review)"
+            # One cheap retry of the swap itself before skipping — three API
+            # calls, no review burned, no comment posted. The ping fires on
+            # the FIRST bad tick, so without this a single blip would cost a
+            # mandatory hand-fix; with it a transient failure self-heals and
+            # the PR dequeues itself, while a persistent one stays skipped
+            # exactly as before (#86). rc=2 also dequeues — only the target
+            # label is missing, and the ping already carries that hand-fix.
+            RETRY_RC=1
+            if [ -n "$SWAP_PING_ADD" ]; then
+                swap_pr_labels "$CAND_NUM" "$SWAP_PING_ADD" in-review
+                RETRY_RC=$?
+            fi
+            if [ "$RETRY_RC" -eq 0 ]; then
+                log "the stuck swap on PR #$CAND_NUM took on retry (in-review -> $SWAP_PING_ADD) — it has dequeued itself"
+            elif [ "$RETRY_RC" -eq 2 ]; then
+                log "the retry took 'in-review' off PR #$CAND_NUM though '$SWAP_PING_ADD' did not stick — it has left the queue"
+            else
+                log "skipping PR #$CAND_NUM — its label swap failed and was pinged already (--pr $CAND_NUM forces a review)"
+            fi
             i=$(( i + 1 ))
             continue
         fi
