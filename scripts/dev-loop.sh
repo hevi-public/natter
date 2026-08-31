@@ -390,6 +390,15 @@ save_pr_session() {
         author_id=$SESSION_ID; author_file=$session_file
         author_head=$head_sha; author_base=$base_sha; author_at=""
     fi
+    # Write through a temp file, never straight over the record. `> "$record"`
+    # truncates before jq runs, so a jq failure — or a kill in that window —
+    # leaves nothing behind, and every carried-forward fact above is read back
+    # out of that nothing on the next save: the author silently becomes
+    # whoever saves next (#94), and `written_on` silently becomes today's
+    # model (#96). Both then read as answers rather than guesses, which is
+    # worse than the fields being absent — a lost record costs a warm resume
+    # and is recoverable, a confidently wrong one is not. mv is atomic within
+    # a filesystem, so a failed save leaves the previous record whole.
     if jq -n \
         --arg pr "$pr" --arg issue "$issue" --arg session_id "$SESSION_ID" \
         --arg worktree "$WT" --arg branch "$BRANCH" --arg run_dir "$RUN_DIR" \
@@ -409,14 +418,20 @@ save_pr_session() {
           author_session_id: $author_id, author_session_file: $author_file,
           author_head_sha: $author_head, author_base_sha: $author_base,
           author_saved_at: (if $author_at == "" then $saved_at else $author_at end)}' \
-        > "$record" 2>>"${RUN_LOG:-/dev/null}"; then
+        > "$record.tmp" 2>>"${RUN_LOG:-/dev/null}" && mv "$record.tmp" "$record"; then
         if [ "$author_id" = "$SESSION_ID" ]; then
             log "session record: $record (bring the session back with --resume-pr $pr)"
         else
             log "session record: $record — now points at $SESSION_ID, keeping author $author_id as the fallback"
         fi
     else
-        log "WARNING: could not write $record — --resume-pr $pr will start cold"
+        # The half-written temp file is the only casualty; the record on disk
+        # is whatever the last good save left, so the warning is about this
+        # save being lost, not about the record being gone.
+        rm -f "$record.tmp"
+        [ -s "$record" ] \
+            && log "WARNING: could not update $record — it still holds the previous save, so --resume-pr $pr reaches an older session" \
+            || log "WARNING: could not write $record — --resume-pr $pr will start cold"
     fi
 }
 

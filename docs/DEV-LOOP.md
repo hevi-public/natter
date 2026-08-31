@@ -283,12 +283,23 @@ records itself as Sonnet, and the Opus origin survives only in one run's
 log line (#96). Keeping both means `pr-<N>.json` alone answers "what wrote
 this?" and "what last touched it?" days later. The general rule these files
 follow: **re-anchoring adds, it does not replace** — the same answer #94
-reaches for session ids. They are a
-few hundred bytes; the cost of keeping the original is nil and the cost of
-having discarded it is a question you can no longer ask. Records written
-before `written_on` existed take their `model` as the origin on the next
-save, which is right for one never resumed and the best guess left for one
-already resumed.
+reaches for session ids. They are a few hundred bytes; the cost of keeping
+the original is nil and the cost of having discarded it is a question you
+can no longer ask. Records written before `written_on` existed take their
+`model` as the origin on the next save, which is right for one never resumed
+and the best guess left for one already resumed.
+
+**The record is replaced, never truncated in place.** Every carried-forward
+field above — `written_on`, and the author's id and anchors — is read back
+out of the record on the next save, so a save that dies halfway does not
+just lose a record, it launders a guess into an answer: an empty file reads
+as "no origin", and the next save writes today's model and today's session
+as if they were the originals, with nothing saying otherwise. That is worse
+than the fields being absent, and it is precisely the failure they exist to
+prevent — a lost record costs a warm resume, which is recoverable; a
+confidently wrong one is not. So the save renders to `pr-<N>.json.tmp` and
+`mv`s it over, which is atomic within a filesystem: either the new record
+lands whole or the previous one is still there, and the warning says which.
 
 After the run, the record is re-anchored to whichever session just ran —
 warm or cold — since that one now holds the freshest context, and the next
