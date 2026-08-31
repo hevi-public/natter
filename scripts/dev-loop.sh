@@ -343,7 +343,7 @@ ping_stuck_pr() {
 # start, so this file is a shortcut back to context, not load-bearing state.
 save_pr_session() {
     local pr=$1 issue=$2 record="$SESSION_DIR/pr-$1.json"
-    local head_sha base_sha session_file
+    local head_sha base_sha session_file written_on
     local author_id author_file author_head author_base author_at
     head_sha=$(git -C "$WT" rev-parse HEAD 2>/dev/null)
     base_sha=$(git -C "$WT" merge-base HEAD "origin/$BASE_BRANCH" 2>/dev/null)
@@ -359,7 +359,15 @@ save_pr_session() {
     # this way is never reached again (#94). Its anchors are kept beside it,
     # because a fallback is only useful if it can be briefed correctly, and
     # the author's snapshot is older than the latest session's.
+    # The same rule holds for the model (#96): `model` tracks the session that
+    # last ran and is rewritten every resume, `written_on` is the model that
+    # first wrote the code and survives every rewrite, so the record answers
+    # both "what wrote this?" and "what last touched it?" instead of only the
+    # second. Both facts are carried forward from the file rather than keyed on
+    # the call site, which keeps them set-once no matter who calls this or how
+    # often.
     author_id=""; author_file=""; author_head=""; author_base=""; author_at=""
+    written_on=""
     if [ -s "$record" ]; then
         # `// .session_id` migrates records written before this field existed:
         # their single session is the best author candidate available.
@@ -368,7 +376,14 @@ save_pr_session() {
         author_head=$(jq -r '.author_head_sha // .head_sha // empty' "$record" 2>/dev/null)
         author_base=$(jq -r '.author_base_sha // .base_sha // empty' "$record" 2>/dev/null)
         author_at=$(jq -r '.author_saved_at // .saved_at // empty' "$record" 2>/dev/null)
+        # `// .model` migrates the same way: for a record never resumed that IS
+        # the writing model, and for one already resumed it is the closest
+        # thing left — the original was discarded before anything kept it.
+        written_on=$(jq -r '.written_on // .model // empty' "$record" 2>/dev/null)
     fi
+    # No record, or one too damaged to read: today's model is the only honest
+    # answer, and it is the true one on the save that creates the record.
+    [ -z "$written_on" ] && written_on="$MODEL"
     # No author yet (the first save, at PR open), or the author is the session
     # writing now — either way its anchors are today's, not the record's.
     if [ -z "$author_id" ] || [ "$author_id" = "$SESSION_ID" ]; then
@@ -380,6 +395,7 @@ save_pr_session() {
         --arg worktree "$WT" --arg branch "$BRANCH" --arg run_dir "$RUN_DIR" \
         --arg head_sha "$head_sha" --arg base_sha "$base_sha" \
         --arg session_file "$session_file" --arg model "$MODEL" \
+        --arg written_on "$written_on" \
         --arg author_id "$author_id" --arg author_file "$author_file" \
         --arg author_head "$author_head" --arg author_base "$author_base" \
         --arg author_at "$author_at" \
@@ -388,7 +404,8 @@ save_pr_session() {
           issue: (if $issue == "" then null else ($issue | tonumber) end),
           session_id: $session_id, worktree: $worktree, branch: $branch,
           run_dir: $run_dir, head_sha: $head_sha, base_sha: $base_sha,
-          session_file: $session_file, model: $model, saved_at: $saved_at,
+          session_file: $session_file, model: $model, written_on: $written_on,
+          saved_at: $saved_at,
           author_session_id: $author_id, author_session_file: $author_file,
           author_head_sha: $author_head, author_base_sha: $author_base,
           author_saved_at: (if $author_at == "" then $saved_at else $author_at end)}' \
@@ -537,7 +554,7 @@ if [ -n "$RESUME_PR" ]; then
     RECORD="$SESSION_DIR/pr-$RESUME_PR.json"
     COLD_REASON=""
     SESSION_ID=""; SESSION_FILE=""; WT=""; BRANCH=""
-    OLD_HEAD=""; OLD_BASE=""; SAVED_AT=""; ISSUE=""; REC_MODEL=""
+    OLD_HEAD=""; OLD_BASE=""; SAVED_AT=""; ISSUE=""; REC_MODEL=""; REC_WRITTEN_ON=""
     AUTHOR_ID=""; AUTHOR_FILE=""; AUTHOR_HEAD=""; AUTHOR_BASE=""; AUTHOR_AT=""
     LATEST_WHY=""; AUTHOR_WHY=""
     if [ -s "$RECORD" ]; then
@@ -550,6 +567,7 @@ if [ -n "$RESUME_PR" ]; then
         SAVED_AT=$(jq -r '.saved_at // empty' "$RECORD" 2>/dev/null)
         ISSUE=$(jq -r '.issue // empty' "$RECORD" 2>/dev/null)
         REC_MODEL=$(jq -r '.model // empty' "$RECORD" 2>/dev/null)
+        REC_WRITTEN_ON=$(jq -r '.written_on // empty' "$RECORD" 2>/dev/null)
         # The second link in the chain. Records written before #94 carry no
         # author fields; the chain is then one long, exactly as it was.
         AUTHOR_ID=$(jq -r '.author_session_id // empty' "$RECORD" 2>/dev/null)
@@ -765,9 +783,15 @@ if [ -n "$RESUME_PR" ]; then
             STARTED=$(date +%s)
             # Switching models mid-session is allowed but never silent (#92):
             # records written before this knob existed carry no model and say
-            # nothing.
+            # nothing. Two facts, logged separately because they answer
+            # different questions and can differ from each other (#96):
+            # `model` is what last ran this session — the switch, if there is
+            # one — and `written_on` is what wrote the code, which a third
+            # resume can no longer infer from `model` at all.
             [ -n "$REC_MODEL" ] && [ "$REC_MODEL" != "$MODEL" ] \
-                && log "NOTE: this session was written on $REC_MODEL, resuming on $MODEL"
+                && log "NOTE: this session last ran on $REC_MODEL, resuming on $MODEL"
+            [ -n "$REC_WRITTEN_ON" ] && [ "$REC_WRITTEN_ON" != "$MODEL" ] \
+                && log "NOTE: this PR was written on $REC_WRITTEN_ON, resuming on $MODEL"
             log "resuming $CAND_LABEL $CAND_ID warm on $MODEL (leash ${FIX_LEASH}s)"
             run_leashed "$FIX_LEASH" "$RUN_DIR/leash-fired" fix_warm
             RC=$?
