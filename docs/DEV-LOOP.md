@@ -51,6 +51,7 @@ Useful variations:
 ```sh
 scripts/dev-loop.sh --issue 37          # skip the queue AND the review drain, take a specific issue
 scripts/dev-loop.sh --pr 52             # review a specific PR, whatever its labels or past pings
+scripts/dev-loop.sh --resume-pr 91      # bring back the session that implemented PR 91 (see below)
 scripts/dev-loop.sh --leash 600         # ten minutes instead of an hour
 DEV_LOOP_REVIEW_LEASH=900 scripts/dev-loop.sh   # a shorter leash for reviews (default 1800)
 DEV_LOOP_MAX_OPEN_PRS=8 scripts/dev-loop.sh
@@ -109,7 +110,8 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
    looks that way, so findings go back to it rather than to a fresh fixer.
 9. Pushes, opens the PR, and moves the issue's label to `in-review`. A
    non-draft PR gets the `in-review` label itself too — that is the review
-   stage's input queue.
+   stage's input queue. The run's session id and git anchors are saved,
+   keyed to the PR — see the session record below.
 
 ## The review pass (stage 2)
 
@@ -166,6 +168,55 @@ reviewing half a thing.
 PRs opened before stage 2 existed carry no `in-review` label on the PR; give
 them one by hand (or use `--pr N`) if you want the loop to review them.
 
+## The session record (the fix stage's prerequisite)
+
+The red-gate retry resumes the implementing session because it holds the
+context for why the code looks the way it does — but only within one run.
+Answering a review comment happens hours or days later, in a different
+process, with nothing left to resume (#67). So when a run opens a PR it now
+writes a record keyed to the PR number, under
+
+```
+~/Library/Application Support/natter-dev-loop/sessions/pr-<N>.json
+```
+
+— the session id, the worktree, the transcript path, and two git anchors:
+the branch head and the fork point from `origin/main` at the time. Then
+
+```sh
+scripts/dev-loop.sh --resume-pr 91              # bearings check, text only
+scripts/dev-loop.sh --resume-pr 91 < task.md    # a real task, e.g. a review comment
+```
+
+brings that session back in its kept worktree, under its own leash
+(`DEV_LOOP_FIX_LEASH`, default 1800s). Two decisions live here on purpose,
+decided now rather than discovered on the first stale session:
+
+- **A resumed agent's memory is a snapshot.** `main` may have moved, other
+  PRs may have merged — but re-reading the whole tree to be safe would burn
+  the very context it was resumed for. The cheap alternative (the vault's
+  stale-context pattern) is an anchor check: the briefing diffs the recorded
+  shas against today and lists exactly the files that changed since. Those
+  it must re-read before editing; the rest it may trust. Given no task on
+  stdin it runs a bearings check instead — describe the PR, re-read what
+  moved, say whether the PR still holds — so `--resume-pr N` alone is a
+  safe end-to-end probe of a record.
+- **Sessions do not live forever, and the fallback is decided up front.** A
+  missing record, a removed worktree, a lost transcript, or a resume that
+  dies at startup (and only at startup — a task that failed mid-flight is
+  never rerun by a stranger) all degrade to a **cold start**: a fresh
+  session in the (recut, if need be) worktree, grounded in the issue, the
+  PR body and the diff, and told to say plainly in anything that reaches
+  the PR that it started cold. Worse than the author answering, but not
+  broken, and never silent. The run writes `resume-mode.txt` — `warm`, or
+  `cold` plus the reason — for the fix stage to relay into its PR comment.
+
+After the run, the record is re-anchored to whichever session just ran —
+warm or cold — since that one now holds the freshest context, and the next
+`--resume-pr` reaches it warm. This mode writes nothing to GitHub; when the
+real fix stage arrives it will call this machinery and own the
+comment/push/label half itself.
+
 ## Labels are the state machine
 
 There is no project board in v1, so the labels stand in for its columns:
@@ -200,7 +251,9 @@ gate output, and whatever the agent wrote (PR title and body, or the review
 comment).
 
 An implementing run's worktree is **kept**, not deleted — the fix cycle will
-want it, and you may want to look. Remove it when you are done:
+want it, and you may want to look. Removing it demotes a later `--resume-pr`
+to a cold start (the transcript is keyed to the worktree's path), which is
+survivable but worse — so once a PR is merged, remove away:
 
 ```sh
 git worktree remove .claude/worktrees/loop-<N>-<stamp>
@@ -232,8 +285,9 @@ running SpeechChat, which on this machine is a live dogfooding session.
 
 ## Not here yet
 
-The fix half of the review/fix cycle (when it comes, findings should go back
-to the *implementing* session, which has the context — the reverse of the
-fresh-reviewer rule), the project board, a dedicated macOS user account
-(#65), live mic-and-speaker verification, and the launchd timer. All of them
-are described in the vault note; none of them are here yet, on purpose.
+The fix half of the review/fix cycle — its resume plumbing landed with #67
+(the session record above), but the stage that feeds a review comment to the
+resumed session and pushes the result does not exist yet. Also the project
+board, a dedicated macOS user account (#65), live mic-and-speaker
+verification, and the launchd timer. All of them are described in the vault
+note; none of them are here yet, on purpose.
