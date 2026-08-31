@@ -1145,7 +1145,15 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
             # The same conclusion the label claims, said once in the thread —
             # so a human reading the comment can see a mismatch between what
             # the reviewer argued and what it wrote to the file.
-            printf '\n\n---\n\n**Verdict: %s** — this PR is labelled `%s`.' "$VERDICT" "$VERDICT_LABEL"
+            #
+            # It states the loop's INTENT, not the outcome: this comment is
+            # composed and posted before the swap below is even attempted,
+            # and swap failures here are not hypothetical — the whole
+            # ping-and-retry apparatus above exists because they happen
+            # (#79, #82, #84, #86). "this PR is labelled X" would therefore
+            # be a fact the very next line can falsify, with the correction
+            # arriving in a later comment (#71, #110).
+            printf '\n\n---\n\n**Verdict: %s** — the loop is labelling this PR `%s`.' "$VERDICT" "$VERDICT_LABEL"
             [ "$VERDICT_DEFAULTED" = "1" ] && printf ' The reviewer wrote no usable verdict, so the loop read it as `QUESTION` rather than as cleared (#80).'
             printf '\n\nReview by natter'"'"'s dev loop (`scripts/dev-loop.sh`), '
             printf 'in a fresh session that did not write this code. '
