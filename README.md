@@ -317,9 +317,11 @@ swift build
 
 ## The dev loop
 
-`scripts/dev-loop.sh` takes one issue from a `ready` queue to an open PR
-without supervision: it picks the oldest issue labelled `ready`, runs Claude
-Code headless on a branch off `origin/main`, gates the result on a build, and
+`scripts/dev-loop.sh` does one unit of work without supervision, later stages
+first: if a PR it opened earlier is waiting for review, it reviews that — a
+**fresh** session that did not write the code posts one comment — and
+otherwise it picks the oldest issue labelled `ready`, runs Claude Code
+headless on a branch off `origin/main`, gates the result on a build, and
 opens the PR. Run it by hand — there is no timer.
 
 ```sh
