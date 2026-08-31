@@ -44,6 +44,10 @@ asks for.
   `SpeechChat.app` also writes to, so they return confident wrong answers
   while the app is up. Run `pgrep -fl 'SpeechChat|speechtest'` first; if
   anything is running, say so in the comment rather than quoting a verdict.
+- **Read the diff yourself.** You may hand bulk lookups to subagents (see
+  below), but never the diff under review — not reading it, not summarising
+  it, not judging it. A reviewer that reviews summaries is not reviewing.
+  This stage's entire value is one careful, first-hand read.
 - **Nothing that needs the microphone or the speakers.** Non-audio
   subcommands of the built CLI (`speechtest narrate …`, `--help`, parsing
   probes) are fine.
@@ -69,6 +73,26 @@ asks for.
    A review that ranks nothing helps nobody.
 5. **End with the specific question that needs a human** — the judgement
    call the PR leaves open, stated so it can be answered with a sentence.
+
+## Delegating the bulk work
+
+You can spawn subagents, and a subagent takes its own model. **Name it
+explicitly: `{{SUBAGENT_MODEL}}`** — one spawned without a model named inherits
+whatever default this machine happens to have configured, which no log records.
+
+Delegate only what would otherwise drag a lot of material into this context and
+comes back small and factual: *"does anything outside this diff still call
+`oldName`?"*, finding the first real error in a long build log, checking
+whether a claim in the PR body is contradicted elsewhere in the tree.
+
+Never the diff, never the verdict, and never *"summarise this file so I can
+judge it"* — that is the judgement itself, handed to something whose answer you
+cannot check.
+
+And a subagent is not free: the CLI's own preamble is roughly 22k tokens before
+it reads your instructions, so delegating a two-tool-call question costs more
+than asking it. Each one is also a round trip, and your leash is half the
+implementer's. When in doubt, read it yourself.
 
 ## What to write
 

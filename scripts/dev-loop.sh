@@ -107,6 +107,13 @@ BOT_LOGIN=${DEV_LOOP_BOT_LOGIN:-hevi-claudebot}
 # logs, changeable without touching this repo (#92). Override deliberately,
 # never rely on it being absent.
 MODEL=${DEV_LOOP_MODEL:-opus}
+# The model the prompts tell the agent to give its subagents. Stated, not
+# inherited, for exactly the reason above one level down (#92, #99): a subagent
+# spawned without a model named picks up an ambient default that no log
+# records. Sonnet by default because delegated work is bulk and factual —
+# wide searches, log trawls, reading many files for one narrow answer — while
+# every judgement stays on $MODEL with the top-level agent.
+SUBAGENT_MODEL=${DEV_LOOP_SUBAGENT_MODEL:-sonnet}
 
 STATE_DIR="$HOME/Library/Application Support/natter-dev-loop"
 LOCK="$STATE_DIR/loop.lock"
@@ -962,6 +969,7 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
             -e "s|{{WORKTREE}}|$WT|g" \
             -e "s|{{REVIEW_PATH}}|$REVIEW_FILE|g" \
             -e "s|{{LEASH_MIN}}|$(( REVIEW_LEASH / 60 ))|g" \
+            -e "s|{{SUBAGENT_MODEL}}|$SUBAGENT_MODEL|g" \
             "$ROOT/scripts/dev-loop-review-prompt.md"
         # PR and issue text are concatenated, never interpolated — both are
         # arbitrary text and must not be able to reach the shell.
@@ -1150,6 +1158,7 @@ LEASH_MIN=$(( LEASH / 60 ))
         -e "s|{{PR_BODY_PATH}}|$DEV_LOOP_PR_BODY|g" \
         -e "s|{{QUESTION_PATH}}|$DEV_LOOP_QUESTION|g" \
         -e "s|{{LEASH_MIN}}|$LEASH_MIN|g" \
+        -e "s|{{SUBAGENT_MODEL}}|$SUBAGENT_MODEL|g" \
         "$ROOT/scripts/dev-loop-prompt.md"
     # The issue text is concatenated, never interpolated into a command — an
     # issue body is arbitrary text and must not be able to reach the shell.
