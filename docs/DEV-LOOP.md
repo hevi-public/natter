@@ -79,9 +79,9 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
 
 | status | meaning |
 |---|---|
-| `0` | a PR was opened or a review posted, or there was nothing to do |
-| `1` | a **draft** PR was opened (leash fired, or the gate stayed red), or the review stage produced nothing and flagged the PR |
-| `2` | nothing was attempted (preflight failed, or another run holds the lock) |
+| `0` | a PR was opened or a review posted, or there was nothing to do — the queue is empty, the PR cap is hit, or another run holds the lock |
+| `1` | stopped early and flagged for Hevi — a **draft** PR (leash fired, or the gate stayed red), a run that produced no commits, or a review or a push that could not be delivered |
+| `2` | the script itself failed — bad arguments, preflight, or a step it depends on, like creating the worktree; never the agent's work |
 
 ## What a run does
 

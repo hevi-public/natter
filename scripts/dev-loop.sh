@@ -13,10 +13,13 @@
 #   --pr N      review PR N regardless of its labels, and exit
 #
 # Exit status is the verdict:
-#   0  a PR was opened or a review posted, or there was nothing to do
-#   1  stopped early — a DRAFT PR (leash fired, or the gate stayed red), or
-#      the review stage produced no review and flagged the PR instead
-#   2  nothing was attempted (preflight failed, or another run holds the lock)
+#   0  a PR was opened or a review posted, or there was nothing to do — the
+#      queue is empty, the PR cap is hit, or another run holds the lock
+#   1  stopped early and flagged for Hevi — a DRAFT PR (leash fired, or the
+#      gate stayed red), a run that produced no commits, or a review or a
+#      push that could not be delivered
+#   2  the script itself failed — bad arguments, preflight, or a step it
+#      depends on, like creating the worktree; never the agent's work
 #
 # Four structural choices worth knowing before you change anything here:
 #
@@ -82,7 +85,7 @@ while [ $# -gt 0 ]; do
         --issue)    FORCE_ISSUE=${2:-}; shift ;;
         --pr)       FORCE_PR=${2:-}; shift ;;
         --leash)    LEASH=${2:-}; shift ;;
-        -h|--help)  sed -n '2,47p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)  sed -n '2,50p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)          echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
