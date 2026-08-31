@@ -144,9 +144,10 @@ detached worktree and runs Claude Code headless on
 `scripts/dev-loop-review-prompt.md`, under its own leash
 (`DEV_LOOP_REVIEW_LEASH`, default 1800s). The agent writes one review comment
 to a file; the script posts it — the reviewer never touches GitHub, for the
-same reason the implementing agent never opens the PR. Then the PR's label
-swaps `in-review` → `reviewed`, which is what stops the same PR being
-reviewed twice. The swap goes through the REST labels API (to which a PR is
+same reason the implementing agent never opens the PR. Then `in-review` comes
+off the PR, which is what stops the same PR being reviewed twice, and the
+label that replaces it is **the reviewer's verdict** (see below). The swap
+goes through the REST labels API (to which a PR is
 just an issue — `gh pr edit` failed this swap silently on every PR it ever
 touched, #79) and is verified by reading the labels back; if it does not
 take, the run says so in a comment on the PR and exits 1. That ping is
@@ -179,8 +180,8 @@ The ping shows the exact REST hand-fix, not `gh pr edit`, because the
 escape hatch must not depend on the mechanism that fails silently; fixing
 the labels by hand takes the PR out of the queue, and `--pr N` forces a
 review past the marker. A swap that removed `in-review` but could not add
-`reviewed` is reported as exactly that — the PR has left the queue and only
-the marker label is missing, so nothing spins. Nothing is approved, fixed
+the verdict's label is reported as exactly that — the PR has left the queue
+and only the marker label is missing, so nothing spins. Nothing is approved, fixed
 or merged; branch protection and Hevi still decide.
 
 The one non-negotiable is that **the reviewer is a fresh session** — a new
@@ -206,6 +207,49 @@ reviewing half a thing.
 
 PRs opened before stage 2 existed carry no `in-review` label on the PR; give
 them one by hand (or use `--pr N`) if you want the loop to review them.
+
+### The verdict
+
+`reviewed` used to record that a review was **posted**, not what it
+concluded, so a review that found a defect and one that found nothing wore
+the same label and you had to open the PR to tell them apart. The reviewer
+now writes one word to `$DEV_LOOP_VERDICT` — a file in its run directory,
+`verdict.txt` — and the script turns that into the label:
+
+| verdict | means | label |
+|---|---|---|
+| `BLOCKING` | a defect an agent could fix without asking anyone | `needs-input` |
+| `QUESTION` | finished work, blocked on a preference only you can supply | `needs-decision` |
+| `ADVISORY` | worth knowing, and it would merge as it stands | `reviewed` |
+
+A review that found nothing writes `ADVISORY` too. Giving "clean" a state of
+its own would rebuild the ambiguity being removed — advisory means it does
+not block, and so does clean; the label carries the verdict, the comment
+carries the detail. `BLOCKING` lands in `needs-input` rather than a `fixing`
+state because the fix stage (#90) does not exist yet, and a label nothing
+reads is a state the loop never leaves. `QUESTION` is the common case:
+nearly every review so far has ended on "do you want X or Y?", which is a
+judgement call and not a defect list.
+
+It is a **file the reviewer writes, not a marker parsed out of its comment**.
+That is deliberate: this repo's PRs are routinely about this script and its
+reviewers quote code at each other, so a marker matched anywhere in any body
+is exactly the ambiguity that poisoned the ping-skip (#86). Same shape as
+`DEV_LOOP_QUESTION` on the implementing side — agent writes a file, script
+reads it and acts — so it costs almost nothing new.
+
+A verdict that is **missing, empty or unrecognised is read as `QUESTION`**,
+and `run.log` says so. Fail toward you, never toward "clean, merge me": a
+reviewer killed by its leash, or one that simply forgot, must not produce a
+PR labelled as though it had been cleared — that is silent false reassurance
+(#80). Case and surrounding whitespace are forgiven, because a trailing
+newline is not a mistake; anything longer than the single word is not, and
+goes to `needs-decision`. The verdict is echoed in the posted comment's
+footer as well as in `run.log`, so a mismatch between what the review argued
+and what it wrote to the file is visible in the thread.
+
+Nothing here merges anything. `reviewed` means *mergeable as far as the loop
+is concerned*; branch protection and you still decide.
 
 ## The session record (the fix stage's prerequisite)
 
@@ -323,8 +367,9 @@ There is no project board in v1, so the labels stand in for its columns:
 | `ready` | you have blessed it; this is the loop's input queue and its only gate |
 | `in-progress` | claimed by a run |
 | `in-review` | on an issue: a PR is open. On a PR: the review stage has not looked yet |
-| `reviewed` | on a PR: the loop posted its review; over to Hevi |
-| `needs-input` | the run stopped early, the agent has a question, or a review failed |
+| `reviewed` | on a PR: reviewed, nothing blocking — over to Hevi |
+| `needs-decision` | on a PR: reviewed and finished, but it turns on a call only Hevi can make |
+| `needs-input` | the run stopped early, the agent has a question, a review failed, or a review found a defect |
 
 The loop never picks up anything you have not labelled `ready` yourself.
 
@@ -345,7 +390,7 @@ Everything from a run is under `~/Library/Logs/natter-dev-loop/` —
 `<stamp>-issue-<N>/` for an implementing run, `<stamp>-review-pr-<N>/` for a
 review: the full `stream.jsonl`, a human-readable `run.log`, the build and
 gate output, and whatever the agent wrote (PR title and body, or the review
-comment).
+comment and its one-word `verdict.txt`).
 
 `run.log` ends every agent stage with `subagents spawned: N`, counted out of
 the stream rather than taken on trust (#99, #71). It is the check on whether
