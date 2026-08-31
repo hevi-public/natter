@@ -40,7 +40,10 @@ scripts/dev-loop.sh --dry-run
 ```
 
 Reports the issue it would pick and the branch it would cut, and writes
-nothing. Then, for real:
+nothing — unconditionally. Even the retry of a stuck label swap, which a
+real run would make, is only reported: dry-run is what you reach for when
+investigating a stuck loop, and an investigation must not change the thing
+being investigated (#89). Then, for real:
 
 ```sh
 scripts/dev-loop.sh
@@ -133,9 +136,14 @@ would only burn a review and grow the thread while the ready queue starves
 behind it (#84). A comment that merely quotes the marker mid-body does not
 count, because this repo's PRs are routinely about this script and its
 reviewers quote code (#86). Before skipping, each run retries the swap
-itself — three API calls, no review burned, no comment posted — so a
-transient failure heals on the next tick and the PR dequeues itself, while
-a persistent one stays skipped (#86).
+itself — three API calls, no review burned — so a transient failure heals
+on the next tick and the PR dequeues itself, while a persistent one stays
+skipped (#86). A retry that dequeues the PR leaves a comment saying so.
+That matters beyond tidiness: re-adding `in-review` by hand to a pinged PR
+does **not** get you a fresh review — the retry swaps it straight back off,
+and the comment is what stops that reversal being silent (#80, #89). The
+supported route to a fresh review was and remains `--pr N`. Under
+`--dry-run` the retry is reported, never made.
 The ping shows the exact REST hand-fix, not `gh pr edit`, because the
 escape hatch must not depend on the mechanism that fails silently; fixing
 the labels by hand takes the PR out of the queue, and `--pr N` forces a

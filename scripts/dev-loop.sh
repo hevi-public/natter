@@ -51,6 +51,9 @@
 #   stuck PR cannot pin the review stage while the ready queue starves (#84).
 #   Each later run retries the swap itself before skipping — three API calls,
 #   no review burned — so a transient failure heals on the next tick (#86).
+#   A retry that dequeues the PR says so in a comment, because it may be
+#   reverting a hand relabel (#80, #89); under --dry-run it is only reported,
+#   never made — dry-run reports, it never heals (#89).
 #
 #   The reviewer is always a fresh session; the fixer is always the same one.
 #   A red gate resumes the session that wrote the code, because it holds the
@@ -681,21 +684,49 @@ else
         CAND_NUM=$(printf '%s' "$CANDIDATES" | jq -r ".[$i].number")
         if pr_swap_already_pinged "$CAND_NUM"; then
             # One cheap retry of the swap itself before skipping — three API
-            # calls, no review burned, no comment posted. The ping fires on
-            # the FIRST bad tick, so without this a single blip would cost a
-            # mandatory hand-fix; with it a transient failure self-heals and
-            # the PR dequeues itself, while a persistent one stays skipped
-            # exactly as before (#86). rc=2 also dequeues — only the target
-            # label is missing, and the ping already carries that hand-fix.
+            # calls, no review burned. The ping fires on the FIRST bad tick,
+            # so without this a single blip would cost a mandatory hand-fix;
+            # with it a transient failure self-heals and the PR dequeues
+            # itself, while a persistent one stays skipped exactly as before
+            # (#86). rc=2 also dequeues — only the target label is missing,
+            # and the ping already carries that hand-fix.
+            #
+            # Under --dry-run the retry is reported, never made. The promise
+            # to write nothing is only useful if it is unconditional — "except
+            # when the write is the fix the ping asked for" is not a contract
+            # anyone investigating a stuck loop can rely on (#89).
+            if [ "$DRY_RUN" = "1" ]; then
+                if [ -n "$SWAP_PING_ADD" ]; then
+                    log "DRY RUN — would retry the stuck swap on PR #$CAND_NUM (in-review -> $SWAP_PING_ADD), then skip it"
+                else
+                    log "DRY RUN — would skip PR #$CAND_NUM (pinged, and its ping names no label to retry)"
+                fi
+                i=$(( i + 1 ))
+                continue
+            fi
             RETRY_RC=1
             if [ -n "$SWAP_PING_ADD" ]; then
                 swap_pr_labels "$CAND_NUM" "$SWAP_PING_ADD" in-review
                 RETRY_RC=$?
             fi
-            if [ "$RETRY_RC" -eq 0 ]; then
-                log "the stuck swap on PR #$CAND_NUM took on retry (in-review -> $SWAP_PING_ADD) — it has dequeued itself"
-            elif [ "$RETRY_RC" -eq 2 ]; then
-                log "the retry took 'in-review' off PR #$CAND_NUM though '$SWAP_PING_ADD' did not stick — it has left the queue"
+            if [ "$RETRY_RC" -eq 0 ] || [ "$RETRY_RC" -eq 2 ]; then
+                if [ "$RETRY_RC" -eq 0 ]; then
+                    log "the stuck swap on PR #$CAND_NUM took on retry (in-review -> $SWAP_PING_ADD) — it has dequeued itself"
+                    RETRY_OUTCOME="took: \`in-review\` came off and \`$SWAP_PING_ADD\` is on, so the hand-fix in the ping above is no longer needed"
+                else
+                    log "the retry took 'in-review' off PR #$CAND_NUM though '$SWAP_PING_ADD' did not stick — it has left the queue"
+                    RETRY_OUTCOME="half-took: \`in-review\` came off, so this PR has left the review queue, but \`$SWAP_PING_ADD\` did not stick — the ping above still shows the hand-fix for adding it"
+                fi
+                # The dequeue is a state change, and if `in-review` was put
+                # back by hand it was a human edit the retry just reverted —
+                # either way it gets a signal, not a silent swap (#80, #89).
+                # Bounded: a dequeued PR is never retried again. A failed
+                # comment changes nothing — the labels are already right.
+                gh_ pr comment "$CAND_NUM" --repo "$REPO" --body "@$MENTION the dev loop retried the label swap flagged in the ping above, and it $RETRY_OUTCOME.
+
+If you had re-added \`in-review\` by hand to ask for a fresh review, this retry is what undid it — on a pinged PR the loop always retries the swap instead of reviewing, so a relabel gets swapped straight back (#89). \`scripts/dev-loop.sh --pr $CAND_NUM\` is the way to force a fresh review." \
+                    >/dev/null 2>&1 \
+                    || log "could not comment the retry outcome on PR #$CAND_NUM — the labels changed anyway"
             else
                 log "skipping PR #$CAND_NUM — its label swap failed and was pinged already (--pr $CAND_NUM forces a review)"
             fi
