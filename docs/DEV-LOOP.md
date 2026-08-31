@@ -50,7 +50,7 @@ Useful variations:
 
 ```sh
 scripts/dev-loop.sh --issue 37          # skip the queue AND the review drain, take a specific issue
-scripts/dev-loop.sh --pr 52             # review a specific PR, whatever its labels
+scripts/dev-loop.sh --pr 52             # review a specific PR, whatever its labels or past pings
 scripts/dev-loop.sh --leash 600         # ten minutes instead of an hour
 DEV_LOOP_REVIEW_LEASH=900 scripts/dev-loop.sh   # a shorter leash for reviews (default 1800)
 DEV_LOOP_MAX_OPEN_PRS=8 scripts/dev-loop.sh
@@ -123,10 +123,18 @@ swaps `in-review` → `reviewed`, which is what stops the same PR being
 reviewed twice. The swap goes through the REST labels API (to which a PR is
 just an issue — `gh pr edit` failed this swap silently on every PR it ever
 touched, #79) and is verified by reading the labels back; if it does not
-take, the run says so in a comment on the PR and exits 1, because a PR still
-carrying `in-review` would be re-reviewed every tick while the ready queue
-starves behind it. Nothing is approved, fixed or merged; branch protection
-and Hevi still decide.
+take, the run says so in a comment on the PR and exits 1. That ping is
+posted **once**: it carries a hidden marker, and later runs that find the
+marker in the PR's comments skip the PR instead of re-reviewing it — the
+review and the ping are already there, so another run would only burn a
+review and grow the thread while the ready queue starves behind it (#84).
+The ping shows the exact REST hand-fix, not `gh pr edit`, because the
+escape hatch must not depend on the mechanism that fails silently; fixing
+the labels by hand takes the PR out of the queue, and `--pr N` forces a
+review past the marker. A swap that removed `in-review` but could not add
+`reviewed` is reported as exactly that — the PR has left the queue and only
+the marker label is missing, so nothing spins. Nothing is approved, fixed
+or merged; branch protection and Hevi still decide.
 
 The one non-negotiable is that **the reviewer is a fresh session** — a new
 session id, never a `--resume`. The red-gate retry above deliberately goes
@@ -142,7 +150,10 @@ If the reviewer produces nothing — killed by its leash, or it simply failed �
 the script posts a short comment saying so and swaps the PR's label to
 `needs-input` instead, so a PR that reliably breaks its reviewer cannot wedge
 the drain (the review stage runs before the ready queue, so an endlessly
-retried review would block all new work). Draft PRs are never picked up: a
+retried review would block all new work). If that swap fails too and the PR
+is still queued, it gets the same one-time ping-and-skip as above — without
+it, a PR that broke its reviewer *and* its label swap would burn a reviewer
+every tick forever. Draft PRs are never picked up: a
 draft is already flagged for Hevi, and reviewing a run that stopped early is
 reviewing half a thing.
 

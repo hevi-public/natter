@@ -41,7 +41,10 @@
 #   grabbing the same issue. The PR the loop opens now carries `in-review`
 #   itself — that label is the review stage's input queue, and swapping it
 #   to `reviewed` when the comment lands is what stops the same PR being
-#   reviewed twice.
+#   reviewed twice. A PR whose swap failed is pinged once and then skipped:
+#   the skip keys on the ping comment already sitting on the PR — not on
+#   local state, and not on another label whose own swap could fail — so one
+#   stuck PR cannot pin the review stage while the ready queue starves (#84).
 #
 #   The reviewer is always a fresh session; the fixer is always the same one.
 #   A red gate resumes the session that wrote the code, because it holds the
@@ -165,6 +168,12 @@ ensure_label() {
 # under which a PR is just an issue — same calls that demonstrably work for
 # the issue swaps — with errors kept, and the outcome judged by reading the
 # labels back. The read-back is the verdict; the writes are only attempts.
+#
+# The two failure modes are kept apart because they mean different things and
+# the ping must not claim one when the other happened (#84): 1 means $remove
+# is still on (or the read-back failed and nothing is provable) — the PR is
+# still queued and would be re-reviewed; 2 means $remove came off but $add
+# never landed — the PR has LEFT the queue and only the marker is missing.
 swap_pr_labels() {
     local pr=$1 add=$2 remove=$3 swap_log="$RUN_DIR/label-swap.log" labels
     gh_ api --method POST "repos/$REPO/issues/$pr/labels" -f "labels[]=$add" \
@@ -173,7 +182,10 @@ swap_pr_labels() {
     # of a PR that never carried in-review. The read-back below is the arbiter,
     # so the status is logged but not judged.
     gh_ api --method DELETE "repos/$REPO/issues/$pr/labels/$remove" >>"$swap_log" 2>&1
-    labels=$(gh_ api "repos/$REPO/issues/$pr/labels" --jq '[.[].name] | join(", ")' 2>>"$swap_log")
+    if ! labels=$(gh_ api "repos/$REPO/issues/$pr/labels" --jq '[.[].name] | join(", ")' 2>>"$swap_log"); then
+        log "LABEL SWAP UNVERIFIED on PR #$pr: the labels could not be read back — treating it as still queued"
+        return 1
+    fi
     case ", $labels," in
         *", $remove,"*)
             log "LABEL SWAP FAILED on PR #$pr: '$remove' is still on it (labels: $labels)"
@@ -181,8 +193,55 @@ swap_pr_labels() {
         *", $add,"*)
             return 0 ;;
     esac
-    log "LABEL SWAP FAILED on PR #$pr: '$add' did not stick (labels: ${labels:-unreadable})"
-    return 1
+    log "LABEL SWAP FAILED on PR #$pr: '$remove' came off but '$add' did not stick (labels: ${labels:-none})"
+    return 2
+}
+
+# One ping, then silence. When a swap leaves a PR stuck in the review queue,
+# later runs must not burn a full review run and two comments on it every
+# tick — visible is necessary but not sufficient, it also has to be bounded
+# (#84). The "already pinged" fact is derived from GitHub, not stored: the
+# marker below rides invisibly in the ping comment, and the skip greps the
+# PR's comments for it. No local state (labels-plus-comments stay the whole
+# state machine, and it survives a restart), and no dedicated label, whose
+# own swap could fail in exactly the way being handled here.
+SWAP_PING_MARKER='<!-- natter-dev-loop: label-swap-failed -->'
+
+# A read that fails errs toward reviewing — that is the status quo, and a
+# skip must never be the product of a network blip. The comments land in a
+# variable rather than a pipe: under pipefail, `grep -q` quitting on the
+# first match can SIGPIPE a still-paginating gh and turn a real match into
+# a nonzero pipeline status.
+pr_swap_already_pinged() {
+    local bodies
+    bodies=$(gh_ api --paginate "repos/$REPO/issues/$1/comments" --jq '.[].body' 2>/dev/null) || return 1
+    printf '%s' "$bodies" | grep -qF "$SWAP_PING_MARKER"
+}
+
+# The stuck-PR ping: what broke, the hand-fix, and the marker the skip keys
+# on. The hand-fix is the REST call the swap itself trusts — NOT `gh pr
+# edit`, which is the mechanism that no-ops silently on PR labels (#82); an
+# escape hatch must not depend on the thing that broke. $3 is the sentence
+# of context that differs by call site.
+ping_stuck_pr() {
+    local pr=$1 add=$2 lead=$3
+    {
+        printf '%s\n' "$SWAP_PING_MARKER"
+        printf '@%s %s\n\n' "$MENTION" "$lead"
+        printf 'This is the only ping: from the next run on, the loop skips this PR instead of reviewing it again, and gets on with other work (#84). Fix the labels by hand over REST — `gh pr edit` is the call that no-ops silently on PR labels (#82):\n\n'
+        printf '    gh api --method POST repos/%s/issues/%s/labels -f '"'"'labels[]=%s'"'"'\n' "$REPO" "$pr" "$add"
+        printf '    gh api --method DELETE repos/%s/issues/%s/labels/in-review\n\n' "$REPO" "$pr"
+        printf 'Then read them back — the failure mode here is a write that reports success and changes nothing:\n\n'
+        printf '    gh api repos/%s/issues/%s/labels --jq '"'"'.[].name'"'"'\n\n' "$REPO" "$pr"
+        printf 'To force a review despite this ping: `scripts/dev-loop.sh --pr %s`. Swap log: `%s/label-swap.log`\n' "$pr" "$RUN_DIR"
+    } > "$RUN_DIR/swap-failed.md"
+    if gh_ pr comment "$pr" --repo "$REPO" --body-file "$RUN_DIR/swap-failed.md" >/dev/null 2>&1; then
+        log "pinged PR #$pr — later runs will skip it until the labels are fixed"
+    else
+        # No marker landed, so the next run will re-review and re-try the
+        # ping — unbounded again, but only for as long as comments fail too.
+        log "pinging PR #$pr failed as well — it stays queued and will be retried"
+    fi
 }
 
 # ------------------------------------------------------------------------- lock
@@ -278,9 +337,28 @@ if [ -n "$FORCE_PR" ]; then
 elif [ -n "$FORCE_ISSUE" ]; then
     REVIEW_JSON=""   # --issue asks for that issue; do not hijack the run for a review
 else
-    REVIEW_JSON=$(gh_ pr list --repo "$REPO" --state open --limit 1 \
+    # Oldest queued PR that has NOT already been pinged for a stuck label
+    # swap. A pinged PR is skipped, not re-reviewed: its review and its ping
+    # are both on the PR already, so another run adds nothing but a burned
+    # review and a longer thread, and skipping lets the loop fall through to
+    # the ready queue and keep doing useful work (#84). --pr N overrides.
+    REVIEW_JSON=""
+    CANDIDATES=$(gh_ pr list --repo "$REPO" --state open --limit 20 \
         --search "label:in-review draft:false sort:created-asc" \
-        --json number,title,body,headRefName --jq '.[0]' 2>/dev/null)
+        --json number,title,body,headRefName 2>/dev/null) || CANDIDATES="[]"
+    N_CANDIDATES=$(printf '%s' "$CANDIDATES" | jq 'length' 2>/dev/null)
+    [ -z "$N_CANDIDATES" ] && N_CANDIDATES=0
+    i=0
+    while [ "$i" -lt "$N_CANDIDATES" ]; do
+        CAND_NUM=$(printf '%s' "$CANDIDATES" | jq -r ".[$i].number")
+        if pr_swap_already_pinged "$CAND_NUM"; then
+            log "skipping PR #$CAND_NUM — its label swap failed and was pinged already (--pr $CAND_NUM forces a review)"
+            i=$(( i + 1 ))
+            continue
+        fi
+        REVIEW_JSON=$(printf '%s' "$CANDIDATES" | jq -c ".[$i]")
+        break
+    done
 fi
 
 if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
@@ -373,22 +451,36 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
         } > "$RUN_DIR/review-final.md"
         if gh_ pr comment "$PR_NUM" --repo "$REPO" --body-file "$RUN_DIR/review-final.md" >/dev/null 2>&1; then
             log "review posted on PR #$PR_NUM"
-            if swap_pr_labels "$PR_NUM" reviewed in-review; then
+            swap_pr_labels "$PR_NUM" reviewed in-review
+            SWAP_RC=$?
+            if [ "$SWAP_RC" -eq 0 ]; then
                 log "PR #$PR_NUM dequeued (in-review -> reviewed)"
                 git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null
                 exit 0
             fi
-            # The review was delivered but the PR is still queued, so every
-            # future run would re-review it and the ready queue starves
-            # behind it. Say so where Hevi looks — comments demonstrably
-            # deliver even when label writes do not — and exit 1.
-            {
-                printf '@%s the review above was posted, but swapping this PR'"'"'s labels failed — the loop still sees it as waiting for review.\n\n' "$MENTION"
-                printf 'Until `in-review` comes off, every run re-reviews this PR and no new work starts (#79). Fix by hand:\n\n'
-                printf '    gh pr edit %s --repo %s --add-label reviewed --remove-label in-review\n\n' "$PR_NUM" "$REPO"
-                printf 'Swap log: `%s/label-swap.log`\n' "$RUN_DIR"
-            } > "$RUN_DIR/swap-failed.md"
-            gh_ pr comment "$PR_NUM" --repo "$REPO" --body-file "$RUN_DIR/swap-failed.md" >/dev/null 2>&1
+            if [ "$SWAP_RC" -eq 2 ]; then
+                # in-review came off, so the loop moves on by itself and
+                # nothing spins — only the `reviewed` marker is missing. The
+                # ping must say exactly that and no more: claiming "every run
+                # re-reviews this" here would be a stated fact about
+                # behaviour that is not true (#71).
+                {
+                    printf '@%s the review above was posted and this PR has left the review queue — but adding the `reviewed` label failed, so only that marker is missing.\n\n' "$MENTION"
+                    printf 'Nothing re-reviews this PR. Add the label by hand over REST (`gh pr edit` no-ops silently on PR labels, #82), then read it back:\n\n'
+                    printf '    gh api --method POST repos/%s/issues/%s/labels -f '"'"'labels[]=reviewed'"'"'\n' "$REPO" "$PR_NUM"
+                    printf '    gh api repos/%s/issues/%s/labels --jq '"'"'.[].name'"'"'\n\n' "$REPO" "$PR_NUM"
+                    printf 'Swap log: `%s/label-swap.log`\n' "$RUN_DIR"
+                } > "$RUN_DIR/swap-failed.md"
+                gh_ pr comment "$PR_NUM" --repo "$REPO" --body-file "$RUN_DIR/swap-failed.md" >/dev/null 2>&1
+            else
+                # The review was delivered but the PR is still queued. Say so
+                # where Hevi looks — comments demonstrably deliver even when
+                # label writes do not — exactly once: the marker in the ping
+                # makes every later run skip this PR instead of burning a
+                # review on it, and the ready queue keeps moving (#84).
+                ping_stuck_pr "$PR_NUM" reviewed \
+                    "the review above was posted, but swapping this PR's labels failed — \`in-review\` is still on it, and without this ping every run would re-review it while the ready queue starves (#79)."
+            fi
             git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null
             exit 1
         fi
@@ -411,8 +503,17 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
             "$RUN_DIR"
     } > "$RUN_DIR/review-failed.md"
     gh_ pr comment "$PR_NUM" --repo "$REPO" --body-file "$RUN_DIR/review-failed.md" >/dev/null 2>&1
-    swap_pr_labels "$PR_NUM" needs-input in-review \
-        || log "PR #$PR_NUM is still queued for review and will be retried — see label-swap.log"
+    swap_pr_labels "$PR_NUM" needs-input in-review
+    SWAP_RC=$?
+    if [ "$SWAP_RC" -eq 1 ]; then
+        # Still queued, so without a bound the next run would burn another
+        # reviewer on it AND retry this swap, forever. Same rule as the
+        # posted-review path: ping once, then skip (#84).
+        ping_stuck_pr "$PR_NUM" needs-input \
+            "on top of the failed review above, swapping this PR's labels failed too — \`in-review\` is still on it."
+    elif [ "$SWAP_RC" -eq 2 ]; then
+        log "PR #$PR_NUM left the review queue, but 'needs-input' did not stick — the comment above is the only flag"
+    fi
     git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null
     exit 1
 fi
