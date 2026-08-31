@@ -107,6 +107,13 @@ BOT_LOGIN=${DEV_LOOP_BOT_LOGIN:-hevi-claudebot}
 # logs, changeable without touching this repo (#92). Override deliberately,
 # never rely on it being absent.
 MODEL=${DEV_LOOP_MODEL:-opus}
+# The model the prompts tell the agent to give its subagents. Stated, not
+# inherited, for exactly the reason above one level down (#92, #99): a subagent
+# spawned without a model named picks up an ambient default that no log
+# records. Sonnet by default because delegated work is bulk and factual —
+# wide searches, log trawls, reading many files for one narrow answer — while
+# every judgement stays on $MODEL with the top-level agent.
+SUBAGENT_MODEL=${DEV_LOOP_SUBAGENT_MODEL:-sonnet}
 
 STATE_DIR="$HOME/Library/Application Support/natter-dev-loop"
 LOCK="$STATE_DIR/loop.lock"
@@ -457,6 +464,33 @@ run_leashed() {
     wait "$wpid" 2>/dev/null
     [ -f "$marker" ] && LEASH_FIRED=1
     return $rc
+}
+
+# How many subagents a run actually spawned (#99). The prompts now tell the
+# agents when to delegate; a claim like that is worth nothing unless the run
+# log says whether it happened, which is the #71 trap. So this counts the
+# stream rather than trusting the prompt, and reports 0 out loud — a run that
+# delegated nothing is a finding, not an absence of one.
+#
+# Counted per tool_use block, not by grepping for the name: the stream's init
+# event also lists tool and MCP server names, and a bare grep would score
+# those. Both `Agent` (current CLI) and `Task` (what it used to be called) are
+# counted, so a rename downgrades to a stale name in this comment rather than
+# to a permanent silent zero. Missing files and the half-written last line of
+# a stream whose agent was killed mid-write are both fine — jq's complaint
+# goes to /dev/null and every whole line before it still counts.
+count_subagents() {
+    local total=0 f n
+    for f in "$@"; do
+        [ -s "$f" ] || continue
+        n=$(jq -r 'select(.type == "assistant")
+                   | .message.content[]?
+                   | select(.type == "tool_use")
+                   | .name' "$f" 2>/dev/null \
+            | grep -cE '^(Agent|Task)$')
+        total=$(( total + n ))
+    done
+    printf '%s' "$total"
 }
 
 # ---------------------------------------------------------------- take the lock
@@ -814,6 +848,7 @@ if [ -n "$RESUME_PR" ]; then
         save_pr_session "$RESUME_PR" "$ISSUE"
     fi
 
+    log "subagents spawned: $(count_subagents "$RUN_DIR"/stream.jsonl "$RUN_DIR"/stream-attempt-*.jsonl)"
     log "resume of PR #$RESUME_PR finished: $MODE, agent exit $RC — transcript in $RUN_DIR"
     [ "$RC" -eq 0 ] && exit 0
     exit 1
@@ -962,6 +997,7 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
             -e "s|{{WORKTREE}}|$WT|g" \
             -e "s|{{REVIEW_PATH}}|$REVIEW_FILE|g" \
             -e "s|{{LEASH_MIN}}|$(( REVIEW_LEASH / 60 ))|g" \
+            -e "s|{{SUBAGENT_MODEL}}|$SUBAGENT_MODEL|g" \
             "$ROOT/scripts/dev-loop-review-prompt.md"
         # PR and issue text are concatenated, never interpolated — both are
         # arbitrary text and must not be able to reach the shell.
@@ -995,6 +1031,7 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
     REVIEW_RC=$?
     [ "$LEASH_FIRED" = "1" ] && log "LEASH FIRED after ${REVIEW_LEASH}s — the reviewer was killed"
     log "reviewer exited $REVIEW_RC after $(( $(date +%s) - STARTED ))s"
+    log "subagents spawned: $(count_subagents "$RUN_DIR"/stream.jsonl)"
 
     # A reviewer killed mid-thought may still have written the file — post
     # what exists. The script posts, never the agent, for the same reason the
@@ -1150,6 +1187,7 @@ LEASH_MIN=$(( LEASH / 60 ))
         -e "s|{{PR_BODY_PATH}}|$DEV_LOOP_PR_BODY|g" \
         -e "s|{{QUESTION_PATH}}|$DEV_LOOP_QUESTION|g" \
         -e "s|{{LEASH_MIN}}|$LEASH_MIN|g" \
+        -e "s|{{SUBAGENT_MODEL}}|$SUBAGENT_MODEL|g" \
         "$ROOT/scripts/dev-loop-prompt.md"
     # The issue text is concatenated, never interpolated into a command — an
     # issue body is arbitrary text and must not be able to reach the shell.
@@ -1247,6 +1285,10 @@ elif [ "$GATE_RC" -ne 0 ]; then
 fi
 
 [ "$GATE_RC" -eq 0 ] && log "gate GREEN" || log "gate RED: $GATE_NOTE"
+
+# Both attempts append to the same stream; the attempt files only exist on the
+# resume path. Glob both so this stays right if that ever changes.
+log "subagents spawned: $(count_subagents "$RUN_DIR"/stream.jsonl "$RUN_DIR"/stream-attempt-*.jsonl)"
 
 # ---------------------------------------------------------------- capture work
 

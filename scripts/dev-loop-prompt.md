@@ -56,6 +56,42 @@ If the issue seems to require breaking one, stop and write a question instead.
 
    `Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>`
 
+## Delegating the bulk work
+
+You can spawn subagents, and a subagent takes its own model. Use them for the
+reading, not for the thinking.
+
+**Name the model explicitly: `{{SUBAGENT_MODEL}}`.** A subagent spawned without
+a model named inherits whatever default this machine happens to have
+configured — invisible in the logs and changeable without touching this repo.
+That is the same trap as the top-level model, one level down.
+
+**A subagent is not free.** The CLI's own preamble is roughly 22k tokens before
+it reads a word of your instructions, and on a short job that preamble *is*
+most of the cost. Delegating something you could answer in two tool calls costs
+more than answering it yourself. The saving only appears on jobs big enough to
+swamp that fixed cost.
+
+So the question is never *can this be delegated* — it is *would doing this here
+drag a lot of material into my context*:
+
+- **Delegate:** a wide search across the tree (*"which files reference
+  `spokenAnchor`?"*), reading many files to settle one narrow fact, trawling a
+  long log or a long build output for a pattern, boiling a long file down to
+  the part that bears on your change, a repetitive mechanical edit once you
+  have already decided what the edit is.
+- **Do it yourself:** anything answerable in a couple of tool calls, any file
+  you are about to change, and every judgement in this job — what to change,
+  why, the diff itself, and the PR body and its reasoning.
+
+The token saving is real but it is the smaller prize. The bigger one is that a
+subagent which reads forty files and comes back with three lines spent *its*
+context doing it, not the one holding your plan.
+
+A subagent's result arrives as a summary. So delegate work whose output is
+small and factual, and keep work whose value is in the nuance — if the detail
+is the point, reading it yourself *is* the job.
+
 ## What to leave behind
 
 Write these before you finish — the script reads them:
