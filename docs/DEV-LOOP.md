@@ -124,10 +124,16 @@ reviewed twice. The swap goes through the REST labels API (to which a PR is
 just an issue — `gh pr edit` failed this swap silently on every PR it ever
 touched, #79) and is verified by reading the labels back; if it does not
 take, the run says so in a comment on the PR and exits 1. That ping is
-posted **once**: it carries a hidden marker, and later runs that find the
-marker in the PR's comments skip the PR instead of re-reviewing it — the
-review and the ping are already there, so another run would only burn a
-review and grow the thread while the ready queue starves behind it (#84).
+posted **once**: it opens with a hidden marker, and later runs that find a
+bot-authored comment *beginning* with the marker skip the PR instead of
+re-reviewing it — the review and the ping are already there, so another run
+would only burn a review and grow the thread while the ready queue starves
+behind it (#84). A comment that merely quotes the marker mid-body does not
+count, because this repo's PRs are routinely about this script and its
+reviewers quote code (#86). Before skipping, each run retries the swap
+itself — three API calls, no review burned, no comment posted — so a
+transient failure heals on the next tick and the PR dequeues itself, while
+a persistent one stays skipped (#86).
 The ping shows the exact REST hand-fix, not `gh pr edit`, because the
 escape hatch must not depend on the mechanism that fails silently; fixing
 the labels by hand takes the PR out of the queue, and `--pr N` forces a
