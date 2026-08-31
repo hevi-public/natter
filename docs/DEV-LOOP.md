@@ -55,6 +55,7 @@ scripts/dev-loop.sh --resume-pr 91      # bring back the session that implemente
 scripts/dev-loop.sh --leash 600         # ten minutes instead of an hour
 DEV_LOOP_REVIEW_LEASH=900 scripts/dev-loop.sh   # a shorter leash for reviews (default 1800)
 DEV_LOOP_MAX_OPEN_PRS=8 scripts/dev-loop.sh
+DEV_LOOP_MODEL=sonnet scripts/dev-loop.sh       # every agent the loop runs, one knob (default opus)
 ```
 
 To keep it running without typing the command each time:
@@ -103,7 +104,12 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
 5. Cuts `claude/issue-<N>-<slug>-<hex>` from `origin/main` into a worktree
    under `.claude/worktrees/`.
 6. Runs Claude Code headless in that worktree, on the prompt in
-   `scripts/dev-loop-prompt.md`, under a wall-clock leash.
+   `scripts/dev-loop-prompt.md`, under a wall-clock leash. The model is
+   always pinned (`DEV_LOOP_MODEL`, default `opus`) and logged next to the
+   session id — never inherited from whatever the machine has configured
+   (#92). The reviewer and the resume paths run on the same knob; if the
+   reviewer ever deserves a different model, that is a decision to make
+   loudly, not a configuration to drift into.
 7. Gates on `swift build` and `scripts/verify-narration.sh`.
 8. If the gate is red and leash remains, **resumes the same session** with the
    failure output. The agent that wrote the code holds the context for why it
@@ -180,8 +186,11 @@ writes a record keyed to the PR number, under
 ~/Library/Application Support/natter-dev-loop/sessions/pr-<N>.json
 ```
 
-— the session id, the worktree, the transcript path, and two git anchors:
-the branch head and the fork point from `origin/main` at the time. Then
+— the session id, the model it ran on, the worktree, the transcript path,
+and two git anchors: the branch head and the fork point from `origin/main`
+at the time. A warm resume runs on today's `DEV_LOOP_MODEL`; if that differs
+from the recorded model, the run logs the switch rather than making it
+silently (#92). Then
 
 ```sh
 scripts/dev-loop.sh --resume-pr 91              # bearings check, text only
