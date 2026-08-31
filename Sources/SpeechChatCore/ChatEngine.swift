@@ -301,19 +301,36 @@ public actor ChatEngine {
     /// into a metronome. An agent that is producing speech is audibly making
     /// progress and needs no cue at all.
     private static var thinkingCueGrace: Double { 4.0 * thinkingCueScale }
-    /// The wait BEFORE the turn has said anything gets a longer grace, because
-    /// it is the only quiet stretch that already has a cue of its own: `.sent`
-    /// fired at t=0 and still means "working". The repeat is only needed once
-    /// that has gone stale. Every LATER stretch gets the shorter grace, since
-    /// the last thing heard there was speech — which reads as "done, your
-    /// turn", the exact mistake natter#54 is about.
+    /// The wait BEFORE the turn has said anything is its own case, because it
+    /// is the only quiet stretch that already has a cue: `.sent` fired at t=0.
+    /// Every LATER stretch uses `thinkingCueGrace`, since the last thing heard
+    /// there was speech — which reads as "done, your turn", the exact mistake
+    /// natter#54 is about.
     ///
-    /// Measured, not guessed: probe runs put first-token-to-speech at 5.3s and
-    /// 12.1s. At 4.0s the ordinary turn cued every time, 1.3s before the reply
-    /// it was announcing — the metronome this grace exists to prevent, just
-    /// relocated to the head of the turn. 9.0s stays silent through the quick
-    /// turn and still speaks up well inside the slow one.
-    private static var thinkingCueFirstGrace: Double { 9.0 * thinkingCueScale }
+    /// natter#63: one cue for the whole of that wait, and it comes early. The
+    /// first ping and the start of the RHYTHM are separate numbers on purpose,
+    /// which is what lets the wait be covered without a metronome:
+    ///
+    /// - the ping lands at `thinkingCueFirstPing`, answering "did it hear me?"
+    ///   while that is still the open question;
+    /// - repeats hold off until `thinkingCueFirstRepeatAt`, so an ordinary turn
+    ///   gets exactly ONE, and usually not even that — `speechImminent` defers
+    ///   it when a sentence is already queued, and `stopWorking()` cuts it the
+    ///   moment the reply starts.
+    ///
+    /// Measured first-token-to-speech on this machine: 5.3 5.5 5.5 5.9 6.4 7.3
+    /// 7.3 9.4 12.1 seconds. At 9s (the #54 value) the ping reached only 2 of
+    /// those 9 turns, which is what #63 reported as "still the ambiguous gap".
+    /// At 5s it reaches all of them, and 11s leaves every wait under ~11s with
+    /// a single ping. Both are by-ear numbers and expected to move; the SPLIT
+    /// is the part that should not.
+    private static var thinkingCueFirstPing: Double { 5.0 * thinkingCueScale }
+    /// Kept as an absolute offset from the start of the stretch, not as "one
+    /// interval after the ping": expressed relatively, retuning
+    /// `thinkingCueInterval` downwards would quietly pull the second ping
+    /// forward and put the metronome back on ordinary turns — the two would
+    /// move together when the whole point is that they are independent.
+    private static var thinkingCueFirstRepeatAt: Double { 11.0 * thinkingCueScale }
     /// Slower than the approval hold cue's 2.5s on purpose. That one is a
     /// question being repeated; this one is a reassurance. "I'm fine, still
     /// working" must not press like "answer me".
@@ -1857,7 +1874,7 @@ public actor ChatEngine {
                     // `.sent` is still the most recent thing the user heard.
                     let heardSomething = turnAudioFinishedCount > 0
                     nextThinkingCueAt = Date().addingTimeInterval(
-                        heardSomething ? Self.thinkingCueGrace : Self.thinkingCueFirstGrace)
+                        heardSomething ? Self.thinkingCueGrace : Self.thinkingCueFirstPing)
                 }
                 // Two reasons to hold off, both deferrals rather than skips —
                 // the wait is still happening and still needs saying.
@@ -1903,8 +1920,22 @@ public actor ChatEngine {
                             thinkingCuesPlayed += 1
                             log("think cue \(thinkingCuesPlayed)\(late ? " (late rhythm)" : "")")
                         }
-                        nextThinkingCueAt = Date().addingTimeInterval(
-                            late ? Self.thinkingCueLateInterval : Self.thinkingCueInterval)
+                        // The pause after the FIRST ping of a pre-speech
+                        // stretch is longer than the rhythm, so that ping sits
+                        // alone: it covers the "did it hear me?" gap without
+                        // committing the turn to a metronome. `max` so this can
+                        // only ever delay the second ping, never rush it.
+                        let preSpeech = turnAudioFinishedCount == 0
+                        let nextIn: Double
+                        if late {
+                            nextIn = Self.thinkingCueLateInterval
+                        } else if preSpeech, thinkingCuesPlayed == 1 {
+                            nextIn = max(Self.thinkingCueInterval,
+                                         Self.thinkingCueFirstRepeatAt - quiet)
+                        } else {
+                            nextIn = Self.thinkingCueInterval
+                        }
+                        nextThinkingCueAt = Date().addingTimeInterval(nextIn)
                     }
                 }
             }

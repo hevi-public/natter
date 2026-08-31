@@ -9,9 +9,13 @@
 #
 #   ladder  — a long think MUST sound, at a steady spacing, and MUST escalate
 #             exactly once, after which the rhythm slows and never stops.
-#   silence — an ordinary quick turn MUST stay completely silent. This is the
-#             regression that would make the app unbearable to live with, and
-#             the whole reason the cue has a grace period.
+#   silence — an ordinary quick turn gets AT MOST ONE ping and never a repeat.
+#             A metronome on every turn is the regression that would make the
+#             app unbearable to live with, and it is what the split between the
+#             first ping and the start of the rhythm exists to prevent.
+#             (natter#54 asked for total silence here; natter#63 traded exactly
+#             one early ping for it, because 9s of nothing still read as the
+#             ambiguous gap the whole feature is about.)
 #
 # The ladder runs under SPEECHCHAT_THINK_CUE_SCALE, which compresses every
 # thinking-cue duration by one factor. That seam exists because the escalation
@@ -48,7 +52,8 @@ LOG="$SPEECHCHAT_DEBUG_LOG"
 # the shortest observed think clears. The tick is 250ms, so spacing below is
 # checked with that much quantization allowed.
 SCALE=0.1
-FIRST_GRACE=9.0
+FIRST_PING=5.0
+FIRST_REPEAT_AT=11.0
 INTERVAL=6.0
 LATE_AFTER=45.0
 LATE_INTERVAL=20.0
@@ -78,7 +83,7 @@ run() {
 }
 
 check() {
-  printf '%-30s %-11s' "$1" "$2"
+  printf '%-30s %-13s' "$1" "$2"
   case "$3" in
     ok) echo "ok" ;;
     skip) echo "INCONCLUSIVE" ;;
@@ -223,19 +228,33 @@ TURN=$(grep -c 'clde turnDone' "$SLICE")
 [ "$TURN" -ge 1 ] && check "turn completed" "$TURN" ok \
                   || check "turn completed" "$TURN" "want >= 1"
 
-# How long the agent actually made the user wait before saying anything. If it
-# exceeded the first grace then a cue is CORRECT, and this run simply did not
+# How long the agent actually made the user wait before saying anything. Past
+# FIRST_REPEAT_AT a second ping is CORRECT, so such a run simply did not
 # reproduce the ordinary case — a slow agent must not read as a code fault.
 WAIT=$(awk '/SEND /{t=$1} /play start/{print $1-t; exit}' "$SLICE")
-QUIET=$(grep -c 'think cue' "$SLICE")
+# Only actual plays: `deferred`, `cut` and `clear` are the other think-cue lines.
+PINGS=$(grep -cE 'think cue [0-9]|think cue late' "$SLICE")
 if [ -z "$WAIT" ]; then
-  check "stayed silent" "-" "the agent never spoke"
-elif awk -v w="$WAIT" -v g="$FIRST_GRACE" 'BEGIN{exit !(w < g)}'; then
-  [ "$QUIET" -eq 0 ] \
-    && check "stayed silent" "$(printf '%.1fs wait' "$WAIT")" ok \
-    || check "stayed silent" "$(printf '%.1fs wait' "$WAIT")" "want 0 cues — grace too short"
+  check "no repeats on a short turn" "-" "the agent never spoke"
+elif awk -v w="$WAIT" -v r="$FIRST_REPEAT_AT" 'BEGIN{exit !(w < r)}'; then
+  [ "$PINGS" -le 1 ] \
+    && check "no repeats on a short turn" "$PINGS ping/$(printf '%.1fs' "$WAIT")" ok \
+    || check "no repeats on a short turn" "$PINGS ping/$(printf '%.1fs' "$WAIT")" "want <= 1 — rhythm started too early"
 else
-  check "stayed silent" "$(printf '%.1fs wait' "$WAIT")" skip
+  check "no repeats on a short turn" "$(printf '%.1fs wait' "$WAIT")" skip
+fi
+
+# And when the ping does land, it must land early enough to be answering the
+# question the user actually has ("did it hear me?"), which is the whole of
+# natter#63. Cut cues count: the ping happened, the reply simply overtook it.
+FIRST=$(awk '/SEND /{t=$1} /think cue [0-9]|think cue late/{print $1-t; exit}' "$SLICE")
+if [ -z "$FIRST" ]; then
+  # Nothing sounded at all: correct whenever the reply beat the ping to it.
+  check "ping lands early" "none" skip
+else
+  near "$FIRST" "$FIRST_PING" 1.0 1.5 \
+    && check "ping lands early" "$(printf '%.1fs' "$FIRST")" ok \
+    || check "ping lands early" "$(printf '%.1fs' "$FIRST")" "want ~${FIRST_PING}s"
 fi
 
 echo
