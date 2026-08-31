@@ -14,6 +14,8 @@
 #   --resume-pr N  bring back the session that implemented PR N and give it
 #                  the task on stdin (default: a bearings check); degrades to
 #                  a fresh session, and says so, when the stored one is gone
+#   --leash SECONDS the agent's wall clock; under --resume-pr it sets the
+#                  resume leash (DEV_LOOP_FIX_LEASH) instead
 #
 # Exit status is the verdict:
 #   0  a PR was opened, a review posted or a resumed session finished clean,
@@ -110,6 +112,7 @@ DRY_RUN=0
 FORCE_ISSUE=""
 FORCE_PR=""
 RESUME_PR=""
+LEASH_SET=0     # --leash was typed, as opposed to LEASH holding its default
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -117,8 +120,8 @@ while [ $# -gt 0 ]; do
         --issue)    FORCE_ISSUE=${2:-}; shift ;;
         --pr)       FORCE_PR=${2:-}; shift ;;
         --resume-pr) RESUME_PR=${2:-}; shift ;;
-        --leash)    LEASH=${2:-}; shift ;;
-        -h|--help)  sed -n '2,68p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --leash)    LEASH=${2:-}; LEASH_SET=1; shift ;;
+        -h|--help)  sed -n '2,73p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)          echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
@@ -131,6 +134,11 @@ if [ -n "$RESUME_PR" ]; then
     if [ -n "$FORCE_ISSUE$FORCE_PR" ]; then
         echo "--resume-pr cannot be combined with --issue or --pr" >&2; exit 2
     fi
+    # A resume never reaches the implementing leash, so --leash would land on
+    # a variable this path never reads and be silently discarded — the usage
+    # line offers both flags together, so honour it: the flag someone typed
+    # governs the agent that actually runs (#94). The log line below says so.
+    if [ "$LEASH_SET" = "1" ]; then FIX_LEASH=$LEASH; fi
 fi
 
 # ---------------------------------------------------------------------- logging
@@ -479,6 +487,7 @@ if [ -n "$RESUME_PR" ]; then
     mkdir -p "$RUN_DIR"
     RUN_LOG="$RUN_DIR/run.log"
     log "resume requested for PR #$RESUME_PR"
+    [ "$LEASH_SET" = "1" ] && log "--leash ${LEASH}s applies to this resume (overriding DEV_LOOP_FIX_LEASH)"
     [ -n "$COLD_REASON" ] && log "warm resume is off the table: $COLD_REASON"
 
     # The branch outlives everything else in the record — recover it from
