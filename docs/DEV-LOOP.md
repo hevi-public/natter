@@ -56,6 +56,7 @@ scripts/dev-loop.sh --issue 37          # skip the queue AND the review drain, t
 scripts/dev-loop.sh --pr 52             # review a specific PR, whatever its labels or past pings
 scripts/dev-loop.sh --resume-pr 91      # bring back the session that implemented PR 91 (see below)
 scripts/dev-loop.sh --leash 600         # ten minutes instead of an hour
+scripts/dev-loop.sh --resume-pr 91 --leash 600  # ...and it sets the resume leash here
 DEV_LOOP_REVIEW_LEASH=900 scripts/dev-loop.sh   # a shorter leash for reviews (default 1800)
 DEV_LOOP_MAX_OPEN_PRS=8 scripts/dev-loop.sh
 DEV_LOOP_MODEL=sonnet scripts/dev-loop.sh       # every agent the loop runs, one knob (default opus)
@@ -196,9 +197,11 @@ writes a record keyed to the PR number, under
 
 — the session id, the model it ran on, the worktree, the transcript path,
 and two git anchors: the branch head and the fork point from `origin/main`
-at the time. A warm resume runs on today's `DEV_LOOP_MODEL`; if that differs
-from the recorded model, the run logs the switch rather than making it
-silently (#92). Then
+at the time. It names **two** sessions, not one: whichever session last did
+work on the PR, and the session that authored it, each with its own
+transcript path and its own anchors (#94). A warm resume runs on today's
+`DEV_LOOP_MODEL`; if that differs from the recorded model, the run logs the
+switch rather than making it silently (#92). Then
 
 ```sh
 scripts/dev-loop.sh --resume-pr 91              # bearings check, text only
@@ -206,8 +209,10 @@ scripts/dev-loop.sh --resume-pr 91 < task.md    # a real task, e.g. a review com
 ```
 
 brings that session back in its kept worktree, under its own leash
-(`DEV_LOOP_FIX_LEASH`, default 1800s). Two decisions live here on purpose,
-decided now rather than discovered on the first stale session:
+(`DEV_LOOP_FIX_LEASH`, default 1800s — or `--leash SECONDS`, which under
+`--resume-pr` sets that leash rather than the implementing one it would
+otherwise land on unread). Three decisions live here on purpose, decided
+now rather than discovered on the first stale session:
 
 - **A resumed agent's memory is a snapshot.** `main` may have moved, other
   PRs may have merged — but re-reading the whole tree to be safe would burn
@@ -218,21 +223,43 @@ decided now rather than discovered on the first stale session:
   stdin it runs a bearings check instead — describe the PR, re-read what
   moved, say whether the PR still holds — so `--resume-pr N` alone is a
   safe end-to-end probe of a record.
-- **Sessions do not live forever, and the fallback is decided up front.** A
-  missing record, a removed worktree, a lost transcript, or a resume that
+- **A truncated list is never presented as a complete one.** Both lists in
+  the briefing are capped — 20 unseen commits, 100 changed files — and the
+  files one used to end "files not listed are as you remember them". Past
+  the cap that inverts a truncation into a false guarantee, and *"resume
+  days later"* is exactly the regime where `main` has moved a lot. So the
+  cap now announces itself: the full count, how many are hidden, and, when
+  it bites, the opposite instruction — your picture of `main` is broadly
+  stale, re-read before trusting anything outside this branch. The complete
+  file list is written to `moved-since-fork.txt` in the run directory and
+  the briefing points at it (#94).
+- **Sessions do not live forever, so the resume is a fallback chain.** The
+  latest session first, then the author's, then cold. Re-anchoring to the
+  latest session alone would be wrong in one direction — a single startup
+  blip permanently retires the author, and every later resume reaches the
+  stand-in instead of the agent holding the *why*. Keeping only the author
+  would be wrong in the other — a stand-in that then did real work holds
+  context the author lacks. Keeping both makes a transient failure a retry,
+  the same instinct as the swap retry in #86. A missing record, a removed
+  worktree, a lost transcript, empty anchors in the record, or a resume that
   dies at startup (and only at startup — a task that failed mid-flight is
-  never rerun by a stranger) all degrade to a **cold start**: a fresh
-  session in the (recut, if need be) worktree, grounded in the issue, the
-  PR body and the diff, and told to say plainly in anything that reaches
-  the PR that it started cold. Worse than the author answering, but not
-  broken, and never silent. The run writes `resume-mode.txt` — `warm`, or
-  `cold` plus the reason — for the fix stage to relay into its PR comment.
+  never rerun by a stranger) take the chain to its next link, and running
+  out of links degrades to a **cold start**: a fresh session in the (recut,
+  if need be) worktree, grounded in the issue, the PR body and the diff, and
+  told to say plainly in anything that reaches the PR that it started cold.
+  Worse than the author answering, but not broken, and never silent. The run
+  writes `resume-mode.txt` — first word `warm` or `cold`, then which session
+  answered and why — for the fix stage to relay into its PR comment.
 
 After the run, the record is re-anchored to whichever session just ran —
 warm or cold — since that one now holds the freshest context, and the next
-`--resume-pr` reaches it warm. This mode writes nothing to GitHub; when the
-real fix stage arrives it will call this machinery and own the
-comment/push/label half itself.
+`--resume-pr` reaches it warm. The author it displaces is kept beside it as
+the fallback, never overwritten. Each attempt that failed leaves its own
+`stream-attempt-N.jsonl`, `agent-stderr-attempt-N.log` and
+`prompt-attempt-N.md` in the run directory, so a chain that walked two links
+is readable afterwards rather than interleaved. This mode writes nothing to
+GitHub; when the real fix stage arrives it will call this machinery and own
+the comment/push/label half itself.
 
 ## Labels are the state machine
 
