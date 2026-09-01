@@ -21,7 +21,8 @@
 # Exit status is the verdict:
 #   0  a PR was opened, a review posted or a resumed session finished clean,
 #      or there was nothing to do — the queue is empty, the PR cap is hit,
-#      or another run holds the lock
+#      or another run holds the lock. Those three want opposite responses
+#      from a human, so each says which it was: see noop() (#117)
 #   1  stopped early and flagged for Hevi — a DRAFT PR (leash fired, or the
 #      gate stayed red), a run that produced no commits, or a review, a label
 #      swap or a push that could not be delivered
@@ -124,6 +125,7 @@ SUBAGENT_MODEL=${DEV_LOOP_SUBAGENT_MODEL:-sonnet}
 
 STATE_DIR="$HOME/Library/Application Support/natter-dev-loop"
 LOCK="$STATE_DIR/loop.lock"
+NOOP_FILE="$STATE_DIR/last-noop"   # why the last run picked nothing up — see noop()
 SESSION_DIR="$STATE_DIR/sessions"  # one record per PR — see save_pr_session
 LOG_ROOT="$HOME/Library/Logs/natter-dev-loop"
 
@@ -140,7 +142,7 @@ while [ $# -gt 0 ]; do
         --pr)       FORCE_PR=${2:-}; shift ;;
         --resume-pr) RESUME_PR=${2:-}; shift ;;
         --leash)    LEASH=${2:-}; LEASH_SET=1; shift ;;
-        -h|--help)  sed -n '2,78p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)  sed -n '2,79p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)          echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
@@ -171,6 +173,24 @@ log() {
     return 0
 }
 fail() { log "ABORT: $*"; exit 2; }
+
+# The three ways a run ends without picking anything up — the ready queue is
+# empty, the open-PR cap is hit, another run holds the lock — all exit 0, and
+# all of them used to print a line a watcher relayed as "nothing ready". They
+# are not the same situation: they ask a human to bless an issue, to merge a
+# PR, or to wait, and the cap one is self-masking because it engages exactly
+# when there IS a backlog to look at (#117). So each names itself.
+#
+# The line is also left in $NOOP_FILE, because dev-loop-watch.sh has no other
+# way to tell the three apart: the exit status cannot (all three are 0) and
+# neither can its run-directory count (none of them makes one). One line,
+# overwritten, cleared at the top of every run so a stale reason is never
+# relayed as a fresh one.
+noop() {
+    log "nothing picked up: $*"
+    printf '%s\n' "$*" > "$NOOP_FILE" 2>/dev/null
+    return 0
+}
 
 # Every GitHub write goes out as hevi-claudebot, so the loop's work is
 # distinguishable from Hevi's own in the history. gh reads GH_TOKEN.
@@ -472,7 +492,10 @@ take_lock() {
         echo $$ > "$LOCK/pid"
         return 0
     fi
-    log "another run has held the lock for ${age}s — nothing to do"
+    # No ready count here, unlike the cap path below: this run is getting out
+    # of the way before it has spoken to GitHub at all, and the answer to
+    # "what should I do" is "wait" whatever the queue holds.
+    noop "another run has held the lock for ${age}s — wait for it to finish"
     return 1
 }
 
@@ -534,6 +557,11 @@ count_subagents() {
 }
 
 # ---------------------------------------------------------------- take the lock
+
+# Whatever the last run's reason was, it is not this one's. Cleared before the
+# first path that can write it, so the watcher never relays a stale line as if
+# it described this tick.
+rm -f "$NOOP_FILE"
 
 take_lock || exit 0
 LOCK_HELD=1
@@ -1222,9 +1250,48 @@ fi
 
 # ------------------------------------------------------------------- pick a job
 
+# How many issues are sitting in the queue. "The queue is empty" and "the queue
+# has four items it cannot start" are the difference between going to bed and
+# clearing a backlog (#117), so the cap's message has to carry the number.
+#
+# gh wants a limit, so 100 is asked for and a result that reaches it is
+# reported as "100+" rather than as a flat hundred that reads like a total
+# (#84). A query that fails answers "?" and not "0": saying the queue is empty
+# because GitHub did not reply is the same class of confidently wrong statement
+# this whole change is about.
+ready_count() {
+    local n
+    n=$(gh_ issue list --repo "$REPO" --state open --limit 100 \
+            --search "label:ready" --json number --jq 'length' 2>/dev/null) || n=""
+    case "$n" in
+        ''|*[!0-9]*) printf '?' ;;
+        100)         printf '100+' ;;
+        *)           printf '%s' "$n" ;;
+    esac
+}
+
+# The count as a phrase, with the singular and the two non-numbers spelled out
+# rather than pasted into a sentence that assumes a plural count.
+ready_phrase() {
+    case "$1" in
+        '?') printf 'ready queue size unknown, the GitHub query failed' ;;
+        0)   printf 'nothing waiting in ready' ;;
+        1)   printf '1 issue waiting in ready' ;;
+        *)   printf '%s issues waiting in ready' "$1" ;;
+    esac
+}
+
 OPEN_PRS=$(gh_ pr list --repo "$REPO" --state open --json number --jq 'length' 2>/dev/null || echo 0)
 if [ "$OPEN_PRS" -ge "$MAX_OPEN_PRS" ]; then
-    log "$OPEN_PRS open PRs, cap is $MAX_OPEN_PRS — not picking up new work"
+    # Both numbers, together: the cap alone reads as "the loop is idle", and
+    # the count alone does not say what is stopping it. Side by side they name
+    # the next action.
+    READY=$(ready_count)
+    if [ "$READY" = "0" ]; then
+        noop "$OPEN_PRS/$MAX_OPEN_PRS open PRs (cap DEV_LOOP_MAX_OPEN_PRS), and $(ready_phrase "$READY") — nothing to start even if the cap lifted"
+    else
+        noop "$OPEN_PRS/$MAX_OPEN_PRS open PRs (cap DEV_LOOP_MAX_OPEN_PRS) — $(ready_phrase "$READY"); review and merge, or raise the cap"
+    fi
     exit 0
 fi
 
@@ -1238,7 +1305,14 @@ else
 fi
 
 if [ -z "$ISSUE_JSON" ] || [ "$ISSUE_JSON" = "null" ]; then
-    log "nothing labelled ready — nothing to do"
+    # --issue N lands here too when the issue cannot be read, and "nothing
+    # labelled ready" was a plainly false description of that: the queue was
+    # never consulted.
+    if [ -n "$FORCE_ISSUE" ]; then
+        noop "issue #$FORCE_ISSUE could not be read from $REPO — check the number, and that the token can see it"
+    else
+        noop "the ready queue is empty — $OPEN_PRS/$MAX_OPEN_PRS open PRs, so there is room; bless an issue with 'ready'"
+    fi
     exit 0
 fi
 
