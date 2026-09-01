@@ -30,6 +30,16 @@ let package = Package(
                 ])
             ]
         ),
+        // Regression harness for issue #31 (runaway SwiftUI layout loop).
+        // A target rather than a loose script so it cannot silently rot: it
+        // mirrors ChatView's modifier stack, so it must keep compiling
+        // alongside it. Run via scripts/verify-layout-loop.sh.
+        .executableTarget(
+            name: "LayoutLoopProbe",
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
         // SwiftUI app (macOS) over the same core.
         .executableTarget(
             name: "SpeechChatApp",
