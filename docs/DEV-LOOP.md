@@ -72,8 +72,9 @@ scripts/dev-loop-watch.sh --max-runs 3             # do three issues, then stop
 ```
 
 The watcher runs the loop in a terminal you can see, prints a timestamped
-line per tick — including "nothing ready", so a quiet terminal is
-distinguishable from a wedged one — and **dies when the window closes**.
+line per tick — including the ticks that pick nothing up, so a quiet terminal
+is distinguishable from a wedged one, and saying *which* kind of nothing it
+was (see the exit-status section below) — and **dies when the window closes**.
 That is a feature: the launchd timer is the step that removes the human from
 the room, and it is gated on isolation (#65) and on the failure paths having
 fired at least once while someone was watching. Ctrl-C stops it immediately,
@@ -90,6 +91,28 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
 | `1` | stopped early and flagged for Hevi — a **draft** PR (leash fired, or the gate stayed red), a run that produced no commits, or a review, a label swap or a push that could not be delivered |
 | `2` | the script itself failed — bad arguments, preflight, or a step it depends on, like creating the worktree; never the agent's work |
 
+The three no-op cases under `0` share a status but not a meaning, so each one
+names itself in the output — and in the watcher's line, which is where it actually gets read:
+
+| what it prints | what happened | what to do |
+|---|---|---|
+| `nothing picked up: the ready queue is empty — 3/5 open PRs, so there is room; bless an issue with 'ready'` | the queue is genuinely empty | bless an issue |
+| `nothing picked up: 5/5 open PRs (cap DEV_LOOP_MAX_OPEN_PRS) — 1 issue waiting in ready; review and merge, or raise the cap` | the cap is refusing the pickup | review and merge, or raise the cap |
+| `nothing picked up: another run has held the lock for 412s — wait for it to finish` | another run is going | wait |
+
+The cap line carries both numbers on purpose. The cap engages exactly when
+there is a backlog worth looking at, so a bare "nothing ready" there is
+self-masking: it reports the one state that means *there is nothing for you to
+do* at the moment there is most (#117). `5/5` says what is stopping it and `1
+issue waiting in ready` says what it costs. A queue query that fails says so
+rather than reporting an empty queue.
+
+`dev-loop.sh` leaves that line in `~/Library/Application Support/natter-dev-loop/last-noop`
+and `dev-loop-watch.sh` relays it verbatim. The watcher needs the file because
+it has nothing else to go on: all three exit `0`, and none of them creates the
+run directory the watcher counts pickups with. It is cleared at the top of
+every run, so a stale reason is never relayed as a fresh one.
+
 ## What a run does
 
 1. Takes a global lock. One lock for the machine, not one per issue — the audio
@@ -102,7 +125,8 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
    fanning out. This check deliberately comes before the open-PR cap:
    reviewing is how the queue drains, so it keeps running exactly when the
    cap is refusing new pickups.
-3. Stops if there are already `DEV_LOOP_MAX_OPEN_PRS` (5) open PRs.
+3. Stops if there are already `DEV_LOOP_MAX_OPEN_PRS` (5) open PRs, saying so
+   with the count and the queue depth beside it rather than as "nothing ready".
 4. Takes the **oldest** open issue labelled `ready`, so the order you bless
    issues in is the order they get done. Immediately swaps `ready` for
    `in-progress` — that claim is what stops a second run taking the same issue.

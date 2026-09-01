@@ -23,6 +23,11 @@
 # line per tick (a quiet terminal must be distinguishable from a wedged one),
 # an interruptible sleep, and a stop on repeated *script* failure — an agent
 # producing a draft PR is a normal outcome and the loop carries on.
+#
+# A tick that picks nothing up says WHY. An empty queue, a hit PR cap and a
+# held lock ask for three opposite responses — bless an issue, merge a PR,
+# wait — and one "nothing ready" for all three reads as idle when the loop is
+# blocked (#117). Same principle as the timestamped line, one level finer.
 
 set -uo pipefail
 
@@ -44,13 +49,14 @@ MAX_RUNS=""
 
 STATE_DIR="$HOME/Library/Application Support/natter-dev-loop"
 LOCK="$STATE_DIR/loop.lock"
+NOOP_FILE="$STATE_DIR/last-noop"   # dev-loop.sh's reason for picking nothing up
 LOG_ROOT="$HOME/Library/Logs/natter-dev-loop"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --interval) INTERVAL=${2:-}; shift ;;
         --max-runs) MAX_RUNS=${2:-}; shift ;;
-        -h|--help)  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)  sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)          echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
@@ -114,7 +120,7 @@ while :; do
     # GitHub calls) on top of it. A lock older than the leash is abandoned;
     # run anyway and let dev-loop.sh steal it, as it knows how.
     if [ -d "$LOCK" ] && AGE=$(lock_age) && [ "$AGE" -le "$LEASH" ]; then
-        log "tick $TICK: another run has held the lock for ${AGE}s — skipping"
+        log "tick $TICK: nothing picked up: another run has held the lock for ${AGE}s — wait for it to finish"
     else
         BEFORE=$(run_dirs)
         "$LOOP"
@@ -151,7 +157,17 @@ while :; do
                     exit 0
                 fi
             else
-                log "tick $TICK: nothing ready"
+                # Nothing was picked up. Which of the three reasons it was
+                # cannot be read off the exit status (all three are 0) or off
+                # the run-directory count (none of them makes one), so
+                # dev-loop.sh leaves it in $NOOP_FILE and this relays it
+                # verbatim — one wording to keep true, not two that drift.
+                REASON=$(head -n 1 "$NOOP_FILE" 2>/dev/null)
+                if [ -n "$REASON" ]; then
+                    log "tick $TICK: nothing picked up: $REASON"
+                else
+                    log "tick $TICK: nothing picked up, and no reason was recorded — see the loop's output above"
+                fi
             fi
         fi
     fi
