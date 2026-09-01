@@ -51,8 +51,8 @@
 #   twice. Which label it swaps to is the reviewer's verdict: a one-word
 #   file the reviewer writes and the script reads, so `reviewed` means
 #   "nothing blocks" rather than merely "a review happened". A judgement
-#   call goes to `needs-decision`, a defect to `needs-input` (until the fix
-#   stage, #90, exists to take it), and a verdict that is missing, empty or
+#   call goes to `needs-decision`, a defect to `fixing` — the fix stage's own
+#   queue, one stage up — and a verdict that is missing, empty or
 #   unrecognised is read as the judgement call — never as clean, because
 #   the failure has to land on a human and not on "merge me" (#80, #104).
 #   A PR whose swap failed is pinged once and then skipped:
@@ -66,10 +66,25 @@
 #   never made — dry-run reports, it never heals (#89).
 #
 #   The reviewer is always a fresh session; the fixer is always the same one.
-#   A red gate resumes the session that wrote the code, because it holds the
-#   context for why the code looks that way. A review has to come from a
-#   session holding none of that context, or it is the author marking its
-#   own homework. Same rule, pointed in opposite directions.
+#   A red gate resumes the session that wrote the code, and so does a fix
+#   round days later, because it holds the context for why the code looks that
+#   way. A review has to come from a session holding none of that context, or
+#   it is the author marking its own homework. Same rule, pointed in opposite
+#   directions.
+#
+#   The review/fix cycle is capped, not run to convergence. Two fix rounds —
+#   three reviews — and then the loop stops, labels the PR `needs-input` and
+#   says the cycle was exhausted. Two agents can disagree indefinitely and
+#   neither gets tired; three reviews of one PR have already produced three
+#   verdicts here, one contradicting the other two. Each round costs an agent
+#   run AND a review run, so unbounded means unbounded spend, and a change
+#   that is not right after two attempts is usually a change whose ISSUE was
+#   wrong — a human problem, not a fixing one. The count is derived from
+#   GitHub rather than stored: the loop's own review comments on a PR ARE the
+#   round number, so there is no counter to fall out of step and no extra
+#   label whose swap could fail, and it survives a restart (#88, #90). A
+#   `QUESTION` verdict never enters the cycle at all — no amount of agent
+#   effort resolves a preference.
 #
 #   The implementing session outlives its run. When the PR opens, its session
 #   id, worktree and two git anchors are written to a per-PR record, because
@@ -145,7 +160,7 @@ while [ $# -gt 0 ]; do
         --pr)       FORCE_PR=${2:-}; shift ;;
         --resume-pr) RESUME_PR=${2:-}; shift ;;
         --leash)    LEASH=${2:-}; LEASH_SET=1; shift ;;
-        -h|--help)  sed -n '2,78p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)  sed -n '2,100p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)          echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
@@ -397,6 +412,30 @@ count_reviews() {
     # back to the safe reading rather than to "no reviews yet".
     [ -n "$n" ] || return 1
     printf '%s' "$n"
+}
+
+# The newest review the loop posted on a PR, marker line stripped. This is the
+# fix stage's input: the findings the fixer has to answer, in the reviewer's
+# own words rather than a summary of them. Same authorship-and-first-line test
+# as the count, for the same reason — a comment quoting a review must not be
+# able to become one (#86). Prints nothing and returns 1 if there is none.
+latest_review_body() {
+    local comments body
+    comments=$(gh_ api --paginate "repos/$REPO/issues/$1/comments" 2>/dev/null) || return 1
+    # last, not first: a PR in its second round has two reviews on it, and the
+    # one being answered is the one that just landed. --paginate emits one
+    # array per page and the API orders comments oldest-first, so -s folds the
+    # pages into one list before `last` picks from it — a per-page `last`
+    # would emit one candidate per page and the newest would not be the one
+    # that survived.
+    body=$(printf '%s' "$comments" | jq -rs \
+        --arg marker "$REVIEW_MARKER" --arg bot "$BOT_LOGIN" \
+        '(add // []) | [.[] | select((.user.login == $bot) and (.body | startswith($marker)))]
+         | last | .body // empty' \
+        2>/dev/null) || return 1
+    [ -n "$body" ] || return 1
+    printf '%s' "$body" | grep -v -F -x "$REVIEW_MARKER"
+    return 0
 }
 
 # --------------------------------------------------------------- session record
@@ -1166,6 +1205,277 @@ If you had re-added \`$SWAP_PING_REMOVE\` by hand to ask for another pass, this 
     break
     done
 }
+
+# ------------------------------------------------------------------- fix stage
+
+# The other half of the review cycle (#90). A review that found something
+# blocking labels the PR `fixing`; this stage takes it off that queue, wakes
+# the session that WROTE the code, hands it the review, and puts the result
+# back on `in-review` for another look.
+#
+# It resumes rather than starting fresh, which is the exact inverse of the
+# reviewer rule one stage down, and both directions matter: the reviewer must
+# not remember writing the code or it defends it, and the fixer must, or it
+# re-derives from scratch the reasoning that produced the shape being
+# criticised. When the session cannot be woken the round still runs, cold —
+# and says so in the comment, because a stranger's answer must never be
+# dressed up as the author's (#67).
+#
+# It drains BEFORE the review stage. A PR on `fixing` has a review already
+# spent on it and is waiting on nothing but this; a PR on `in-review` is
+# waiting for work not yet begun. Finishing what is in flight before starting
+# more is the same rule that puts the review stage ahead of the ready queue.
+# Nothing starves: a fix round consumes its own `fixing` label, so the queue
+# it drains is one it cannot refill.
+#
+# The rounds are capped in the review stage, not here — the count lives on the
+# reviews, and the stage that posts one is the stage that can see the count
+# change. This stage runs whatever reached its queue.
+
+if [ -n "$FORCE_PR" ] || [ -n "$FORCE_ISSUE" ]; then
+    FIX_JSON=""   # a forced review or a forced issue is not a fix round
+else
+    select_queued_pr fixing fixing
+    FIX_JSON=$QUEUE_JSON
+fi
+
+if [ -n "$FIX_JSON" ] && [ "$FIX_JSON" != "null" ]; then
+    FIX_PR=$(printf '%s' "$FIX_JSON"    | jq -r '.number')
+    FIX_TITLE=$(printf '%s' "$FIX_JSON" | jq -r '.title')
+    FIX_HEAD=$(printf '%s' "$FIX_JSON"  | jq -r '.headRefName')
+
+    if [ "$DRY_RUN" = "1" ]; then
+        log "DRY RUN — would run a fix round on PR #$FIX_PR: $FIX_TITLE"
+        log "  branch $FIX_HEAD   leash ${FIX_LEASH}s   cap ${MAX_FIX_ROUNDS} round(s)"
+        exit 0
+    fi
+
+    # The findings, before anything else is set up: a fix round with nothing
+    # to fix is not a round, and finding that out after waking a session and
+    # cutting a worktree wastes both.
+    FIX_TMP=$(mktemp -d -t dev-loop-fix)
+    if ! latest_review_body "$FIX_PR" > "$FIX_TMP/review.md" || [ ! -s "$FIX_TMP/review.md" ]; then
+        log "PR #$FIX_PR is labelled fixing but carries no loop review to answer — flagging it"
+        gh_ pr comment "$FIX_PR" --repo "$REPO" --body "@$MENTION this PR is labelled \`fixing\`, but the loop cannot find a review of its own on it to answer — so there is nothing for a fix round to act on, and it has been moved to \`needs-input\` rather than run blind (#90).
+
+If the label was added by hand, \`scripts/dev-loop.sh --pr $FIX_PR\` posts a review first; the fix round then follows from that review's verdict." >/dev/null 2>&1
+        swap_pr_labels "$FIX_PR" needs-input fixing
+        [ "$?" -eq 1 ] && ping_stuck_pr "$FIX_PR" needs-input \
+            "this PR is labelled \`fixing\` with no loop review to answer, and swapping the label off failed too." fixing
+        rm -rf "$FIX_TMP"
+        exit 1
+    fi
+
+    # Has a human pushed to this branch? The loop's own commits carry the
+    # ambient git identity, so the author of a commit says nothing about who
+    # made it — but the session record's head_sha is the tip the loop itself
+    # last pushed, so a branch that has moved past it moved outside the loop.
+    # Leave those alone: a fix round would commit on top of someone else's
+    # work, and the review that follows would review it (#90).
+    #
+    # No record means no answer, and no answer is not evidence of a push. The
+    # round proceeds, and the comment says the check could not be made rather
+    # than implying it passed.
+    FIX_RECORD="$SESSION_DIR/pr-$FIX_PR.json"
+    FIX_KNOWN_HEAD=$(jq -r '.head_sha // empty' "$FIX_RECORD" 2>/dev/null)
+    FIX_PR_HEAD=$(gh_ pr view "$FIX_PR" --repo "$REPO" --json headRefOid --jq '.headRefOid' 2>/dev/null)
+    FIX_PUSH_NOTE=""
+    if [ -n "$FIX_KNOWN_HEAD" ] && [ -n "$FIX_PR_HEAD" ] && [ "$FIX_KNOWN_HEAD" != "$FIX_PR_HEAD" ]; then
+        log "PR #$FIX_PR has moved past the tip the loop pushed ($FIX_KNOWN_HEAD -> $FIX_PR_HEAD) — not fixing over someone else's commits"
+        gh_ pr comment "$FIX_PR" --repo "$REPO" --body "@$MENTION a review of this PR found something blocking, but the branch has commits on it that the dev loop did not push — \`$FIX_KNOWN_HEAD\` is the last tip it knows about, and \`$FIX_PR_HEAD\` is the tip now.
+
+So the loop has left it alone rather than committing on top of your work, and moved it to \`needs-input\`. Put \`in-review\` back on it to ask for a fresh review of what is there now (#90)." >/dev/null 2>&1
+        swap_pr_labels "$FIX_PR" needs-input fixing
+        [ "$?" -eq 1 ] && ping_stuck_pr "$FIX_PR" needs-input \
+            "this PR has commits the loop did not push, so it skipped the fix round — and swapping the label off failed too." fixing
+        rm -rf "$FIX_TMP"
+        exit 1
+    fi
+    [ -z "$FIX_KNOWN_HEAD" ] && FIX_PUSH_NOTE="The loop has no record of the tip it last pushed for this PR, so it could not check whether anything else has been pushed to the branch."
+
+    # Which round this is, for the fixer and for the comment. The reviews are
+    # the count (#90); one has already been posted for the finding being
+    # answered, so this round is that number.
+    FIX_ROUND=$(count_reviews "$FIX_PR")
+    [ -z "$FIX_ROUND" ] && FIX_ROUND="?"
+    log "fix round $FIX_ROUND of $MAX_FIX_ROUNDS on PR #$FIX_PR: $FIX_TITLE"
+
+    # The fixer's own account of what it did, for the comment below. Same
+    # shape as DEV_LOOP_PR_BODY: the agent writes a file, the script posts it.
+    # Exported here so it is in the environment claude is launched with, three
+    # frames down inside resume_pr_session.
+    export DEV_LOOP_FIX_NOTE="$FIX_TMP/fix-note.md"
+
+    {
+        printf 'A review of PR #%s found something blocking, and you are being brought back to answer it. This is **fix round %s of at most %s** — after the cap the loop stops and hands the PR to Hevi, so this is not an unlimited number of attempts (#90).\n\n' \
+            "$FIX_PR" "$FIX_ROUND" "$MAX_FIX_ROUNDS"
+        printf '## What to do\n\n'
+        printf -- '- Address the **blocking** findings in the review below, and commit. The review goes back to a fresh reviewer afterwards, so the fix has to stand on its own.\n'
+        printf -- '- The reviewer is a stranger to this code and may be wrong. If a finding is mistaken, say so plainly in the note below and leave the code alone — do not change something you believe is right in order to close a finding. A disagreement stated once is worth more than a change neither of you wanted.\n'
+        printf -- '- **Do not try to answer the review'"'"'s question for Hevi.** Reviews here end on a judgement call — "do you want X or Y?" — and that is not yours to settle. Leave it for them; it is not a defect.\n'
+        printf -- '- `swift build` must pass, and `scripts/verify-narration.sh` too if you went near approvals, narration or the permission path. The loop runs both after you stop, and a red build sends the PR to Hevi instead of back to review.\n'
+        printf -- '- Do not touch the PR, the labels or the remote. The script pushes and comments; you commit.\n\n'
+        printf '## What to leave behind\n\n'
+        printf 'Write a short note — a few sentences, markdown — to **`%s`**. The loop posts it on the PR as this round'"'"'s reply, so write it to the reviewer: which findings you took, which you did not and why, and anything you could not verify. If you disagreed with something, this is where that goes.\n\n' \
+            "$DEV_LOOP_FIX_NOTE"
+        printf -- '---\n\n# The review to answer\n\n'
+        cat "$FIX_TMP/review.md"
+    } > "$FIX_TMP/task.md"
+
+    resume_pr_session "$FIX_PR" fix "$FIX_TMP/task.md"
+    FIX_RC=$?
+    FIX_MODE=$(cat "$RUN_DIR/resume-mode.txt" 2>/dev/null)
+    FIX_MODE_WORD=${FIX_MODE%% *}
+
+    if [ "$FIX_RC" -eq 2 ]; then
+        log "the fix round could not start on PR #$FIX_PR — flagging it"
+        gh_ pr comment "$FIX_PR" --repo "$REPO" --body "@$MENTION the dev loop tried a fix round on this PR and could not get far enough to start an agent.
+
+Run log: \`$RUN_DIR\`" >/dev/null 2>&1
+        swap_pr_labels "$FIX_PR" needs-input fixing
+        [ "$?" -eq 1 ] && ping_stuck_pr "$FIX_PR" needs-input \
+            "the fix round could not start, and swapping this PR's label off \`fixing\` failed too." fixing
+        rm -rf "$FIX_TMP"
+        exit 1
+    fi
+
+    # An agent killed mid-edit leaves work uncommitted; the same reasoning as
+    # the implementing stage. Committing it is what makes the difference
+    # between a round that shows where it got to and one thrown away.
+    if [ -n "$(git -C "$WT" status --porcelain)" ]; then
+        log "uncommitted changes left behind by the fix round — committing them"
+        git -C "$WT" add -A
+        git -C "$WT" commit --quiet -m "WIP: fix round stopped before this was committed
+
+The round hit its leash or its gate with these changes unstaged. Kept so the
+PR shows where it got to rather than discarding the work.
+
+Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>" || true
+    fi
+
+    # What this round added, measured from the tip the PR was at. If GitHub
+    # would not say, the worktree's own remote-tracking ref is the same fact
+    # locally — an empty left side would make `..HEAD` mean HEAD..HEAD and
+    # report every round as having produced nothing.
+    FIX_BASE_REV=$FIX_PR_HEAD
+    [ -z "$FIX_BASE_REV" ] && FIX_BASE_REV=$(git -C "$WT" rev-parse --verify --quiet "origin/$FIX_HEAD" 2>/dev/null)
+    FIX_NEW_HEAD=$(git -C "$WT" rev-parse HEAD 2>/dev/null)
+    if [ -n "$FIX_BASE_REV" ]; then
+        FIX_COMMITS=$(git -C "$WT" log --reverse --format='- %s' "$FIX_BASE_REV..HEAD" 2>/dev/null)
+    else
+        # Neither anchor is available. Rather than report "no commits" — which
+        # sends the PR to Hevi — say the round cannot be measured and let the
+        # gate and the reviewer judge what is there.
+        log "WARNING: no anchor to measure PR #$FIX_PR's fix round against; reporting the branch tip instead"
+        FIX_COMMITS=$(git -C "$WT" log -1 --format='- %s' 2>/dev/null)
+    fi
+
+    if [ -z "$FIX_COMMITS" ] || [ "$FIX_NEW_HEAD" = "$FIX_BASE_REV" ]; then
+        # Nothing changed. That is a legitimate outcome — the fixer may have
+        # concluded the review was wrong — but it is not a state the cycle can
+        # advance from, so it goes to Hevi rather than back to a reviewer that
+        # would find the same thing again and spend a round doing it.
+        log "the fix round on PR #$FIX_PR produced no commits — flagging it"
+        {
+            printf '@%s the dev loop ran a fix round on this PR and it produced no commits.\n\n' "$MENTION"
+            printf 'The session answering was **%s**%s.\n\n' "${FIX_MODE_WORD:-unknown}" \
+                "$([ "$FIX_MODE_WORD" = "cold" ] && printf ' — it did NOT write this code and holds none of its context')"
+            if [ -s "$DEV_LOOP_FIX_NOTE" ]; then
+                printf -- '---\n\n### What it said\n\n'
+                cat "$DEV_LOOP_FIX_NOTE"
+                printf '\n\n'
+            fi
+            printf -- '---\n\nAgent exit %s. Run log: `%s`\n' "$FIX_RC" "$RUN_DIR"
+        } > "$RUN_DIR/fix-comment.md"
+        gh_ pr comment "$FIX_PR" --repo "$REPO" --body-file "$RUN_DIR/fix-comment.md" >/dev/null 2>&1
+        swap_pr_labels "$FIX_PR" needs-input fixing
+        [ "$?" -eq 1 ] && ping_stuck_pr "$FIX_PR" needs-input \
+            "the fix round produced no commits, and swapping this PR's label off \`fixing\` failed too." fixing
+        rm -rf "$FIX_TMP"
+        exit 1
+    fi
+
+    # The same gate the implementing stage runs, and for the same reason: the
+    # PR goes back to a reviewer that will run a build, so sending it there
+    # red spends a whole review discovering what two seconds would have said.
+    # No second attempt here — the round IS the second attempt.
+    log "gate: swift build + verify-narration.sh"
+    run_gate
+    FIX_GATE_RC=$?
+    [ "$FIX_GATE_RC" -eq 0 ] && log "gate GREEN" || log "gate RED: $GATE_NOTE"
+
+    # Pushed either way. A red gate does not make the commits worthless — they
+    # are where the round got to, and stranding them in a worktree on this
+    # machine is how an hour of work disappears. The label is what carries the
+    # verdict; the branch just carries the work.
+    BRANCH=$FIX_HEAD
+    FIX_PUSHED=1
+    push_branch || FIX_PUSHED=0
+
+    if [ "$FIX_GATE_RC" -eq 0 ] && [ "$FIX_PUSHED" = "1" ]; then
+        FIX_NEXT_LABEL="in-review"
+    else
+        FIX_NEXT_LABEL="needs-input"
+    fi
+
+    {
+        printf '### Fix round %s of at most %s\n\n' "$FIX_ROUND" "$MAX_FIX_ROUNDS"
+        if [ "$FIX_MODE_WORD" = "warm" ]; then
+            printf 'Answered by the session that wrote this code, resumed — so the reasoning behind the shape being reviewed is context it still holds.\n\n'
+        else
+            printf '**Answered cold.** The session that wrote this code could not be resumed, so a fresh one did the round: it did not write this code and holds none of its author'"'"'s context. Weigh it accordingly.\n\n'
+            printf '<details><summary>Why the resume failed</summary>\n\n```\n%s\n```\n\n</details>\n\n' "${FIX_MODE:-no reason recorded}"
+        fi
+        if [ -s "$DEV_LOOP_FIX_NOTE" ]; then
+            cat "$DEV_LOOP_FIX_NOTE"
+            printf '\n\n'
+        else
+            printf 'The fixer left no note, so what follows is only what it committed.\n\n'
+        fi
+        printf -- '---\n\n**Commits**\n\n%s\n\n' "$FIX_COMMITS"
+        if [ "$FIX_GATE_RC" -eq 0 ]; then
+            printf '`swift build` and `scripts/verify-narration.sh` both pass.\n\n'
+        else
+            printf '**The gate is red:** %s. That is why this is `needs-input` rather than back in the review queue — sending a broken build to a reviewer spends a whole review on something a build would have said. Gate output: `%s`\n\n' \
+                "${GATE_NOTE:-no reason recorded}" "$RUN_DIR"
+        fi
+        [ "$FIX_PUSHED" = "0" ] && printf '**The push failed**, so the commits above exist only in `%s` on this machine and the branch on GitHub is unchanged. Run log: `%s`\n\n' "$WT" "$RUN_DIR"
+        [ -n "$FIX_PUSH_NOTE" ] && printf '%s\n\n' "$FIX_PUSH_NOTE"
+        if [ "$FIX_NEXT_LABEL" = "in-review" ]; then
+            printf 'Back to `in-review` for another look, in a fresh session that has not seen any of this. '
+            printf 'The next review states where this PR then stands against the %s-round cap; if it is still blocking after that, the loop stops and asks @%s rather than trying again.\n' \
+                "$MAX_FIX_ROUNDS" "$MENTION"
+        else
+            printf '@%s this needs you — it is not going back for another review as it stands.\n' "$MENTION"
+        fi
+        printf '\nFix round by natter'"'"'s dev loop (`scripts/dev-loop.sh`). It commits and comments only — nothing merges without @%s.\n' "$MENTION"
+    } > "$RUN_DIR/fix-comment.md"
+
+    gh_ pr comment "$FIX_PR" --repo "$REPO" --body-file "$RUN_DIR/fix-comment.md" >/dev/null 2>&1 \
+        || log "posting the fix round's comment on PR #$FIX_PR failed — the labels below are the only signal"
+
+    swap_pr_labels "$FIX_PR" "$FIX_NEXT_LABEL" fixing
+    FIX_SWAP_RC=$?
+    if [ "$FIX_SWAP_RC" -eq 0 ]; then
+        log "PR #$FIX_PR dequeued (fixing -> $FIX_NEXT_LABEL)"
+    elif [ "$FIX_SWAP_RC" -eq 2 ]; then
+        log "PR #$FIX_PR left the fix queue, but '$FIX_NEXT_LABEL' did not stick — the comment above is the only marker"
+    else
+        # Still on `fixing`, so without a bound the next run would wake the
+        # session again and re-do a round that already happened — and burn a
+        # round of a capped budget doing it. Ping once, then skip (#84).
+        ping_stuck_pr "$FIX_PR" "$FIX_NEXT_LABEL" \
+            "the fix round above ran and its commits are pushed, but swapping this PR's labels failed — \`fixing\` is still on it, and without this ping every run would re-run the round." fixing
+    fi
+
+    # The review answered and the note written are what this round WAS; they
+    # belong with its transcript, not in a temp directory that goes away.
+    cp "$FIX_TMP/review.md" "$RUN_DIR/review-answered.md" 2>/dev/null
+    cp "$DEV_LOOP_FIX_NOTE" "$RUN_DIR/fix-note.md" 2>/dev/null
+    rm -rf "$FIX_TMP"
+    [ "$FIX_NEXT_LABEL" = "in-review" ] && [ "$FIX_SWAP_RC" -eq 0 ] && exit 0
+    exit 1
+fi
 
 # ---------------------------------------------------------------- review stage
 
