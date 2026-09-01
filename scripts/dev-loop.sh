@@ -703,7 +703,23 @@ session_blocker() {   # id, transcript, head_sha, base_sha
     if [ -z "$head" ] || [ -z "$base" ]; then printf 'its git anchors in the record are empty'; return 0; fi
 }
 
-if [ -n "$RESUME_PR" ]; then
+# Bring back the session that wrote a PR, give it a task, and report which
+# session actually answered. Called twice: by --resume-pr, which hands it
+# stdin and exits on the result, and by the fix stage, which hands it a review
+# comment and then owns the commit/push/label half itself (#90). The split is
+# deliberate — this function never writes to GitHub, so the one-identity,
+# one-code-path rule for outbound writes holds whichever caller is driving.
+#
+#   $1  PR number    $2  run-dir label ("resume" or "fix")    $3  task file
+#
+# Sets, for the caller: RUN_DIR, WT, BRANCH, SESSION_ID, ISSUE, MODE
+# ("warm" or "cold"), COLD_REASON, RC. Returns the agent's exit status, or 2
+# when it could not get far enough to start one — the two `fail`s this block
+# used to take are returns now, because a fix round that cannot find a
+# worktree still owes its PR a comment and a label, and exiting from three
+# frames down would leave it queued forever.
+resume_pr_session() {
+    RESUME_PR=$1 RESUME_LABEL=$2 TASK_SRC=$3
     RECORD="$SESSION_DIR/pr-$RESUME_PR.json"
     COLD_REASON=""
     SESSION_ID=""; SESSION_FILE=""; WT=""; BRANCH=""
@@ -756,10 +772,10 @@ if [ -n "$RESUME_PR" ]; then
         else
             log "DRY RUN — would resume PR #$RESUME_PR warm on the AUTHOR session $AUTHOR_ID in $WT — the last session ($SESSION_ID) is out: $LATEST_WHY"
         fi
-        exit 0
+        return 0
     fi
 
-    RUN_DIR="$LOG_ROOT/$(date -u +%Y%m%dT%H%M%SZ)-resume-pr-$RESUME_PR"
+    RUN_DIR="$LOG_ROOT/$(date -u +%Y%m%dT%H%M%SZ)-$RESUME_LABEL-pr-$RESUME_PR"
     mkdir -p "$RUN_DIR"
     RUN_LOG="$RUN_DIR/run.log"
     log "resume requested for PR #$RESUME_PR"
@@ -772,14 +788,14 @@ if [ -n "$RESUME_PR" ]; then
     # the old path), but the session still needs somewhere to stand.
     if [ -z "$BRANCH" ]; then
         BRANCH=$(gh_ pr view "$RESUME_PR" --repo "$REPO" --json headRefName --jq '.headRefName' 2>/dev/null)
-        [ -z "$BRANCH" ] && fail "cannot resume PR #$RESUME_PR: $COLD_REASON, and GitHub would not say which branch it is on"
+        [ -z "$BRANCH" ] && { log "ABORT: cannot resume PR #$RESUME_PR: $COLD_REASON, and GitHub would not say which branch it is on"; return 2; }
     fi
     if [ -z "$WT" ] || [ ! -d "$WT" ] \
         || [ "$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null)" != "$BRANCH" ]; then
         WT="$MAIN/.claude/worktrees/resume-pr-$RESUME_PR-$(date -u +%H%M%S)"
         git -C "$MAIN" worktree add --quiet "$WT" "$BRANCH" 2>>"$RUN_LOG" \
             || git -C "$MAIN" worktree add --quiet -b "$BRANCH" "$WT" "origin/$BRANCH" 2>>"$RUN_LOG" \
-            || fail "could not recut a worktree for $BRANCH"
+            || { log "ABORT: could not recut a worktree for $BRANCH"; return 2; }
         log "recut worktree $WT on $BRANCH"
     fi
     [ -z "$ISSUE" ] && ISSUE=$(printf '%s' "$BRANCH" | sed -n 's|^claude/issue-\([0-9]\{1,\}\)-.*|\1|p')
@@ -794,10 +810,12 @@ if [ -n "$RESUME_PR" ]; then
     # the ref name back and the "someone pushed" warning fires on garbage.
     REMOTE_HEAD=$(git -C "$WT" rev-parse --verify --quiet "origin/$BRANCH" 2>/dev/null)
 
-    # The task rides in on stdin. Without one the run becomes a bearings
-    # check, so `--resume-pr N` alone is a safe end-to-end probe of a record.
+    # The task arrives as a file the caller prepared — stdin under
+    # --resume-pr, the review comment under the fix stage. Without one the run
+    # becomes a bearings check, so `--resume-pr N` alone stays a safe
+    # end-to-end probe of a record.
     TASK="$RUN_DIR/task.md"
-    [ ! -t 0 ] && cat > "$TASK"
+    [ -s "$TASK_SRC" ] && cat "$TASK_SRC" > "$TASK"
     if [ ! -s "$TASK" ]; then
         {
             printf 'No task came with this resume, so treat it as a bearings check, in text only — change nothing, commit nothing.\n\n'
@@ -1033,8 +1051,19 @@ if [ -n "$RESUME_PR" ]; then
 
     log "subagents spawned: $(count_subagents "$RUN_DIR"/stream.jsonl "$RUN_DIR"/stream-attempt-*.jsonl)"
     log "resume of PR #$RESUME_PR finished: $MODE, agent exit $RC — transcript in $RUN_DIR"
-    [ "$RC" -eq 0 ] && exit 0
-    exit 1
+    [ "$RC" -eq 0 ] && return 0
+    return 1
+}
+
+if [ -n "$RESUME_PR" ]; then
+    # stdin belongs to this process, so it is drained here rather than inside
+    # the function — the fix stage has no stdin of its own to pass along.
+    RESUME_TASK=$(mktemp -t dev-loop-task)
+    [ ! -t 0 ] && cat > "$RESUME_TASK"
+    resume_pr_session "$RESUME_PR" resume "$RESUME_TASK"
+    RESUME_RC=$?
+    rm -f "$RESUME_TASK"
+    exit "$RESUME_RC"
 fi
 
 # ----------------------------------------------------------------------- labels
@@ -1046,6 +1075,97 @@ ensure_label needs-input    "Dev loop is blocked and needs Hevi"            "d93
 ensure_label reviewed       "Dev loop reviewed it and found nothing blocking" "5319e7"
 ensure_label needs-decision "Reviewed — waiting on a call only Hevi can make" "e99695"
 ensure_label fixing         "A review found something blocking — the fix stage's queue" "c5def5"
+
+# The queued-PR picker, shared by both stages that have a queue. There are two
+# now — `in-review` for the reviewer and `fixing` for the fixer (#90) — and
+# both need the same bounding: a PR whose label swap failed is pinged once,
+# its swap retried cheaply on later ticks, and then skipped, so one stuck PR
+# cannot pin a stage while the ready queue starves (#84, #86). Duplicating
+# that loop per queue would mean two copies of the subtlest code in the
+# script, each free to drift.
+#
+#   $1  the queue label     $2  the verb for messages ("reviewing"/"fixing")
+#
+# Sets QUEUE_JSON to the chosen PR's JSON, or to "" when the queue is empty or
+# every PR on it is skipped.
+select_queued_pr() {
+    local queue=$1 verb=$2
+QUEUE_JSON=""
+CANDIDATES=$(gh_ pr list --repo "$REPO" --state open --limit 20 \
+    --search "label:$queue draft:false sort:created-asc" \
+    --json number,title,body,headRefName 2>/dev/null) || CANDIDATES="[]"
+N_CANDIDATES=$(printf '%s' "$CANDIDATES" | jq 'length' 2>/dev/null)
+[ -z "$N_CANDIDATES" ] && N_CANDIDATES=0
+i=0
+while [ "$i" -lt "$N_CANDIDATES" ]; do
+    CAND_NUM=$(printf '%s' "$CANDIDATES" | jq -r ".[$i].number")
+    if pr_swap_already_pinged "$CAND_NUM"; then
+        # One cheap retry of the swap itself before skipping — three API
+        # calls, no review burned. The ping fires on the FIRST bad tick,
+        # so without this a single blip would cost a mandatory hand-fix;
+        # with it a transient failure self-heals and the PR dequeues
+        # itself, while a persistent one stays skipped exactly as before
+        # (#86). rc=2 also dequeues — only the target label is missing,
+        # and the ping already carries that hand-fix.
+        #
+        # Under --dry-run the retry is reported, never made. The promise
+        # to write nothing is only useful if it is unconditional — "except
+        # when the write is the fix the ping asked for" is not a contract
+        # anyone investigating a stuck loop can rely on (#89).
+        if [ "$DRY_RUN" = "1" ]; then
+            if [ -n "$SWAP_PING_ADD" ]; then
+                log "DRY RUN — would retry the stuck swap on PR #$CAND_NUM ($SWAP_PING_REMOVE -> $SWAP_PING_ADD), then skip it"
+            else
+                log "DRY RUN — would skip PR #$CAND_NUM (pinged, and its ping names no label to retry)"
+            fi
+            i=$(( i + 1 ))
+            continue
+        fi
+        RETRY_RC=1
+        if [ -n "$SWAP_PING_ADD" ]; then
+            swap_pr_labels "$CAND_NUM" "$SWAP_PING_ADD" "$SWAP_PING_REMOVE"
+            RETRY_RC=$?
+        fi
+        if [ "$RETRY_RC" -eq 0 ] || [ "$RETRY_RC" -eq 2 ]; then
+            # Both outcomes comment; only rc=2 @-mentions. The thread has
+            # to close the loop either way — the ping above said "fix this
+            # by hand", and something should say how that ended — but the
+            # clean heal asks nothing of anyone, and a notification that
+            # never requires action trains you to ignore notifications
+            # (#96). rc=2 is the half-heal: `in-review` came off but the
+            # target label did not, so the ping's hand-fix is still wanted
+            # and the mention is still earned. Log-level for the log,
+            # mention-level for "you're needed" — the same bounding rule
+            # as the one-ping-then-silence marker (#84).
+            if [ "$RETRY_RC" -eq 0 ]; then
+                log "the stuck swap on PR #$CAND_NUM took on retry ($SWAP_PING_REMOVE -> $SWAP_PING_ADD) — it has dequeued itself"
+                RETRY_LEAD="The dev loop"
+                RETRY_OUTCOME="took: \`$SWAP_PING_REMOVE\` came off and \`$SWAP_PING_ADD\` is on, so the hand-fix in the ping above is no longer needed — no action wanted, which is why this comment does not tag anyone"
+            else
+                log "the retry took '$SWAP_PING_REMOVE' off PR #$CAND_NUM though '$SWAP_PING_ADD' did not stick — it has left the queue"
+                RETRY_LEAD="@$MENTION the dev loop"
+                RETRY_OUTCOME="half-took: \`$SWAP_PING_REMOVE\` came off, so this PR has left the \`$SWAP_PING_REMOVE\` queue, but \`$SWAP_PING_ADD\` did not stick — the ping above still shows the hand-fix for adding it"
+            fi
+            # The dequeue is a state change, and if `in-review` was put
+            # back by hand it was a human edit the retry just reverted —
+            # either way it gets a signal, not a silent swap (#80, #89).
+            # Bounded: a dequeued PR is never retried again. A failed
+            # comment changes nothing — the labels are already right.
+            gh_ pr comment "$CAND_NUM" --repo "$REPO" --body "$RETRY_LEAD retried the label swap flagged in the ping above, and it $RETRY_OUTCOME.
+
+If you had re-added \`$SWAP_PING_REMOVE\` by hand to ask for another pass, this retry is what undid it — on a pinged PR the loop always retries the swap instead of $verb, so a relabel gets swapped straight back (#89). \`scripts/dev-loop.sh --pr $CAND_NUM\` is the way to force a fresh review." \
+                >/dev/null 2>&1 \
+                || log "could not comment the retry outcome on PR #$CAND_NUM — the labels changed anyway"
+        else
+            log "skipping PR #$CAND_NUM — its label swap failed and was pinged already (--pr $CAND_NUM forces a review)"
+        fi
+        i=$(( i + 1 ))
+        continue
+    fi
+    QUEUE_JSON=$(printf '%s' "$CANDIDATES" | jq -c ".[$i]")
+    break
+    done
+}
 
 # ---------------------------------------------------------------- review stage
 
@@ -1072,81 +1192,8 @@ else
     # another run adds nothing but a burned review and a longer thread, and
     # skipping lets the loop fall through to the ready queue and keep doing
     # useful work (#84, #86). --pr N overrides.
-    REVIEW_JSON=""
-    CANDIDATES=$(gh_ pr list --repo "$REPO" --state open --limit 20 \
-        --search "label:in-review draft:false sort:created-asc" \
-        --json number,title,body,headRefName 2>/dev/null) || CANDIDATES="[]"
-    N_CANDIDATES=$(printf '%s' "$CANDIDATES" | jq 'length' 2>/dev/null)
-    [ -z "$N_CANDIDATES" ] && N_CANDIDATES=0
-    i=0
-    while [ "$i" -lt "$N_CANDIDATES" ]; do
-        CAND_NUM=$(printf '%s' "$CANDIDATES" | jq -r ".[$i].number")
-        if pr_swap_already_pinged "$CAND_NUM"; then
-            # One cheap retry of the swap itself before skipping — three API
-            # calls, no review burned. The ping fires on the FIRST bad tick,
-            # so without this a single blip would cost a mandatory hand-fix;
-            # with it a transient failure self-heals and the PR dequeues
-            # itself, while a persistent one stays skipped exactly as before
-            # (#86). rc=2 also dequeues — only the target label is missing,
-            # and the ping already carries that hand-fix.
-            #
-            # Under --dry-run the retry is reported, never made. The promise
-            # to write nothing is only useful if it is unconditional — "except
-            # when the write is the fix the ping asked for" is not a contract
-            # anyone investigating a stuck loop can rely on (#89).
-            if [ "$DRY_RUN" = "1" ]; then
-                if [ -n "$SWAP_PING_ADD" ]; then
-                    log "DRY RUN — would retry the stuck swap on PR #$CAND_NUM (in-review -> $SWAP_PING_ADD), then skip it"
-                else
-                    log "DRY RUN — would skip PR #$CAND_NUM (pinged, and its ping names no label to retry)"
-                fi
-                i=$(( i + 1 ))
-                continue
-            fi
-            RETRY_RC=1
-            if [ -n "$SWAP_PING_ADD" ]; then
-                swap_pr_labels "$CAND_NUM" "$SWAP_PING_ADD" in-review
-                RETRY_RC=$?
-            fi
-            if [ "$RETRY_RC" -eq 0 ] || [ "$RETRY_RC" -eq 2 ]; then
-                # Both outcomes comment; only rc=2 @-mentions. The thread has
-                # to close the loop either way — the ping above said "fix this
-                # by hand", and something should say how that ended — but the
-                # clean heal asks nothing of anyone, and a notification that
-                # never requires action trains you to ignore notifications
-                # (#96). rc=2 is the half-heal: `in-review` came off but the
-                # target label did not, so the ping's hand-fix is still wanted
-                # and the mention is still earned. Log-level for the log,
-                # mention-level for "you're needed" — the same bounding rule
-                # as the one-ping-then-silence marker (#84).
-                if [ "$RETRY_RC" -eq 0 ]; then
-                    log "the stuck swap on PR #$CAND_NUM took on retry (in-review -> $SWAP_PING_ADD) — it has dequeued itself"
-                    RETRY_LEAD="The dev loop"
-                    RETRY_OUTCOME="took: \`in-review\` came off and \`$SWAP_PING_ADD\` is on, so the hand-fix in the ping above is no longer needed — no action wanted, which is why this comment does not tag anyone"
-                else
-                    log "the retry took 'in-review' off PR #$CAND_NUM though '$SWAP_PING_ADD' did not stick — it has left the queue"
-                    RETRY_LEAD="@$MENTION the dev loop"
-                    RETRY_OUTCOME="half-took: \`in-review\` came off, so this PR has left the review queue, but \`$SWAP_PING_ADD\` did not stick — the ping above still shows the hand-fix for adding it"
-                fi
-                # The dequeue is a state change, and if `in-review` was put
-                # back by hand it was a human edit the retry just reverted —
-                # either way it gets a signal, not a silent swap (#80, #89).
-                # Bounded: a dequeued PR is never retried again. A failed
-                # comment changes nothing — the labels are already right.
-                gh_ pr comment "$CAND_NUM" --repo "$REPO" --body "$RETRY_LEAD retried the label swap flagged in the ping above, and it $RETRY_OUTCOME.
-
-If you had re-added \`in-review\` by hand to ask for a fresh review, this retry is what undid it — on a pinged PR the loop always retries the swap instead of reviewing, so a relabel gets swapped straight back (#89). \`scripts/dev-loop.sh --pr $CAND_NUM\` is the way to force a fresh review." \
-                    >/dev/null 2>&1 \
-                    || log "could not comment the retry outcome on PR #$CAND_NUM — the labels changed anyway"
-            else
-                log "skipping PR #$CAND_NUM — its label swap failed and was pinged already (--pr $CAND_NUM forces a review)"
-            fi
-            i=$(( i + 1 ))
-            continue
-        fi
-        REVIEW_JSON=$(printf '%s' "$CANDIDATES" | jq -c ".[$i]")
-        break
-    done
+    select_queued_pr in-review reviewing
+    REVIEW_JSON=$QUEUE_JSON
 fi
 
 if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
@@ -1245,9 +1292,8 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
         # was posted" and starts meaning "clean as far as the loop can tell".
         # Whitespace and case are forgiven because a trailing newline is not a
         # mistake; anything else is not, because the whole point is that a
-        # verdict is one word. BLOCKING lands in `needs-input` until the fix
-        # stage (#90) exists to consume it — a `fixing` label with nothing
-        # reading it would be a state the loop never leaves.
+        # verdict is one word. BLOCKING now lands in `fixing`, the fix stage's
+        # queue (#90) — but only while the cycle has rounds left.
         #
         # Anything unreadable — file missing, empty, or a sentence where a
         # word should be — is QUESTION, never `reviewed`. A reviewer killed by
@@ -1258,10 +1304,55 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
         # in the run log instead of quietly defaulting forever (#71).
         VERDICT=""
         VERDICT_DEFAULTED=0
+        CAP_HIT=0
         [ -f "$DEV_LOOP_VERDICT" ] && VERDICT=$(head -c 4096 "$DEV_LOOP_VERDICT" \
             | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
+        # How many rounds this PR has already had. The reviews the loop has
+        # posted ARE the round count (#90), so this is read from GitHub rather
+        # than tracked: no counter file to fall out of step, no extra label
+        # whose own swap could fail, and it survives a restart. Counted BEFORE
+        # this review is posted, so the review about to land is number
+        # PRIOR_REVIEWS + 1 — which the comment below has to name, and the
+        # comment goes out before the label does.
+        #
+        # A count that cannot be established reads as exhausted, never as
+        # zero. Zero is the answer that grants another round, and an
+        # unbounded cycle is exactly what this cap exists to prevent: the
+        # failure has to land on Hevi, not on "go round again" (#80, #84).
+        # PRIOR_REVIEWS stays digits-or-empty; the "unknown" case is carried
+        # by the emptiness, never by a word standing in a numeric slot, or
+        # the ordinal below becomes an arithmetic error in the one path that
+        # already went wrong.
+        PRIOR_REVIEWS=$(count_reviews "$PR_NUM")
+        ROUNDS_LEFT=1
+        REVIEW_N=""
+        if [ -z "$PRIOR_REVIEWS" ]; then
+            log "could not count the reviews already on PR #$PR_NUM — treating the fix cycle as exhausted"
+            ROUNDS_LEFT=0
+        else
+            REVIEW_N=$(( PRIOR_REVIEWS + 1 ))
+            [ "$PRIOR_REVIEWS" -ge "$MAX_FIX_ROUNDS" ] && ROUNDS_LEFT=0
+        fi
+        log "PR #$PR_NUM: ${PRIOR_REVIEWS:-an uncountable number of} review(s) already posted, cap is $MAX_FIX_ROUNDS fix round(s)"
+
         case "$VERDICT" in
-            BLOCKING) VERDICT_LABEL="needs-input" ;;
+            BLOCKING)
+                if [ "$ROUNDS_LEFT" = "1" ]; then
+                    VERDICT_LABEL="fixing"
+                else
+                    # The cap. Two fix rounds means three reviews, and this is
+                    # the third: no third attempt, because a change that is
+                    # still wrong after two is usually a change whose ISSUE was
+                    # wrong, and that is a human problem rather than a fixing
+                    # one (#90).
+                    VERDICT_LABEL="needs-input"
+                    CAP_HIT=1
+                fi ;;
+            # A judgement call is never handed to the fixer, at any round
+            # count. No amount of agent effort resolves a preference, so a
+            # fix pass on a QUESTION would burn a round to restate it and
+            # then hit the cap anyway — which is most of what the reviews
+            # have honestly produced so far (#90).
             QUESTION) VERDICT_LABEL="needs-decision" ;;
             ADVISORY) VERDICT_LABEL="reviewed" ;;
             *)
@@ -1272,12 +1363,34 @@ if [ -n "$REVIEW_JSON" ] && [ "$REVIEW_JSON" != "null" ]; then
         esac
         log "reviewer verdict: $VERDICT -> label '$VERDICT_LABEL' (session $SESSION_ID, model $MODEL)"
         {
+            # The marker first, before anything the reviewer wrote: it is what
+            # makes this comment countable, and the count is the round number
+            # the cap reads (#90). First-thing-in-the-body and bot-authored
+            # are both load-bearing — a reviewer quoting this script must not
+            # be able to inflate the count and retire its own fix cycle (#86).
+            printf '%s\n' "$REVIEW_MARKER"
             cat "$REVIEW_FILE"
             # The same conclusion the label claims, said once in the thread —
             # so a human reading the comment can see a mismatch between what
             # the reviewer argued and what it wrote to the file.
             printf '\n\n---\n\n**Verdict: %s** — this PR is labelled `%s`.' "$VERDICT" "$VERDICT_LABEL"
             [ "$VERDICT_DEFAULTED" = "1" ] && printf ' The reviewer wrote no usable verdict, so the loop read it as `QUESTION` rather than as cleared (#80).'
+            # Where this PR stands in the cycle, on every review — so the run
+            # that eventually gives up is not the first mention that a budget
+            # was being spent.
+            if [ -n "$REVIEW_N" ]; then
+                printf '\n\nReview %s of at most %s on this PR. ' "$REVIEW_N" "$(( MAX_FIX_ROUNDS + 1 ))"
+            else
+                printf '\n\nThe loop could not count the reviews already on this PR, so it assumed the fix cycle is spent. '
+            fi
+            if [ "$VERDICT_LABEL" = "fixing" ]; then
+                printf 'The loop will now resume the session that wrote this code and give it the findings above; what it commits comes back here for another review.'
+            elif [ "$CAP_HIT" = "1" ]; then
+                printf 'That exhausts the fix cycle%s, and this review still finds something blocking — so the loop stops here rather than trying again. A change that is not right after %s attempts is usually a change whose issue was wrong, which is a human problem and not a fixing one (#90).' \
+                    "${PRIOR_REVIEWS:+: $PRIOR_REVIEWS fix round(s) have already been spent}" "$MAX_FIX_ROUNDS"
+            else
+                printf 'No fix round follows — only a `BLOCKING` verdict triggers one.'
+            fi
             printf '\n\nReview by natter'"'"'s dev loop (`scripts/dev-loop.sh`), '
             printf 'in a fresh session that did not write this code. '
             printf 'It comments only — nothing merges without @%s.\n' "$MENTION"
