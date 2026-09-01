@@ -94,7 +94,7 @@ run_one() {  # mode, env-string
         "$(sed -n 's/.*follow_peak=\([0-9]*\).*/\1/p' <<<"$line")" \
         "$(sed -n 's/.*unpin_peak=\([0-9]*\).*/\1/p' <<<"$line")" \
         "$(sed -n 's/.*turns=\([0-9]*\).*/\1/p' <<<"$line")" \
-        "$(grep -q 'latched=0 .*scroll=gesture' <<<"$line" && echo '(gesture did not latch)')"
+        "$(grep -q 'scroll=gesture.*latched=0' <<<"$line" && echo '(gesture did not latch)')"
     return 0
 }
 
