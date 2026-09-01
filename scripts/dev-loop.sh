@@ -1,11 +1,14 @@
 #!/bin/bash
 # Autonomous dev loop — one unit of work per run, then exit.
 #
-# A run drains the later stage first: if a PR the loop opened is waiting for
-# review, it reviews that — fresh session, one comment — and exits. Otherwise
-# it picks the oldest open issue labelled `ready`, runs Claude Code headless
-# to implement it on a branch off origin/main, gates the result on a build,
-# and opens a PR. Run by hand; there is no timer yet. See docs/DEV-LOOP.md.
+# A run drains the latest stage first. If a PR is waiting on a fix — a review
+# found something blocking — it resumes the session that wrote the code, gives
+# it the review, commits and pushes, and sends the PR back for another look.
+# Otherwise, if a PR is waiting for review, it reviews that — fresh session,
+# one comment — and exits. Otherwise it picks the oldest open issue labelled
+# `ready`, runs Claude Code headless to implement it on a branch off
+# origin/main, gates the result on a build, and opens a PR. Run by hand; there
+# is no timer yet. See docs/DEV-LOOP.md.
 #
 # Usage: dev-loop.sh [--dry-run] [--issue N] [--pr N] [--resume-pr N] [--leash SECONDS]
 #
@@ -19,7 +22,8 @@
 #                  resume leash (DEV_LOOP_FIX_LEASH) instead
 #
 # Exit status is the verdict:
-#   0  a PR was opened, a review posted or a resumed session finished clean,
+#   0  a PR was opened, a review posted, a fix round handed back for review,
+#      or a resumed session finished clean,
 #      or there was nothing to do — the queue is empty, the PR cap is hit,
 #      or another run holds the lock
 #   1  stopped early and flagged for Hevi — a DRAFT PR (leash fired, or the
@@ -43,8 +47,8 @@
 #   rots unnoticed.
 #
 #   The labels are the state machine. There is no project board in v1, so
-#   `ready` -> `in-progress` -> `in-review`/`needs-input` stands in for the
-#   columns. Swapping the label at pickup is also what stops a second run
+#   `ready` -> `in-progress` -> `in-review` <-> `fixing` -> `reviewed` /
+#   `needs-decision` / `needs-input` stands in for the columns. Swapping the label at pickup is also what stops a second run
 #   grabbing the same issue. The PR the loop opens now carries `in-review`
 #   itself — that label is the review stage's input queue, and swapping it
 #   off when the comment lands is what stops the same PR being reviewed
@@ -160,7 +164,7 @@ while [ $# -gt 0 ]; do
         --pr)       FORCE_PR=${2:-}; shift ;;
         --resume-pr) RESUME_PR=${2:-}; shift ;;
         --leash)    LEASH=${2:-}; LEASH_SET=1; shift ;;
-        -h|--help)  sed -n '2,100p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)  sed -n '2,104p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)          echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
