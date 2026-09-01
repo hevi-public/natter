@@ -10,6 +10,13 @@ public struct ChatConfig: Sendable {
     public var localeID: String? = nil            // STT locale, nil = current
     public var micMode: MicMode = .open           // open mic / push-to-talk / toggle
     public var pauseSeconds: Double = 1.4         // silence that ends an utterance
+    /// Extra quiet, AFTER the endpoint has already fired, before the
+    /// utterance actually leaves for claude. Endpoint detection is unchanged;
+    /// this delays only the handoff, so a mid-thought pause resumes into the
+    /// same message instead of putting a draft, an interrupt marker and a
+    /// re-send into a session that cannot be edited afterwards.
+    /// `0` restores the eager send exactly.
+    public var sendSettleSeconds: Double = 0.8
     public var newThoughtSeconds: Double = 4.0    // continuation window after a send
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var bargeIn: BargeInMode = .full       // may the MIC interrupt the assistant
@@ -671,6 +678,12 @@ public actor ChatEngine {
     /// that couldn't be cancelled by a reopen and was silently dropped
     /// whenever a turn happened to be in flight.
     private var micClosePendingAt: Date?
+    /// Set when silence endpointing decided the utterance was over. The tick
+    /// loop sends it once `sendSettleSeconds` of further quiet have passed.
+    /// Deliberately the same state-checked shape as `micClosePendingAt`, and
+    /// for the same reason a timer was wrong there: a window that resumed
+    /// speech has to be able to cancel cannot be a fire-and-forget fuse.
+    private var sendPendingAt: Date?
     private var lastTranscriptEventAt = Date.distantPast
     private var lastFinalAt = Date.distantPast
     /// Event-loop latency watchdog: ticks arrive every 250ms, so a large gap
@@ -1527,6 +1540,7 @@ public actor ChatEngine {
         speechMuted = false
         pendingInterruptAcks = 0
         micClosePendingAt = nil
+        sendPendingAt = nil
         lastTranscriptEventAt = .distantPast
         lastFinalAt = .distantPast
         lastTickAt = .distantPast
@@ -1623,8 +1637,12 @@ public actor ChatEngine {
             // "yeah", "okay") are the user following along, not an
             // interruption and not content — a field trace showed "Mm-hmm."
             // killing playback and then getting sent as its own turn.
-            if Self.isBackchannel(text), speaking || inTurn || isContinuation() {
-                log("backchannel ignored [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)]: \(String(text.prefix(30)))")
+            // Also while a send is settling: nothing has been sent yet, so
+            // isContinuation() is false there, and a stray "okay" from the
+            // room would otherwise BOTH re-open the settle window and weld
+            // itself onto the message that is waiting in it.
+            if Self.isBackchannel(text), speaking || inTurn || isContinuation() || sendPendingAt != nil {
+                log("backchannel ignored [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) settle=\(sendPendingAt == nil ? 0 : 1)]: \(String(text.prefix(30)))")
                 return
             }
             if config.micMode.isGated, !micArmed {
@@ -1973,6 +1991,28 @@ public actor ChatEngine {
                 }
                 return
             }
+            // A send is armed and settling: the endpoint already fired and the
+            // words are waiting out the quiet window. Nothing below it runs
+            // while it is armed — re-evaluating the endpoint every tick would
+            // re-arm it and push its own deadline out forever.
+            //
+            // Only CHANGED TRANSCRIPT TEXT disarms, which is exactly what
+            // `lastActivity` tracks. Energy must not: room noise that keeps
+            // tripping the threshold would hold a finished sentence for as
+            // long as it kept tripping. turnDone/spokenEnd also move
+            // lastActivity, but neither can reach here while this is armed —
+            // the guard above returns during a turn, and every path that
+            // starts one disarms first — so "speech resumed" is the only
+            // reason a disarm can name.
+            if let armedAt = sendPendingAt {
+                let waited = Date().timeIntervalSince(armedAt)
+                if lastActivity > armedAt {
+                    disarmSettle("speech resumed after \(String(format: "%.2f", waited))s")
+                } else if waited >= config.sendSettleSeconds {
+                    flushSettledSend(reason: "\(String(format: "%.2f", waited))s quiet")
+                }
+                return
+            }
             // End-of-speech = BOTH silence signals agreeing, not either one.
             // max() let whichever signal was stuck-idle fire the send: on a
             // quiet mic the energy threshold never trips, voiceIdle grows
@@ -2008,7 +2048,24 @@ public actor ChatEngine {
             }
             guard !finals.isEmpty || !volatileText.isEmpty else { return }
             let via = !energyInformative ? "textonly" : (voiceQuiet ? "both" : "overrule")
-            log("endpoint fire [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) via=\(via)]")
+            let fire = "endpoint fire [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) via=\(via)]"
+            // Everything above this line is untouched endpoint DETECTION —
+            // pauseSeconds, the two-signal AND, voiceTrustSeconds and
+            // calibration all decide exactly what they decided before. Only
+            // the handoff moves: the endpoint arms the send, and the tick
+            // above flushes it once the room has stayed quiet.
+            //
+            // The hanging volatile is deliberately NOT promoted at arm.
+            // Promoting early puts words into `finals` that the recognizer
+            // re-delivers as a final DURING the window, which would make the
+            // dedup gate load-bearing instead of the backstop it is;
+            // flushSettledSend promotes at the moment of the send instead.
+            if config.sendSettleSeconds > 0 {
+                sendPendingAt = Date()
+                log("\(fire) → settle arm [\(String(format: "%.2f", config.sendSettleSeconds))s]")
+                return
+            }
+            log(fire)
             if !volatileText.isEmpty {
                 // Promote the hanging volatile through the dedup gate (a raw
                 // append here welded duplicates in, per the field trace).
@@ -2021,6 +2078,7 @@ public actor ChatEngine {
 
         case .forceSend:
             guard !inTurn, !speaking else { return }
+            disarmSettle("force send")
             // Explicit gesture: send everything now, volatile included —
             // through the dedup gate, without waiting for finalization.
             if !volatileText.isEmpty {
@@ -2069,7 +2127,10 @@ public actor ChatEngine {
             }
             // Typed text feeds the same send path as finalized speech: it
             // merges with any pending finals, and repairs an eager send the
-            // same way resumed speech would.
+            // same way resumed speech would. Typing is an explicit gesture,
+            // so it sends now rather than waiting out a settle window that
+            // speech armed.
+            disarmSettle("typed")
             if speaking || inTurn {
                 if isContinuation() {
                     continueUtterance(cause: "typed")
@@ -2303,6 +2364,7 @@ public actor ChatEngine {
         // again, so their words merge into one utterance instead of racing a
         // timer (the audited un-cancellable 600ms fuse).
         micClosePendingAt = nil
+        disarmSettle("mic open")
         log("mic OPEN (\(config.micMode.rawValue))")
         // Pressing to talk over a playing/pending reply is an interrupt — or
         // a continuation when nothing of the reply has been heard yet.
@@ -2324,6 +2386,10 @@ public actor ChatEngine {
     private func closeMicAndSend() {
         guard micArmed else { return }
         micArmed = false
+        // Toggle mode endpoints while the mic is armed, so a close can land
+        // mid-window. Hand the words to the gated close-flush below rather
+        // than stacking a settle deadline on top of a gated one.
+        disarmSettle("mic close")
         refreshMicGate()
         log("mic CLOSED — waiting for the recognizer tail, then send")
         // The recognizer lags the audio by seconds; the gate now feeds it
@@ -2336,6 +2402,7 @@ public actor ChatEngine {
     /// tick loop only when no turn is in flight, so the send can't be lost.
     private func flushGatedSend(reason: String) {
         micClosePendingAt = nil
+        disarmSettle("gated flush")
         log("gated flush [\(reason)]")
         if !volatileText.isEmpty {
             appendFinalDeduped(volatileText)
@@ -2343,6 +2410,29 @@ public actor ChatEngine {
         }
         guard let taken = takeUtterance() else { return }
         sendUtterance(taken.utterance, segments: taken.segments)
+    }
+
+    /// Sends an utterance that has waited out its settle window. Mirrors
+    /// `flushGatedSend`: same tick loop, same "no turn in flight" guarantee,
+    /// same late promotion of the volatile through the dedup gate.
+    private func flushSettledSend(reason: String) {
+        sendPendingAt = nil
+        log("settle flush [\(reason)]")
+        if !volatileText.isEmpty {
+            appendFinalDeduped(volatileText)
+            volatileText = ""
+        }
+        guard let taken = takeUtterance() else { return }
+        sendUtterance(taken.utterance, segments: taken.segments)
+    }
+
+    /// Cancels a pending settled send, leaving the words accumulated. Silent
+    /// when nothing was armed, so every explicit-send path can call it
+    /// unconditionally without writing a line into the trace.
+    private func disarmSettle(_ reason: String) {
+        guard sendPendingAt != nil else { return }
+        sendPendingAt = nil
+        log("settle disarm [\(reason)]")
     }
 
     /// Short conversational acknowledgments, matched on normalized text.
@@ -2489,6 +2579,10 @@ public actor ChatEngine {
 
     private func continueUtterance(cause: String) {
         log("CONTINUE [restoring \(lastSentFinals.count) segments, turn=\(inTurn ? 1 : 0)] via=\(cause)")
+        // The reclaimed words are about to grow: any window armed for the
+        // previous shape of the utterance is stale, and the endpoint will
+        // arm a fresh one when the user stops again.
+        disarmSettle("continuation")
         interruptPlayback()
         denyPendingApprovals(
             reason: "continuation", message: "Interrupted by the user.", note: "interrupted"
