@@ -161,11 +161,20 @@ struct Conversation: Identifiable, Codable, Equatable {
             .trimmingCharacters(in: .whitespacesAndNewlines),
             !user.isEmpty
         else { return nil }
-        guard let assistant = turns.first(where: {
+        guard let start = turns.firstIndex(where: {
             $0.role == .assistant && $0.isComplete
                 && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        })?.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        else { return nil }
+        }) else { return nil }
+        // One reply is several bubbles once a content block ends mid-turn —
+        // a tool call, most often. Join them up to the next user turn, or a
+        // reply that opened with "let me check that file" would name the
+        // chat after the checking rather than after the answer.
+        let assistant = turns[start...]
+            .prefix(while: { $0.role != .user })
+            .filter { $0.role == .assistant && $0.isComplete }
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
         return (user, assistant)
     }
 
