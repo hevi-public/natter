@@ -12,6 +12,8 @@ public struct ChatConfig: Sendable {
     public var ttsVoice: String? = nil            // engine-specific voice name
     public var localeID: String? = nil            // STT locale, nil = current
     public var pauseSeconds: Double = 0.8         // silence that ends an utterance
+    public var sendSettleSeconds: Double = 0.8    // extra quiet after the endpoint,
+                                                  // before the send leaves (0 = eager)
     public var newThoughtSeconds: Double = 4.0    // continuation window after a send
     public var echoCancellation: Bool = true      // voice processing on the input node
     public var bargeIn: BargeInMode = .full       // may the MIC interrupt the assistant
@@ -226,12 +228,21 @@ Isolation rules that callers must respect:
    to mono before converting to the analyzer format, or speech becomes silence.
 2. **Only finalized STT text is ever sent.** Volatile text goes to
    `partialText` only; sending it duplicates words when a continuation merges.
-3. **Eager send + continuation:** send after `pauseSeconds` of idle. If the
-   user resumes while the reply is < 2 sentences old and younger than
-   `newThoughtSeconds`, cancel (claude interrupt + epoch bump), restore the
-   sent utterance into the accumulator, and merge — the cancelled turn must
-   not appear in `transcript`. Turns are appended only when the reply starts
-   (first delta), mirroring the CLI's deferred header.
+3. **Settled send + continuation:** the endpoint (`pauseSeconds` of idle)
+   *arms* the send; it leaves after a further `sendSettleSeconds` of quiet,
+   flushed by the tick loop and disarmed by any changed transcript text — so a
+   mid-thought pause never reaches the claude session as a draft plus an
+   interrupt marker plus a re-send, which `--resume` being append-only makes
+   unfixable after the fact. Energy must never disarm it, or room noise holds
+   a finished sentence indefinitely. Every explicit send (force-send, typed
+   text, mic open/close, gated flush, continuation, reset) disarms it.
+   `sendSettleSeconds = 0` restores the eager send exactly.
+   Continuation still backs the window up: if the user resumes while the reply
+   is < 2 sentences old and younger than `newThoughtSeconds`, cancel (claude
+   interrupt + epoch bump), restore the sent utterance into the accumulator,
+   and merge — the cancelled turn must not appear in `transcript`. Turns are
+   appended only when the reply starts (first delta), mirroring the CLI's
+   deferred header.
 4. **Barge-in:** transcript text ≥ 4 chars or ~350ms of mic energy above 6×
    noise floor while `speaking` (energy path only when `echoCancellation`).
    Past the continuation window it interrupts; within it, it continues.
