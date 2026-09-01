@@ -312,16 +312,13 @@ private final class TerminalChatRenderer {
             printedChars[turn.id] = turn.text.count
             midLine = true
         case .notice:
+            // Every notice — tool markers included — gets its own line now.
+            // A tool call ends the content block it interrupted, so the reply
+            // resumes in a NEW assistant turn below the marker rather than
+            // continuing the line it was cut off on.
             flushPendingUser(before: index, in: turns)
             endLine()
-            if turn.text.hasSuffix("…]") {
-                // Tool marker: the reply keeps streaming on the same line.
-                print("\(turn.text) ", terminator: "")
-                fflush(stdout)
-                midLine = true
-            } else {
-                print(turn.text)
-            }
+            print(turn.text)
         }
     }
 
