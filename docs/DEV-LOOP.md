@@ -1,8 +1,9 @@
 # The dev loop
 
-`scripts/dev-loop.sh` does one unit of work, unattended, and exits: it
-reviews a PR the loop opened earlier if one is waiting, and otherwise takes
-one issue from the `ready` queue to an open PR. Run it by hand, or keep
+`scripts/dev-loop.sh` does one unit of work, unattended, and exits: it runs a
+fix round on a PR whose review found something blocking, or reviews a PR the
+loop opened earlier, or takes one issue from the `ready` queue to an open PR —
+whichever of those is furthest along. Run it by hand, or keep
 `scripts/dev-loop-watch.sh` running in a terminal you can see. There is no
 launchd timer yet.
 
@@ -10,7 +11,9 @@ It is deliberately the smallest useful slice of the design in the vault note
 `natter-dev-loop` — the point is to find out whether a headless agent can land
 a decent PR *before* building machinery around it. v1 stopped at "PR opened";
 stage 2 added the review pass, because that is where the bottleneck moved —
-the loop was opening PRs faster than anyone was looking at them.
+the loop was opening PRs faster than anyone was looking at them. Stage 3
+closed the cycle: a review that finds something blocking now goes back to the
+agent that wrote the code, twice at most.
 
 ## Setup
 
@@ -30,7 +33,7 @@ Exporting it from `~/.zshrc` is enough to run by hand. The script also reads
 if it exists — `chmod 600` it. That file is what will matter when the launchd
 timer arrives, because launchd does not source your shell profile.
 
-**2. Nothing else.** The five labels are created on first run if they are
+**2. Nothing else.** The seven labels are created on first run if they are
 missing, so a fresh clone or a new machine needs no remembered setup step.
 
 ## Running it
@@ -59,6 +62,7 @@ scripts/dev-loop.sh --leash 600         # ten minutes instead of an hour
 scripts/dev-loop.sh --resume-pr 91 --leash 600  # ...and it sets the resume leash here
 DEV_LOOP_REVIEW_LEASH=900 scripts/dev-loop.sh   # a shorter leash for reviews (default 1800)
 DEV_LOOP_MAX_OPEN_PRS=8 scripts/dev-loop.sh
+DEV_LOOP_MAX_FIX_ROUNDS=1 scripts/dev-loop.sh   # fix rounds before it gives up (default 2)
 DEV_LOOP_MODEL=sonnet scripts/dev-loop.sh       # every agent the loop runs, one knob (default opus)
 DEV_LOOP_SUBAGENT_MODEL=opus scripts/dev-loop.sh # the subagents those agents spawn (default sonnet)
 ```
@@ -86,7 +90,7 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
 
 | status | meaning |
 |---|---|
-| `0` | a PR was opened or a review posted, or there was nothing to do — the queue is empty, the PR cap is hit, or another run holds the lock |
+| `0` | a PR was opened, a review posted, or a fix round handed back for review — or there was nothing to do — the queue is empty, the PR cap is hit, or another run holds the lock |
 | `1` | stopped early and flagged for Hevi — a **draft** PR (leash fired, or the gate stayed red), a run that produced no commits, or a review, a label swap or a push that could not be delivered |
 | `2` | the script itself failed — bad arguments, preflight, or a step it depends on, like creating the worktree; never the agent's work |
 
@@ -96,19 +100,29 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
    hardware these runs will eventually need is exclusive, so runs are serial
    anyway. A lock older than the leash is treated as abandoned and stolen,
    because otherwise one crash wedges the loop forever.
-2. **Drains the review stage first.** If an open, non-draft PR carries the
+2. **Drains the fix stage first.** If an open, non-draft PR carries the
+   `fixing` label — a review found something blocking — the run resumes the
+   session that wrote the code, hands it the review, commits, pushes, and
+   puts the PR back on `in-review`. See below.
+3. **Then the review stage.** If an open, non-draft PR carries the
    `in-review` label, the run reviews that PR and exits — see below. Work in
    flight finishes before new work starts, which is what stops the queue
-   fanning out. This check deliberately comes before the open-PR cap:
+   fanning out. Both these checks deliberately come before the open-PR cap:
    reviewing is how the queue drains, so it keeps running exactly when the
    cap is refusing new pickups.
-3. Stops if there are already `DEV_LOOP_MAX_OPEN_PRS` (5) open PRs.
-4. Takes the **oldest** open issue labelled `ready`, so the order you bless
+
+   A PR on `fixing` is drained ahead of one on `in-review` for the same
+   reason: it has a review already spent on it and waits on nothing else,
+   while a PR on `in-review` waits on work not yet begun. Nothing starves — a
+   fix round consumes its own `fixing` label, so the queue it drains is one it
+   cannot refill.
+4. Stops if there are already `DEV_LOOP_MAX_OPEN_PRS` (5) open PRs.
+5. Takes the **oldest** open issue labelled `ready`, so the order you bless
    issues in is the order they get done. Immediately swaps `ready` for
    `in-progress` — that claim is what stops a second run taking the same issue.
-5. Cuts `claude/issue-<N>-<slug>-<hex>` from `origin/main` into a worktree
+6. Cuts `claude/issue-<N>-<slug>-<hex>` from `origin/main` into a worktree
    under `.claude/worktrees/`.
-6. Runs Claude Code headless in that worktree, on the prompt in
+7. Runs Claude Code headless in that worktree, on the prompt in
    `scripts/dev-loop-prompt.md`, under a wall-clock leash. The model is
    always pinned (`DEV_LOOP_MODEL`, default `opus`) and logged next to the
    session id — never inherited from whatever the machine has configured
@@ -128,11 +142,11 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
    context clean as saving tokens. The reviewer is told the same, minus the
    diff: it may not delegate reading, summarising or judging the change under
    review, because a reviewer of summaries is not a reviewer.
-7. Gates on `swift build` and `scripts/verify-narration.sh`.
-8. If the gate is red and leash remains, **resumes the same session** with the
+8. Gates on `swift build` and `scripts/verify-narration.sh`.
+9. If the gate is red and leash remains, **resumes the same session** with the
    failure output. The agent that wrote the code holds the context for why it
    looks that way, so findings go back to it rather than to a fresh fixer.
-9. Pushes, opens the PR, and moves the issue's label to `in-review`. A
+10. Pushes, opens the PR, and moves the issue's label to `in-review`. A
    non-draft PR gets the `in-review` label itself too — that is the review
    stage's input queue. The run's session id and git anchors are saved,
    keyed to the PR — see the session record below.
@@ -218,18 +232,20 @@ now writes one word to `$DEV_LOOP_VERDICT` — a file in its run directory,
 
 | verdict | means | label |
 |---|---|---|
-| `BLOCKING` | a defect an agent could fix without asking anyone | `needs-input` |
+| `BLOCKING` | a defect an agent could fix without asking anyone | `fixing` (or `needs-input` at the cap) |
 | `QUESTION` | finished work, blocked on a preference only you can supply | `needs-decision` |
 | `ADVISORY` | worth knowing, and it would merge as it stands | `reviewed` |
 
 A review that found nothing writes `ADVISORY` too. Giving "clean" a state of
 its own would rebuild the ambiguity being removed — advisory means it does
 not block, and so does clean; the label carries the verdict, the comment
-carries the detail. `BLOCKING` lands in `needs-input` rather than a `fixing`
-state because the fix stage (#90) does not exist yet, and a label nothing
-reads is a state the loop never leaves. `QUESTION` is the common case:
-nearly every review so far has ended on "do you want X or Y?", which is a
-judgement call and not a defect list.
+carries the detail. `BLOCKING` lands in `fixing`, which is the fix stage's input queue — unless
+the round cap has been reached, in which case it lands in `needs-input` and
+the cycle stops (#90). `QUESTION` is the common case: nearly every review so
+far has ended on "do you want X or Y?", which is a judgement call and not a
+defect list — and it is the verdict that must never enter the fix cycle,
+because no amount of agent effort resolves a preference. A fix round on a
+`QUESTION` would spend a round restating it and then hit the cap anyway.
 
 It is a **file the reviewer writes, not a marker parsed out of its comment**.
 That is deliberate: this repo's PRs are routinely about this script and its
@@ -250,6 +266,93 @@ and what it wrote to the file is visible in the thread.
 
 Nothing here merges anything. `reviewed` means *mergeable as far as the loop
 is concerned*; branch protection and you still decide.
+
+## The fix pass (stage 3)
+
+A `BLOCKING` verdict does not stop at a comment. The PR goes onto `fixing`,
+and the next run takes it off that queue, **resumes the session that wrote the
+code**, hands it the review, commits what it produces, pushes, and puts the PR
+back on `in-review` for another look.
+
+```
+in-progress → in-review → fixing → in-review → fixing → … → needs-input (capped)
+                                                         ↘ reviewed (clean)
+```
+
+Resuming rather than starting fresh is the exact inverse of the reviewer rule
+one stage down, and both directions matter. A reviewer that remembers writing
+the code defends it. A fixer that does *not* remember writing it re-derives
+from scratch the reasoning that produced the shape being criticised — and
+usually rediscovers why it is that shape only after changing it. So: the
+reviewer must not remember, the fixer must. When no session can be woken the
+round still runs, cold, and **the comment says so in as many words** — a
+stranger's answer is never dressed up as the author's (#67).
+
+The fixer is told two things the implementing prompt does not say. It may
+disagree: the reviewer is a stranger to this code and can be wrong, and
+changing something you believe is right in order to close a finding is worse
+than saying so once. And it must **not** try to answer the review's question
+for Hevi — that is a judgement call, not a defect, and settling it is not the
+fixer's to do.
+
+### The cap
+
+**Two fix rounds. Three reviews. Then it stops**, labels the PR `needs-input`,
+and says the cycle was exhausted. There is no third attempt.
+
+Bounded rather than run-to-convergence, for three reasons:
+
+- Two agents can disagree indefinitely, and neither gets tired. Three reviews
+  of one PR here have already produced three verdicts, one contradicting the
+  other two.
+- Each round costs a full agent run **plus** a full review run. Unbounded
+  means unbounded spend.
+- A change that is not right after two attempts is usually a change whose
+  *issue* was wrong — a human problem, not a fixing problem.
+
+Same principle as #80 and #84: visible is not enough, it must also be bounded.
+
+**Where the count lives:** on GitHub, derived, not stored. Every review the
+loop posts opens with an HTML-comment marker, and the number of marked
+comments the bot has posted on a PR *is* the round number. So there is no
+counter file to fall out of step with GitHub, and no extra label whose own
+swap could fail in exactly the way the label machinery exists to handle — the
+same reasoning as #88's marker, applied to a count instead of a flag. It also
+survives a restart, a stolen lock and a hand-edited label, because what is
+counted is work already done rather than a claim about it.
+
+A count that cannot be established reads as **exhausted**, never as zero. Zero
+is the answer that grants another round, and an unbounded cycle is the thing
+being prevented, so the failure lands on Hevi (#80).
+
+Each review comment says which round it is, so the run that eventually gives
+up is not the first mention that a budget was being spent.
+
+### Four ways a round ends somewhere other than back in review
+
+All four land on `needs-input`, and each is a case where sending the PR onward
+would spend a whole review discovering something visible here for nothing:
+
+- **No loop review on the PR to answer.** The `fixing` label was added by
+  hand; there is nothing to act on, and the round is not run blind.
+- **Commits the loop did not push.** If you push to the branch, the loop
+  leaves it alone rather than committing on top of your work. The check is
+  against the session record's `head_sha` — the tip the loop itself last
+  pushed — because the *commit author* cannot answer it: the loop's own
+  commits carry the ambient git identity, so "authored by Hevi" is true of
+  every commit on the branch. With no record there is no answer, and the
+  comment says the check could not be made rather than implying it passed.
+- **No commits produced.** A legitimate outcome — the fixer may have concluded
+  the review was wrong — but not one the cycle can advance from.
+- **A red gate.** `swift build` and `verify-narration.sh` run after the round,
+  exactly as they do after an implementing run.
+
+The commits are pushed **even when the gate is red**. They are where the round
+got to, and stranding them in a worktree on this machine is how an hour of
+work disappears; the label carries the verdict, the branch carries the work.
+
+There is **no auto-merge, ever.** Branch protection stands, and a clean review
+means `reviewed`, not merged.
 
 ## The session record (the fix stage's prerequisite)
 
@@ -355,8 +458,8 @@ the fallback, never overwritten. Each attempt that failed leaves its own
 `stream-attempt-N.jsonl`, `agent-stderr-attempt-N.log` and
 `prompt-attempt-N.md` in the run directory, so a chain that walked two links
 is readable afterwards rather than interleaved. This mode writes nothing to
-GitHub; when the real fix stage arrives it will call this machinery and own
-the comment/push/label half itself.
+GitHub; the fix stage calls the same machinery and owns the
+comment/push/label half itself.
 
 ## Labels are the state machine
 
@@ -367,9 +470,10 @@ There is no project board in v1, so the labels stand in for its columns:
 | `ready` | you have blessed it; this is the loop's input queue and its only gate |
 | `in-progress` | claimed by a run |
 | `in-review` | on an issue: a PR is open. On a PR: the review stage has not looked yet |
+| `fixing` | on a PR: a review found something blocking, and the fix stage has not run yet |
 | `reviewed` | on a PR: reviewed, nothing blocking — over to Hevi |
 | `needs-decision` | on a PR: reviewed and finished, but it turns on a call only Hevi can make |
-| `needs-input` | the run stopped early, the agent has a question, a review failed, or a review found a defect |
+| `needs-input` | the run stopped early, the agent has a question, a review failed, or the fix cycle was exhausted |
 
 The loop never picks up anything you have not labelled `ready` yourself.
 
@@ -441,9 +545,6 @@ running SpeechChat, which on this machine is a live dogfooding session.
 
 ## Not here yet
 
-The fix half of the review/fix cycle — its resume plumbing landed with #67
-(the session record above), but the stage that feeds a review comment to the
-resumed session and pushes the result does not exist yet. Also the project
-board, a dedicated macOS user account (#65), live mic-and-speaker
+The project board, a dedicated macOS user account (#65), live mic-and-speaker
 verification, and the launchd timer. All of them are described in the vault
 note; none of them are here yet, on purpose.
