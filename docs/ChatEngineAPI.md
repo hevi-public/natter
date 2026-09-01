@@ -253,6 +253,14 @@ Isolation rules that callers must respect:
    text deltas feed sentence-chunked TTS (flush on content_block_stop and at
    result); `control_request` subtype `interrupt` on cancel; tool_use block
    starts surface as a `notice` turn "[<tool name>…]".
+   **One reply is one assistant turn PER CONTENT BLOCK, not per turn.**
+   content_block_stop seals the open assistant turn (marks it complete and
+   clears `currentAssistantTurnID`); the next delta opens a fresh one. So text
+   from either side of a tool call lands in two turns with the tool's notice
+   between them, instead of being concatenated into the first turn — which put
+   the notice *below* both halves and ran the sentences together. Consumers
+   must not assume one assistant turn per user turn: `titlingSlice` joins the
+   run, and the continuation repair withdraws every turn the reply opened.
 7. **TTS worker:** persistent `Resources/tts_worker.py` process (JSON lines,
    one request in flight). Locate `.venv/bin/python` and `Resources/` by
    walking up from the binary and CWD. The "apple" engine uses

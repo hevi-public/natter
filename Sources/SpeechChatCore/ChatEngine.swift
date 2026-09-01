@@ -588,9 +588,15 @@ public actor ChatEngine {
     /// interrupted one.
     private var endOfSpeechCuePending = false
     // The user bubble is appended at send time (and withdrawn by an invisible
-    // continuation cancel); the assistant bubble only once the reply actually
-    // starts, so a cancelled send leaves no empty reply behind.
-    private var turnsAppended = false
+    // continuation cancel); assistant bubbles only once the reply actually
+    // produces words, so a cancelled send leaves no empty reply behind.
+    //
+    // A reply is MORE THAN ONE bubble whenever a content block ends mid-turn,
+    // so `replyTurnIDs` holds every bubble this reply opened, oldest first —
+    // the continuation repair has to withdraw all of them, not just the last.
+    private var replyTurnIDs: [UUID] = []
+    /// The bubble deltas currently land in; nil between content blocks, which
+    /// is what makes the next delta open a fresh one.
     private var currentAssistantTurnID: UUID?
     private var currentUserTurnID: UUID?
     // Without echo cancellation, transcripts of the bot's own voice keep
@@ -2084,6 +2090,10 @@ public actor ChatEngine {
             }
 
         case .claudeBlockDone:
+            // The block is over, so the bubble is too: whatever comes next
+            // (more text, a tool marker) belongs after a visible seam, not
+            // welded onto the last word of this one.
+            markAssistantTurnComplete()
             if inTurn, epoch.current() == turnEpoch {
                 let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
                 replyBuffer = ""
@@ -2094,7 +2104,7 @@ public actor ChatEngine {
 
         case .claudeToolUse(let name):
             if inTurn {
-                appendTurnsIfNeeded()
+                markAssistantTurnComplete()
                 appendNotice("[\(name)…]")
             }
 
@@ -2104,7 +2114,7 @@ public actor ChatEngine {
             if alwaysAllowed.contains(ask.toolName) {
                 claude?.respond(permission: ask.requestID, allow: true)
                 log("perm auto-allow \(ask.toolName)")
-                appendTurnsIfNeeded()
+                markAssistantTurnComplete()
                 appendNotice("[\(ask.friendlyName) — allowed automatically]")
                 return
             }
@@ -2142,7 +2152,7 @@ public actor ChatEngine {
 
         case .claudeDelta(let text):
             guard inTurn else { return }
-            appendTurnsIfNeeded()
+            openAssistantTurnIfNeeded()
             if let id = currentAssistantTurnID { transcriptLog.appendText(text, to: id) }
             guard epoch.current() == turnEpoch else { return }
             replyBuffer += text
@@ -2163,7 +2173,6 @@ public actor ChatEngine {
             }
             if inTurn {
                 if isError {
-                    appendTurnsIfNeeded()
                     markAssistantTurnComplete()
                     appendNotice("claude error: \(message ?? "(turn aborted)")")
                 } else {
@@ -2512,9 +2521,9 @@ public actor ChatEngine {
         // reply bubble come out — the merged re-send replaces them wholesale.
         if let id = currentUserTurnID { transcriptLog.remove(id: id) }
         currentUserTurnID = nil
-        if let id = currentAssistantTurnID { transcriptLog.remove(id: id) }
+        for id in replyTurnIDs { transcriptLog.remove(id: id) }
+        replyTurnIDs.removeAll()
         currentAssistantTurnID = nil
-        turnsAppended = false
         if running { status = .listening }
     }
 
@@ -2573,7 +2582,7 @@ public actor ChatEngine {
         turnSentenceCount = 0
         turnAudioFinishedCount = 0
         endOfSpeechCuePending = true
-        turnsAppended = false
+        replyTurnIDs.removeAll()
         currentAssistantTurnID = nil
         partialText = ""
         // The user's bubble appears the moment the send happens; a
@@ -2586,17 +2595,23 @@ public actor ChatEngine {
         claude?.send(utterance)
     }
 
-    /// Appends the empty assistant turn the first time the reply produces
-    /// output, so a turn that never answers (cancelled by a continuation)
-    /// leaves no empty bubble.
-    private func appendTurnsIfNeeded() {
-        guard !turnsAppended else { return }
-        turnsAppended = true
+    /// Opens the bubble the arriving text lands in, unless one is already
+    /// open. Called ONLY from the delta path, so a reply that never says
+    /// anything — cancelled by a continuation, or a turn that does nothing
+    /// but run a tool — leaves no empty bubble behind.
+    private func openAssistantTurnIfNeeded() {
+        guard currentAssistantTurnID == nil else { return }
         let assistantID = UUID()
         currentAssistantTurnID = assistantID
+        replyTurnIDs.append(assistantID)
         transcriptLog.append(ChatTurn(id: assistantID, role: .assistant, text: "", isComplete: false))
     }
 
+    /// Closes the open bubble, if there is one. Called at the end of the turn
+    /// AND at every content-block boundary inside it: a sealed bubble can
+    /// never grow again, which is what stops text from either side of a tool
+    /// call being concatenated into one run-on paragraph, and what lets the
+    /// CLI renderer end its line at the same seam.
     private func markAssistantTurnComplete() {
         if let id = currentAssistantTurnID { transcriptLog.markComplete(id: id) }
         currentAssistantTurnID = nil
@@ -2742,7 +2757,7 @@ public actor ChatEngine {
             message: decision.isAllow ? nil : "The user denied this tool."
         )
         log("perm \(decision.rawValue) \(ask.toolName) via=\(via)")
-        appendTurnsIfNeeded()
+        markAssistantTurnComplete()
         appendNotice("[\(ask.friendlyName) — \(decision.displayName.lowercased())]")
         // The next queued ask (parallel tool calls) gets its own announcement.
         if let next = pendingApprovals.first { announce(next) }
