@@ -14,6 +14,10 @@ struct ConversationConfigSnapshot: Codable, Equatable {
     var localeID: String?
     var pauseSeconds: Double
     var newThoughtSeconds: Double
+    /// Optional so a chat saved before the settle window existed decodes to
+    /// the CURRENT default rather than to 0. An older conversation should get
+    /// the fix, not stay pinned to the behaviour it happened to be made under.
+    var sendSettleSeconds: Double?
     var echoCancellation: Bool
     // Optional so conversations saved before these fields existed still decode.
     /// `BargeInMode.rawValue`. nil in snapshots written before barge-in
@@ -37,6 +41,7 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         localeID = config.localeID
         pauseSeconds = config.pauseSeconds
         newThoughtSeconds = config.newThoughtSeconds
+        sendSettleSeconds = config.sendSettleSeconds
         echoCancellation = config.echoCancellation
         bargeIn = config.bargeIn.rawValue
         energyBargeIn = nil
@@ -57,6 +62,7 @@ struct ConversationConfigSnapshot: Codable, Equatable {
         config.localeID = localeID
         config.pauseSeconds = pauseSeconds
         config.newThoughtSeconds = newThoughtSeconds
+        if let sendSettleSeconds { config.sendSettleSeconds = sendSettleSeconds }
         config.echoCancellation = echoCancellation
         // Pre-enum snapshots carry only the old sub-switch: "no fast VAD"
         // is exactly what .speechOnly means now, and its absence is the

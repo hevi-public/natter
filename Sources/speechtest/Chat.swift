@@ -17,6 +17,11 @@ func runChat(_ args: [String]) async throws {
     if let pause = opts.named["pause"].flatMap(Double.init) {
         config.pauseSeconds = pause
     }
+    // Quiet required AFTER the endpoint before the utterance is handed to
+    // claude. `--settle 0` restores the old eager send.
+    if let settle = opts.named["settle"].flatMap(Double.init) {
+        config.sendSettleSeconds = settle
+    }
     // Speech within this window of a send — while the reply is under two
     // sentences — is treated as a continuation of the same thought.
     if let window = opts.named["new-thought"].flatMap(Double.init) {
