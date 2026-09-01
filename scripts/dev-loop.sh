@@ -104,6 +104,11 @@ GATE_LEASH=${DEV_LOOP_GATE_LEASH:-900} # separate budget: a hung build must not 
 REVIEW_LEASH=${DEV_LOOP_REVIEW_LEASH:-1800} # a review is read-and-comment; half the implementing leash
 FIX_LEASH=${DEV_LOOP_FIX_LEASH:-1800}  # a resumed session answers a comment, it does not redo the hour
 MAX_OPEN_PRS=${DEV_LOOP_MAX_OPEN_PRS:-5}
+# How many fix rounds a PR gets before the loop stops and asks for Hevi. Two
+# rounds means three reviews, and the third is the one that gives up: two
+# agents can disagree indefinitely and neither gets tired, so the cycle is
+# bounded by construction rather than by hoping it converges (#90).
+MAX_FIX_ROUNDS=${DEV_LOOP_MAX_FIX_ROUNDS:-2}
 MENTION=${DEV_LOOP_MENTION:-hevi-public}
 BASE_BRANCH=${DEV_LOOP_BASE:-main}
 # The account gh_ writes as. The ping-skip trusts only comments this account
@@ -288,13 +293,20 @@ SWAP_PING_MARKER='<!-- natter-dev-loop: label-swap-failed -->'
 # it and the marker is the very first thing in the body, which is exactly
 # how ping_stuck_pr writes it.
 #
-# On a match, SWAP_PING_ADD is the label the failed swap meant to add,
-# read back out of the ping's own hand-fix command — so the selection loop
-# can retry the swap without knowing which call site pinged.
+# On a match, SWAP_PING_ADD and SWAP_PING_REMOVE are the two halves of the
+# swap that failed, read back out of the ping's own hand-fix command — so the
+# selection loop can retry the swap without knowing which call site pinged.
+# Both are read from the ping rather than assumed, because there are now two
+# queues to get stuck in: `in-review` for the reviewer and `fixing` for the
+# fixer (#90). Assuming `in-review` would make a stuck fix queue retry the
+# wrong DELETE, report success on a swap it never made, and leave the PR
+# spinning — which is the failure this whole mechanism exists to bound.
 SWAP_PING_ADD=""
+SWAP_PING_REMOVE=""
 pr_swap_already_pinged() {
     local comments body
     SWAP_PING_ADD=""
+    SWAP_PING_REMOVE=""
     comments=$(gh_ api --paginate "repos/$REPO/issues/$1/comments" 2>/dev/null) || return 1
     # --paginate emits one JSON array per page; jq runs the filter once per
     # array, so a marker on any page comes through.
@@ -307,7 +319,19 @@ pr_swap_already_pinged() {
         *"labels[]=reviewed"*)       SWAP_PING_ADD="reviewed" ;;
         *"labels[]=needs-input"*)    SWAP_PING_ADD="needs-input" ;;
         *"labels[]=needs-decision"*) SWAP_PING_ADD="needs-decision" ;;
+        *"labels[]=in-review"*)      SWAP_PING_ADD="in-review" ;;
+        *"labels[]=fixing"*)         SWAP_PING_ADD="fixing" ;;
     esac
+    # The DELETE line names the label the swap meant to remove. `/labels/` with
+    # a trailing slash appears only there — the POST and the read-back both
+    # end at `/labels`, followed by a space. tail rather than head: a reader
+    # that quits early can SIGPIPE the writer, which is the trap above.
+    SWAP_PING_REMOVE=$(printf '%s' "$body" \
+        | sed -n 's|.*/labels/\([A-Za-z0-9_-]\{1,\}\).*|\1|p' | tail -n 1)
+    # Pings written before there were two queues carry a DELETE this pattern
+    # still matches, so this is a floor and not a guess — but an unparseable
+    # ping must not retry a swap against a label nobody named.
+    [ -z "$SWAP_PING_REMOVE" ] && SWAP_PING_REMOVE="in-review"
     return 0
 }
 
@@ -317,13 +341,13 @@ pr_swap_already_pinged() {
 # escape hatch must not depend on the thing that broke. $3 is the sentence
 # of context that differs by call site.
 ping_stuck_pr() {
-    local pr=$1 add=$2 lead=$3
+    local pr=$1 add=$2 lead=$3 remove=${4:-in-review}
     {
         printf '%s\n' "$SWAP_PING_MARKER"
         printf '@%s %s\n\n' "$MENTION" "$lead"
-        printf 'This is the only ping: from the next run on, the loop skips this PR instead of reviewing it again, and gets on with other work (#84). Fix the labels by hand over REST — `gh pr edit` is the call that no-ops silently on PR labels (#82):\n\n'
+        printf 'This is the only ping: from the next run on, the loop skips this PR instead of working on it again, and gets on with other work (#84). Fix the labels by hand over REST — `gh pr edit` is the call that no-ops silently on PR labels (#82):\n\n'
         printf '    gh api --method POST repos/%s/issues/%s/labels -f '"'"'labels[]=%s'"'"'\n' "$REPO" "$pr" "$add"
-        printf '    gh api --method DELETE repos/%s/issues/%s/labels/in-review\n\n' "$REPO" "$pr"
+        printf '    gh api --method DELETE repos/%s/issues/%s/labels/%s\n\n' "$REPO" "$pr" "$remove"
         printf 'Then read them back — the failure mode here is a write that reports success and changes nothing:\n\n'
         printf '    gh api repos/%s/issues/%s/labels --jq '"'"'.[].name'"'"'\n\n' "$REPO" "$pr"
         printf 'To force a review despite this ping: `scripts/dev-loop.sh --pr %s`. Swap log: `%s/label-swap.log`\n' "$pr" "$RUN_DIR"
@@ -335,6 +359,44 @@ ping_stuck_pr() {
         # ping — unbounded again, but only for as long as comments fail too.
         log "pinging PR #$pr failed as well — it stays queued and will be retried"
     fi
+}
+
+# ------------------------------------------------------------------ fix rounds
+
+# Every review the loop posts opens with this. It is what makes a review
+# comment countable, and the count IS the round number (#90) — so the cap on
+# the review/fix cycle needs no new state of its own: no counter file to fall
+# out of step with GitHub, and no label whose own swap could fail in the way
+# swap_pr_labels exists to handle. It also survives a restart, a stolen lock
+# and a hand-edited label, because the thing being counted is the work
+# already done rather than a claim about it.
+REVIEW_MARKER='<!-- natter-dev-loop: review -->'
+
+# How many reviews the loop has already posted on a PR. Prints the count and
+# returns 0, or returns 1 having printed nothing when GitHub would not say.
+#
+# The same two hazards as pr_swap_already_pinged, and the same answers (#86):
+# a comment that merely QUOTES the marker must not be counted — PRs here are
+# routinely about this script, and its reviewers quote code — so a review
+# counts only when $BOT_LOGIN wrote it and the marker is the very first thing
+# in the body, which is how the review comment is written below. And nothing
+# stops reading early: --paginate emits one array per page, jq runs once per
+# array and drains it, and awk sums the per-page counts without quitting on
+# the writer.
+count_reviews() {
+    local comments n
+    comments=$(gh_ api --paginate "repos/$REPO/issues/$1/comments" 2>/dev/null) || return 1
+    n=$(printf '%s' "$comments" | jq -r \
+        --arg marker "$REVIEW_MARKER" --arg bot "$BOT_LOGIN" \
+        '[.[] | select((.user.login == $bot) and (.body | startswith($marker)))] | length' \
+        2>/dev/null | awk '{t += $1} END {print t + 0}') || return 1
+    # awk prints 0 whether jq counted nothing or jq died, and those mean
+    # opposite things — 0 is the answer that grants another round. `set -o
+    # pipefail` at the top is what keeps them apart: jq's failure becomes the
+    # pipeline's, so the `|| return 1` above catches it and the caller falls
+    # back to the safe reading rather than to "no reviews yet".
+    [ -n "$n" ] || return 1
+    printf '%s' "$n"
 }
 
 # --------------------------------------------------------------- session record
@@ -531,6 +593,74 @@ count_subagents() {
         total=$(( total + n ))
     done
     printf '%s' "$total"
+}
+
+# ------------------------------------------------------------------------- gate
+
+# swift build is the hard gate. verify-narration.sh is the one probe safe to
+# run unattended here: no microphone, no subprocess, ~2s. verify-typed.sh and
+# verify-session.sh are deliberately absent — a running SpeechChat.app corrupts
+# the log slice they judge by, so they fail confidently and wrongly.
+GATE_NOTE=""
+# run_leashed backgrounds what it is given, so gate() runs in a subshell and
+# anything it assigns dies there. The reason travels back by file instead —
+# without this every draft PR explained itself as "the gate failed: ".
+gate() {
+    ( cd "$WT" && swift build ) > "$RUN_DIR/gate-build.log" 2>&1 || {
+        echo "swift build failed" > "$RUN_DIR/gate-note.txt"; return 1; }
+    if [ -x "$WT/scripts/verify-narration.sh" ]; then
+        ( cd "$WT" && ./scripts/verify-narration.sh ) > "$RUN_DIR/gate-narration.log" 2>&1 || {
+            echo "scripts/verify-narration.sh failed" > "$RUN_DIR/gate-note.txt"; return 1; }
+    fi
+    return 0
+}
+
+run_gate() {
+    rm -f "$RUN_DIR/gate-note.txt"
+    run_leashed "$GATE_LEASH" "$RUN_DIR/gate-leash-fired" gate
+    local rc=$?
+    GATE_NOTE=$(cat "$RUN_DIR/gate-note.txt" 2>/dev/null)
+    # A gate that ran out of time is not the agent hitting its leash; keep the
+    # two apart so the draft PR says which one actually happened.
+    if [ -f "$RUN_DIR/gate-leash-fired" ]; then
+        GATE_NOTE="the build ran past ${GATE_LEASH}s and was killed"
+        rc=1
+    fi
+    return $rc
+}
+
+# -------------------------------------------------------------------- pushing
+
+# Push as the bot too, so the branch and the PR carry one identity. The token
+# reaches git through the askpass helper's environment — never through argv,
+# where ps would show it, nor a remote URL, where the reflog would keep it.
+# The empty credential.helper clears the list, or the keychain would answer
+# first as hevi-public.
+#
+# Two stages push the same branch now — the run that opens the PR and the fix
+# round that answers a review on it (#90) — and the fallback to ambient
+# credentials is exactly the kind of path that rots when it exists twice. One
+# copy, called from both. Returns 1 if nothing reached origin; $WT and $BRANCH
+# say what to push.
+push_branch() {
+    local askpass rc=0
+    askpass=$(mktemp -t dev-loop-askpass)
+    printf '#!/bin/sh\ncase "$1" in Username*) echo x-access-token ;; *) printf %%s "$GITHUB_CLAUDEBOT_TOKEN" ;; esac\n' > "$askpass"
+    chmod 700 "$askpass"
+    if GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 GITHUB_CLAUDEBOT_TOKEN="$GITHUB_CLAUDEBOT_TOKEN" \
+        git -C "$WT" -c credential.helper= push --quiet -u origin "$BRANCH" 2>>"$RUN_LOG"; then
+        log "pushed $BRANCH as hevi-claudebot"
+    else
+        # Never let an hour of work die on a credentials detail: fall back to
+        # whatever git is already configured with and say so.
+        log "bot push failed — retrying with the ambient git credentials"
+        if ! git -C "$WT" push --quiet -u origin "$BRANCH" 2>>"$RUN_LOG"; then
+            log "push failed entirely; branch is local only at $WT"
+            rc=1
+        fi
+    fi
+    rm -f "$askpass"
+    return $rc
 }
 
 # ---------------------------------------------------------------- take the lock
@@ -915,6 +1045,7 @@ ensure_label in-review      "Dev loop opened a PR"                          "1d7
 ensure_label needs-input    "Dev loop is blocked and needs Hevi"            "d93f0b"
 ensure_label reviewed       "Dev loop reviewed it and found nothing blocking" "5319e7"
 ensure_label needs-decision "Reviewed — waiting on a call only Hevi can make" "e99695"
+ensure_label fixing         "A review found something blocking — the fix stage's queue" "c5def5"
 
 # ---------------------------------------------------------------- review stage
 
@@ -1335,38 +1466,6 @@ log "agent exited $AGENT_RC after $(( $(date +%s) - STARTED ))s"
 
 # ------------------------------------------------------------------------- gate
 
-# swift build is the hard gate. verify-narration.sh is the one probe safe to
-# run unattended here: no microphone, no subprocess, ~2s. verify-typed.sh and
-# verify-session.sh are deliberately absent — a running SpeechChat.app corrupts
-# the log slice they judge by, so they fail confidently and wrongly.
-GATE_NOTE=""
-# run_leashed backgrounds what it is given, so gate() runs in a subshell and
-# anything it assigns dies there. The reason travels back by file instead —
-# without this every draft PR explained itself as "the gate failed: ".
-gate() {
-    ( cd "$WT" && swift build ) > "$RUN_DIR/gate-build.log" 2>&1 || {
-        echo "swift build failed" > "$RUN_DIR/gate-note.txt"; return 1; }
-    if [ -x "$WT/scripts/verify-narration.sh" ]; then
-        ( cd "$WT" && ./scripts/verify-narration.sh ) > "$RUN_DIR/gate-narration.log" 2>&1 || {
-            echo "scripts/verify-narration.sh failed" > "$RUN_DIR/gate-note.txt"; return 1; }
-    fi
-    return 0
-}
-
-run_gate() {
-    rm -f "$RUN_DIR/gate-note.txt"
-    run_leashed "$GATE_LEASH" "$RUN_DIR/gate-leash-fired" gate
-    local rc=$?
-    GATE_NOTE=$(cat "$RUN_DIR/gate-note.txt" 2>/dev/null)
-    # A gate that ran out of time is not the agent hitting its leash; keep the
-    # two apart so the draft PR says which one actually happened.
-    if [ -f "$RUN_DIR/gate-leash-fired" ]; then
-        GATE_NOTE="the build ran past ${GATE_LEASH}s and was killed"
-        rc=1
-    fi
-    return $rc
-}
-
 log "gate: swift build + verify-narration.sh"
 run_gate
 GATE_RC=$?
@@ -1436,26 +1535,7 @@ fi
 
 # --------------------------------------------------------------------- push, PR
 
-# Push as the bot too, so the branch and the PR carry one identity. The token
-# reaches git through the askpass helper's environment — never through argv,
-# where ps would show it, nor a remote URL, where the reflog would keep it.
-# The empty credential.helper clears the list, or the keychain would answer
-# first as hevi-public.
-ASKPASS=$(mktemp -t dev-loop-askpass)
-printf '#!/bin/sh\ncase "$1" in Username*) echo x-access-token ;; *) printf %%s "$GITHUB_CLAUDEBOT_TOKEN" ;; esac\n' > "$ASKPASS"
-chmod 700 "$ASKPASS"
-
-if GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 GITHUB_CLAUDEBOT_TOKEN="$GITHUB_CLAUDEBOT_TOKEN" \
-    git -C "$WT" -c credential.helper= push --quiet -u origin "$BRANCH" 2>>"$RUN_LOG"; then
-    log "pushed $BRANCH as hevi-claudebot"
-else
-    # Never let an hour of work die on a credentials detail: fall back to
-    # whatever git is already configured with and say so.
-    log "bot push failed — retrying with the ambient git credentials"
-    git -C "$WT" push --quiet -u origin "$BRANCH" 2>>"$RUN_LOG" \
-        || { log "push failed entirely; branch is local only at $WT"; rm -f "$ASKPASS"; exit 1; }
-fi
-rm -f "$ASKPASS"
+push_branch || exit 1
 
 DRAFT=""
 REASON=""
