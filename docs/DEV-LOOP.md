@@ -428,6 +428,13 @@ reviewer is forbidden to commit, and there is nothing in it to keep.
   running `SpeechChat.app` also writes to, so unattended they fail confidently
   and wrongly. `verify-narration.sh` needs no microphone, no subprocess and no
   app, which is why it is the one that gates.
+- **`verify-layout-loop.sh` does not gate either, and this was established
+  rather than assumed** (#113). It reproduces #31's runaway layout loop, so it
+  needs a real AppKit window doing real layout: it opens windows on whatever
+  display it finds and cannot run headless. It is also deliberately not a
+  pass/fail — it reports re-entry counts, because the unfixed code's measured
+  range spans 7 to 424 in a single pass and a boolean cut through that would
+  fail the gate at random. Hand-run, alongside `verify-typed.sh`.
 
 The agent is also told never to run `./make-app.sh` — it force-quits any
 running SpeechChat, which on this machine is a live dogfooding session.

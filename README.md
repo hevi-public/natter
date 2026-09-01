@@ -290,6 +290,48 @@ scripts/verify-permission.sh a        # always allow + a second session that mus
 scripts/verify-permission.sh voice    # answers by speaking (needs audible speakers)
 ```
 
+## Transcript scroll regression check
+
+The transcript's scroll rules once crashed the app (issue #31): two
+`onScrollGeometryChange` actions wrote `@State` from inside
+`NSHostingView.layout()`, which re-dirties the layout pass that is running,
+until AppKit's runaway-layout guard trapped the process. It took ~13 minutes of
+live conversation to hit, so it is worth a harness rather than a memory.
+
+```sh
+scripts/verify-layout-loop.sh                # counts for every configuration
+scripts/verify-layout-loop.sh 3              # 3 runs per configuration
+scripts/verify-layout-loop.sh --control      # also run the pre-#32 shape
+scripts/verify-layout-loop.sh --quick        # one short run each, ~1 minute
+```
+
+**It reports counts, not a verdict.** Exit status is non-zero only when the
+harness will not build or a run of the current shape dies on a signal — which
+is the crash itself. No threshold is applied to the counts, because #31's own
+record is 7, 9, 14, 21, 49, 94, 267, 351, 386 and 424 re-entries across runs of
+the *same* unfixed code. Reference numbers for the current shape, measured
+2026-09-01: **follow_peak 7, unpin_peak 5**, in every configuration.
+
+Three things to know before trusting a run:
+
+- **It opens real windows.** The bug needs real AppKit layout, so it cannot be
+  headless — which is why it is a hand-run check and not part of the dev-loop
+  gate (`docs/DEV-LOOP.md`).
+- **It is stochastic.** On 2026-09-01 the pre-#32 control crashed outright in
+  two configurations and came back indistinguishable from the fixed shape in
+  three others, in the same minute. One clean run proves nothing.
+- **The unpin path is armed by a flag, not a gesture.** `PROBE_SCROLL=gesture`
+  posts a synthetic scroll-wheel event, and as of 2026-09-01 SwiftUI does not
+  latch `isPositionedByUser` from it; the probe says so in its report rather
+  than reporting coverage it does not have. `PROBE_SCROLL=force` opens that
+  guard directly and is what actually exercises #31's second crash path.
+
+`Sources/LayoutLoopProbe` deliberately duplicates ChatView's modifier stack
+**and the VStack siblings around it** — the bug is a property of the whole
+arrangement, and two earlier harnesses returned false all-clears by omitting
+those. If you change the transcript's scroll rules, the animations near them, or
+what sits beside the transcript, update the harness and re-run with `--control`.
+
 ## Permissions (important for CLI tools)
 
 Because this is an unbundled command-line tool, the usage-description strings
