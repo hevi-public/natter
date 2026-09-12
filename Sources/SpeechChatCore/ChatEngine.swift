@@ -3,6 +3,7 @@ import Foundation
 import NatterAgent
 import NatterAudio
 import NatterCues
+import NatterProtocol
 import NatterSpeech
 import NatterSupport
 import NatterTrace
@@ -51,136 +52,10 @@ public struct ChatConfig: Sendable {
     ]
 }
 
-/// Who decides when the user's turn ends.
-public enum MicMode: String, Sendable, Codable, CaseIterable, Identifiable {
-    /// Always listening; silence endpointing decides when to send.
-    case open = "open"
-    /// Mic is live only while held (micPress…micRelease); release sends.
-    /// Nothing is heard un-pressed — no false barge-ins, no endpoint guessing.
-    case pushToTalk = "ptt"
-    /// A press arms the mic, the next press closes it and sends. Same
-    /// semantics as an AirPods stem press (which cannot report "held").
-    case toggle = "toggle"
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .open: return "Open mic"
-        case .pushToTalk: return "Push to talk"
-        case .toggle: return "Toggle"
-        }
-    }
-
-    /// The user gates the mic themselves: it starts shut and nothing is heard
-    /// until they open it. The distinction almost every call site wants.
-    public var isGated: Bool { self != .open }
-
-    /// Held to talk, released to send — the only mode with a key-UP gesture,
-    /// and so the only one where a release means "send".
-    public var isHoldToTalk: Bool { self == .pushToTalk }
-
-    /// Does silence endpointing decide the send right now?
-    ///
-    /// Toggle means "control when it listens", not "hold the turn open
-    /// forever": once unmuted it endpoints exactly like open mic (field
-    /// report — they expected the end of talk to be recognized).
-    /// Push-to-talk keeps the user in charge of the boundary.
-    public func endpoints(micArmed: Bool) -> Bool {
-        switch self {
-        case .open: return true
-        case .toggle: return micArmed
-        case .pushToTalk: return false
-        }
-    }
-}
-
-/// Whether the MICROPHONE may end the assistant's turn.
-///
-/// One ordered scale rather than two booleans: the fast energy path only ever
-/// meant anything while barge-in was allowed at all, so it was a sub-switch of
-/// a switch. Explicit gestures — the Interrupt control, typing, the talk key /
-/// stem — cut in at EVERY level; this governs only what the mic is allowed to
-/// do on its own.
-public enum BargeInMode: String, Sendable, Codable, CaseIterable, Identifiable {
-    /// ~350ms of mic energy above the noise floor interrupts, with recognized
-    /// text as the backstop. The default.
-    case full = "full"
-    /// Transcript only. Room noise at the right level can no longer cut in;
-    /// recognized words still do, ~1.5s later (recognition lags the audio).
-    case speechOnly = "speech"
-    /// Nothing the mic hears interrupts, and the mic is paused outright while
-    /// reply audio plays — so the assistant's own voice never reaches the
-    /// recognizer either. The manual escape hatch for a noisy room.
-    case off = "off"
-
-    public var id: String { rawValue }
-
-    /// May recognized speech interrupt — or reclaim, via continuation repair —
-    /// an in-flight reply?
-    public var allowsSpeechInterrupt: Bool { self != .off }
-
-    /// May sustained mic energy interrupt, without waiting for text?
-    public var allowsEnergyInterrupt: Bool { self == .full }
-
-    /// Is the mic gate held shut while reply audio plays?
-    public var pausesMicWhileSpeaking: Bool { self == .off }
-
-    public var displayName: String {
-        switch self {
-        case .full: return "On"
-        case .speechOnly: return "Speech only"
-        case .off: return "Off"
-        }
-    }
-}
-
-/// How much the conversation's claude session may do. Enforcement happens in
-/// Claude Code's own permission engine via the launch arguments — never by
-/// trusting the model.
-public enum CapabilityLevel: String, Sendable, Codable, CaseIterable, Identifiable {
-    /// Anything needing permission (edits, shell, web) is auto-denied;
-    /// read-only tools work inside the workspace only. (claude -p default)
-    case readOnly = "read-only"
-    /// File edits inside the workspace are auto-approved; shell still denied.
-    case editWorkspace = "edit"
-    /// Edits plus shell commands, sandboxed at the OS level where supported.
-    case fullAgent = "full"
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .readOnly: return "Read-only"
-        case .editWorkspace: return "Edit workspace"
-        case .fullAgent: return "Full agent"
-        }
-    }
-}
-
-public enum ChatStatus: Sendable, Equatable {
-    case idle          // engine not started or stopped
-    case starting      // permissions, model warmup, claude launch
-    case installing(String)  // one-time local-voice setup, with its progress
-    case listening     // waiting for / accumulating user speech
-    case thinking      // utterance sent, reply not yet audible
-    case speaking      // reply audio playing
-    case failed(String)
-}
-
-public struct ChatTurn: Identifiable, Sendable, Equatable, Codable {
-    public enum Role: String, Sendable, Codable { case user, assistant, notice }
-    public let id: UUID
-    public let role: Role
-    public var text: String       // assistant turns grow as deltas stream in
-    public var isComplete: Bool
-    public init(id: UUID, role: Role, text: String, isComplete: Bool) {
-        self.id = id
-        self.role = role
-        self.text = text
-        self.isComplete = isComplete
-    }
-}
+// `MicMode`, `BargeInMode`, `CapabilityLevel`, `ChatStatus` and `ChatTurn`
+// moved to NatterProtocol in PR 2.1 (plan §3); re-exported below as
+// `public typealias`es (ProtocolReexports.swift) so every call site in this
+// file, and in speechtest/SpeechChatApp, compiles unchanged.
 
 // MARK: - engine
 

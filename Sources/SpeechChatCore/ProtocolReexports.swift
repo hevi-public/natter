@@ -1,0 +1,20 @@
+import NatterProtocol
+
+/// `public typealias` re-exports for every wire-level type PR 2.1 (plan §3)
+/// moved into NatterProtocol, so speechtest/SpeechChatApp and every call
+/// site in this module keep compiling against `SpeechChatCore.<Name>`
+/// unchanged. Each type's declaration, doc comment and any behaviour that
+/// stayed behind (phrasing methods, voice selection) live at the modules
+/// named in the comment beside it.
+public typealias ChatTurn = NatterProtocol.ChatTurn
+public typealias ChatStatus = NatterProtocol.ChatStatus
+public typealias MicMode = NatterProtocol.MicMode
+public typealias BargeInMode = NatterProtocol.BargeInMode
+public typealias CapabilityLevel = NatterProtocol.CapabilityLevel
+/// Declaration: NatterProtocol.PermissionWireTypes.swift. Phrasing/risk/parse
+/// methods: `extension PermissionAsk` in ToolPermission.swift.
+public typealias PermissionAsk = NatterProtocol.PermissionAsk
+public typealias PermissionDecision = NatterProtocol.PermissionDecision
+/// Declaration: NatterProtocol.SpeechType.swift. `voice(engine:conversationVoice:)`:
+/// `extension SpeechType` in SpeechType.swift.
+public typealias SpeechType = NatterProtocol.SpeechType

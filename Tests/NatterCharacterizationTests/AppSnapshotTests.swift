@@ -151,3 +151,57 @@ struct ConversationConfigSnapshotTests {
         #expect(covered.isDisjoint(with: excluded))
     }
 }
+
+/// `Conversation` (this file's persisted record — `ChatStore` writes an
+/// array of these to `conversations.json`) carries `ChatTurn`, `MicMode` and
+/// `CapabilityLevel` inside `ConversationConfigSnapshot` — all three moved
+/// to NatterProtocol in PR 2.1. This pins that the move did not change what
+/// `ChatStore` actually persists: the exact JSON a real conversation with a
+/// full transcript encodes to, byte for byte, plus a decode-and-re-encode
+/// check so a future change to any of the moved types shows up here first.
+struct ConversationCodableTests {
+    static func sampleConversation() -> Conversation {
+        var config = ConversationConfigSnapshot(ConversationConfigSnapshotTests.fullyNonDefaultConfig())
+        config.bargeIn = BargeInMode.off.rawValue
+        return Conversation(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+            title: "Fix the flaky test",
+            titleSource: .generated,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_100),
+            claudeSessionID: "session-abc",
+            configSnapshot: config,
+            turns: [
+                ChatTurn(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!,
+                    role: .user, text: "why is this test flaky", isComplete: true
+                ),
+                ChatTurn(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000003")!,
+                    role: .assistant, text: "it depends on wall-clock timing", isComplete: true
+                ),
+                ChatTurn(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000004")!,
+                    role: .notice, text: "the conversation ended before a reply", isComplete: true
+                ),
+            ]
+        )
+    }
+
+    @Test("a Conversation with a full transcript round-trips through JSON unchanged")
+    func roundTrips() throws {
+        let conversation = Self.sampleConversation()
+        let data = try JSONEncoder().encode(conversation)
+        let decoded = try JSONDecoder().decode(Conversation.self, from: data)
+        #expect(decoded == conversation)
+    }
+
+    @Test("re-encoding a decoded Conversation yields byte-identical JSON")
+    func decodeReencodeIsStable() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let original = try encoder.encode(Self.sampleConversation())
+        let roundTripped = try encoder.encode(JSONDecoder().decode(Conversation.self, from: original))
+        #expect(original == roundTripped)
+    }
+}

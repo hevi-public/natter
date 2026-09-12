@@ -1,57 +1,14 @@
 import Foundation
+import NatterProtocol
 
-/// One tool-permission request from the claude subprocess, awaiting the
-/// user's answer. The subprocess parks its turn until we respond, so an
-/// unanswered ask is a *pending* conversation, never a failed one.
-///
-/// Produced by ClaudeStream from a `can_use_tool` control request; carried
-/// through the engine into `UISnapshot.pendingApprovals` for display.
-public struct PermissionAsk: Identifiable, Sendable, Equatable {
-    /// The control-request id the response must echo back.
-    public let requestID: String
-    /// Raw tool name as claude knows it, e.g. "Bash" or
-    /// "mcp__github__get_me". This is the key "always allow" remembers.
-    public let toolName: String
-    /// The CLI's own display label when it supplies one.
-    public let displayName: String
-    /// One line describing what the tool wants to do.
-    public let inputSummary: String
-    /// What the tool is actually pointed at, straight out of the input and
-    /// deliberately NOT prettified: the shell command, the file path, the URL.
-    /// `inputSummary` is for the eye and prefers the CLI's own `description`;
-    /// speech needs the raw thing so it can take a basename or a host, and so
-    /// the narrator paraphrases the call rather than a paraphrase of it.
-    public let rawArgument: String
-    /// True when no key we recognize matched and `rawArgument` is the whole
-    /// argument object as JSON — a thing to paraphrase, never to read out.
-    ///
-    /// Carried from where that decision is made rather than sniffed back out
-    /// of the text: `hasPrefix("{")` is also true of a shell brace group, so
-    /// `{ echo start; make build; }` was being treated as an unnameable
-    /// argument object and losing its announcement entirely.
-    public let rawArgumentIsStructured: Bool
-    public let askedAt: Date
-
-    public var id: String { requestID }
-
-    public init(
-        requestID: String,
-        toolName: String,
-        displayName: String,
-        inputSummary: String,
-        rawArgument: String = "",
-        rawArgumentIsStructured: Bool = false,
-        askedAt: Date = Date()
-    ) {
-        self.requestID = requestID
-        self.toolName = toolName
-        self.displayName = displayName
-        self.inputSummary = inputSummary
-        self.rawArgument = rawArgument
-        self.rawArgumentIsStructured = rawArgumentIsStructured
-        self.askedAt = askedAt
-    }
-
+/// The phrasing/risk/parse methods on `PermissionAsk` — the stored-property
+/// half (`requestID`, `toolName`, …, the memberwise init and `id`) moved to
+/// NatterProtocol in PR 2.1 (plan §3); these stay here as a cross-module
+/// extension until NatterApprovals exists (PR 5.1), when they move there in
+/// turn. Everything below (including the `private` helpers) was already one
+/// contiguous block, so it becomes one `extension` with no access-level
+/// changes.
+extension PermissionAsk {
     /// Human label for the tool, MCP plumbing stripped:
     /// "mcp__github__get_me" -> "GitHub get me", "Bash" -> "Bash".
     public var friendlyName: String { Self.friendlyName(toolName: toolName, displayName: displayName) }
@@ -526,25 +483,8 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable {
     }
 }
 
-/// What the user decided about a pending ask.
-public enum PermissionDecision: String, Sendable, Codable, Equatable {
-    /// Run it this once; ask again next time.
-    case allowOnce
-    /// Run it, and stop asking for this tool (persisted globally by the app).
-    case allowAlways
-    /// Refuse. The agent is told and continues the conversation.
-    case deny
-
-    public var isAllow: Bool { self != .deny }
-
-    public var displayName: String {
-        switch self {
-        case .allowOnce: return "Allowed once"
-        case .allowAlways: return "Always allowed"
-        case .deny: return "Denied"
-        }
-    }
-}
+// `PermissionDecision` moved to NatterProtocol in PR 2.1 (plan §3);
+// re-exported below as a `public typealias` (ProtocolReexports.swift).
 
 /// Spoken (or typed) answers to a pending approval.
 ///

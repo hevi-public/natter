@@ -29,11 +29,15 @@ let package = Package(
         // Null implementations for headless runs; the live implementations
         // stay here until Phases 1.4 / 2.2 / 4. Since PR 1.2 also NatterCues,
         // for the `CuePlayer` ChatEngine now takes instead of calling
-        // `Earcons` directly. Edges listed in architecture/modules.json.
+        // `Earcons` directly. Since PR 2.1 also NatterProtocol directly: the
+        // wire-level chat/permission/speech types moved there, and this
+        // target re-exports each as a `public typealias`
+        // (ProtocolReexports.swift). Edges listed in architecture/modules.json.
         .target(
             name: "SpeechChatCore",
             dependencies: [
                 "NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues",
+                "NatterProtocol",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
@@ -126,6 +130,16 @@ let package = Package(
         .testTarget(
             name: "NatterSupportTests",
             dependencies: ["NatterSupport", "NatterTestSupport"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterProtocol (PR 2.1): Codable round trips for every moved
+        // wire-level type and every identity newtype, Seq/SessionSeq
+        // ordering, PermissionDecision's persisted raw values.
+        .testTarget(
+            name: "NatterProtocolTests",
+            dependencies: ["NatterProtocol", "NatterTestSupport"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
