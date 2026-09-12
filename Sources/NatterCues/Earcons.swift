@@ -11,7 +11,7 @@ public enum Earcons {
     /// (`.approval`) reads as one thing at every call site, and a new member
     /// lands in an obvious place instead of growing a flat list nobody can
     /// scan.
-    public enum Cue: Sendable {
+    public enum Cue: Sendable, Equatable {
         /// The pipeline itself: coming up, breaking, recovering.
         case session(Session)
         /// One conversational exchange.
@@ -19,7 +19,7 @@ public enum Earcons {
         /// A tool parked on the user's answer.
         case approval(Approval)
 
-        public enum Session: CaseIterable, Sendable {
+        public enum Session: CaseIterable, Sendable, Equatable {
             /// The pipeline came up: mic live, "I'm listening now."
             case ready
             /// The engine failed; the red status has details.
@@ -28,7 +28,7 @@ public enum Earcons {
             case recovered
         }
 
-        public enum Turn: CaseIterable, Sendable {
+        public enum Turn: CaseIterable, Sendable, Equatable {
             /// Utterance captured and handed to claude — "I heard you, working."
             case sent
             /// Thinking, with nothing to say yet — "still mine, not yours."
@@ -48,7 +48,7 @@ public enum Earcons {
         /// The approval loop, end to end: asked, still holding, resolved.
         /// Silence at any of these three points is ambiguous eyes-free — is
         /// it waiting, did the answer land, or did nothing happen at all?
-        public enum Approval: CaseIterable, Sendable {
+        public enum Approval: CaseIterable, Sendable, Equatable {
             /// A tool is waiting on the user's approval — the conversation is
             /// parked until they answer, so this must be unmistakable.
             case requested

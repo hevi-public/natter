@@ -225,63 +225,17 @@ public actor ChatEngine {
     /// approve itself. A fragment of our own announcement is refused inside
     /// this window; a user's "yes" is unaffected, being absent from it.
     private var announcementEcho: (normalized: String, until: Date)?
-    /// When the "still waiting on you" tick may next sound, and when it gives
-    /// up. `.distantFuture` = nothing is parked, so the tick loop's check
-    /// costs one comparison.
-    ///
-    /// The cue is bounded rather than endless on purpose: NSSound bypasses the
-    /// engine's audio graph, so AEC does NOT cancel it and the recognizer
-    /// hears every tick. A prompt the user walked away from would otherwise
-    /// feed the energy calibration forever. Past the window the orange card is
-    /// still on screen — only the sound gives up.
-    ///
-    /// The bound is a DURATION, not a tick count, so that retuning the
-    /// interval changes only the rhythm. Expressed as a count, halving the
-    /// interval would silently halve how long the app waits on the user —
-    /// two unrelated things moving together.
-    private var nextApprovalHoldCueAt = Date.distantFuture
-    private var approvalHoldCueUntil = Date.distantPast
-    private var approvalHoldCuesPlayed = 0
-    /// The first tick comes sooner than the rest. After the announcement
-    /// stops, a full interval of silence reads as "nothing is happening"
-    /// rather than "you are being waited on" — the reminder has to catch the
-    /// end of the question. Once it has, the slower rhythm is what keeps it
-    /// from nagging.
-    ///
-    /// Deliberately still a lead-in, and not zero, now that the mic opens the
-    /// instant the question ends: this cue is the REMINDER, not the turn
-    /// signal. The turn signal is the end of "Allow it?" itself, which is
-    /// finally a truthful one — before, the mic stayed shut ~0.5s past it and
-    /// this ping was the only honest-looking marker, which is what taught
-    /// answering after the chime. Moving it to the re-arm would drop it into
-    /// the middle of the answer, and it plays through NSSound, outside the
-    /// graph AEC covers.
-    private static let approvalHoldCueLeadIn = 1.5
-    private static let approvalHoldCueInterval = 2.5
-    private static let approvalHoldCueWindow = 120.0
-
-    /// "Working, nothing to say yet." The agent frequently goes back to
-    /// thinking after speaking — a tool call, a longer reasoning stretch —
-    /// and that state was completely silent, which eyes-free is
-    /// indistinguishable from finished-and-waiting, never-heard-you, and
-    /// crashed (natter#54). Silence has to mean exactly one thing.
-    ///
-    /// Start of the current unbroken thinking-and-quiet stretch, or
-    /// `.distantFuture` when the agent is not in one. Maintained BY the tick
-    /// from `inTurn`/`speaking`/`pendingApprovals` rather than written at each
-    /// site that flips them — deliberately unlike `rearmApprovalHoldCue`,
-    /// which can afford a single-writer helper because exactly one collection
-    /// feeds it. Thinking is entered and left from a dozen places (send, turn
-    /// done, every spokenStart/spokenEnd, barge-in, continuation, stop), and a
-    /// forgotten call there is a cue that runs during speech or never stops.
-    /// Re-deriving costs one comparison per tick and cannot be forgotten.
-    private var thinkingQuietSince = Date.distantFuture
-    private var nextThinkingCueAt = Date.distantFuture
-    private var thinkingCuesPlayed = 0
-    private var thinkingWentLate = false
+    /// "Still waiting on you" and "still working", both pure state machines in
+    /// NatterCues since PR 1.3 (their state, their durations and the reasoning
+    /// for every number moved with them). The engine keeps the two seams that
+    /// are genuinely its own: it reads the facts off itself each tick, and it
+    /// applies the returned `CueAction`s — see `apply(_:)`.
+    private var approvalHoldCue = ApprovalHoldCueScheduler(timings: ChatEngine.cueTimings)
+    private var thinkingCue = ThinkingCueScheduler(timings: ChatEngine.cueTimings)
     /// Probe seam, in the same spirit as `SPEECHCHAT_NO_NARRATOR`: one factor
-    /// scaling every duration below, so a script can compress the whole ladder
-    /// and still be testing its shape.
+    /// scaling every thinking-cue duration in `CueTimings` (see `scaled(by:)`
+    /// there for which ones, and why the rest are left alone), so a script can
+    /// compress the whole ladder and still be testing its shape.
     ///
     /// It exists because the escalation is 45 seconds into an UNBROKEN think,
     /// and no probe can summon that from a live model on demand. Measured while
@@ -299,76 +253,10 @@ public actor ChatEngine {
               let value = Double(raw), value > 0 else { return 1.0 }
         return value
     }()
-    /// Nothing sounds until thinking has lasted this long, and the clock
-    /// restarts whenever the agent speaks. Load-bearing, not politeness:
-    /// `speaking` flaps per SENTENCE (see the spokenEnd comment about the
-    /// hold cue's lead-in), so without a grace period the cue would fire in
-    /// the gap between every pair of sentences and turn an ordinary reply
-    /// into a metronome. An agent that is producing speech is audibly making
-    /// progress and needs no cue at all.
-    private static var thinkingCueGrace: Double { 4.0 * thinkingCueScale }
-    /// The wait BEFORE the turn has said anything is its own case, because it
-    /// is the only quiet stretch that already has a cue: `.sent` fired at t=0.
-    /// Every LATER stretch uses `thinkingCueGrace`, since the last thing heard
-    /// there was speech — which reads as "done, your turn", the exact mistake
-    /// natter#54 is about.
-    ///
-    /// natter#63: one cue for the whole of that wait, and it comes early. The
-    /// first ping and the start of the RHYTHM are separate numbers on purpose,
-    /// which is what lets the wait be covered without a metronome:
-    ///
-    /// - the ping lands at `thinkingCueFirstPing`, answering "did it hear me?"
-    ///   while that is still the open question;
-    /// - repeats hold off until `thinkingCueFirstRepeatAt`, so an ordinary turn
-    ///   gets exactly ONE, and usually not even that — `speechImminent` defers
-    ///   it when a sentence is already queued, and `stopWorking()` cuts it the
-    ///   moment the reply starts.
-    ///
-    /// Measured first-token-to-speech on this machine: 5.3 5.5 5.5 5.9 6.4 7.3
-    /// 7.3 9.4 12.1 seconds. At 9s (the #54 value) the ping reached only 2 of
-    /// those 9 turns, which is what #63 reported as "still the ambiguous gap".
-    /// At 5s it reaches all of them, and 11s leaves every wait under ~11s with
-    /// a single ping. Both are by-ear numbers and expected to move; the SPLIT
-    /// is the part that should not.
-    private static var thinkingCueFirstPing: Double { 5.0 * thinkingCueScale }
-    /// Kept as an absolute offset from the start of the stretch, not as "one
-    /// interval after the ping": expressed relatively, retuning
-    /// `thinkingCueInterval` downwards would quietly pull the second ping
-    /// forward and put the metronome back on ordinary turns — the two would
-    /// move together when the whole point is that they are independent.
-    private static var thinkingCueFirstRepeatAt: Double { 11.0 * thinkingCueScale }
-    /// Slower than the approval hold cue's 2.5s on purpose. That one is a
-    /// question being repeated; this one is a reassurance. "I'm fine, still
-    /// working" must not press like "answer me".
-    private static var thinkingCueInterval: Double { 6.0 * thinkingCueScale }
-    /// Past this, one `workingLate` cue sounds and the rhythm drops to
-    /// `thinkingCueLateInterval` — so a stuck tool or a hung subprocess stops
-    /// sounding exactly like normal work.
-    ///
-    /// The ticking then continues indefinitely, which is the one place this
-    /// deliberately parts company with the approval hold cue: that one is
-    /// bounded to two minutes so a prompt the user walked away from stops
-    /// feeding the energy calibration forever. Going quiet here would hand
-    /// back the very silence natter#54 is about, and unlike an unanswered
-    /// prompt this state ends when the subprocess does, not when a human
-    /// comes back. The slow interval and the low volume are what keep the
-    /// cost down instead.
-    private static var thinkingCueLateAfter: Double { 45.0 * thinkingCueScale }
-    private static var thinkingCueLateInterval: Double { 20.0 * thinkingCueScale }
-    /// How recently the mic must have heard voice for the cue to hold off.
-    /// Deliberately NOT scaled: it measures a human talking, not the cue's own
-    /// rhythm, and a compressed probe run must not shrink it into uselessness.
-    private static let thinkingCueVoiceHold = 2.0
-    /// How long a deferred cue waits before trying again. Scaled with the rest
-    /// of the ladder: unscaled, one deferral would be longer than the whole
-    /// interval under a compressed run and would skew the spacing the probe
-    /// measures.
-    private static var thinkingCueDeferRetry: Double { 1.0 * thinkingCueScale }
-    /// Ceiling on holding off for queued-but-unplayed audio. `speechImminent`
-    /// is a pair of counters, and counters can fail to converge — if synthesis
-    /// never delivers, honouring it forever would be a silent wedge, which is
-    /// the bug this whole feature exists to remove. Past this, sound anyway.
-    private static var thinkingCueSpeechCeiling: Double { 10.0 * thinkingCueScale }
+    /// The scale applied once, at composition time, to the values that carry
+    /// their own reasoning in `CueTimings`. One multiplication here replaces the
+    /// twelve `N * thinkingCueScale` spellings this block used to hold.
+    private static let cueTimings = CueTimings.production.scaled(by: thinkingCueScale)
     /// Lazily resolved announcement voice (see voice(for:)). Config is fixed
     /// for an engine's lifetime, so one resolution per engine is enough.
     private var announcementVoice: String?
@@ -1417,13 +1305,8 @@ public actor ChatEngine {
         speaking = false
         inTurn = false
         announcementEcho = nil
-        nextApprovalHoldCueAt = .distantFuture
-        approvalHoldCueUntil = .distantPast
-        approvalHoldCuesPlayed = 0
-        thinkingQuietSince = .distantFuture
-        nextThinkingCueAt = .distantFuture
-        thinkingCuesPlayed = 0
-        thinkingWentLate = false
+        approvalHoldCue.reset()
+        thinkingCue.reset()
         finals.removeAll()
         volatileText = ""
         replyBuffer = ""
@@ -1756,108 +1639,21 @@ public actor ChatEngine {
             // would ever run. Rides the tick rather than its own timer —
             // every other hosting of a periodic job in this app froze in the
             // field (see the ticker-thread comment in start()).
-            if !pendingApprovals.isEmpty, config.auditoryCues, !speaking,
-               clock.now >= nextApprovalHoldCueAt, clock.now < approvalHoldCueUntil {
-                cues.play(.approval(.waiting))
-                approvalHoldCuesPlayed += 1
-                nextApprovalHoldCueAt = clock.now.addingTimeInterval(Self.approvalHoldCueInterval)
-                // Traced, so the spacing and the "never over speech" rule are
-                // checkable from a recorder slice instead of by ear. Self
-                // rate-limiting at one per interval, and it stops with the
-                // window — which the last line says outright, so a trace can
-                // be read without timing arithmetic.
-                let last = nextApprovalHoldCueAt >= approvalHoldCueUntil
-                log("perm hold cue \(approvalHoldCuesPlayed)\(last ? " (last — window closed)" : "")")
-            }
+            apply(approvalHoldCue.tick(now: clock.now, inputs: ApprovalHoldInputs(
+                hasPendingApprovals: !pendingApprovals.isEmpty,
+                auditoryCues: config.auditoryCues,
+                speaking: speaking)))
             // "Still working." Sits above the guard below for the same reason
             // the approval cue does: `inTurn` is true for the whole of it.
-            //
-            // Derived from the turn primitives, never from `status` — that is
-            // a display value several paths write, and deriving conversation
-            // state from playback instead of from the turn is exactly the bug
-            // in natter#50. `inTurn` is the truth here. A parked approval is
-            // excluded: it is also thinking-shaped, but it is the user who is
-            // being waited on, and `.approval(.waiting)` already says so.
-            let thinkingQuietly = running && inTurn && !speaking && pendingApprovals.isEmpty
-            if !thinkingQuietly {
-                thinkingQuietSince = .distantFuture
-                nextThinkingCueAt = .distantFuture
-                thinkingCuesPlayed = 0
-                thinkingWentLate = false
-            } else {
-                if thinkingQuietSince == .distantFuture {
-                    thinkingQuietSince = clock.now
-                    // `turnAudioFinishedCount` is already "has the user
-                    // actually heard an answer" (it bounds continuations), so
-                    // zero means nothing of this turn has been spoken yet and
-                    // `.sent` is still the most recent thing the user heard.
-                    let heardSomething = turnAudioFinishedCount > 0
-                    nextThinkingCueAt = clock.now.addingTimeInterval(
-                        heardSomething ? Self.thinkingCueGrace : Self.thinkingCueFirstPing)
-                }
-                // Two reasons to hold off, both deferrals rather than skips —
-                // the wait is still happening and still needs saying.
-                //
-                // The user is talking. The cue plays through NSSound, outside
-                // the graph AEC covers, so the recognizer hears it in full.
-                // Keyed on the voice-activity STAMP, not on `finals` /
-                // `volatileText`: those buffers cannot drain mid-turn in gated
-                // mic modes — the recognizer's post-close tail lands in them
-                // after the send (see the isGated branch in handleTranscript)
-                // and `flushGatedSend` sits below this tick's
-                // `guard !speaking, !inTurn`, so it never runs during a turn.
-                // Keying on them muted this cue for entire turns in ptt and
-                // toggle, which is precisely the silence natter#54 is about.
-                // A timestamp expires on its own and cannot wedge.
-                let userSpeaking = clock.now.timeIntervalSince(lastVoiceAt) < Self.thinkingCueVoiceHold
-                // Audio for this turn is already queued and about to start.
-                // `cues.play` is fire-and-forget with no handle to stop, and
-                // `Blow` runs 1.4s, so a cue started in the synthesis gap keeps
-                // sounding underneath the reply's opening words. `speak()` is
-                // the single writer of `turnSentenceCount`, and the same
-                // comparison already means "all audio played" in
-                // cueIfSpeechFinished. Bounded, unlike the voice hold: see
-                // thinkingCueSpeechCeiling.
-                let speechImminent = turnSentenceCount > turnAudioFinishedCount
-                    && clock.now.timeIntervalSince(thinkingQuietSince) < Self.thinkingCueSpeechCeiling
-                if config.auditoryCues, clock.now >= nextThinkingCueAt {
-                    if userSpeaking || speechImminent {
-                        nextThinkingCueAt = clock.now.addingTimeInterval(Self.thinkingCueDeferRetry)
-                        log("think cue deferred (\(userSpeaking ? "voice" : "speech queued"))")
-                    } else {
-                        let quiet = clock.now.timeIntervalSince(thinkingQuietSince)
-                        let late = quiet >= Self.thinkingCueLateAfter
-                        if late, !thinkingWentLate {
-                            // The escalation replaces this repeat rather than
-                            // stacking on it — two cues at once would read as
-                            // one unfamiliar sound, not as a change.
-                            thinkingWentLate = true
-                            cues.play(.turn(.workingLate))
-                            log("think cue late (\(String(format: "%.0f", quiet))s quiet)")
-                        } else {
-                            cues.play(.turn(.working))
-                            thinkingCuesPlayed += 1
-                            log("think cue \(thinkingCuesPlayed)\(late ? " (late rhythm)" : "")")
-                        }
-                        // The pause after the FIRST ping of a pre-speech
-                        // stretch is longer than the rhythm, so that ping sits
-                        // alone: it covers the "did it hear me?" gap without
-                        // committing the turn to a metronome. `max` so this can
-                        // only ever delay the second ping, never rush it.
-                        let preSpeech = turnAudioFinishedCount == 0
-                        let nextIn: Double
-                        if late {
-                            nextIn = Self.thinkingCueLateInterval
-                        } else if preSpeech, thinkingCuesPlayed == 1 {
-                            nextIn = max(Self.thinkingCueInterval,
-                                         Self.thinkingCueFirstRepeatAt - quiet)
-                        } else {
-                            nextIn = Self.thinkingCueInterval
-                        }
-                        nextThinkingCueAt = clock.now.addingTimeInterval(nextIn)
-                    }
-                }
-            }
+            apply(thinkingCue.tick(now: clock.now, inputs: ThinkingInputs(
+                running: running,
+                inTurn: inTurn,
+                speaking: speaking,
+                hasPendingApprovals: !pendingApprovals.isEmpty,
+                turnAudioFinishedCount: turnAudioFinishedCount,
+                turnSentenceCount: turnSentenceCount,
+                lastVoiceAt: lastVoiceAt,
+                auditoryCues: config.auditoryCues)))
             guard !speaking, !inTurn else { return }
             // Which modes let silence decide the send, and when, lives on
             // MicMode itself (see endpoints(micArmed:)).
@@ -2127,11 +1923,7 @@ public actor ChatEngine {
             // underneath the reply's opening words (measured). Traced only
             // when something was really cut, so the slice shows the overlap
             // being handled rather than merely asserting that it is.
-            switch cues.stopWorking() {
-            case .cut: log("think cue cut (reply starting)")
-            case .alreadyFinished: log("think cue clear (ended before the reply)")
-            case .none: break
-            }
+            apply(thinkingCue.spokenStart(at: clock.now))
             // Barge-in off: the mic goes deaf for the duration, so the
             // assistant's own voice never reaches the recognizer at all.
             refreshMicGate()
@@ -2174,7 +1966,7 @@ public actor ChatEngine {
             // waiting on. Sentences within an utterance are queued back to
             // back (~10ms apart), so the lead-in clears them comfortably.
             if !pendingApprovals.isEmpty {
-                nextApprovalHoldCueAt = clock.now.addingTimeInterval(Self.approvalHoldCueLeadIn)
+                approvalHoldCue.restartLeadIn(at: clock.now)
             }
             // A cancelled sentence was not heard — crediting it disabled
             // legitimate continuations (audited).
@@ -2695,19 +2487,43 @@ public actor ChatEngine {
         cancelNarration()
     }
 
+    /// Carries out what a cue scheduler decided, in order (PR 1.3).
+    ///
+    /// Synchronous throughout, because every caller is inside `handle` and that
+    /// must never gain an `await` (hazard G2): `cues` is a `CuePlayer` whose
+    /// `play` is fire-and-forget off-main (L2 — the `.sent` cue has to keep
+    /// sounding while the MainActor is frozen), and `log` is actor-local.
+    ///
+    /// `.stopWorking` is the one action the engine decides anything about: only
+    /// the player can see whether a cue was still sounding, so the three
+    /// outcomes are traced here rather than guessed in the scheduler.
+    private func apply(_ actions: [CueAction]) {
+        for action in actions {
+            switch action {
+            case .play(let cue):
+                cues.play(cue)
+            case .stopWorking:
+                switch cues.stopWorking() {
+                case .cut: log("think cue cut (reply starting)")
+                case .alreadyFinished: log("think cue clear (ended before the reply)")
+                case .none: break
+                }
+            case .log(let line):
+                log(line)
+            }
+        }
+    }
+
     /// Single writer for the hold-cue schedule, following `refreshMicGate`'s
     /// rule: every change to `pendingApprovals` comes through here, so the
     /// cue cannot outlive the ask it belongs to. Each newly-parked ask gets
     /// its own budget — it is its own unanswered question.
     private func rearmApprovalHoldCue() {
-        approvalHoldCuesPlayed = 0
         guard !pendingApprovals.isEmpty else {
-            nextApprovalHoldCueAt = .distantFuture
-            approvalHoldCueUntil = .distantPast
+            approvalHoldCue.reset()
             return
         }
-        nextApprovalHoldCueAt = clock.now.addingTimeInterval(Self.approvalHoldCueLeadIn)
-        approvalHoldCueUntil = clock.now.addingTimeInterval(Self.approvalHoldCueWindow)
+        approvalHoldCue.rearm(now: clock.now)
     }
 
     private func failAndStop(_ message: String) {

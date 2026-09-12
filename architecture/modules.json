@@ -31,6 +31,7 @@
   "unsafeFlagsAllowed": ["speechtest", "SpeechChatApp"],
   "testExtra": {
     "NatterCharacterizationTests": ["SpeechChatCore", "SpeechChatApp", "NatterAudio", "NatterSpeech", "NatterAgent", "NatterTrace", "NatterSupport"],
-    "NatterTraceTests": ["NatterSupport"]
+    "NatterTraceTests": ["NatterSupport"],
+    "NatterCuesTests": ["NatterSupport"]
   }
 }

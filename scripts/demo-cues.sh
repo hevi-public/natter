@@ -1,7 +1,9 @@
 #!/bin/bash
 # Plays the earcon set at the volumes the app actually uses, so a cue can be
 # judged by ear against the ones it has to be told apart from — which is the
-# only way this set is ever really designed. Volumes mirror Earcons.swift.
+# only way this set is ever really designed. Volumes mirror Earcons.swift; the
+# rhythm mode's timings mirror CueTimings.production (NatterCues), pinned by
+# Tests/NatterCuesTests/ThinkingCueLadderTests.swift.
 #
 # Usage: scripts/demo-cues.sh [tour|rhythm]
 #   tour   — every cue, named, in family order (default)
@@ -47,14 +49,14 @@ rhythm)
   echo "a long think, at the real timings. ~70s."
   echo
   printf '  0s   sent\n'; afplay -v 0.35 "$S/Pop.aiff"
-  sleep 9
-  for i in 1 2 3 4 5 6; do
-    printf '  %-4s working %s\n' "$((9 + (i-1)*6))s" "$i"
+  sleep 5
+  for i in 1 2 3 4 5 6 7; do
+    printf '  %-4s working %s\n' "$((5 + (i-1)*6))s" "$i"
     afplay -v 0.1 "$S/Blow.aiff"; sleep 6
   done
-  printf '  45s  workingLate — "this is taking a while"\n'
+  printf '  47s  workingLate — "this is taking a while"\n'
   afplay -v 0.3 "$S/Sosumi.aiff"; sleep 20
-  printf '  65s  working (slow rhythm from here on)\n'
+  printf '  67s  working (slow rhythm from here on)\n'
   afplay -v 0.1 "$S/Blow.aiff"; sleep 3
   printf '  ...  and if it finishes:\n'
   printf '       replyDone\n'; afplay -v 0.3 "$S/Tink.aiff"

@@ -160,10 +160,13 @@ let package = Package(
             ]
         ),
         // NatterCues: the Earcons cue table (characterization, so a retune is
-        // a deliberate diff) and RecordingCuePlayer's recording order (PR 1.2).
+        // a deliberate diff), RecordingCuePlayer's recording order (PR 1.2), and
+        // since PR 1.3 the two cue schedulers — the Swift twin of
+        // verify-thinking.sh, driven by NatterSupport's ManualClock (listed in
+        // modules.json testExtra) so a 45 s escalation costs no wall time.
         .testTarget(
             name: "NatterCuesTests",
-            dependencies: ["NatterCues", "NatterTestSupport"],
+            dependencies: ["NatterCues", "NatterTestSupport", "NatterSupport"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

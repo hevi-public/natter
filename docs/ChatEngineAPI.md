@@ -326,6 +326,12 @@ Isolation rules that callers must respect:
      retuning `approvalHoldCueInterval` changes only the rhythm and not how
      long the app waits on the user. `rearmApprovalHoldCue()` is its single
      writer, the same rule `refreshMicGate()` follows.
+   - Since PR 1.3 both cue schedules are pure state machines in `NatterCues`
+     (`ApprovalHoldCueScheduler`, `ThinkingCueScheduler`) over `CueTimings`,
+     which holds the twelve durations named here; the engine reads the facts
+     each tick and applies the returned `CueAction`s in `apply(_:)`. The
+     behaviour and every recorder line are unchanged — see
+     `Tests/NatterCuesTests`. (Verified against source 2026-09-12.)
    - Two deliberate silences. An `alwaysAllowed` auto-approval gets NO cue —
      nothing was ever parked, so there is no waiting state to resolve, and
      the notice turn already records it. `denyPendingApprovals` cues once for

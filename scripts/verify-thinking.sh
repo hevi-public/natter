@@ -44,8 +44,15 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 export SPEECHCHAT_DEBUG_LOG=$(mktemp -t speechchat-enginelog).log
 LOG="$SPEECHCHAT_DEBUG_LOG"
 
-# Mirrors ChatEngine.swift. Named here so each tolerance below says WHICH
+# Mirrors CueTimings.production in Sources/NatterCues/CueTimings.swift, which is
+# the single source of truth since PR 1.3 (the values moved there out of
+# ChatEngine with their reasoning). Named here so each tolerance below says WHICH
 # constant it is checking, and a retune is an edit in one place.
+#
+# Tests/NatterCuesTests/VerifyThinkingMirrorTests.swift parses the five
+# assignments below out of THIS file and fails if any differs from
+# CueTimings.production, so a retune in Swift can no longer leave this probe
+# measuring the old numbers and reporting a confident, wrong PASS.
 # 0.1, not something gentler: the escalation must actually be REACHED inside
 # one unbroken pre-speech think, and those measure ~7s here. At x0.2 the ladder
 # wanted 9s and reported INCONCLUSIVE every run. At x0.1 it needs 4.5s, which
