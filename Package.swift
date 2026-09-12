@@ -125,7 +125,9 @@ let package = Package(
         // of scripts/verify-*.sh (checked by scripts/check-log-vocabulary.sh).
         .testTarget(
             name: "NatterTraceTests",
-            dependencies: ["NatterTrace", "NatterTestSupport"],
+            // NatterSupport for ManualClock (exact recorder stamps); listed in
+            // modules.json testExtra.
+            dependencies: ["NatterTrace", "NatterSupport", "NatterTestSupport"],
             resources: [.copy("Fixtures")],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

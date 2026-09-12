@@ -401,16 +401,27 @@ public actor ChatEngine {
     private var snapshotSeq: UInt64 = 0
 
     private let config: ChatConfig
+    private let clock: any EngineClock
+    private let tickSource: any TickSource
 
     /// `restoredTranscript` pre-populates the transcript for display; it is
     /// not re-sent to claude. `restoredPendingSpeech` restores speech captured
     /// from a torn-down engine (config-change swaps) so the user's words
     /// survive the swap — it reappears on the preview line as an unsent
     /// utterance, ready to send.
+    /// `clock` is every time read the engine makes (stamps, idle timers, cue
+    /// deadlines); `tickSource` produces the 250 ms tick. Defaults are the
+    /// production pair; tests pass `ManualClock` + `ManualTickSource`.
     public init(config: ChatConfig,
                 restoredTranscript: [ChatTurn] = [],
-                restoredPendingSpeech: String? = nil) {
+                restoredPendingSpeech: String? = nil,
+                clock: any EngineClock = SystemClock(),
+                tickSource: any TickSource = ThreadTickSource()) {
         self.config = config
+        self.clock = clock
+        self.tickSource = tickSource
+        self.startedAt = clock.now
+        self.lastActivity = clock.now
         self.alwaysAllowed = config.alwaysAllowedTools
         self.bargeInMode = config.bargeIn
         self.transcriptLog = TranscriptLog(restored: Self.normalizeRestored(restoredTranscript))
@@ -486,7 +497,9 @@ public actor ChatEngine {
     public static func make(
         config: ChatConfig,
         restoredTranscript: [ChatTurn] = [],
-        restoredPendingSpeech: String? = nil
+        restoredPendingSpeech: String? = nil,
+        clock: any EngineClock = SystemClock(),
+        tickSource: any TickSource = ThreadTickSource()
     ) -> (engine: ChatEngine, viewModel: EngineViewModel) {
         let viewModel = EngineViewModel(seed: seedSnapshot(
             restoredTranscript: restoredTranscript,
@@ -496,7 +509,9 @@ public actor ChatEngine {
         let engine = ChatEngine(
             config: config,
             restoredTranscript: restoredTranscript,
-            restoredPendingSpeech: restoredPendingSpeech
+            restoredPendingSpeech: restoredPendingSpeech,
+            clock: clock,
+            tickSource: tickSource
         )
         viewModel.attach(to: engine.snapshots, rescue: engine.latestSnapshot)
         // The VM's UI-lag instrumentation lands in the SAME flight recorder as
@@ -563,8 +578,8 @@ public actor ChatEngine {
     private var aecActive = false
     private var analyzerFormat: AVAudioFormat?
     private var configChangeObserver: (any NSObjectProtocol)?
-    /// Kill switch for the dedicated ticker thread (closed on stop).
-    private var tickerAlive = GateFlag(open: true)
+    /// The running tick stream (cancelled on stop).
+    private var tickHandle: TickHandle?
     private var tickCount = 0
     /// App Nap / timer-coalescing suppression for the engine's lifetime.
     private var activityToken: NSObjectProtocol?
@@ -573,7 +588,7 @@ public actor ChatEngine {
 
     private var finals: [String] = []
     private var volatileText = ""
-    private var lastActivity = Date()
+    private var lastActivity: Date
     private var speaking = false
     private var inTurn = false
     private var turnEpoch = 0
@@ -696,7 +711,7 @@ public actor ChatEngine {
     /// debug log, byte-identical (LegacyProseSink owns the path's rotation);
     /// a JSONL sink is added when SPEECHCHAT_EVENT_LOG names a path. ADR 0006.
     private var recorder: FlightRecorder?
-    private let startedAt = Date()
+    private let startedAt: Date
 
     private func openDebugLog() {
         // Overridable (SPEECHCHAT_DEBUG_LOG, resolved in TraceConfig) so a
@@ -720,7 +735,7 @@ public actor ChatEngine {
 
     /// A typed event; the legacy sink renders it as the line it replaced.
     private func record(_ kind: EventKind) {
-        recorder?.record(kind, at: Date())
+        recorder?.record(kind, at: clock.now)
     }
 
     /// A prose line not yet converted to a typed kind (`.raw` is migration
@@ -1284,31 +1299,13 @@ public actor ChatEngine {
         })
 
         // The tick is the engine's spine (endpointing, gated flush, watchdog,
-        // heartbeat). Every hosted form of it froze in the field: a
-        // cooperative-pool Task starved under load, and a main-queue GCD
-        // timer went silent 12-54s in an unbundled GUI app whose runloop
-        // wakeups get SUPPRESSED until real user input arrives (the freezes
-        // ended exactly at the user's keypresses). So: a dedicated raw
-        // thread — immune to task scheduling, GCD, and timer coalescing —
-        // that emits the tick AND force-wakes the main runloop, delivering
-        // the same wake a keypress would. The produced timestamp lets the
-        // handler measure producer-to-consumer latency directly.
-        let alive = tickerAlive
-        let thread = Thread {
-            while alive.isOpen() {
-                Thread.sleep(forTimeInterval: 0.25)
-                eventBuilder.yield(.tick(produced: Date()))
-                // (A CFRunLoopWakeUp(main) poke lived here briefly — proven
-                // ineffective against unbundled event-wakeup suppression;
-                // the app parks on the EVENT port, which only a real or
-                // posted NSEvent wakes. That waker lives in the app layer.
-                // This raw ticker thread stays regardless: it is the tick
-                // SOURCE, immune to pool and timer starvation.)
-            }
+        // heartbeat). Why it is a dedicated raw thread in production is
+        // documented on ThreadTickSource (NatterSupport), where the thread
+        // moved verbatim in PR 0.4. The produced timestamp lets the handler
+        // measure producer-to-consumer latency directly.
+        tickHandle = tickSource.start(interval: 0.25) { produced in
+            eventBuilder.yield(.tick(produced: produced))
         }
-        thread.name = "ChatEngine.ticker"
-        thread.qualityOfService = .userInteractive
-        thread.start()
 
         // Event loop: consumes the merged stream on the engine actor so every
         // state mutation and snapshot emission happens in one place. Events
@@ -1446,14 +1443,14 @@ public actor ChatEngine {
         // A stall whose ticks never resumed before stop would otherwise leave
         // no trace (the watchdog logs on the NEXT tick, which never came).
         if lastTickAt != Date.distantPast {
-            let gap = Date().timeIntervalSince(lastTickAt)
+            let gap = clock.now.timeIntervalSince(lastTickAt)
             if gap > 1.5 {
                 log("EVENT LOOP STALL \(String(format: "%.1f", gap))s at stop (ticks never resumed)")
             }
         }
         record(.engineStop)
-        tickerAlive.set(false)
-        tickerAlive = GateFlag(open: true)  // fresh flag for the next start
+        tickHandle?.cancel()
+        tickHandle = nil
         if let activityToken {
             ProcessInfo.processInfo.endActivity(activityToken)
             self.activityToken = nil
@@ -1573,7 +1570,7 @@ public actor ChatEngine {
             pendingApprovals: pendingApprovals,
             pendingSpeechText: pendingSpeechText,
             seq: snapshotSeq,
-            emittedAt: Date()
+            emittedAt: clock.now
         )
     }
 
@@ -1587,9 +1584,9 @@ public actor ChatEngine {
         logEvent(event)
         switch event {
         case .transcript(let text, let isFinal):
-            lastTranscriptEventAt = Date()
-            if isFinal { lastFinalAt = Date() }
-            if !aecActive, Date() < echoCooldownUntil {
+            lastTranscriptEventAt = clock.now
+            if isFinal { lastFinalAt = clock.now }
+            if !aecActive, clock.now < echoCooldownUntil {
                 // Likely echo of the bot's own voice trailing the reply: drop
                 // the EVENT only. (The old code wiped finals wholesale here,
                 // erasing accumulated user speech — audited data loss.)
@@ -1653,11 +1650,11 @@ public actor ChatEngine {
                     // tail falls through to the follow-up leg below instead:
                     // the words still land, just after the turn ends.
                     continueUtterance(cause: "gated tail")
-                    micClosePendingAt = Date()
+                    micClosePendingAt = clock.now
                 } else if isFinal, !text.isEmpty {
                     // Reply already heard (or long past): the tail becomes a
                     // follow-up send once the turn is idle.
-                    micClosePendingAt = micClosePendingAt ?? Date()
+                    micClosePendingAt = micClosePendingAt ?? clock.now
                 }
                 // Fall through to the shared accumulation below.
             } else if speaking || inTurn {
@@ -1670,8 +1667,8 @@ public actor ChatEngine {
                 // still cut in, and a parked permission ask still owns the
                 // next "yes"/"no" (handled above this branch).
                 guard bargeInMode.allowsSpeechInterrupt else {
-                    if Date().timeIntervalSince(lastBargeOffLogAt) > 2.0 {
-                        lastBargeOffLogAt = Date()
+                    if clock.now.timeIntervalSince(lastBargeOffLogAt) > 2.0 {
+                        lastBargeOffLogAt = clock.now
                         log("barge-in off: mic ignored [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)] \(String(text.prefix(40)))")
                     }
                     return
@@ -1709,7 +1706,7 @@ public actor ChatEngine {
             // punctuation/whitespace wobble at up to ~70Hz (field trace),
             // which must not keep postponing the send forever either.
             if !text.isEmpty, isFinal || Self.dedupNormalize(text) != Self.dedupNormalize(volatileText) {
-                lastActivity = Date()
+                lastActivity = clock.now
                 // Growing volatile text = the recognizer heard words in the
                 // last second or so (it lags the audio). Harvest that stretch
                 // of mic levels as speech samples for threshold calibration —
@@ -1717,12 +1714,12 @@ public actor ChatEngine {
                 // volatiles in bursts with multi-second freezes mid-speech
                 // (field trace), so a forward-looking window starves.
                 if !isFinal {
-                    speechSampleUntil = Date().addingTimeInterval(0.5)
-                    let cutoff = max(speechSampleWatermark, Date().addingTimeInterval(-1.0))
+                    speechSampleUntil = clock.now.addingTimeInterval(0.5)
+                    let cutoff = max(speechSampleWatermark, clock.now.addingTimeInterval(-1.0))
                     for entry in recentLevels where entry.at > cutoff {
                         speechLevels.append(entry.level)
                     }
-                    speechSampleWatermark = Date()
+                    speechSampleWatermark = clock.now
                     if speechLevels.count > 400 { speechLevels.removeFirst(speechLevels.count - 400) }
                 }
             }
@@ -1751,9 +1748,9 @@ public actor ChatEngine {
 
         case .micLevel(let level):
             if !speaking {
-                recentLevels.append((Date(), level))
+                recentLevels.append((clock.now, level))
                 if recentLevels.count > 150 { recentLevels.removeFirst(recentLevels.count - 150) }
-                let inSpeech = Date() < speechSampleUntil
+                let inSpeech = clock.now < speechSampleUntil
                 let threshold = currentVoiceThreshold()
                 // Slow-moving average of ambient level while the bot is quiet —
                 // only from quiet buffers, and never while the recognizer says
@@ -1767,7 +1764,7 @@ public actor ChatEngine {
                 // endpointing (arbitrated against the text-settled signal in
                 // the tick case — neither signal alone is trustworthy).
                 if level > threshold {
-                    lastVoiceAt = Date()
+                    lastVoiceAt = clock.now
                     voiceTripCount += 1
                 }
                 loudBufferCount = 0
@@ -1808,18 +1805,18 @@ public actor ChatEngine {
             // Rate-limited: a stall drains its whole tick backlog in one
             // burst, and the first drained tick carries the largest lag —
             // one line per burst says everything 19 lines said.
-            let consumerLag = Date().timeIntervalSince(produced)
-            if consumerLag > 1.0, Date().timeIntervalSince(lastLagLogAt) > 2.0 {
-                lastLagLogAt = Date()
+            let consumerLag = clock.now.timeIntervalSince(produced)
+            if consumerLag > 1.0, clock.now.timeIntervalSince(lastLagLogAt) > 2.0 {
+                lastLagLogAt = clock.now
                 log("tick consumer lag \(String(format: "%.1f", consumerLag))s (produced but not handled)")
             }
             if lastTickAt != Date.distantPast {
-                let gap = Date().timeIntervalSince(lastTickAt)
+                let gap = clock.now.timeIntervalSince(lastTickAt)
                 if gap > 1.5 {
                     log("EVENT LOOP STALL \(String(format: "%.1f", gap))s (tick period is 0.25s)")
                 }
             }
-            lastTickAt = Date()
+            lastTickAt = clock.now
             // The only thing that expires the post-playback mute tail: the
             // last spokenEnd set a deadline, and nothing else is guaranteed
             // to fire after it. Cheap and self-limiting — once the mute
@@ -1831,9 +1828,9 @@ public actor ChatEngine {
             // of recent levels, threshold and its mode, trips since the last
             // heartbeat, speech samples collected).
             if tickCount % 40 == 0 {
-                let vIdleStamp = lastVoiceAt == Date.distantPast ? -1 : Date().timeIntervalSince(lastVoiceAt)
+                let vIdleStamp = lastVoiceAt == Date.distantPast ? -1 : clock.now.timeIntervalSince(lastVoiceAt)
                 let sorted = recentLevels.map(\.level).sorted()
-                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1) tIdle=\(String(format: "%.1f", Date().timeIntervalSince(lastActivity))) vIdle=\(String(format: "%.1f", vIdleStamp)) floor=\(fmt4(noiseFloor)) lvl50=\(fmt4(Self.percentile(sorted, 0.5))) lvl95=\(fmt4(Self.percentile(sorted, 0.95))) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) trips=\(voiceTripCount) spN=\(speechLevels.count)]")
+                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1) tIdle=\(String(format: "%.1f", clock.now.timeIntervalSince(lastActivity))) vIdle=\(String(format: "%.1f", vIdleStamp)) floor=\(fmt4(noiseFloor)) lvl50=\(fmt4(Self.percentile(sorted, 0.5))) lvl95=\(fmt4(Self.percentile(sorted, 0.95))) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) trips=\(voiceTripCount) spN=\(speechLevels.count)]")
                 voiceTripCount = 0
             }
             // "Still waiting on you." Sits ABOVE the guard below on purpose:
@@ -1843,10 +1840,10 @@ public actor ChatEngine {
             // every other hosting of a periodic job in this app froze in the
             // field (see the ticker-thread comment in start()).
             if !pendingApprovals.isEmpty, config.auditoryCues, !speaking,
-               Date() >= nextApprovalHoldCueAt, Date() < approvalHoldCueUntil {
+               clock.now >= nextApprovalHoldCueAt, clock.now < approvalHoldCueUntil {
                 Earcons.play(.approval(.waiting))
                 approvalHoldCuesPlayed += 1
-                nextApprovalHoldCueAt = Date().addingTimeInterval(Self.approvalHoldCueInterval)
+                nextApprovalHoldCueAt = clock.now.addingTimeInterval(Self.approvalHoldCueInterval)
                 // Traced, so the spacing and the "never over speech" rule are
                 // checkable from a recorder slice instead of by ear. Self
                 // rate-limiting at one per interval, and it stops with the
@@ -1872,13 +1869,13 @@ public actor ChatEngine {
                 thinkingWentLate = false
             } else {
                 if thinkingQuietSince == .distantFuture {
-                    thinkingQuietSince = Date()
+                    thinkingQuietSince = clock.now
                     // `turnAudioFinishedCount` is already "has the user
                     // actually heard an answer" (it bounds continuations), so
                     // zero means nothing of this turn has been spoken yet and
                     // `.sent` is still the most recent thing the user heard.
                     let heardSomething = turnAudioFinishedCount > 0
-                    nextThinkingCueAt = Date().addingTimeInterval(
+                    nextThinkingCueAt = clock.now.addingTimeInterval(
                         heardSomething ? Self.thinkingCueGrace : Self.thinkingCueFirstPing)
                 }
                 // Two reasons to hold off, both deferrals rather than skips —
@@ -1895,7 +1892,7 @@ public actor ChatEngine {
                 // Keying on them muted this cue for entire turns in ptt and
                 // toggle, which is precisely the silence natter#54 is about.
                 // A timestamp expires on its own and cannot wedge.
-                let userSpeaking = Date().timeIntervalSince(lastVoiceAt) < Self.thinkingCueVoiceHold
+                let userSpeaking = clock.now.timeIntervalSince(lastVoiceAt) < Self.thinkingCueVoiceHold
                 // Audio for this turn is already queued and about to start.
                 // `Earcons.play` is fire-and-forget with no handle to stop, and
                 // `Blow` runs 1.4s, so a cue started in the synthesis gap keeps
@@ -1905,13 +1902,13 @@ public actor ChatEngine {
                 // cueIfSpeechFinished. Bounded, unlike the voice hold: see
                 // thinkingCueSpeechCeiling.
                 let speechImminent = turnSentenceCount > turnAudioFinishedCount
-                    && Date().timeIntervalSince(thinkingQuietSince) < Self.thinkingCueSpeechCeiling
-                if config.auditoryCues, Date() >= nextThinkingCueAt {
+                    && clock.now.timeIntervalSince(thinkingQuietSince) < Self.thinkingCueSpeechCeiling
+                if config.auditoryCues, clock.now >= nextThinkingCueAt {
                     if userSpeaking || speechImminent {
-                        nextThinkingCueAt = Date().addingTimeInterval(Self.thinkingCueDeferRetry)
+                        nextThinkingCueAt = clock.now.addingTimeInterval(Self.thinkingCueDeferRetry)
                         log("think cue deferred (\(userSpeaking ? "voice" : "speech queued"))")
                     } else {
-                        let quiet = Date().timeIntervalSince(thinkingQuietSince)
+                        let quiet = clock.now.timeIntervalSince(thinkingQuietSince)
                         let late = quiet >= Self.thinkingCueLateAfter
                         if late, !thinkingWentLate {
                             // The escalation replaces this repeat rather than
@@ -1940,7 +1937,7 @@ public actor ChatEngine {
                         } else {
                             nextIn = Self.thinkingCueInterval
                         }
-                        nextThinkingCueAt = Date().addingTimeInterval(nextIn)
+                        nextThinkingCueAt = clock.now.addingTimeInterval(nextIn)
                     }
                 }
             }
@@ -1952,8 +1949,8 @@ public actor ChatEngine {
                 // the tail of the pre-close audio, or when it has clearly
                 // gone quiet, or at a hard ceiling.
                 if let closeAt = micClosePendingAt {
-                    let sinceClose = Date().timeIntervalSince(closeAt)
-                    let sinceTranscript = Date().timeIntervalSince(lastTranscriptEventAt)
+                    let sinceClose = clock.now.timeIntervalSince(closeAt)
+                    let sinceTranscript = clock.now.timeIntervalSince(lastTranscriptEventAt)
                     // Tail flushed: a post-close final followed by a quiet beat.
                     let tailSettled = lastFinalAt > closeAt && sinceTranscript > 0.35
                     // Already settled before the close: the last final predates
@@ -1993,9 +1990,9 @@ public actor ChatEngine {
             // non-speech room noise and release the send rather than hold
             // accumulated finals hostage forever. Uninformative energy
             // (never tripped, or flagged by calibration) never vetoes.
-            let textIdle = Date().timeIntervalSince(lastActivity)
+            let textIdle = clock.now.timeIntervalSince(lastActivity)
             let voiceIdle = lastVoiceAt == Date.distantPast
-                ? Double.infinity : Date().timeIntervalSince(lastVoiceAt)
+                ? Double.infinity : clock.now.timeIntervalSince(lastVoiceAt)
             let voiceQuiet = voiceIdle > requiredPauseSeconds()
             let voiceOverruled = textIdle > Self.voiceTrustSeconds
             let vStr = voiceIdle == .infinity ? "inf" : String(format: "%.2f", voiceIdle)
@@ -2005,8 +2002,8 @@ public actor ChatEngine {
                 // log why (rate-limited) so "it didn't send" is diagnosable
                 // from the trace, not guesses.
                 if !finals.isEmpty || !volatileText.isEmpty,
-                   Date().timeIntervalSince(lastHoldLogAt) > 2.0 {
-                    lastHoldLogAt = Date()
+                   clock.now.timeIntervalSince(lastHoldLogAt) > 2.0 {
+                    lastHoldLogAt = clock.now
                     log("endpoint hold [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1)]")
                 }
                 return
@@ -2187,7 +2184,7 @@ public actor ChatEngine {
             // reply audio may still be synthesizing/queued, and speech that
             // resumes before any of it is heard reclaims the utterance as a
             // continuation (isContinuation gates on turnAudioFinishedCount).
-            lastActivity = Date()
+            lastActivity = clock.now
             cueIfSpeechFinished()
             if running, !speaking { status = .listening }
 
@@ -2246,7 +2243,7 @@ public actor ChatEngine {
             if !cancelled {
                 speechMuteUntil = answerExpected
                     ? .distantPast
-                    : Date().addingTimeInterval(Self.speechMuteTailSeconds)
+                    : clock.now.addingTimeInterval(Self.speechMuteTailSeconds)
             }
             refreshMicGate()
             // Restart the hold cue's lead-in after anything spoken — the
@@ -2260,7 +2257,7 @@ public actor ChatEngine {
             // waiting on. Sentences within an utterance are queued back to
             // back (~10ms apart), so the lead-in clears them comfortably.
             if !pendingApprovals.isEmpty {
-                nextApprovalHoldCueAt = Date().addingTimeInterval(Self.approvalHoldCueLeadIn)
+                nextApprovalHoldCueAt = clock.now.addingTimeInterval(Self.approvalHoldCueLeadIn)
             }
             // A cancelled sentence was not heard — crediting it disabled
             // legitimate continuations (audited).
@@ -2268,12 +2265,12 @@ public actor ChatEngine {
                 turnAudioFinishedCount += 1
                 cueIfSpeechFinished()
             }
-            lastActivity = Date()
+            lastActivity = clock.now
             // Echo is only possible if the mic was actually live during
             // playback — in gated modes with the gate shut there is nothing
             // to cool down (the cooldown was erasing gated-mode speech).
             if !aecActive, micArmed {
-                echoCooldownUntil = Date().addingTimeInterval(2.0)
+                echoCooldownUntil = clock.now.addingTimeInterval(2.0)
             }
             if running { status = inTurn ? .thinking : .listening }
 
@@ -2291,7 +2288,7 @@ public actor ChatEngine {
     /// anywhere else silently drops whichever reason the writer forgot.
     private func refreshMicGate() {
         let muted = bargeInMode.pausesMicWhileSpeaking
-            && (speaking || Date() < speechMuteUntil)
+            && (speaking || clock.now < speechMuteUntil)
         if muted != speechMuted {
             log("mic \(muted ? "MUTED (barge-in off, audio playing)" : "unmuted (audio over)")")
             speechMuted = muted
@@ -2322,7 +2319,7 @@ public actor ChatEngine {
         // the gate has to reflect both that and the arming done here.
         refreshMicGate()
         // Fresh utterance boundary for the silence bookkeeping.
-        lastActivity = Date()
+        lastActivity = clock.now
         if running, !speaking { status = .listening }
     }
 
@@ -2334,7 +2331,7 @@ public actor ChatEngine {
         // The recognizer lags the audio by seconds; the gate now feeds it
         // silence so it can flush what it already heard. The tick loop sends
         // once a post-close final has settled, or at the ceiling.
-        micClosePendingAt = Date()
+        micClosePendingAt = clock.now
     }
 
     /// Sends everything accumulated for a gated-mode close. Runs from the
@@ -2489,7 +2486,7 @@ public actor ChatEngine {
     private func isContinuation() -> Bool {
         !lastSentUtterance.isEmpty
             && turnAudioFinishedCount == 0
-            && Date().timeIntervalSince(turnStartedAt) < config.newThoughtSeconds
+            && clock.now.timeIntervalSince(turnStartedAt) < config.newThoughtSeconds
     }
 
     private func continueUtterance(cause: String) {
@@ -2574,7 +2571,7 @@ public actor ChatEngine {
         replyBuffer = ""
         lastSentUtterance = utterance
         lastSentFinals = segments
-        turnStartedAt = Date()
+        turnStartedAt = clock.now
         turnSentenceCount = 0
         turnAudioFinishedCount = 0
         endOfSpeechCuePending = true
@@ -2706,7 +2703,7 @@ public actor ChatEngine {
         }
         let line = ask.spokenAnnouncement(object: object)
         log("perm narrate \(object == nil ? "template" : "model") \(line)")
-        announcementEcho = (Self.dedupNormalize(line), Date().addingTimeInterval(6))
+        announcementEcho = (Self.dedupNormalize(line), clock.now.addingTimeInterval(6))
         // Current epoch, NOT turnEpoch: the ask can outlive the epoch its
         // turn started in, and a stale epoch would silently drop the audio.
         // Read HERE and not when the ask arrived — the narrator's head start
@@ -2721,7 +2718,7 @@ public actor ChatEngine {
     }
 
     private func isOwnAnnouncementEcho(_ text: String) -> Bool {
-        guard let echo = announcementEcho, Date() < echo.until else { return false }
+        guard let echo = announcementEcho, clock.now < echo.until else { return false }
         let candidate = Self.dedupNormalize(text)
         return !candidate.isEmpty && echo.normalized.contains(candidate)
     }
@@ -2792,8 +2789,8 @@ public actor ChatEngine {
             approvalHoldCueUntil = .distantPast
             return
         }
-        nextApprovalHoldCueAt = Date().addingTimeInterval(Self.approvalHoldCueLeadIn)
-        approvalHoldCueUntil = Date().addingTimeInterval(Self.approvalHoldCueWindow)
+        nextApprovalHoldCueAt = clock.now.addingTimeInterval(Self.approvalHoldCueLeadIn)
+        approvalHoldCueUntil = clock.now.addingTimeInterval(Self.approvalHoldCueWindow)
     }
 
     private func failAndStop(_ message: String) {

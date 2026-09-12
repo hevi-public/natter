@@ -30,6 +30,7 @@
   "testSupport": "NatterTestSupport",
   "unsafeFlagsAllowed": ["speechtest", "SpeechChatApp"],
   "testExtra": {
-    "NatterCharacterizationTests": ["SpeechChatCore", "SpeechChatApp"]
+    "NatterCharacterizationTests": ["SpeechChatCore", "SpeechChatApp"],
+    "NatterTraceTests": ["NatterSupport"]
   }
 }

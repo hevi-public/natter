@@ -1,12 +1,29 @@
 import Foundation
 
+/// The engine's notion of "now". Named `EngineClock` rather than `Clock` to
+/// stay clear of `Swift.Clock`. Synchronous on purpose: `ChatEngine.handle`
+/// and `stopInternal` contain zero awaits, and a clock read must not change
+/// that. Every time-dependent decision reads this, never `Date()`, so a test
+/// can drive a 45 s escalation in no wall time and assert stamps exactly.
+public protocol EngineClock: Sendable {
+    var now: Date { get }
+}
+
+/// The wall clock — what production uses.
+public struct SystemClock: EngineClock {
+    public init() {}
+    public var now: Date { Date() }
+}
+
 /// A clock a test turns by hand. `now` only moves when `advance(by:)` or
 /// `set(_:)` is called, so a 45 s escalation costs no wall clock and a
 /// timing assertion is exact to the tick.
 ///
 /// Lock-guarded rather than an actor so it can be read synchronously from
-/// whatever context the code under test reads its clock in.
-public final class ManualClock: @unchecked Sendable {
+/// whatever context the code under test reads its clock in. (Moved from
+/// NatterTestSupport in PR 0.4 so the engine's `clock:` parameter and the
+/// test double share one protocol.)
+public final class ManualClock: EngineClock, @unchecked Sendable {
     private let lock = NSLock()
     private var current: Date
 
