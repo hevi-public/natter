@@ -1,4 +1,5 @@
 import Foundation
+import NatterSupport
 
 /// Creates and locates the Python environment the local neural voices
 /// (kokoro/qwen) run in.

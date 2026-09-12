@@ -1,67 +1,10 @@
 import Foundation
+import NatterSupport
 
-/// Error type shared by the core pipeline and the CLI.
-public struct CLIError: LocalizedError {
-    public let message: String
-    public init(_ message: String) { self.message = message }
-    public var errorDescription: String? { message }
-}
-
-/// Thread-safe interruption counter shared between the event loop and workers.
-final class Epoch: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-    func current() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
-    }
-    func bump() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        value += 1
-        return value
-    }
-}
-
-/// Thread-safe boolean shared between the event loop and the mic tap: the
-/// push-to-talk gate. The tap callback (audio thread) reads it per buffer;
-/// the MainActor event loop flips it on press/release.
-final class GateFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var open: Bool
-    init(open: Bool) { self.open = open }
-    func isOpen() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return open
-    }
-    func set(_ value: Bool) {
-        lock.lock()
-        defer { lock.unlock() }
-        open = value
-    }
-}
-
-/// Thread-safe box for a value shared between the engine actor and its
-/// nonisolated control surface — the Event-stream continuation lives here so
-/// sendNow()/micPress()/… can stay synchronous and callable from anywhere.
-/// Same pattern as Epoch/GateFlag. (G1)
-final class LockedBox<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Value
-    init(_ value: Value) { self.value = value }
-    func get() -> Value {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
-    }
-    func set(_ newValue: Value) {
-        lock.lock()
-        defer { lock.unlock() }
-        value = newValue
-    }
-}
+/// Error type shared by the core pipeline and the CLI. Moved to NatterSupport
+/// in PR 1.1 (plan §3 Phase 1); kept as a typealias here because it is part
+/// of the public surface used by speechtest and SpeechChatApp.
+public typealias CLIError = NatterSupport.CLIError
 
 /// Removes complete sentences from the front of the buffer and returns them.
 /// A sentence ends at . ! ? followed by whitespace (so "3.5" survives), or at

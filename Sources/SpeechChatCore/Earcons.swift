@@ -1,4 +1,5 @@
 import AppKit
+import NatterSupport
 
 /// Short auditory cues for pipeline state changes, so the user can follow the
 /// conversation flow without watching the screen. Played via NSSound rather

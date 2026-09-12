@@ -3,6 +3,7 @@ import Foundation
 import NatterAgent
 import NatterAudio
 import NatterSpeech
+import NatterSupport
 import Speech
 
 // MARK: - the engine's replaceable edges (plan §3 PR 0.6)
