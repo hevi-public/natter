@@ -33,6 +33,7 @@
     "NatterCharacterizationTests": ["SpeechChatCore", "SpeechChatApp", "NatterAudio", "NatterSpeech", "NatterAgent", "NatterTrace", "NatterSupport"],
     "NatterAgentTests": ["NatterProtocol"],
     "NatterTraceTests": ["NatterSupport"],
-    "NatterCuesTests": ["NatterSupport"]
+    "NatterCuesTests": ["NatterSupport"],
+    "NatterReplayTests": ["SpeechChatCore", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterCues"]
   }
 }

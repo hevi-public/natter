@@ -8,14 +8,26 @@ import Synchronization
 /// (the engine reads that as "transcription died"). Counts the buffers it is
 /// fed so a test can assert the tap is, or is not, delivering. The plan's
 /// `FakeSTT`.
+///
+/// `emit` is `async` and returns only once the engine's forwarding pump has
+/// turned the result into a `.transcript` event (PR 3.1): a buffered stream
+/// made "emit a final, then fire a tick" a race, and a replay golden built on
+/// that ordering would be a coin flip. See `UptakeChannel`, and
+/// `ChatEngine.drain()` for the other half of the ordering guarantee.
 public final class ScriptedSpeechSource: SpeechSource {
+    private let channel = UptakeChannel<SpeechResult>()
     private let stream: AsyncThrowingStream<SpeechResult, any Error>
-    private let builder: AsyncThrowingStream<SpeechResult, any Error>.Continuation
     private let fedBuffers = Mutex(0)
     private let started = Mutex(false)
 
     public init() {
-        (stream, builder) = AsyncThrowingStream<SpeechResult, any Error>.makeStream()
+        let channel = self.channel
+        // Pull-based and unbuffered: the pump asks for the next result only
+        // after it has forwarded the previous one, which is what lets `emit`
+        // know when its result has landed.
+        stream = AsyncThrowingStream<SpeechResult, any Error>(unfolding: {
+            try await channel.take()
+        })
     }
 
     public var analyzerFormat: AVAudioFormat {
@@ -39,21 +51,21 @@ public final class ScriptedSpeechSource: SpeechSource {
     public var results: any AsyncSequence<SpeechResult, any Error> { stream }
 
     /// One recognizer result, as the live transcriber would deliver it
-    /// (already trimmed).
-    public func emit(_ text: String, isFinal: Bool) {
-        builder.yield((text: text, isFinal: isFinal))
+    /// (already trimmed). Returns once the engine has taken it off the stream.
+    public func emit(_ text: String, isFinal: Bool) async {
+        await channel.emit((text: text, isFinal: isFinal))
     }
 
     public func fail(_ error: any Error) {
-        builder.finish(throwing: error)
+        channel.finish(throwing: error)
     }
 
     /// Ends the results without an error — the "stream ended unexpectedly" case.
     public func finish() {
-        builder.finish()
+        channel.finish()
     }
 
     public func stop() {
-        builder.finish()
+        channel.finish()
     }
 }

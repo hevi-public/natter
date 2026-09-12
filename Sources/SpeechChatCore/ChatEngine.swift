@@ -340,6 +340,9 @@ public actor ChatEngine {
         case spokenStart
         case spokenEnd(cancelled: Bool, type: SpeechType)
         case appNote(String)
+        /// Quiescence sentinel for `drain()` — carries no state and is never
+        /// logged (see the seam at the end of this file).
+        case drainMarker(UInt64)
     }
 
     // MARK: pipeline objects (nil while stopped)
@@ -364,6 +367,12 @@ public actor ChatEngine {
     /// can yield without touching the actor. Set in startPipeline, cleared in
     /// stopInternal; yield on a finished/cleared stream is a safe no-op. (G1)
     private nonisolated let eventBox = LockedBox<AsyncStream<Event>.Continuation?>(nil)
+    /// `drain()` callers waiting on their sentinel, by id (the seam at the
+    /// bottom of this file). Nonisolated and lock-guarded for the same reason
+    /// `eventBox` is: the caller is not on the actor.
+    private nonisolated let drainWaiters =
+        LockedBox<[UInt64: CheckedContinuation<Void, Never>]>([:])
+    private nonisolated let drainCounter = LockedBox<UInt64>(0)
     private var sentenceBuilder: AsyncStream<SpeechRequest>.Continuation?
     private var tasks: [Task<Void, Never>] = []
     /// Interruption epoch: bumping it invalidates every queued/playing sentence.
@@ -554,7 +563,7 @@ public actor ChatEngine {
     private func logEvent(_ event: Event) {
         guard recorder != nil else { return }
         switch event {
-        case .micLevel, .tick, .claudeDelta:
+        case .micLevel, .tick, .claudeDelta, .drainMarker:
             break
         case .transcript(let text, let isFinal):
             log("stt \(isFinal ? "FINAL" : "vol  ") [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count)] \(String(text.prefix(70)))")
@@ -1218,6 +1227,16 @@ public actor ChatEngine {
         lastTickAt = .distantPast
         lastHoldLogAt = .distantPast
         lastBargeOffLogAt = .distantPast
+        // The event loop is gone, so no sentinel will ever be handled: resume
+        // whoever is waiting rather than leave a replay hung on a stopped
+        // engine. Ordering is still honest — the queue is finished.
+        for waiter in drainWaiters.mutate({ waiters -> [CheckedContinuation<Void, Never>] in
+            let pending = Array(waiters.values)
+            waiters.removeAll()
+            return pending
+        }) {
+            waiter.resume()
+        }
     }
 
     // MARK: snapshot publication
@@ -1869,6 +1888,11 @@ public actor ChatEngine {
 
         case .appNote(let line):
             log("app  \(line)")
+
+        case .drainMarker(let id):
+            // Everything yielded before this marker has been handled (one
+            // stream, one consumer, FIFO), so the waiting `drain()` may return.
+            drainWaiters.mutate { $0.removeValue(forKey: id) }?.resume()
         }
     }
 
@@ -2414,5 +2438,43 @@ public actor ChatEngine {
         if config.auditoryCues { cues.play(.session(.failure)) }
         stopInternal()
         status = .failed(message)
+    }
+
+    // MARK: - quiescence seam (PR 3.1, `internal` on purpose)
+
+    /// Returns once every event yielded into the engine's stream BEFORE this
+    /// call has been handled. The replay harness's drain (plan §3 PR 3.1):
+    /// a golden decision trace is only reproducible if "deliver the input,
+    /// then advance the clock" means "the input has been acted on", and the
+    /// alternative — sleeping and hoping — is how a replay test becomes flaky.
+    ///
+    /// Mechanism: yield a sentinel event and await its handling. One stream,
+    /// one consumer, FIFO, so the sentinel cannot overtake anything; `handle`
+    /// resumes the waiter and logs nothing, so the trace is unchanged by
+    /// being drained. A finished stream (`yield` → `.terminated`) and a stop
+    /// that races the yield (stopInternal drains the waiter map) both return
+    /// rather than hang.
+    ///
+    /// `internal`, and the only test-only member of this type: product code
+    /// has no business waiting for the engine to be idle, and what little
+    /// this costs — one enum case, three lines in `handle`, two boxes — is
+    /// the price of not having `sleep` in a golden test. It does NOT wait on
+    /// the detached pumps (synthesis, playback, the harness and recognizer
+    /// forwarders); those rendezvous with the scripted fakes instead, and the
+    /// one effect that cannot (a `.spokenEnd` yielded after `play` returns)
+    /// is waited on by its recorder line. See
+    /// `Tests/NatterReplayTests/TraceReplayer.swift`.
+    nonisolated func drain() async {
+        guard let events = eventBox.get() else { return }    // not running: nothing is queued
+        let id = drainCounter.mutate { counter -> UInt64 in
+            counter &+= 1
+            return counter
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            drainWaiters.mutate { $0[id] = continuation }
+            if case .terminated = events.yield(.drainMarker(id)) {
+                drainWaiters.mutate { $0.removeValue(forKey: id) }?.resume()
+            }
+        }
     }
 }

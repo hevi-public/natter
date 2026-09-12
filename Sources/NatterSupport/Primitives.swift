@@ -62,4 +62,14 @@ public final class LockedBox<Value>: @unchecked Sendable {
         defer { lock.unlock() }
         value = newValue
     }
+
+    /// Read-modify-write under the same lock. `get()` then `set()` is not the
+    /// same thing: the engine's drain seam (PR 3.1) hands out ids and takes
+    /// continuations back out of a dictionary, and a lost update there is a
+    /// test that hangs instead of failing.
+    public func mutate<Result>(_ body: (inout Value) -> Result) -> Result {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(&value)
+    }
 }

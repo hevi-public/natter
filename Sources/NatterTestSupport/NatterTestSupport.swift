@@ -17,6 +17,18 @@
 /// the rest arrives with the phases that need it. Depends on NatterAgent and
 /// NatterSpeech for those two protocols, and on NatterCues for `CuePlayer`
 /// (architecture/modules.json).
+///
+/// `Replay/` (PR 3.1) is the replay harness's engine-independent half:
+/// `ReplayScript` (Codable timed inputs), `UptakeChannel` (the rendezvous that
+/// makes a fake's delivery observable), `ReplayHarness` /
+/// `ScriptedAudioBackend` / `ScriptedSynthesizer` (script-driven backends),
+/// `DecisionTrace` (recorder → golden text), `TraceInvariants`,
+/// `LegacyTraceParser` (`docs/traces/*.log` → a script) and `GoldenFile`.
+/// `TraceReplayer` — the part that builds a `ChatEngine` — deliberately lives
+/// in `Tests/NatterReplayTests` instead: it needs `@testable import
+/// SpeechChatCore` for the internal `PipelineBackends` seam and the engine's
+/// `drain()`, and this library must not depend on the legacy monolith, or
+/// every Natter* test target would link it.
 public enum NatterTestSupportModule {
     public static let version = 1
 }

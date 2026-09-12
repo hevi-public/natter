@@ -62,6 +62,8 @@ swift-testing, never XCTest (ADR 0005); do not mix assertion idioms.
 
 **Golden replays change only in a PR that says so and links an ADR.** Field-tuned behaviour (endpointing, calibration, cue timing) is pinned by replay goldens; a golden diff is a behaviour change and is argued for, never quietly regenerated.
 
+Concretely (goldens exist since PR 3.1, `Tests/NatterReplayTests/Goldens/*.golden`): each file is the ordered, stamped list of decisions one scripted session produced — `SEND`, `CONTINUE`, `BARGE-IN`, `endpoint hold`/`fire`, `gated flush`, `CALIBRATE`, the cue ladders, `play start`/`end` — replayed through a real `ChatEngine` under a `ManualClock`, so the stamps are exact rather than approximate. A move that preserves behaviour changes no golden. If a diff appears, the choices are: fix the code, or accept the diff — and accepting it means regenerating with `NATTER_UPDATE_GOLDENS=1 swift test`, committing the new file, and saying in the PR body which decisions changed, why the new behaviour is the one wanted, and linking the ADR or issue that decided it. A regenerated golden with no such paragraph is a `BLOCKING` review finding: it is the one kind of diff where the test passing proves nothing at all. The same vocabulary is extracted from field captures by `scripts/diff-decisions.sh`, so the rule extends to comparing a hardware run against a scripted one.
+
 ## 7. Pull requests and review
 
 **Never commit to `main` in a code repository.** Branch, then open a PR; `main` is protected and changes only when the owner approves. (Vault notes are the exception — they are notes, not code.)

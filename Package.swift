@@ -199,6 +199,28 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        // Replay goldens (plan Phase 3.1): the endpointing / calibration /
+        // dedup / continuation / gated-flush block's decisions, pinned to the
+        // tick under a ManualClock before PRs 3.2/3.3/3.5 move the code. Holds
+        // `TraceReplayer` (it needs `@testable` for PipelineBackends' internal
+        // seam and the engine's `drain()`, which is why it is not in
+        // NatterTestSupport) plus the scenario scripts and their goldens.
+        // Every dependency is listed in modules.json testExtra.
+        .testTarget(
+            name: "NatterReplayTests",
+            dependencies: [
+                "SpeechChatCore", "NatterTestSupport", "NatterSupport", "NatterTrace",
+                "NatterProtocol", "NatterAgent", "NatterCues",
+            ],
+            // Not resources: a golden is read (and, with NATTER_UPDATE_GOLDENS,
+            // written) through `#filePath` in the source tree, so a copy in
+            // .build would be the wrong file. Excluded so SwiftPM stops warning
+            // about files it cannot classify.
+            exclude: ["Goldens"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         // Since PR 0.6 also the backend-protocol modules and the trace/support
         // leaves, to build a whole ChatEngine over null backends + a
         // ScriptedHarness and read its recorder (modules.json testExtra).
