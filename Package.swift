@@ -27,11 +27,14 @@ let package = Package(
         // also imports the three backend-protocol modules (AudioBackend,
         // SpeechSource/Synthesizer, the provisional AgentHarness) and their
         // Null implementations for headless runs; the live implementations
-        // stay here until Phases 1.4 / 2.2 / 4. Edges listed in
-        // architecture/modules.json.
+        // stay here until Phases 1.4 / 2.2 / 4. Since PR 1.2 also NatterCues,
+        // for the `CuePlayer` ChatEngine now takes instead of calling
+        // `Earcons` directly. Edges listed in architecture/modules.json.
         .target(
             name: "SpeechChatCore",
-            dependencies: ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech"],
+            dependencies: [
+                "NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues",
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
@@ -112,8 +115,8 @@ let package = Package(
         // other). No product target may depend on it — the check enforces it.
         // Depends on NatterAgent and NatterSpeech since PR 0.6 so its fakes
         // (ScriptedHarness, ScriptedSpeechSource) can conform to the protocols
-        // they stand in for.
-        natterTarget("NatterTestSupport", dependencies: shared + ["NatterAgent", "NatterSpeech"]),
+        // they stand in for; NatterCues since PR 1.2 for RecordingCuePlayer.
+        natterTarget("NatterTestSupport", dependencies: shared + ["NatterAgent", "NatterSpeech", "NatterCues"]),
 
         // Characterization tests (plan Phase 0.1): pin today's pure functions
         // in SpeechChatCore and SpeechChatApp before anything moves. The
@@ -152,6 +155,15 @@ let package = Package(
         .testTarget(
             name: "NatterSpeechTests",
             dependencies: ["NatterSpeech", "NatterTestSupport"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterCues: the Earcons cue table (characterization, so a retune is
+        // a deliberate diff) and RecordingCuePlayer's recording order (PR 1.2).
+        .testTarget(
+            name: "NatterCuesTests",
+            dependencies: ["NatterCues", "NatterTestSupport"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

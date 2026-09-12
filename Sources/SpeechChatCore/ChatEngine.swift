@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import NatterAgent
 import NatterAudio
+import NatterCues
 import NatterSpeech
 import NatterSupport
 import NatterTrace
@@ -408,6 +409,7 @@ public actor ChatEngine {
     private let tickSource: any TickSource
     private let backends: PipelineBackends
     private let traceSinks: [any TraceSink]?
+    private let cues: any CuePlayer
 
     /// `restoredTranscript` pre-populates the transcript for display; it is
     /// not re-sent to claude. `restoredPendingSpeech` restores speech captured
@@ -422,18 +424,23 @@ public actor ChatEngine {
     /// audio; tests mix nulls with a `ScriptedHarness`). `traceSinks` replaces
     /// the environment-resolved recorder sinks when given (a test's
     /// `InMemorySink`); nil keeps `TraceConfig.fromProcessEnvironment()`.
+    /// `cues` plays the soft session/turn/approval sounds (`config.auditoryCues`
+    /// gates most call sites, as before); defaults to `SystemCuePlayer()`
+    /// (NSSound), tests pass a `RecordingCuePlayer`.
     public init(config: ChatConfig,
                 restoredTranscript: [ChatTurn] = [],
                 restoredPendingSpeech: String? = nil,
                 clock: any EngineClock = SystemClock(),
                 tickSource: any TickSource = ThreadTickSource(),
                 backends: PipelineBackends = .live,
-                traceSinks: [any TraceSink]? = nil) {
+                traceSinks: [any TraceSink]? = nil,
+                cues: any CuePlayer = SystemCuePlayer()) {
         self.config = config
         self.clock = clock
         self.tickSource = tickSource
         self.backends = backends
         self.traceSinks = traceSinks
+        self.cues = cues
         self.startedAt = clock.now
         self.lastActivity = clock.now
         self.alwaysAllowed = config.alwaysAllowedTools
@@ -515,7 +522,8 @@ public actor ChatEngine {
         clock: any EngineClock = SystemClock(),
         tickSource: any TickSource = ThreadTickSource(),
         backends: PipelineBackends = .live,
-        traceSinks: [any TraceSink]? = nil
+        traceSinks: [any TraceSink]? = nil,
+        cues: any CuePlayer = SystemCuePlayer()
     ) -> (engine: ChatEngine, viewModel: EngineViewModel) {
         let viewModel = EngineViewModel(seed: seedSnapshot(
             restoredTranscript: restoredTranscript,
@@ -529,7 +537,8 @@ public actor ChatEngine {
             clock: clock,
             tickSource: tickSource,
             backends: backends,
-            traceSinks: traceSinks
+            traceSinks: traceSinks,
+            cues: cues
         )
         viewModel.attach(to: engine.snapshots, rescue: engine.latestSnapshot)
         // The VM's UI-lag instrumentation lands in the SAME flight recorder as
@@ -893,7 +902,7 @@ public actor ChatEngine {
                 // Once per activation — the pipeline is up and the mic is
                 // live. Deliberately here and not in openMic(): a gated-mode
                 // unmute happens per utterance and must stay silent.
-                if config.auditoryCues { Earcons.play(.session(.ready)) }
+                if config.auditoryCues { cues.play(.session(.ready)) }
             }
         } catch is StartAborted {
             // stop() ran while startPipeline() was suspended; stopInternal()
@@ -1344,7 +1353,7 @@ public actor ChatEngine {
             energyInformative = true
             lastLoggedThreshold = -1
             log("calibration reset (input device changed)")
-            if config.auditoryCues { Earcons.play(.session(.recovered)) }
+            if config.auditoryCues { cues.play(.session(.recovered)) }
         } catch {
             log("audio restart FAILED: \(error.localizedDescription)")
             failAndStop("audio device changed and restart failed: \(error.localizedDescription)")
@@ -1749,7 +1758,7 @@ public actor ChatEngine {
             // field (see the ticker-thread comment in start()).
             if !pendingApprovals.isEmpty, config.auditoryCues, !speaking,
                clock.now >= nextApprovalHoldCueAt, clock.now < approvalHoldCueUntil {
-                Earcons.play(.approval(.waiting))
+                cues.play(.approval(.waiting))
                 approvalHoldCuesPlayed += 1
                 nextApprovalHoldCueAt = clock.now.addingTimeInterval(Self.approvalHoldCueInterval)
                 // Traced, so the spacing and the "never over speech" rule are
@@ -1802,7 +1811,7 @@ public actor ChatEngine {
                 // A timestamp expires on its own and cannot wedge.
                 let userSpeaking = clock.now.timeIntervalSince(lastVoiceAt) < Self.thinkingCueVoiceHold
                 // Audio for this turn is already queued and about to start.
-                // `Earcons.play` is fire-and-forget with no handle to stop, and
+                // `cues.play` is fire-and-forget with no handle to stop, and
                 // `Blow` runs 1.4s, so a cue started in the synthesis gap keeps
                 // sounding underneath the reply's opening words. `speak()` is
                 // the single writer of `turnSentenceCount`, and the same
@@ -1823,10 +1832,10 @@ public actor ChatEngine {
                             // stacking on it — two cues at once would read as
                             // one unfamiliar sound, not as a change.
                             thinkingWentLate = true
-                            Earcons.play(.turn(.workingLate))
+                            cues.play(.turn(.workingLate))
                             log("think cue late (\(String(format: "%.0f", quiet))s quiet)")
                         } else {
-                            Earcons.play(.turn(.working))
+                            cues.play(.turn(.working))
                             thinkingCuesPlayed += 1
                             log("think cue \(thinkingCuesPlayed)\(late ? " (late rhythm)" : "")")
                         }
@@ -2019,7 +2028,7 @@ public actor ChatEngine {
                 return
             }
             pendingApprovals.append(ask)
-            if config.auditoryCues { Earcons.play(.approval(.requested)) }
+            if config.auditoryCues { cues.play(.approval(.requested)) }
             // Only the first pending ask is announced: a burst of parallel
             // tool calls must not turn into a burst of speech, and an ask
             // queued behind the one on screen must not restart the hold
@@ -2118,7 +2127,7 @@ public actor ChatEngine {
             // underneath the reply's opening words (measured). Traced only
             // when something was really cut, so the slice shows the overlap
             // being handled rather than merely asserting that it is.
-            switch Earcons.stopWorking() {
+            switch cues.stopWorking() {
             case .cut: log("think cue cut (reply starting)")
             case .alreadyFinished: log("think cue clear (ended before the reply)")
             case .none: break
@@ -2346,7 +2355,7 @@ public actor ChatEngine {
               turnAudioFinishedCount > 0,
               turnAudioFinishedCount >= turnSentenceCount else { return }
         endOfSpeechCuePending = false
-        if config.auditoryCues { Earcons.play(.turn(.replyDone)) }
+        if config.auditoryCues { cues.play(.turn(.replyDone)) }
     }
 
     private func interruptPlayback() {
@@ -2473,7 +2482,7 @@ public actor ChatEngine {
 
     private func sendUtterance(_ utterance: String, segments: [String]) {
         log("SEND \(String(utterance.prefix(80)))")
-        if config.auditoryCues { Earcons.play(.turn(.sent)) }
+        if config.auditoryCues { cues.play(.turn(.sent)) }
         inTurn = true
         turnEpoch = epoch.current()
         replyBuffer = ""
@@ -2641,7 +2650,7 @@ public actor ChatEngine {
         // deliberately different sounds — "did it register" and "which way
         // did it go" are the same question when you can't see the card.
         if config.auditoryCues {
-            Earcons.play(.approval(decision.isAllow ? .granted : .denied))
+            cues.play(.approval(decision.isAllow ? .granted : .denied))
         }
         pendingApprovals.removeAll { $0.requestID == ask.requestID }
         rearmApprovalHoldCue()
@@ -2672,7 +2681,7 @@ public actor ChatEngine {
         // Once for the batch, not per ask, and on exactly the condition the
         // visible note uses: an interruption that also refused a tool must
         // not be silent, but teardown (note == nil) has no one left to tell.
-        if note != nil, config.auditoryCues { Earcons.play(.approval(.denied)) }
+        if note != nil, config.auditoryCues { cues.play(.approval(.denied)) }
         for ask in pendingApprovals {
             claude?.respond(permission: ask.requestID, allow: false, message: message)
             if let note { appendNotice("[\(ask.friendlyName) — denied (\(note))]") }
@@ -2702,7 +2711,7 @@ public actor ChatEngine {
     }
 
     private func failAndStop(_ message: String) {
-        if config.auditoryCues { Earcons.play(.session(.failure)) }
+        if config.auditoryCues { cues.play(.session(.failure)) }
         stopInternal()
         status = .failed(message)
     }

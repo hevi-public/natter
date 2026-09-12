@@ -5,13 +5,13 @@ import NatterSupport
 /// conversation flow without watching the screen. Played via NSSound rather
 /// than the engine's own audio graph deliberately: the failure cue must still
 /// sound when the audio engine is exactly what broke.
-enum Earcons {
+public enum Earcons {
     /// Two levels on purpose. The outer case says which part of the app is
     /// talking, the leaf says what happened — so a family of related cues
     /// (`.approval`) reads as one thing at every call site, and a new member
     /// lands in an obvious place instead of growing a flat list nobody can
     /// scan.
-    enum Cue {
+    public enum Cue: Sendable {
         /// The pipeline itself: coming up, breaking, recovering.
         case session(Session)
         /// One conversational exchange.
@@ -19,7 +19,7 @@ enum Earcons {
         /// A tool parked on the user's answer.
         case approval(Approval)
 
-        enum Session {
+        public enum Session: CaseIterable, Sendable {
             /// The pipeline came up: mic live, "I'm listening now."
             case ready
             /// The engine failed; the red status has details.
@@ -28,7 +28,7 @@ enum Earcons {
             case recovered
         }
 
-        enum Turn {
+        public enum Turn: CaseIterable, Sendable {
             /// Utterance captured and handed to claude — "I heard you, working."
             case sent
             /// Thinking, with nothing to say yet — "still mine, not yours."
@@ -48,7 +48,7 @@ enum Earcons {
         /// The approval loop, end to end: asked, still holding, resolved.
         /// Silence at any of these three points is ambiguous eyes-free — is
         /// it waiting, did the answer land, or did nothing happen at all?
-        enum Approval {
+        public enum Approval: CaseIterable, Sendable {
             /// A tool is waiting on the user's approval — the conversation is
             /// parked until they answer, so this must be unmistakable.
             case requested
@@ -88,7 +88,7 @@ enum Earcons {
     /// from the outside those look identical, and only this call can see
     /// `isPlaying`. Collapsing them would leave a real overlap indistinguishable
     /// from a harmless one in the flight recorder.
-    enum WorkingCueOutcome {
+    public enum WorkingCueOutcome: Sendable, Equatable {
         /// No working cue had sounded since the last cut.
         case none
         /// One was still audible and has been silenced.
@@ -98,7 +98,7 @@ enum Earcons {
     }
 
     @discardableResult
-    static func stopWorking() -> WorkingCueOutcome {
+    public static func stopWorking() -> WorkingCueOutcome {
         guard let sound = working.get() else { return .none }
         working.set(nil)
         guard sound.isPlaying else { return .alreadyFinished }
@@ -106,16 +106,20 @@ enum Earcons {
         return .cut
     }
 
-    static func play(_ cue: Cue) {
+    /// The cue table: which named system sound and volume each `Cue` maps to.
+    /// Pulled out of `play` so the table is testable (a characterization test
+    /// over every case) without actually playing audio. Not `stoppable` here —
+    /// that classification stays in `play`, since it is about playback
+    /// lifecycle, not the sound choice.
+    public static func sound(for cue: Cue) -> (name: String, volume: Float) {
         // One flat table despite the nested enum — the whole cue set has to
         // stay comparable at a glance, since these sounds are only ever
         // designed relative to each other.
-        let (name, volume): (String, Float)
         switch cue {
-        case .session(.ready): (name, volume) = ("Bottle", 0.35)
-        case .session(.failure): (name, volume) = ("Basso", 0.7)
-        case .session(.recovered): (name, volume) = ("Purr", 0.5)
-        case .turn(.sent): (name, volume) = ("Pop", 0.35)
+        case .session(.ready): return ("Bottle", 0.35)
+        case .session(.failure): return ("Basso", 0.7)
+        case .session(.recovered): return ("Purr", 0.5)
+        case .turn(.sent): return ("Pop", 0.35)
         // Picked against the set by measurement, not by vibe. The two cues it
         // must never be confused with are Ping (waiting on YOU) and Tink (your
         // turn), and both are sharp-attack bright blips — ~2ms to peak, centroid
@@ -127,22 +131,26 @@ enum Earcons {
         // Volume compensates for level, not just taste: Blow's RMS is ~2.5x
         // Ping's, so 0.1 here lands quieter than the approval ping at 0.2 —
         // deliberately, since "I'm working" should never press like "answer me".
-        case .turn(.working): (name, volume) = ("Blow", 0.1)
+        case .turn(.working): return ("Blow", 0.1)
         // Brighter than Blow (887Hz vs 462Hz) so the escalation is audible as a
         // CHANGE rather than a louder repeat, but kept well clear of Basso's
         // dark 377Hz: a long think is unusual, not a failure.
-        case .turn(.workingLate): (name, volume) = ("Sosumi", 0.3)
-        case .turn(.replyDone): (name, volume) = ("Tink", 0.3)
-        case .approval(.requested): (name, volume) = ("Submarine", 0.5)
+        case .turn(.workingLate): return ("Sosumi", 0.3)
+        case .turn(.replyDone): return ("Tink", 0.3)
+        case .approval(.requested): return ("Submarine", 0.5)
         // Quiet and sonar-like on purpose: it repeats, and it plays into a
         // live mic that AEC does not cover (NSSound bypasses the engine's
         // audio graph), so it has to stay well under a spoken answer.
-        case .approval(.waiting): (name, volume) = ("Ping", 0.2)
-        case .approval(.granted): (name, volume) = ("Glass", 0.4)
+        case .approval(.waiting): return ("Ping", 0.2)
+        case .approval(.granted): return ("Glass", 0.4)
         // Funk, not Basso: a denial is a normal outcome the agent carries on
         // from, not the engine breaking.
-        case .approval(.denied): (name, volume) = ("Funk", 0.4)
+        case .approval(.denied): return ("Funk", 0.4)
         }
+    }
+
+    public static func play(_ cue: Cue) {
+        let (name, volume) = sound(for: cue)
         // Only the working pair is retained for stopping; everything else is
         // short and lands on a boundary where nothing follows it immediately.
         let stoppable: Bool
