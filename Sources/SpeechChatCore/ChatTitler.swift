@@ -1,10 +1,11 @@
 import Foundation
+import NatterAgent
 
 /// Names a conversation by having a small model read its opening exchange,
 /// replacing the first-message truncation in the sidebar.
 ///
 /// Deliberately its OWN short-lived `claude -p` process, never the
-/// conversation's `ClaudeStream`: that stream is session-bound and everything
+/// conversation's `ClaudeCLIHarness`: that one is session-bound and everything
 /// it emits lands in the visible transcript, so asking it for a title would
 /// show the user a question they never asked and spend session context on it.
 ///
@@ -71,12 +72,12 @@ public enum ChatTitler {
     /// Runs the one-shot titler and returns its raw stdout, or nil on any
     /// failure. Blocking; call it off the main thread.
     private static func run(prompt: String) -> String? {
-        guard let executable = ClaudeStream.resolveClaudeExecutable() else { return nil }
+        guard let executable = ClaudeCLIHarness.resolveClaudeExecutable() else { return nil }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         var environment = ProcessInfo.processInfo.environment
-        // Same reasoning as ClaudeStream: keep the executable's own directory
-        // first so a launcher that shells out to `node` finds a matching one.
+        // Same reasoning as ClaudeCLIHarness: keep the executable's own
+        // directory first so a launcher shelling out to `node` finds a match.
         environment["PATH"] = URL(fileURLWithPath: executable).deletingLastPathComponent().path
             + ":" + (environment["PATH"] ?? "")
         // Extended thinking on a four-word label is pure waste: measured on

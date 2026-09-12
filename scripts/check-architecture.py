@@ -19,7 +19,15 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RULES_PATH = os.path.join(ROOT, "architecture", "modules.json")
 ENV_READ = "ProcessInfo.processInfo.environment"
-ENV_READ_ALLOWED = {os.path.join("Sources", "NatterSupport", "TraceConfig.swift")}
+# Named file by file, never by directory: the rule is "NatterSupport owns the
+# environment", and it only stays checkable if each reader is listed. Since
+# PR 2.2 also ProcessEnvironment.swift — NatterAgent spawns `claude` and a
+# subprocess inherits our environment (PATH decides which claude/node it
+# finds), so the read moved into the leaf instead of into the Agent module.
+ENV_READ_ALLOWED = {
+    os.path.join("Sources", "NatterSupport", "TraceConfig.swift"),
+    os.path.join("Sources", "NatterSupport", "ProcessEnvironment.swift"),
+}
 
 
 def dump_package():

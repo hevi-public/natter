@@ -1,4 +1,5 @@
 import Foundation
+import NatterAgent
 import NatterTestSupport
 import Testing
 @testable import SpeechChatCore
@@ -42,12 +43,12 @@ struct NarrationCase: Sendable, CustomTestStringConvertible {
 func makeAsk(tool: String, inputJSON: String) throws -> PermissionAsk {
     let input = try #require(
         try JSONSerialization.jsonObject(with: Data(inputJSON.utf8)) as? [String: Any])
-    let argument = PermissionAsk.rawArgument(input: input)
+    let argument = ClaudePermissionRequest.rawArgument(input: input)
     return PermissionAsk(
         requestID: "preview",
         toolName: tool,
         displayName: tool,
-        inputSummary: PermissionAsk.summarize(description: input["description"] as? String, input: input),
+        inputSummary: ClaudePermissionRequest.summarize(description: input["description"] as? String, input: input),
         rawArgument: argument.text,
         rawArgumentIsStructured: argument.isStructured
     )

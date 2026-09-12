@@ -34,7 +34,7 @@ struct HeadlessEngineTypedTurnTests {
         let clock = ManualClock()
         let ticks = ManualTickSource()
         let sink = InMemorySink()
-        let harness = ScriptedHarness<ClaudeStream.StreamEvent> { _, turn in
+        let harness = ScriptedHarness { _, turn in
             // The CLI's init event arrives with the first turn, so `ready`
             // follows SEND exactly as it does in a live trace.
             (turn == 0 ? [.ready(session: "scripted-session", model: "scripted-model")] : [])

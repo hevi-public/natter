@@ -1,14 +1,19 @@
 import Foundation
-import NatterAgent
+import NatterProtocol
+import NatterSupport
 
-let voiceSystemPrompt = """
+/// The base spoken-conversation prompt. A compiled constant for now, exactly
+/// as it was in SpeechChatCore before PR 2.2; it becomes one entry of an
+/// editable `PromptLibrary` with #52/#53 (design doc §D.1, §"Editable system
+/// prompt"), which is also when composition stops being the caller's job.
+public let voiceSystemPrompt = """
 You are in a spoken voice conversation. Reply in one to three short sentences \
 of plain conversational text. No markdown, no lists, no code blocks, no emoji.
 """
 
 /// Appended for full-agent conversations: the reply is still spoken aloud,
 /// so tool work must be narrated, never dumped.
-let voiceCodingAddendum = """
+public let voiceCodingAddendum = """
  You may use your tools to read, edit, and run code in the working directory. \
 Before a stretch of tool work, say in one short sentence what you are about \
 to do. Never read code, file contents, or command output aloud — refer to \
@@ -45,85 +50,42 @@ private final class TailBuffer: @unchecked Sendable {
 /// A persistent `claude -p` process speaking stream-json over stdin/stdout.
 /// One instance = one conversation; context carries across turns.
 ///
-/// Conforms to the provisional `AgentHarness` (PR 0.6) with its own
-/// `StreamEvent` as the event type; PR 2.2 turns it into `ClaudeCLIHarness`.
 /// `@unchecked Sendable` is the plan's budgeted Agent site (§1.6: "one in
-/// Agent (process session)"): `Process`/`Pipe` are not `Sendable`, and the
-/// engine's pump holds the harness from a detached task.
-final class ClaudeStream: AgentHarness, @unchecked Sendable {
-    enum StreamEvent {
-        /// The session's init event. `model` is what the CLI actually
-        /// resolved the launch argument to — the only way to learn what an
-        /// alias like "sonnet" means today.
-        case ready(session: String, model: String?)
-        case delta(String)
-        case blockDone
-        case toolUse(name: String)
-        /// A tool needs the user's permission. The subprocess PARKS the turn
-        /// until `respond(permission:...)` answers — verified: an ask held
-        /// for 20s then allowed still ran the tool in the same turn.
-        case permissionAsk(PermissionAsk)
-        /// The CLI withdrew a pending ask (its turn was interrupted).
-        case permissionCancelled(requestID: String)
-        case turnDone(isError: Bool, message: String?)
-        case died(String)
-    }
-
-    let events: AsyncStream<StreamEvent>
-    private let eventsBuilder: AsyncStream<StreamEvent>.Continuation
+/// Agent (process session)"): `Process` and `Pipe` are not `Sendable`, they
+/// are touched only by the control methods and by `launch`, and the engine's
+/// pump holds the harness from a detached task. The two pieces of state the
+/// Dispatch-owned reader threads touch are both lock-protected
+/// (`LineSplitter`, `TailBuffer`) rather than relying on that annotation.
+public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
+    public let events: AsyncStream<HarnessEvent>
+    private let eventsBuilder: AsyncStream<HarnessEvent>.Continuation
     private let process = Process()
     private let stdinPipe = Pipe()
     private let stdoutPipe = Pipe()
     private let stderrPipe = Pipe()
 
-    init(
-        model: String? = nil,
-        resumeSessionID: String? = nil,
-        workspaceDirectory: String? = nil,
-        capability: CapabilityLevel = .readOnly,
-        privateFolders: [String] = ChatConfig.defaultPrivateFolders
-    ) throws {
-        (events, eventsBuilder) = AsyncStream<StreamEvent>.makeStream()
+    public init(_ spec: HarnessLaunchSpec) throws {
+        (events, eventsBuilder) = AsyncStream<HarnessEvent>.makeStream()
         // Launch a concrete claude executable resolved from known-good
         // install locations first — never `env claude` through PATH, where a
         // stale npm install under a version manager's old node shadowed the
         // real installation (observed: nvm v23 bin held a pre-stream-json
         // claude while the current one lived in /opt/homebrew/bin).
-        var environment = ProcessInfo.processInfo.environment
-        var arguments: [String]
-        if let claudeExecutable = ClaudeStream.resolveClaudeExecutable() {
+        let claudeExecutable = ClaudeCLIHarness.resolveClaudeExecutable()
+        if let claudeExecutable {
             process.executableURL = URL(fileURLWithPath: claudeExecutable)
-            arguments = ["-p"]
             // Keep the executable's own directory first in the child PATH so
             // a launcher that shells out to `node` finds a matching one.
             let binDirectory = URL(fileURLWithPath: claudeExecutable).deletingLastPathComponent().path
-            environment["PATH"] = binDirectory + ":" + (environment["PATH"] ?? "")
+            process.environment = ProcessEnvironment.inherited(prependingToPATH: binDirectory)
         } else {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            arguments = ["claude", "-p"]
+            process.environment = ProcessEnvironment.inherited
         }
-        process.environment = environment
-        if let model {
-            arguments += ["--model", model]
-        }
-        if let resumeSessionID {
-            arguments += ["--resume", resumeSessionID]
-        }
-        arguments += ClaudeStream.restrictionArguments(
-            capability: capability,
-            privateFolders: privateFolders,
-            workspaceDirectory: workspaceDirectory
+        process.arguments = ClaudeCLIHarness.launchArguments(
+            spec, resolvedExecutable: claudeExecutable != nil
         )
-        arguments += [
-            "--input-format", "stream-json",
-            "--output-format", "stream-json",
-            "--include-partial-messages",
-            "--verbose",
-            "--append-system-prompt",
-            capability == .fullAgent ? voiceSystemPrompt + voiceCodingAddendum : voiceSystemPrompt,
-        ]
-        process.arguments = arguments
-        if let workspaceDirectory {
+        if let workspaceDirectory = spec.workspaceDirectory {
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: workspaceDirectory, isDirectory: &isDirectory),
                   isDirectory.boolValue
@@ -149,6 +111,26 @@ final class ClaudeStream: AgentHarness, @unchecked Sendable {
             }
             process.currentDirectoryURL = URL(fileURLWithPath: workspaceDirectory)
         }
+        try launch()
+    }
+
+    /// Spawns an arbitrary executable under the same pipe/stream plumbing.
+    /// Internal and argument-composing-free: it exists so a test can watch the
+    /// lifecycle (`events` finishing after `shutdown()`) against a stand-in
+    /// like `/bin/cat` instead of a live, authenticated claude. No product
+    /// code path and nothing the agent writes can reach it — `launchArguments`
+    /// and `restrictionArguments` are not consulted, so it cannot be used to
+    /// widen a capability.
+    init(standIn executableURL: URL, arguments: [String] = []) throws {
+        (events, eventsBuilder) = AsyncStream<HarnessEvent>.makeStream()
+        process.executableURL = executableURL
+        process.arguments = arguments
+        try launch()
+    }
+
+    /// Pipes, the stdout line reader, the stderr tail and the termination
+    /// handler — everything after the decision of what to spawn.
+    private func launch() throws {
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
@@ -159,28 +141,32 @@ final class ClaudeStream: AgentHarness, @unchecked Sendable {
             stderrTail.append(data)
         }
 
-        var buffer = Data()
+        let splitter = LineSplitter()
         let builder = eventsBuilder
         stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
-            buffer.append(data)
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                let line = Data(buffer[buffer.startIndex..<newline])
-                buffer = Data(buffer[buffer.index(after: newline)...])
-                ClaudeStream.parse(line: line, into: builder)
+            for line in splitter.push(data) {
+                if let event = ClaudeCLIHarness.parse(line: line) { builder.yield(event) }
             }
         }
         process.terminationHandler = { process in
             let tail = stderrTail.snapshot()
             builder.yield(.died("exit status \(process.terminationStatus)\(tail.isEmpty ? "" : " — \(tail)")"))
+            // Before PR 2.2 the stream was never finished, so every consumer's
+            // `for await` task outlived the process it was reading. The
+            // engine's pump is cancelled on stop, but a stream that finishes
+            // is the contract `AgentHarness.shutdown()` documents, and it is
+            // what lets a test observe the end of a session. `.died` first:
+            // finishing drops anything yielded after it.
+            builder.finish()
         }
         try process.run()
     }
 
     /// The claude executable, preferring canonical install locations over
     /// PATH (where stale installs can shadow the real one).
-    static func resolveClaudeExecutable() -> String? {
+    public static func resolveClaudeExecutable() -> String? {
         let home = NSHomeDirectory()
         var candidates = [
             "/opt/homebrew/bin/claude",
@@ -188,16 +174,44 @@ final class ClaudeStream: AgentHarness, @unchecked Sendable {
             home + "/.local/bin/claude",
             "/usr/local/bin/claude",
         ]
-        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        candidates += path.split(separator: ":").map { String($0) + "/claude" }
+        candidates += ProcessEnvironment.searchPath.map { $0 + "/claude" }
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// The subprocess argv for `spec`, in the order it has always been built
+    /// (extracted from the initialiser in PR 2.2 so a test can pin it without
+    /// spawning anything): `claude` first when we are going through
+    /// `/usr/bin/env`, then `-p`, the model, the resume id, the restriction
+    /// flags, and the fixed stream-json tail carrying the system prompt.
+    static func launchArguments(_ spec: HarnessLaunchSpec, resolvedExecutable: Bool) -> [String] {
+        var arguments: [String] = resolvedExecutable ? ["-p"] : ["claude", "-p"]
+        if let model = spec.model {
+            arguments += ["--model", model]
+        }
+        if let resumeSessionID = spec.resumeSessionID {
+            arguments += ["--resume", resumeSessionID]
+        }
+        arguments += ClaudeCLIHarness.restrictionArguments(
+            capability: spec.capability,
+            privateFolders: spec.privateFolders,
+            workspaceDirectory: spec.workspaceDirectory
+        )
+        arguments += [
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            "--include-partial-messages",
+            "--verbose",
+            "--append-system-prompt",
+            spec.systemPrompt,
+        ]
+        return arguments
     }
 
     /// Maps a capability level + private-folder list to claude launch flags.
     /// Enforcement is done by Claude Code's permission engine and the macOS
     /// Seatbelt sandbox, not by prompt instructions. All restriction flags
     /// live in this one function.
-    static func restrictionArguments(
+    public static func restrictionArguments(
         capability: CapabilityLevel,
         privateFolders: [String],
         workspaceDirectory: String?
@@ -266,14 +280,11 @@ final class ClaudeStream: AgentHarness, @unchecked Sendable {
         return arguments
     }
 
-    private static func parse(line: Data, into builder: AsyncStream<StreamEvent>.Continuation) {
-        if let event = parse(line: line) { builder.yield(event) }
-    }
-
     /// One stream-json line to the event it carries, or nil for a line we
-    /// do not act on. Pure and internal so recorded lines can be fed in by
-    /// a test; a line carries at most one event.
-    static func parse(line: Data) -> StreamEvent? {
+    /// do not act on. Pure, so recorded lines can be fed in by a test and a
+    /// scripted harness can share the production decoder; a line carries at
+    /// most one event.
+    public static func parse(line: Data) -> HarnessEvent? {
         guard !line.isEmpty,
               let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let type = json["type"] as? String
@@ -313,12 +324,12 @@ final class ClaudeStream: AgentHarness, @unchecked Sendable {
                   let toolName = request["tool_name"] as? String
             else { break }
             let input = request["input"] as? [String: Any] ?? [:]
-            let argument = PermissionAsk.rawArgument(input: input)
+            let argument = ClaudePermissionRequest.rawArgument(input: input)
             return .permissionAsk(PermissionAsk(
                 requestID: requestID,
                 toolName: toolName,
                 displayName: request["display_name"] as? String ?? toolName,
-                inputSummary: PermissionAsk.summarize(
+                inputSummary: ClaudePermissionRequest.summarize(
                     description: request["description"] as? String,
                     input: input
                 ),
@@ -340,7 +351,7 @@ final class ClaudeStream: AgentHarness, @unchecked Sendable {
         return nil
     }
 
-    func send(_ text: String) {
+    public func send(_ text: String) {
         write([
             "type": "user",
             "message": ["role": "user", "content": [["type": "text", "text": text]]],
@@ -351,7 +362,7 @@ final class ClaudeStream: AgentHarness, @unchecked Sendable {
     /// the same turn; a denial hands `message` to the model as the tool
     /// result, which it acknowledges and continues from. Responding to an
     /// id the CLI already withdrew is a harmless no-op on its side.
-    func respond(permission requestID: String, allow: Bool, message: String? = nil) {
+    public func respond(permission requestID: String, allow: Bool, message: String? = nil) {
         var decision: [String: Any] = ["behavior": allow ? "allow" : "deny"]
         if !allow { decision["message"] = message ?? "The user denied this tool." }
         write([
@@ -365,7 +376,15 @@ final class ClaudeStream: AgentHarness, @unchecked Sendable {
     }
 
     /// Asks Claude to stop generating the current turn (used on barge-in).
-    func interrupt() {
+    ///
+    /// The ack comes back as a `turnDone isError=true` for the cancelled turn,
+    /// and swallowing it is the consumer's business today: the accounting
+    /// stayed in `ChatEngine.pendingInterruptAcks` through PR 2.2 because the
+    /// swallow is visible in the flight recorder as two lines — `clde turnDone
+    /// err=true` then `interrupt ack consumed` — and the probes read them. It
+    /// moves in here when `HarnessEvent` gains `turnDone(.interrupted)` and the
+    /// conversation owns the trace line (plan §1.6, design doc §D.1).
+    public func interrupt() {
         write([
             "type": "control_request",
             "request_id": UUID().uuidString,
@@ -379,10 +398,40 @@ final class ClaudeStream: AgentHarness, @unchecked Sendable {
         stdinPipe.fileHandleForWriting.write(Data([0x0A]))
     }
 
-    func shutdown() {
+    /// Synchronous, because the engine calls it from `stopInternal()`, which
+    /// has no awaits (G3). `events` finishes from the termination handler a
+    /// moment later — see `launch()`.
+    public func shutdown() {
         stdoutPipe.fileHandleForReading.readabilityHandler = nil
         stderrPipe.fileHandleForReading.readabilityHandler = nil
         try? stdinPipe.fileHandleForWriting.close()
         process.terminate()
+    }
+}
+
+/// Spawns `ClaudeCLIHarness` sessions. The capability row is what the CLI
+/// invocation in `launchArguments` actually asks for, verified against that
+/// function: resume, interrupt, stdio approval prompts, partial messages,
+/// tool_use blocks and `--append-system-prompt` are all in it; there is no
+/// artifact tool yet.
+public struct ClaudeCLIHarnessFactory: AgentHarnessFactory {
+    public init() {}
+
+    public var kind: HarnessKind { .claudeCLI }
+
+    public var capabilities: HarnessCapabilities {
+        HarnessCapabilities(
+            resumesSessions: true,
+            interrupts: true,
+            promptsForApproval: true,
+            streamsDeltas: true,
+            reportsToolUse: true,
+            acceptsSystemPrompt: true,
+            emitsArtifacts: false
+        )
+    }
+
+    public func launch(_ spec: HarnessLaunchSpec) throws -> any AgentHarness {
+        try ClaudeCLIHarness(spec)
     }
 }

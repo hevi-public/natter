@@ -354,11 +354,11 @@ public actor ChatEngine {
     /// The four backends, built by `backends` in startPipeline (PR 0.6). The
     /// audio graph, player, tap and device-change observer live behind
     /// `audioBackend`; the analyzer, transcriber and their input stream
-    /// behind `speechSource`. `claude` keeps its name: every control call
-    /// site reads as it did, only the static type became the protocol.
+    /// behind `speechSource`. The agent session is `harness` since PR 2.2 —
+    /// it is one `AgentHarness` among possible others, not "the claude".
     private var audioBackend: (any AudioBackend)?
     private var speechSource: (any SpeechSource)?
-    private var claude: PipelineBackends.Harness?
+    private var harness: PipelineBackends.Harness?
     private var synthesizer: (any Synthesizer)?
     /// The Event-stream continuation, boxed so the nonisolated control funcs
     /// can yield without touching the actor. Set in startPipeline, cleared in
@@ -472,6 +472,14 @@ public actor ChatEngine {
     /// 230ms after the continuation's re-send, painting a phantom
     /// "claude error: (turn aborted)" notice and clearing `inTurn` while the
     /// new turn was still streaming.
+    ///
+    /// PR 2.2 left this here rather than moving it into `ClaudeCLIHarness` as
+    /// plan §3/§1.6 expected: the swallow is two flight-recorder lines the
+    /// verify probes read (`clde turnDone err=true`, then `interrupt ack
+    /// consumed (N still pending)`), so a harness that swallowed the event
+    /// would have to hand the engine both the event and the count back to keep
+    /// them byte-identical. It moves when `HarnessEvent.turnDone` carries an
+    /// `.interrupted` outcome and the trace line changes with it (Phase 5).
     private var pendingInterruptAcks = 0
     /// Set when a gated-mode close requested a send. The tick loop flushes it
     /// once the recognizer's tail has settled (or a ceiling passes) — a
@@ -964,11 +972,11 @@ public actor ChatEngine {
         // spawning the claude/TTS subprocesses.
         try checkStillStarting(gen)
 
-        let claude = try backends.harness(config)
-        self.claude = claude
+        let harness = try backends.harness(config)
+        self.harness = harness
         // Persistent TTS process for the local engines, the system synthesizer
         // for `apple` — the choice is PipelineBackends.live's, as is the
-        // ClaudeStream construction above.
+        // harness launch spec above.
         let synthesizer = try backends.synthesizer(config)
         self.synthesizer = synthesizer
 
@@ -976,8 +984,8 @@ public actor ChatEngine {
         // (TTS model loads) default-priority detached tasks starved for 10s+
         // in the field, freezing transcription delivery mid-conversation.
         tasks.append(Task.detached(priority: .userInitiated) {
-            for await streamEvent in claude.events {
-                switch streamEvent {
+            for await harnessEvent in harness.events {
+                switch harnessEvent {
                 case .ready(let session, let model):
                     eventBuilder.yield(.claudeReady(session: session, model: model))
                 case .delta(let text): eventBuilder.yield(.claudeDelta(text))
@@ -1163,7 +1171,7 @@ public actor ChatEngine {
             message: "The conversation ended before the user answered.",
             note: nil
         )
-        claude?.shutdown()
+        harness?.shutdown()
         synthesizer?.shutdown()
         // Unconditional, unlike the denyPendingApprovals call above: an ask
         // withdrawn mid-narration leaves nothing parked but the model call
@@ -1173,7 +1181,7 @@ public actor ChatEngine {
         tasks.removeAll()
         sentenceBuilder = nil
         eventBox.set(nil)
-        claude = nil
+        harness = nil
         synthesizer = nil
         audioBackend = nil
         speechSource = nil
@@ -1693,7 +1701,7 @@ public actor ChatEngine {
             // Already granted forever: answer immediately and say so in the
             // transcript, so an auto-approval is never invisible.
             if alwaysAllowed.contains(ask.toolName) {
-                claude?.respond(permission: ask.requestID, allow: true)
+                harness?.respond(permission: ask.requestID, allow: true)
                 log("perm auto-allow \(ask.toolName)")
                 appendTurnsIfNeeded()
                 appendNotice("[\(ask.friendlyName) — allowed automatically]")
@@ -2049,7 +2057,7 @@ public actor ChatEngine {
             reason: "barge-in", message: "Interrupted by the user.", note: "interrupted"
         )
         if inTurn {
-            claude?.interrupt()
+            harness?.interrupt()
             pendingInterruptAcks += 1
             inTurn = false
         }
@@ -2081,7 +2089,7 @@ public actor ChatEngine {
             reason: "continuation", message: "Interrupted by the user.", note: "interrupted"
         )
         if inTurn {
-            claude?.interrupt()
+            harness?.interrupt()
             pendingInterruptAcks += 1
         }
         inTurn = false
@@ -2170,7 +2178,7 @@ public actor ChatEngine {
         currentUserTurnID = userID
         transcriptLog.append(ChatTurn(id: userID, role: .user, text: utterance, isComplete: true))
         if running { status = .thinking }
-        claude?.send(utterance)
+        harness?.send(utterance)
     }
 
     /// Appends the empty assistant turn the first time the reply produces
@@ -2323,7 +2331,7 @@ public actor ChatEngine {
         pendingApprovals.removeAll { $0.requestID == ask.requestID }
         rearmApprovalHoldCue()
         if decision == .allowAlways { alwaysAllowed.insert(ask.toolName) }
-        claude?.respond(
+        harness?.respond(
             permission: ask.requestID,
             allow: decision.isAllow,
             message: decision.isAllow ? nil : "The user denied this tool."
@@ -2351,7 +2359,7 @@ public actor ChatEngine {
         // not be silent, but teardown (note == nil) has no one left to tell.
         if note != nil, config.auditoryCues { cues.play(.approval(.denied)) }
         for ask in pendingApprovals {
-            claude?.respond(permission: ask.requestID, allow: false, message: message)
+            harness?.respond(permission: ask.requestID, allow: false, message: message)
             if let note { appendNotice("[\(ask.friendlyName) — denied (\(note))]") }
         }
         pendingApprovals.removeAll()

@@ -340,9 +340,11 @@ Isolation rules that callers must respect:
 
 ## Target layout
 
-- `Sources/SpeechChatCore/` — ChatEngine.swift plus ClaudeStream, TTSWorker,
+- `Sources/SpeechChatCore/` — ChatEngine.swift plus TTSWorker,
   LocalTTS, ToolPermission(+Store), STT/TTS helpers moved from the CLI target (types made public as
   needed by the contract; helpers stay internal where possible).
+  The claude subprocess left in PR 2.2: it is `NatterAgent/ClaudeCLIHarness.swift`
+  behind `AgentHarness`, and the engine holds it as `harness` (2026-09-13).
 - `Sources/speechtest/` — CLI: Main/Commands/voices/speak/transcribe/listen
   unchanged in behavior; `chat` renders ChatEngine state in the terminal
   (same output style as today: you:/claude: lines, \r partial line, raw-mode

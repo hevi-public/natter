@@ -1,5 +1,6 @@
 import Foundation
 import FoundationModels
+import NatterAgent
 
 /// Turns a tool-permission argument into a phrase a voice can read.
 ///
@@ -269,12 +270,12 @@ public enum ApprovalNarrationPreview {
         guard let input = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw CLIError("input must be a JSON object, e.g. '{\"command\":\"ls\"}'")
         }
-        let argument = PermissionAsk.rawArgument(input: input)
+        let argument = ClaudePermissionRequest.rawArgument(input: input)
         let ask = PermissionAsk(
             requestID: "preview",
             toolName: toolName,
             displayName: toolName,
-            inputSummary: PermissionAsk.summarize(description: input["description"] as? String, input: input),
+            inputSummary: ClaudePermissionRequest.summarize(description: input["description"] as? String, input: input),
             rawArgument: argument.text,
             rawArgumentIsStructured: argument.isStructured
         )

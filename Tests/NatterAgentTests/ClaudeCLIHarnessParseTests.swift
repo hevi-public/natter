@@ -1,18 +1,19 @@
 import Foundation
+import NatterAgent
 import NatterTestSupport
 import Testing
-@testable import SpeechChatCore
 
-/// Pins `ClaudeStream.parse(line:)` against one recorded stream-json line per
-/// shape (Fixtures/stream-json). This is the decoder the future
-/// `ScriptedAgentHarness` shares with production.
-struct ClaudeStreamParseTests {
-    private func parse(_ fixture: String) throws -> ClaudeStream.StreamEvent? {
+/// Pins `ClaudeCLIHarness.parse(line:)` against one recorded stream-json line
+/// per shape (Fixtures/stream-json). This is the decoder the future
+/// `ScriptedAgentHarness` shares with production. Moved here with the function
+/// in PR 2.2; the assertions are unchanged.
+struct ClaudeCLIHarnessParseTests {
+    private func parse(_ fixture: String) throws -> HarnessEvent? {
         var line = try Fixtures.data("stream-json/\(fixture).json", in: .module)
         // Fixtures are files with a trailing newline; the reader hands parse a
         // line with the newline already stripped.
         if line.last == 0x0A { line.removeLast() }
-        return ClaudeStream.parse(line: line)
+        return ClaudeCLIHarness.parse(line: line)
     }
 
     @Test("system/init becomes .ready with the session and resolved model")
@@ -105,6 +106,6 @@ struct ClaudeStreamParseTests {
 
     @Test("garbage and empty lines yield nothing", arguments: ["", "not json", "[1,2]", "{\"no\":\"type\"}"])
     func garbage(line: String) {
-        #expect(ClaudeStream.parse(line: Data(line.utf8)) == nil)
+        #expect(ClaudeCLIHarness.parse(line: Data(line.utf8)) == nil)
     }
 }

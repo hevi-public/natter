@@ -12,10 +12,11 @@ Today:
 - `Tests/NatterCharacterizationTests/Fixtures/narration-cases.json` — every
   `check template …` row of `scripts/verify-narration.sh`. Change a row only
   together with the script.
-- `Tests/NatterCharacterizationTests/Fixtures/stream-json/*.json` — one
-  recorded `claude --output-format stream-json` line per file, the shapes
-  `ClaudeStream.parse(line:)` handles plus the ones it must ignore. Seed of the
-  future `ScriptedAgentHarness`.
+- `Tests/NatterAgentTests/Fixtures/stream-json/*.json` — one recorded
+  `claude --output-format stream-json` line per file, the shapes
+  `ClaudeCLIHarness.parse(line:)` handles plus the ones it must ignore. Seed of
+  the future `ScriptedAgentHarness`. Moved here from
+  `NatterCharacterizationTests` with the parser in PR 2.2.
 - `Tests/NatterTraceTests/Fixtures/legacy-golden-lines.log` — lines copied
   verbatim from `docs/traces/*.log`; `LegacyLineFormatTests` rebuilds each as
   a `.raw` event and requires the rendered line to match byte for byte.

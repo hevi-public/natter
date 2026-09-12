@@ -144,6 +144,20 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        // NatterAgent (PR 2.2): the moved `parse(line:)` fixtures and the
+        // `restrictionArguments` security goldens (both from the
+        // characterization target), `LineSplitter`, the launch-spec → argv
+        // golden, and the process lifecycle against a stand-in subprocess.
+        // NatterProtocol for `CapabilityLevel`/`PermissionAsk` (modules.json
+        // testExtra).
+        .testTarget(
+            name: "NatterAgentTests",
+            dependencies: ["NatterAgent", "NatterProtocol", "NatterTestSupport"],
+            resources: [.copy("Fixtures")],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         // NatterTrace: the legacy-line formatter against real trace lines,
         // JSONL round trip, sink behaviour. Fixtures carry the grep vocabulary
         // of scripts/verify-*.sh (checked by scripts/check-log-vocabulary.sh).

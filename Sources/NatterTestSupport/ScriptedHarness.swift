@@ -2,16 +2,16 @@ import Foundation
 import NatterAgent
 import Synchronization
 
-/// An `AgentHarness` that answers every `send` with a scripted list of events
-/// and records every control call, so an engine can be driven end to end with
-/// no `claude` process. Generic over the event type for the same reason the
-/// protocol is: the event vocabulary is still the Claude adapter's until
-/// PR 2.2 (`ScriptedAgentHarness` replaying `[HarnessEvent]` replaces this).
+/// An `AgentHarness` that answers every `send` with a scripted list of
+/// `HarnessEvent`s and records every control call, so an engine can be driven
+/// end to end with no `claude` process. Concrete since PR 2.2, when the
+/// protocol's event type became `HarnessEvent` (it was generic only because
+/// `PermissionAsk` lived in SpeechChatCore).
 ///
 /// `reply` is called on the sending thread and its events are yielded at
 /// once, in order; a test wanting to interleave (an approval ask that parks
 /// until `respond`) yields later ones itself with `emit`.
-public final class ScriptedHarness<Event: Sendable>: AgentHarness {
+public final class ScriptedHarness: AgentHarness {
     public struct Response: Sendable, Equatable {
         public let requestID: String
         public let allow: Bool
@@ -25,25 +25,25 @@ public final class ScriptedHarness<Event: Sendable>: AgentHarness {
         var shutdowns = 0
     }
 
-    public let events: AsyncStream<Event>
-    private let builder: AsyncStream<Event>.Continuation
-    private let reply: @Sendable (_ text: String, _ turnIndex: Int) -> [Event]
+    public let events: AsyncStream<HarnessEvent>
+    private let builder: AsyncStream<HarnessEvent>.Continuation
+    private let reply: @Sendable (_ text: String, _ turnIndex: Int) -> [HarnessEvent]
     private let state = Mutex(State())
 
     /// `onLaunch` is yielded before anything is sent (an init event arriving
     /// at spawn time); `reply(text, turnIndex)` produces the events for the
     /// n-th `send` (0-based).
     public init(
-        onLaunch: [Event] = [],
-        reply: @escaping @Sendable (_ text: String, _ turnIndex: Int) -> [Event]
+        onLaunch: [HarnessEvent] = [],
+        reply: @escaping @Sendable (_ text: String, _ turnIndex: Int) -> [HarnessEvent]
     ) {
-        (events, builder) = AsyncStream<Event>.makeStream()
+        (events, builder) = AsyncStream<HarnessEvent>.makeStream()
         self.reply = reply
         for event in onLaunch { builder.yield(event) }
     }
 
     /// Yields one event out of band — for asks that park until answered.
-    public func emit(_ event: Event) {
+    public func emit(_ event: HarnessEvent) {
         builder.yield(event)
     }
 

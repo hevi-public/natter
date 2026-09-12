@@ -8,6 +8,11 @@ import Speech
 
 // MARK: - the engine's replaceable edges (plan §3 PR 0.6)
 
+/// The one agent backend there is. A `let` rather than a fresh value per
+/// launch because it is stateless; Phase 5 picks it from a table by
+/// `HarnessKind` when there is a second one.
+private let claudeHarnessFactory = ClaudeCLIHarnessFactory()
+
 /// Factories for the four things `ChatEngine.startPipeline` builds that need
 /// a device, a model or a process: the audio graph, the recognizer, the
 /// synthesizer and the agent harness — plus the two startup prerequisites
@@ -18,12 +23,12 @@ import Speech
 ///
 /// Stored properties are internal on purpose: tests (`@testable`) assemble
 /// their own mix (null audio + `ScriptedHarness`), product code picks one of
-/// the two presets. `ClaudeStream.StreamEvent` is internal, so the harness
-/// factory's type could not be public anyway until PR 2.1/2.2 replace it.
+/// the two presets — an injectable harness is not something an app-level
+/// caller should be able to swap.
 public struct PipelineBackends: Sendable {
-    /// The harness event vocabulary the engine still speaks (PR 2.2 replaces
-    /// it with `HarnessEvent`; see `AgentHarness`).
-    typealias Harness = any AgentHarness<ClaudeStream.StreamEvent>
+    /// One live agent session (PR 2.2: `NatterAgent.AgentHarness`, whose events
+    /// are `HarnessEvent` — the vocabulary the engine's pump maps one to one).
+    typealias Harness = any AgentHarness
 
     /// Runs before the recognizer is built. Live: `ensureMicrophoneAuthorization`.
     var microphoneAuthorization: @Sendable () async throws -> Void
@@ -38,7 +43,7 @@ public struct PipelineBackends: Sendable {
 
     /// Today's construction, moved from `startPipeline` unchanged: the
     /// `ttsEngine == "apple"` choice between `appleGenerateWav` and a
-    /// persistent `TTSWorker`, the `ClaudeStream` arguments, the
+    /// persistent `TTSWorker`, the `ClaudeCLIHarness` launch spec, the
     /// `SpeechAnalyzer` pair for `config.localeID`.
     public static let live = PipelineBackends(
         microphoneAuthorization: { try await ensureMicrophoneAuthorization() },
@@ -48,13 +53,19 @@ public struct PipelineBackends: Sendable {
         },
         audio: { try AVAudioBackend() },
         harness: { config in
-            try ClaudeStream(
+            // The system prompt is composed HERE, by the caller, exactly as
+            // `ClaudeStream.init` composed it before PR 2.2; a `PromptLibrary`
+            // takes the job over with #52/#53 (NatterAgent module comment).
+            try claudeHarnessFactory.launch(HarnessLaunchSpec(
                 model: config.model,
                 resumeSessionID: config.resumeSessionID,
                 workspaceDirectory: config.workspaceDirectory,
                 capability: config.capability,
-                privateFolders: config.privateFolders
-            )
+                privateFolders: config.privateFolders,
+                systemPrompt: config.capability == .fullAgent
+                    ? voiceSystemPrompt + voiceCodingAddendum
+                    : voiceSystemPrompt
+            ))
         },
         synthesizer: { config in
             // Persistent TTS process: model loads once (overlapping chat startup),

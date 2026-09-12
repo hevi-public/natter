@@ -1,11 +1,16 @@
 import Foundation
+import NatterAgent
+import NatterProtocol
 import Testing
-@testable import SpeechChatCore
 
-/// Pins `ClaudeStream.restrictionArguments`: the one function that turns a
+/// Pins `ClaudeCLIHarness.restrictionArguments`: the one function that turns a
 /// capability level and the private-folder list into claude launch flags.
 /// Enforcement lives in Claude Code and the Seatbelt sandbox; this is the
-/// contract we hand them.
+/// contract we hand them. Moved here with the function in PR 2.2; the
+/// assertions are unchanged, and the suite is tagged `.security` now that
+/// `Tags.swift` exists in this target (the checklist already treated it as
+/// one: `docs/SECURITY-REVIEW-CHECKLIST.md` question 9).
+@Suite(.tags(.security))
 struct RestrictionArgumentsTests {
     /// Absolute, non-existent paths: no `~` expansion and nothing on disk
     /// to standardise against, so the expectations are exact.
@@ -16,7 +21,7 @@ struct RestrictionArgumentsTests {
         privateFolders: [String] = privateFolders,
         workspace: String? = nil
     ) -> [String] {
-        ClaudeStream.restrictionArguments(
+        ClaudeCLIHarness.restrictionArguments(
             capability: capability, privateFolders: privateFolders, workspaceDirectory: workspace)
     }
 
@@ -112,5 +117,69 @@ struct RestrictionArgumentsTests {
         #expect(!arguments(.editWorkspace, privateFolders: []).contains("--settings"))
         // full-agent always carries the sandbox block.
         #expect(arguments(.fullAgent, privateFolders: []).contains("--settings"))
+    }
+
+    /// The whole argument list per capability, byte for byte.
+    ///
+    /// The property this pins is "a capability never widens by phrase"
+    /// (`docs/SECURITY-REVIEW-CHECKLIST.md` question 9): the function's
+    /// parameters are a `CapabilityLevel`, the user's private-folder list and
+    /// the workspace path — there is nothing in its signature the agent's
+    /// output can reach, and the per-level flag set is fixed. A golden list
+    /// fails on an added flag as loudly as on a removed one, which a
+    /// `contains` assertion does not.
+    @Test("the flags per capability are exactly these", arguments: CapabilityLevel.allCases)
+    func goldenPerCapability(level: CapabilityLevel) throws {
+        let deny = """
+        {"permissions":{"deny":["Read(//nowhere/private/Documents)",\
+        "Read(//nowhere/private/Documents/**)","Read(//nowhere/private/.ssh)",\
+        "Read(//nowhere/private/.ssh/**)"]}}
+        """
+        let denyAndSandbox = """
+        {"permissions":{"deny":["Read(//nowhere/private/Documents)",\
+        "Read(//nowhere/private/Documents/**)","Read(//nowhere/private/.ssh)",\
+        "Read(//nowhere/private/.ssh/**)"]},"sandbox":\
+        {"allowUnsandboxedCommands":false,"enabled":true,\
+        "filesystem":{"denyRead":["/nowhere/private/Documents","/nowhere/private/.ssh"]}}}
+        """
+        let golden: [String]
+        switch level {
+        case .readOnly:
+            golden = ["--permission-prompt-tool", "stdio", "--settings", deny]
+        case .editWorkspace:
+            golden = [
+                "--permission-prompt-tool", "stdio",
+                "--permission-mode", "acceptEdits",
+                "--settings", deny,
+            ]
+        case .fullAgent:
+            golden = [
+                "--permission-prompt-tool", "stdio",
+                "--permission-mode", "acceptEdits",
+                "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep",
+                "--disallowedTools", "Bash(rm -rf *)",
+                "--settings", denyAndSandbox,
+            ]
+        }
+        #expect(try sortingSettingsKeys(arguments(level)) == golden)
+    }
+
+    /// The argument list with the `--settings` value re-serialised with sorted
+    /// keys and unescaped slashes. Two reasons, neither of them semantic:
+    /// `JSONSerialization` promises no key order for a dictionary and the
+    /// settings object nests two- and three-key objects, so the raw string
+    /// would be flaky; and it escapes `/` as `\/`, which would make the
+    /// golden above unreadable. What the CLI receives is the raw string.
+    private func sortingSettingsKeys(_ arguments: [String]) throws -> [String] {
+        guard let at = arguments.firstIndex(of: "--settings"), at + 1 < arguments.count else {
+            return arguments
+        }
+        let object = try #require(
+            try JSONSerialization.jsonObject(with: Data(arguments[at + 1].utf8)) as? [String: Any])
+        let data = try JSONSerialization.data(
+            withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+        var normalized = arguments
+        normalized[at + 1] = try #require(String(data: data, encoding: .utf8))
+        return normalized
     }
 }
