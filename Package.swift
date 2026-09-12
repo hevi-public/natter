@@ -23,11 +23,15 @@ let package = Package(
         // Shared voice-chat pipeline: STT, TTS engines, claude session, ChatEngine.
         // Depends on the two shared Natter* leaves since PR 0.3: the flight
         // recorder lives in NatterTrace and its path resolution in
-        // NatterSupport.TraceConfig (the only env reader). Edges listed in
+        // NatterSupport.TraceConfig (the only env reader). Since PR 0.6 it
+        // also imports the three backend-protocol modules (AudioBackend,
+        // SpeechSource/Synthesizer, the provisional AgentHarness) and their
+        // Null implementations for headless runs; the live implementations
+        // stay here until Phases 1.4 / 2.2 / 4. Edges listed in
         // architecture/modules.json.
         .target(
             name: "SpeechChatCore",
-            dependencies: ["NatterSupport", "NatterTrace"],
+            dependencies: ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
@@ -106,7 +110,10 @@ let package = Package(
         ]),
         // test support: a regular library (test targets cannot depend on each
         // other). No product target may depend on it — the check enforces it.
-        natterTarget("NatterTestSupport", dependencies: shared),
+        // Depends on NatterAgent and NatterSpeech since PR 0.6 so its fakes
+        // (ScriptedHarness, ScriptedSpeechSource) can conform to the protocols
+        // they stand in for.
+        natterTarget("NatterTestSupport", dependencies: shared + ["NatterAgent", "NatterSpeech"]),
 
         // Characterization tests (plan Phase 0.1): pin today's pure functions
         // in SpeechChatCore and SpeechChatApp before anything moves. The
@@ -133,9 +140,31 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        // NatterAudio: NullAudioBackend's playback wait honours the epoch check (PR 0.6).
+        .testTarget(
+            name: "NatterAudioTests",
+            dependencies: ["NatterAudio", "NatterTestSupport"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterSpeech: NullSynthesizer writes a decodable silent WAV (PR 0.6).
+        .testTarget(
+            name: "NatterSpeechTests",
+            dependencies: ["NatterSpeech", "NatterTestSupport"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // Since PR 0.6 also the backend-protocol modules and the trace/support
+        // leaves, to build a whole ChatEngine over null backends + a
+        // ScriptedHarness and read its recorder (modules.json testExtra).
         .testTarget(
             name: "NatterCharacterizationTests",
-            dependencies: ["SpeechChatCore", "SpeechChatApp", "NatterTestSupport"],
+            dependencies: [
+                "SpeechChatCore", "SpeechChatApp", "NatterTestSupport",
+                "NatterAudio", "NatterSpeech", "NatterAgent", "NatterTrace", "NatterSupport",
+            ],
             resources: [.copy("Fixtures")],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

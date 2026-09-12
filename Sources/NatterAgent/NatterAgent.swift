@@ -7,8 +7,9 @@
 /// stream-json quirk; `ClaudePermissionRequest.parse`; `OneShotModel` with the
 /// `claude -p` one-shot behind `ChatTitler`.
 ///
-/// Empty on purpose: the target exists so the dependency graph is enforced
-/// before any code moves in (plan Phase 0.2).
+/// Holds since PR 0.6: the PROVISIONAL `AgentHarness<Event>` protocol, which
+/// `ClaudeStream` (still in SpeechChatCore) conforms to; PR 2.2 replaces it
+/// with the `AgentHarness`/`HarnessSession` pair and `HarnessEvent`.
 public enum NatterAgentModule {
     public static let version = 1
 }

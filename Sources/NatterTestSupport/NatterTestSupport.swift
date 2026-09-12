@@ -9,7 +9,11 @@
 /// `tickSource:` parameters and the test doubles share one protocol, and a
 /// product target must not import this library to get them.
 ///
-/// Holds `Fixtures` so far; the rest arrives with the phases that need it.
+/// Holds `Fixtures`, and since PR 0.6 `ScriptedHarness` (a provisional
+/// `AgentHarness` that answers every send with scripted events) and
+/// `ScriptedSpeechSource` (the `FakeSTT` above); the rest arrives with the
+/// phases that need it. Depends on NatterAgent and NatterSpeech for those
+/// two protocols (architecture/modules.json).
 public enum NatterTestSupportModule {
     public static let version = 1
 }

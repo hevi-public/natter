@@ -4,8 +4,10 @@
 /// handling, `PlaybackController` (`convertWavToBuffer`, the 100 ms epoch-
 /// polling loop); `NullAudioBackend` for headless runs.
 ///
-/// Empty on purpose: the target exists so the dependency graph is enforced
-/// before any code moves in (plan Phase 0.2).
+/// Holds since PR 0.6: the `AudioBackend` protocol (with `MicGateReading`
+/// and `AudioGraphReport`) and `NullAudioBackend`. The live `AVAudioBackend`
+/// is still in SpeechChatCore and moves here in PR 1.4 as
+/// `AudioGraph` + `PlaybackPort`.
 public enum NatterAudioModule {
     public static let version = 1
 }

@@ -1,4 +1,5 @@
 import Foundation
+import NatterAgent
 
 let voiceSystemPrompt = """
 You are in a spoken voice conversation. Reply in one to three short sentences \
@@ -43,7 +44,13 @@ private final class TailBuffer: @unchecked Sendable {
 
 /// A persistent `claude -p` process speaking stream-json over stdin/stdout.
 /// One instance = one conversation; context carries across turns.
-final class ClaudeStream {
+///
+/// Conforms to the provisional `AgentHarness` (PR 0.6) with its own
+/// `StreamEvent` as the event type; PR 2.2 turns it into `ClaudeCLIHarness`.
+/// `@unchecked Sendable` is the plan's budgeted Agent site (§1.6: "one in
+/// Agent (process session)"): `Process`/`Pipe` are not `Sendable`, and the
+/// engine's pump holds the harness from a detached task.
+final class ClaudeStream: AgentHarness, @unchecked Sendable {
     enum StreamEvent {
         /// The session's init event. `model` is what the CLI actually
         /// resolved the launch argument to — the only way to learn what an

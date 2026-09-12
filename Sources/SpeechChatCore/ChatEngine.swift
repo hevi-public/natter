@@ -1,5 +1,8 @@
 import AVFoundation
 import Foundation
+import NatterAgent
+import NatterAudio
+import NatterSpeech
 import NatterSupport
 import NatterTrace
 import Speech
@@ -403,6 +406,8 @@ public actor ChatEngine {
     private let config: ChatConfig
     private let clock: any EngineClock
     private let tickSource: any TickSource
+    private let backends: PipelineBackends
+    private let traceSinks: [any TraceSink]?
 
     /// `restoredTranscript` pre-populates the transcript for display; it is
     /// not re-sent to claude. `restoredPendingSpeech` restores speech captured
@@ -412,14 +417,23 @@ public actor ChatEngine {
     /// `clock` is every time read the engine makes (stamps, idle timers, cue
     /// deadlines); `tickSource` produces the 250 ms tick. Defaults are the
     /// production pair; tests pass `ManualClock` + `ManualTickSource`.
+    /// `backends` builds the audio graph, recognizer, synthesizer and harness
+    /// (`.live` today's devices and processes; `.headless` for a Mac without
+    /// audio; tests mix nulls with a `ScriptedHarness`). `traceSinks` replaces
+    /// the environment-resolved recorder sinks when given (a test's
+    /// `InMemorySink`); nil keeps `TraceConfig.fromProcessEnvironment()`.
     public init(config: ChatConfig,
                 restoredTranscript: [ChatTurn] = [],
                 restoredPendingSpeech: String? = nil,
                 clock: any EngineClock = SystemClock(),
-                tickSource: any TickSource = ThreadTickSource()) {
+                tickSource: any TickSource = ThreadTickSource(),
+                backends: PipelineBackends = .live,
+                traceSinks: [any TraceSink]? = nil) {
         self.config = config
         self.clock = clock
         self.tickSource = tickSource
+        self.backends = backends
+        self.traceSinks = traceSinks
         self.startedAt = clock.now
         self.lastActivity = clock.now
         self.alwaysAllowed = config.alwaysAllowedTools
@@ -499,7 +513,9 @@ public actor ChatEngine {
         restoredTranscript: [ChatTurn] = [],
         restoredPendingSpeech: String? = nil,
         clock: any EngineClock = SystemClock(),
-        tickSource: any TickSource = ThreadTickSource()
+        tickSource: any TickSource = ThreadTickSource(),
+        backends: PipelineBackends = .live,
+        traceSinks: [any TraceSink]? = nil
     ) -> (engine: ChatEngine, viewModel: EngineViewModel) {
         let viewModel = EngineViewModel(seed: seedSnapshot(
             restoredTranscript: restoredTranscript,
@@ -511,7 +527,9 @@ public actor ChatEngine {
             restoredTranscript: restoredTranscript,
             restoredPendingSpeech: restoredPendingSpeech,
             clock: clock,
-            tickSource: tickSource
+            tickSource: tickSource,
+            backends: backends,
+            traceSinks: traceSinks
         )
         viewModel.attach(to: engine.snapshots, rescue: engine.latestSnapshot)
         // The VM's UI-lag instrumentation lands in the SAME flight recorder as
@@ -561,23 +579,24 @@ public actor ChatEngine {
     /// meantime, so an in-flight start can never wire up a mic tap or the
     /// claude/TTS subprocesses on an engine that was already stopped.
     private var generation = 0
-    private var audio: AVAudioEngine?
-    private var player: AVAudioPlayerNode?
-    private var analyzer: SpeechAnalyzer?
-    private var claude: ClaudeStream?
-    private var ttsWorker: TTSWorker?
+    /// The four backends, built by `backends` in startPipeline (PR 0.6). The
+    /// audio graph, player, tap and device-change observer live behind
+    /// `audioBackend`; the analyzer, transcriber and their input stream
+    /// behind `speechSource`. `claude` keeps its name: every control call
+    /// site reads as it did, only the static type became the protocol.
+    private var audioBackend: (any AudioBackend)?
+    private var speechSource: (any SpeechSource)?
+    private var claude: PipelineBackends.Harness?
+    private var synthesizer: (any Synthesizer)?
     /// The Event-stream continuation, boxed so the nonisolated control funcs
     /// can yield without touching the actor. Set in startPipeline, cleared in
     /// stopInternal; yield on a finished/cleared stream is a safe no-op. (G1)
     private nonisolated let eventBox = LockedBox<AsyncStream<Event>.Continuation?>(nil)
-    private var inputBuilder: AsyncStream<AnalyzerInput>.Continuation?
     private var sentenceBuilder: AsyncStream<SpeechRequest>.Continuation?
     private var tasks: [Task<Void, Never>] = []
     /// Interruption epoch: bumping it invalidates every queued/playing sentence.
     private let epoch = Epoch()
     private var aecActive = false
-    private var analyzerFormat: AVAudioFormat?
-    private var configChangeObserver: (any NSObjectProtocol)?
     /// The running tick stream (cancelled on stop).
     private var tickHandle: TickHandle?
     private var tickCount = 0
@@ -721,10 +740,16 @@ public actor ChatEngine {
         // a truncated or foreign slice whenever the app happens to be open.
         // Verified the hard way: two false regressions in a row from a log
         // the running app was appending to.
-        let trace = TraceConfig.fromProcessEnvironment()
-        var sinks: [any TraceSink] = []
-        if let url = trace.legacyLogURL { sinks.append(LegacyProseSink(url: url)) }
-        if let url = trace.jsonlURL { sinks.append(JSONLSink(url: url)) }
+        let sinks: [any TraceSink]
+        if let traceSinks {
+            sinks = traceSinks      // injected (a test's InMemorySink): no env read
+        } else {
+            let trace = TraceConfig.fromProcessEnvironment()
+            var resolved: [any TraceSink] = []
+            if let url = trace.legacyLogURL { resolved.append(LegacyProseSink(url: url)) }
+            if let url = trace.jsonlURL { resolved.append(JSONLSink(url: url)) }
+            sinks = resolved
+        }
         recorder = FlightRecorder(epoch: startedAt, sinks: sinks)
         record(.engineStart(
             capability: config.capability.rawValue,
@@ -1116,100 +1141,64 @@ public actor ChatEngine {
         // Before anything else: a first install is a multi-minute download,
         // and holding an open mic and a warmed analyzer through it would be
         // pure waste.
-        try await ensureLocalVoicesInstalled(gen)
-        try await ensureMicrophoneAuthorization()
+        if backends.provisionsLocalVoices { try await ensureLocalVoicesInstalled(gen) }
+        try await backends.microphoneAuthorization()
         try checkStillStarting(gen)
 
-        let transcriber = try await makeTranscriber(localeID: config.localeID, volatileResults: true)
+        // Built prepared — model download, analyzer, format negotiation — by
+        // the factory (SpeechAnalyzerSource for the live pair), so this one
+        // re-check covers what used to be three around the same awaits.
+        let speechSource = try await backends.speechSource(config)
         try checkStillStarting(gen)
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        guard let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            throw CLIError("no compatible audio format for SpeechTranscriber")
-        }
-        try checkStillStarting(gen)
-        self.analyzer = analyzer
+        self.speechSource = speechSource
 
         // Preheat the analyzer (model load, ANE warmup) so the FIRST
         // utterance doesn't pay the cold-start penalty — Apple-recommended
         // (forum thread 794720: finalization 2.2s → 1.45s average with
         // preheat). Best-effort: a failure here only costs the optimization.
-        try? await analyzer.prepareToAnalyze(in: analyzerFormat)
+        try? await speechSource.preheat()
         try checkStillStarting(gen)
 
-        let audio = AVAudioEngine()
-        let input = audio.inputNode
-        let player = AVAudioPlayerNode()
-        audio.attach(player)
-        // Fixed playback format for the whole session. Reconnecting the player
-        // per-file while the engine runs with voice processing enabled can
-        // kill the mic input path, so wavs are converted to this format
-        // instead of the graph being rewired to match them.
-        guard let playbackFormat = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1) else {
-            throw CLIError("cannot create playback format")
+        // The graph (engine, player, fixed 48 kHz mono playback connection)
+        // and the AEC attempt live in AVAudioBackend.configure; the report
+        // comes back here so the trace lines stay the engine's.
+        let audioBackend = try backends.audio()
+        let report = try audioBackend.configure(echoCancellation: config.echoCancellation)
+        self.audioBackend = audioBackend
+        if let failure = report.aecFailure {
+            log("AEC enable FAILED: \(failure)")
         }
-        audio.connect(player, to: audio.mainMixerNode, format: playbackFormat)
-        self.audio = audio
-        self.player = player
-
-        var aec = config.echoCancellation
-        if aec {
-            do {
-                try input.setVoiceProcessingEnabled(true)
-            } catch {
-                // Falling back silently made traces unreadable: with AEC off
-                // the engine IGNORES the mic while speaking, so both "it
-                // stopped hearing me" and "it barges in on its own voice"
-                // hinge on this flag, and neither was recorded anywhere.
-                aec = false
-                log("AEC enable FAILED: \(error.localizedDescription)")
-            }
-        }
-        aecActive = aec
+        aecActive = report.aecActive
         // The trace previously carried only aecRequested (the config), never
         // whether voice processing actually engaged.
         log("aec active=\(aecActive ? 1 : 0) requested=\(config.echoCancellation ? 1 : 0)")
 
         let (events, eventBuilder) = AsyncStream<Event>.makeStream()
         eventBox.set(eventBuilder)
-        let (inputSequence, inputBuilder) = AsyncStream<AnalyzerInput>.makeStream()
-        self.inputBuilder = inputBuilder
-        self.analyzerFormat = analyzerFormat
 
-        try installMicTap(on: audio)
+        try installMicTap()
 
-        // A default-device change (earphones in/out, AirPods connecting)
-        // stops the engine and can change the input format — without handling
-        // this, the mic dies silently mid-conversation and transcription
-        // simply halts (observed in the field via the debug log).
-        configChangeObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange,
-            object: audio,
-            queue: nil
-        ) { _ in
+        // A default-device change stops the graph (why, and what it did to
+        // transcription in the field: AVAudioBackend.observeConfigurationChanges);
+        // it is handled on the engine's own loop like every other event.
+        audioBackend.observeConfigurationChanges {
             eventBuilder.yield(.audioConfigChanged)
         }
 
-        audio.prepare()
-        try audio.start()
-        try await analyzer.start(inputSequence: inputSequence)
+        try audioBackend.start()
+        try await speechSource.start()
         // If stop() ran during the await above it already removed the tap,
         // stopped the audio engine, and finished the streams — abort before
         // spawning the claude/TTS subprocesses.
         try checkStillStarting(gen)
 
-        let claude = try ClaudeStream(
-            model: config.model,
-            resumeSessionID: config.resumeSessionID,
-            workspaceDirectory: config.workspaceDirectory,
-            capability: config.capability,
-            privateFolders: config.privateFolders
-        )
+        let claude = try backends.harness(config)
         self.claude = claude
-        // Persistent TTS process: model loads once (overlapping chat startup),
-        // then each sentence costs only generation time instead of a full
-        // process spawn + model load.
-        let ttsWorker: TTSWorker? = config.ttsEngine == "apple" ? nil : try TTSWorker(engineName: config.ttsEngine)
-        self.ttsWorker = ttsWorker
+        // Persistent TTS process for the local engines, the system synthesizer
+        // for `apple` — the choice is PipelineBackends.live's, as is the
+        // ClaudeStream construction above.
+        let synthesizer = try backends.synthesizer(config)
+        self.synthesizer = synthesizer
 
         // Pipeline pumps run above default priority: under heavy CPU load
         // (TTS model loads) default-priority detached tasks starved for 10s+
@@ -1240,12 +1229,7 @@ public actor ChatEngine {
         tasks.append(Task.detached(priority: .userInitiated) {
             for await request in sentences {
                 guard request.epoch == epoch.current() else { continue }
-                let generated: URL?
-                if let ttsWorker {
-                    generated = try? await ttsWorker.generate(text: request.text, voice: request.voice)
-                } else {
-                    generated = try? await appleGenerateWav(text: request.text, voiceID: request.voice)
-                }
+                let generated = try? await synthesizer.generate(text: request.text, voice: request.voice)
                 guard let wav = generated else { continue }
                 if request.epoch == epoch.current() {
                     wavBuilder.yield((wav, request.epoch, request.type))
@@ -1256,6 +1240,7 @@ public actor ChatEngine {
             wavBuilder.finish()
         })
 
+        let playbackFormat = audioBackend.playbackFormat
         tasks.append(Task.detached(priority: .userInitiated) {
             for await (wav, wavEpoch, type) in wavs {
                 defer { try? FileManager.default.removeItem(at: wav) }
@@ -1267,16 +1252,9 @@ public actor ChatEngine {
                 // the very sentence the user just cancelled (audited race).
                 guard wavEpoch == epoch.current() else { continue }
                 eventBuilder.yield(.spokenStart)
-                player.scheduleBuffer(buffer, completionHandler: nil)
-                player.play()
-                // Wait out the buffer's duration rather than trusting completion
-                // callbacks (which are unreliable across stop()), checking for
-                // interruption as we go.
-                var remaining = Double(buffer.frameLength) / playbackFormat.sampleRate
-                while remaining > 0, wavEpoch == epoch.current() {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    remaining -= 0.1
-                }
+                // Schedules, plays, and waits out the buffer's duration in
+                // 100 ms steps while the epoch holds (AVAudioBackend.play).
+                await audioBackend.play(buffer) { wavEpoch == epoch.current() }
                 // cancelled = the epoch bumped mid-sentence; the user did NOT
                 // hear this sentence to completion and it must not count as a
                 // heard reply (that wrongly disabled continuations, audited).
@@ -1286,9 +1264,8 @@ public actor ChatEngine {
 
         tasks.append(Task.detached(priority: .userInitiated) {
             do {
-                for try await result in transcriber.results {
-                    let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
-                    eventBuilder.yield(.transcript(text: text, isFinal: result.isFinal))
+                for try await result in speechSource.results {
+                    eventBuilder.yield(.transcript(text: result.text, isFinal: result.isFinal))
                 }
                 // The results sequence ending mid-session means transcription
                 // is dead — surface it instead of going silently deaf.
@@ -1335,96 +1312,31 @@ public actor ChatEngine {
     }
 
     /// Installs (or reinstalls) the mic tap for the input node's CURRENT
-    /// format. Called at startup and again after an audio configuration
-    /// change, when the format may differ.
-    private func installMicTap(on audio: AVAudioEngine) throws {
-        guard let analyzerFormat, let eventBuilder = eventBox.get(), let inputBuilder else {
+    /// format — the tap itself is AVAudioBackend.installMicTap (moved
+    /// verbatim in PR 0.6); this wires its two outputs to the event stream
+    /// (levels) and the recognizer (converted buffers). Called at startup and
+    /// again after an audio configuration change, when the format may differ.
+    private func installMicTap() throws {
+        guard let audioBackend, let speechSource, let eventBuilder = eventBox.get() else {
             throw CLIError("installMicTap called before pipeline setup")
         }
-        let input = audio.inputNode
-        input.removeTap(onBus: 0)
-        // With voice processing enabled the input node delivers a multichannel
-        // format (processed mic + echo-reference channels). Channel 0 is the
-        // processed mic signal — extract it to mono before resampling, otherwise
-        // the downmix across reference channels turns speech into near-silence.
-        let micFormat = input.outputFormat(forBus: 0)
-        guard micFormat.commonFormat == .pcmFormatFloat32,
-              micFormat.sampleRate > 0,
-              let monoFormat = AVAudioFormat(
-                  commonFormat: .pcmFormatFloat32,
-                  sampleRate: micFormat.sampleRate,
-                  channels: 1,
-                  interleaved: false
-              ),
-              let converter = AVAudioConverter(from: monoFormat, to: analyzerFormat)
-        else {
-            throw CLIError("cannot convert \(micFormat) to \(analyzerFormat)")
-        }
-        let gate = micGate
-        input.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
-            // Push-to-talk gate: while closed, the analyzer is fed SILENCE
-            // instead of nothing. Cutting the feed entirely starved the
-            // recognizer of the audio it needs to finalize what it already
-            // heard — the audited root cause of gated modes losing trailing
-            // sentences. Silence keeps its clock running so pending speech
-            // flushes as finals; mic CONTENT still never leaves the gate,
-            // and level metering / calibration pause while closed.
-            let open = gate.isOpen()
-            guard let src = buffer.floatChannelData, buffer.frameLength > 0,
-                  let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength)
-            else { return }
-            mono.frameLength = buffer.frameLength
-            if open {
-                memcpy(mono.floatChannelData![0], src[0], Int(buffer.frameLength) * MemoryLayout<Float>.size)
-            } else {
-                memset(mono.floatChannelData![0], 0, Int(buffer.frameLength) * MemoryLayout<Float>.size)
-            }
-
-            // Cheap mic level estimate (sampled, not full RMS) for fast barge-in:
-            // recognition takes over a second, energy shows up in ~100ms.
-            // Skipped while gated so zeros don't corrupt floor/calibration.
-            if open {
-                var levelAccumulator: Float = 0
-                let frames = Int(mono.frameLength)
-                let samples = mono.floatChannelData![0]
-                var sampleCount = 0
-                for i in stride(from: 0, to: frames, by: 16) {
-                    levelAccumulator += abs(samples[i])
-                    sampleCount += 1
-                }
-                eventBuilder.yield(.micLevel(levelAccumulator / Float(max(sampleCount, 1))))
-            }
-
-            let ratio = analyzerFormat.sampleRate / micFormat.sampleRate
-            let capacity = AVAudioFrameCount(Double(mono.frameLength) * ratio) + 16
-            guard let converted = AVAudioPCMBuffer(pcmFormat: analyzerFormat, frameCapacity: capacity) else { return }
-            var fed = false
-            var convError: NSError?
-            converter.convert(to: converted, error: &convError) { _, outStatus in
-                if fed {
-                    outStatus.pointee = .noDataNow
-                    return nil
-                }
-                fed = true
-                outStatus.pointee = .haveData
-                return mono
-            }
-            if convError == nil, converted.frameLength > 0 {
-                inputBuilder.yield(AnalyzerInput(buffer: converted))
-            }
-        }
+        try audioBackend.installMicTap(
+            gate: micGate,
+            analyzerFormat: speechSource.analyzerFormat,
+            onLevel: { eventBuilder.yield(.micLevel($0)) },
+            onBuffer: { speechSource.feed($0) }
+        )
     }
 
     /// The engine stopped itself because the audio device configuration
     /// changed. Reinstall the tap for the (possibly new) input format and
     /// restart — the analyzer keeps consuming the same input stream.
     private func handleAudioConfigChange() {
-        guard running, let audio else { return }
+        guard running, let audioBackend else { return }
         do {
-            try installMicTap(on: audio)
-            audio.prepare()
-            try audio.start()
-            log("audio restarted after config change (rate=\(audio.inputNode.outputFormat(forBus: 0).sampleRate))")
+            try installMicTap()
+            try audioBackend.start()
+            log("audio restarted after config change (rate=\(audioBackend.inputSampleRate))")
             // A different input device measures differently — the collected
             // speech samples and threshold no longer describe this mic.
             speechLevels.removeAll()
@@ -1457,19 +1369,17 @@ public actor ChatEngine {
         }
         recorder?.close()
         recorder = nil
-        if let configChangeObserver {
-            NotificationCenter.default.removeObserver(configChangeObserver)
-            self.configChangeObserver = nil
-        }
         running = false
         generation &+= 1
         _ = epoch.bump()
-        player?.stop()
-        if let audio {
-            audio.inputNode.removeTap(onBus: 0)
-            audio.stop()
-        }
-        inputBuilder?.finish()
+        audioBackend?.stopPlayback()
+        // Tap removal, the configuration-change observer and the graph stop
+        // (AVAudioBackend.stop). Before PR 0.6 the observer was removed a few
+        // synchronous statements earlier, before `running = false`; a
+        // notification landing in that window was and is dropped by the
+        // generation guard in run(), so the order is observably the same.
+        audioBackend?.stop()
+        speechSource?.stop()
         sentenceBuilder?.finish()
         eventBox.get()?.finish()
         // Answer anything still parked BEFORE killing the process, so the
@@ -1481,21 +1391,19 @@ public actor ChatEngine {
             note: nil
         )
         claude?.shutdown()
-        ttsWorker?.shutdown()
+        synthesizer?.shutdown()
         // Unconditional, unlike the denyPendingApprovals call above: an ask
         // withdrawn mid-narration leaves nothing parked but the model call
         // still running, and it is not in `tasks` to be swept below.
         cancelNarration()
         for task in tasks { task.cancel() }
         tasks.removeAll()
-        inputBuilder = nil
         sentenceBuilder = nil
         eventBox.set(nil)
         claude = nil
-        ttsWorker = nil
-        player = nil
-        audio = nil
-        analyzer = nil
+        synthesizer = nil
+        audioBackend = nil
+        speechSource = nil
         markAssistantTurnComplete()
         speaking = false
         inTurn = false
@@ -2443,7 +2351,7 @@ public actor ChatEngine {
 
     private func interruptPlayback() {
         _ = epoch.bump()
-        player?.stop()
+        audioBackend?.stopPlayback()
         speaking = false
         endOfSpeechCuePending = false
         replyBuffer = ""
@@ -2798,34 +2706,4 @@ public actor ChatEngine {
         stopInternal()
         status = .failed(message)
     }
-}
-
-/// Reads a wav file fully and converts it to `format` so it can be scheduled
-/// on a player whose connection format never changes after engine start.
-private func convertWavToBuffer(at url: URL, format: AVAudioFormat) -> AVAudioPCMBuffer? {
-    guard let file = try? AVAudioFile(forReading: url), file.length > 0,
-          let source = AVAudioPCMBuffer(
-              pcmFormat: file.processingFormat,
-              frameCapacity: AVAudioFrameCount(file.length)
-          ),
-          (try? file.read(into: source)) != nil
-    else { return nil }
-    if file.processingFormat == format { return source }
-    guard let converter = AVAudioConverter(from: file.processingFormat, to: format) else { return nil }
-    let ratio = format.sampleRate / file.processingFormat.sampleRate
-    let capacity = AVAudioFrameCount(Double(source.frameLength) * ratio) + 16
-    guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
-    var fed = false
-    var convError: NSError?
-    converter.convert(to: converted, error: &convError) { _, outStatus in
-        if fed {
-            outStatus.pointee = .endOfStream
-            return nil
-        }
-        fed = true
-        outStatus.pointee = .haveData
-        return source
-    }
-    guard convError == nil, converted.frameLength > 0 else { return nil }
-    return converted
 }

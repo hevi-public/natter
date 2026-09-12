@@ -58,17 +58,22 @@ func runChat(_ args: [String]) async throws {
             : privates.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
     }
     config.resumeSessionID = opts.named["resume"]
-    try await runChatLoop(config: config)
+    // No microphone, no speakers, no local voices — the real claude over
+    // null audio/STT/TTS backends, for machines without audio (CI, probes).
+    // Give it LAST: the option parser takes the argument after a `--flag`
+    // as its value, so `--headless --engine apple` would swallow `--engine`.
+    let headless = opts.named["headless"] != nil
+    try await runChatLoop(config: config, headless: headless)
 }
 
 @MainActor
-private func runChatLoop(config configIn: ChatConfig) async throws {
+private func runChatLoop(config configIn: ChatConfig, headless: Bool) async throws {
     var config = configIn
     // Same standing rules the app honors — a tool the user chose "always
     // allow" for does not re-prompt here either.
     let permissions = ToolPermissionStore()
     config.alwaysAllowedTools = permissions.alwaysAllowed
-    let (engine, viewModel) = ChatEngine.make(config: config)
+    let (engine, viewModel) = ChatEngine.make(config: config, backends: headless ? .headless : .live)
     /// Answers the oldest pending prompt and records it, exactly as the app's
     /// AppModel.decide does. Returns false when nothing is pending.
     @MainActor func answerApproval(_ decision: PermissionDecision) -> Bool {
@@ -115,7 +120,8 @@ private func runChatLoop(config configIn: ChatConfig) async throws {
         throw CLIError(message)
     }
 
-    print("chat ready (tts: \(config.ttsEngine), streaming claude session, echo cancellation: \(config.echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"), barge-in: \(config.bargeIn.rawValue))")
+    print("chat ready (tts: \(config.ttsEngine), streaming claude session, echo cancellation: \(config.echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"), barge-in: \(config.bargeIn.rawValue))"
+        + (headless ? " [headless: no microphone, silent playback, typed input only]" : ""))
     if config.micMode == .open {
         print("speak when ready; pause \(String(format: "%.1f", config.pauseSeconds))s (or Space) to send — keep talking to continue your thought; talk over the bot to interrupt; Return to quit\n")
     } else if config.micMode == .toggle {

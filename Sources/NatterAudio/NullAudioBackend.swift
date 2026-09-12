@@ -1,0 +1,60 @@
+import AVFoundation
+import Foundation
+
+/// An audio backend for machines with no microphone and no speakers (CI, a
+/// Mac mini in a cupboard, the headless probes). No `AVAudioEngine` is ever
+/// created: the tap is never installed so no level or buffer is ever
+/// delivered, and `play` only waits out the buffer's duration — in the same
+/// 100 ms steps and under the same epoch check as the real player, so a
+/// barge-in test sees the same early return a user would hear.
+///
+/// `configure` reports AEC as active whenever it was requested: there is no
+/// echo to cancel, and the engine's mic handling (ignore-while-speaking,
+/// energy barge-in) should follow the working-device path in headless runs.
+public final class NullAudioBackend: AudioBackend {
+    public init() {}
+
+    /// Same fixed format the live graph uses (48 kHz mono), built per read
+    /// because `AVAudioFormat` is not `Sendable` and this class is.
+    public var playbackFormat: AVAudioFormat {
+        AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    }
+
+    public func configure(echoCancellation: Bool) throws -> AudioGraphReport {
+        AudioGraphReport(aecActive: echoCancellation)
+    }
+
+    public func installMicTap(
+        gate: any MicGateReading,
+        analyzerFormat: AVAudioFormat,
+        onLevel: @escaping @Sendable (Float) -> Void,
+        onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void
+    ) throws {
+        // No device: nothing ever arrives. The gate is still the engine's to
+        // open and close; there is simply no content behind it.
+    }
+
+    public func observeConfigurationChanges(_ onChange: @escaping @Sendable () -> Void) {
+        // A machine without audio devices has no device changes to report.
+    }
+
+    public func start() throws {}
+
+    public var inputSampleRate: Double { 0 }
+
+    public func play(_ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async {
+        // Mirrors AVAudioBackend.play without the player: the wait loop is the
+        // behaviour under test (the epoch check bounds a cancelled sentence
+        // to one 100 ms step), so it is kept identical rather than collapsed
+        // into a single sleep.
+        var remaining = Double(buffer.frameLength) / buffer.format.sampleRate
+        while remaining > 0, isCurrent() {
+            try? await Task.sleep(for: .milliseconds(100))
+            remaining -= 0.1
+        }
+    }
+
+    public func stopPlayback() {}
+
+    public func stop() {}
+}

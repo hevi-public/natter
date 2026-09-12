@@ -10,7 +10,9 @@
 # The flight recorder is shared with the bundled app, so this isolates its own
 # slice by byte offset rather than reading the whole file.
 #
-# Usage: scripts/verify-typed.sh [wait-seconds] [extra speechtest args...]
+# Usage: scripts/verify-typed.sh [--headless] [wait-seconds] [extra speechtest args...]
+#        --headless runs the engine over null audio/STT/TTS backends (a Mac
+#        with no microphone or speakers; PR 0.6) — same greps, same verdict.
 # Exit:  0 = every stage observed and no stalls; 1 = otherwise.
 
 set -uo pipefail
@@ -21,6 +23,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # isolation silently returns a foreign or truncated slice when either happens.
 export SPEECHCHAT_DEBUG_LOG=$(mktemp -t speechchat-enginelog).log
 LOG="$SPEECHCHAT_DEBUG_LOG"
+HEADLESS=""
+if [ "${1:-}" = "--headless" ]; then HEADLESS="--headless"; shift; fi
 WAIT=${1:-35}
 shift || true
 MSG=${SPEECHCHAT_PROBE_MSG:-"What is the capital of France? Answer in one short sentence."}
@@ -32,9 +36,11 @@ cd "$ROOT" || exit 1
 BEFORE=0
 [ -f "$LOG" ] && BEFORE=$(wc -c < "$LOG" | tr -d ' ')
 
-echo "=== typed-loop run: speechtest chat $* (message at t+5s, quit at t+$((WAIT + 5))s) ==="
+echo "=== typed-loop run: speechtest chat $* $HEADLESS (message at t+5s, quit at t+$((WAIT + 5))s) ==="
+# $HEADLESS goes last: the CLI's option parser takes the next argument as a
+# flag's value, so it must not precede the caller's own args.
 ( { sleep 5; printf '%s\n' "$MSG"; sleep "$WAIT"; printf '\n'; } \
-    | ./.build/debug/speechtest chat "$@" > "$OUT" 2>&1 )
+    | ./.build/debug/speechtest chat "$@" $HEADLESS > "$OUT" 2>&1 )
 RC=$?
 
 sleep 1
