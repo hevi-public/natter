@@ -1,14 +1,15 @@
 import AVFoundation
 import Foundation
-import NatterAudio
+import NatterSupport
 
 /// The live `AudioBackend`: the `AVAudioEngine` half of `ChatEngine`, moved
 /// VERBATIM from ChatEngine.swift at commit 6936d0b in PR 0.6 — graph setup
 /// 1139–1170, configuration-change observer 1180–1190, prepare/start
 /// 1192–1193, the playback wait loop 1270–1279, `installMicTap` 1337–1416,
 /// the teardown lines 1460–1463 and 1467–1471, `convertWavToBuffer`
-/// 2802–2829 — comments included. Lives here until PR 1.4 moves it into
-/// NatterAudio as `AudioGraph` + `PlaybackPort`.
+/// 2802–2829 — comments included. Lived in SpeechChatCore until PR 1.4 moved
+/// it here, verbatim except for the `restartAfterConfigChange()` split
+/// (see below) and extracting `meanAbsLevel` out of the tap closure.
 ///
 /// Every graph mutation is still called from the engine actor (L3); the only
 /// code on the audio render thread is the tap closure, which captures the
@@ -19,13 +20,23 @@ import NatterAudio
 /// `AVAudioPlayerNode` are not `Sendable`. This is the ONE budgeted unsafe
 /// site for Audio in the plan (§1.6: "one in Audio (tap)"); the tap's
 /// `AVAudioConverter` capture rides inside it rather than taking a second.
-final class AVAudioBackend: AudioBackend, @unchecked Sendable {
-    let playbackFormat: AVAudioFormat
+public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
+    public let playbackFormat: AVAudioFormat
     private var audio: AVAudioEngine?
     private var player: AVAudioPlayerNode?
     private var configChangeObserver: (any NSObjectProtocol)?
 
-    init() throws {
+    // The gate/format/callbacks from the most recent `installMicTap` call,
+    // kept so `restartAfterConfigChange()` can reinstall the tap without the
+    // engine re-supplying them (they never change across a device swap: the
+    // gate and the recognizer's analyzer format are the session's, not the
+    // device's).
+    private var lastGate: (any MicGateReading)?
+    private var lastAnalyzerFormat: AVAudioFormat?
+    private var lastOnLevel: (@Sendable (Float) -> Void)?
+    private var lastOnBuffer: (@Sendable (AVAudioPCMBuffer) -> Void)?
+
+    public init() throws {
         // Fixed playback format for the whole session. Reconnecting the player
         // per-file while the engine runs with voice processing enabled can
         // kill the mic input path, so wavs are converted to this format
@@ -36,7 +47,7 @@ final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         self.playbackFormat = playbackFormat
     }
 
-    func configure(echoCancellation: Bool) throws -> AudioGraphReport {
+    public func configure(echoCancellation: Bool) throws -> AudioGraphReport {
         let audio = AVAudioEngine()
         let input = audio.inputNode
         let player = AVAudioPlayerNode()
@@ -62,10 +73,24 @@ final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         return AudioGraphReport(aecActive: aec, aecFailure: aecFailure)
     }
 
+    /// Cheap mic level estimate (sampled, not full RMS) for fast barge-in:
+    /// recognition takes over a second, energy shows up in ~100ms. Extracted
+    /// out of the tap closure in PR 1.4 so it has a name and a unit test;
+    /// behaviour (stride, `abs`, mean over the samples visited) unchanged.
+    public static func meanAbsLevel(_ samples: UnsafePointer<Float>, count: Int, stride: Int) -> Float {
+        var levelAccumulator: Float = 0
+        var sampleCount = 0
+        for i in Swift.stride(from: 0, to: count, by: stride) {
+            levelAccumulator += abs(samples[i])
+            sampleCount += 1
+        }
+        return levelAccumulator / Float(max(sampleCount, 1))
+    }
+
     /// Installs (or reinstalls) the mic tap for the input node's CURRENT
     /// format. Called at startup and again after an audio configuration
     /// change, when the format may differ.
-    func installMicTap(
+    public func installMicTap(
         gate: any MicGateReading,
         analyzerFormat: AVAudioFormat,
         onLevel: @escaping @Sendable (Float) -> Void,
@@ -74,6 +99,10 @@ final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         guard let audio else {
             throw CLIError("installMicTap called before the audio graph was configured")
         }
+        lastGate = gate
+        lastAnalyzerFormat = analyzerFormat
+        lastOnLevel = onLevel
+        lastOnBuffer = onBuffer
         let input = audio.inputNode
         input.removeTap(onBus: 0)
         // With voice processing enabled the input node delivers a multichannel
@@ -116,21 +145,24 @@ final class AVAudioBackend: AudioBackend, @unchecked Sendable {
             // recognition takes over a second, energy shows up in ~100ms.
             // Skipped while gated so zeros don't corrupt floor/calibration.
             if open {
-                var levelAccumulator: Float = 0
-                let frames = Int(mono.frameLength)
-                let samples = mono.floatChannelData![0]
-                var sampleCount = 0
-                for i in stride(from: 0, to: frames, by: 16) {
-                    levelAccumulator += abs(samples[i])
-                    sampleCount += 1
-                }
-                onLevel(levelAccumulator / Float(max(sampleCount, 1)))
+                onLevel(Self.meanAbsLevel(mono.floatChannelData![0], count: Int(mono.frameLength), stride: 16))
             }
 
             let ratio = analyzerFormat.sampleRate / micFormat.sampleRate
             let capacity = AVAudioFrameCount(Double(mono.frameLength) * ratio) + 16
             guard let converted = AVAudioPCMBuffer(pcmFormat: analyzerFormat, frameCapacity: capacity) else { return }
-            var fed = false
+            // `AVAudioConverter.convert(to:error:withInputFrom:)` calls this
+            // block synchronously and repeatedly on the calling thread (the
+            // audio render thread, here) — never concurrently — but its type
+            // is `@Sendable`, so Swift 6 flags the capture of `mono` (not
+            // `Sendable`) and the mutation of `fed` as if another thread
+            // could reach them. `nonisolated(unsafe)` on both is safe under
+            // that single-threaded-callback contract; this rides inside the
+            // one budgeted unsafe site for Audio (§1.6's "one in Audio
+            // (tap)"), matching the plan's note that the converter capture
+            // "rides inside it rather than taking a second."
+            nonisolated(unsafe) var fed = false
+            nonisolated(unsafe) let monoRef = mono
             var convError: NSError?
             converter.convert(to: converted, error: &convError) { _, outStatus in
                 if fed {
@@ -139,7 +171,7 @@ final class AVAudioBackend: AudioBackend, @unchecked Sendable {
                 }
                 fed = true
                 outStatus.pointee = .haveData
-                return mono
+                return monoRef
             }
             if convError == nil, converted.frameLength > 0 {
                 onBuffer(converted)
@@ -147,7 +179,7 @@ final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         }
     }
 
-    func observeConfigurationChanges(_ onChange: @escaping @Sendable () -> Void) {
+    public func observeConfigurationChanges(_ onChange: @escaping @Sendable () -> Void) {
         guard let audio else { return }
         // A default-device change (earphones in/out, AirPods connecting)
         // stops the engine and can change the input format — without handling
@@ -162,7 +194,7 @@ final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         }
     }
 
-    func start() throws {
+    public func start() throws {
         guard let audio else {
             throw CLIError("audio start called before the audio graph was configured")
         }
@@ -170,14 +202,38 @@ final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         try audio.start()
     }
 
-    var inputSampleRate: Double {
+    public var inputSampleRate: Double {
         audio?.inputNode.outputFormat(forBus: 0).sampleRate ?? 0
     }
 
-    func play(_ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async {
+    /// The engine stopped itself because the audio device configuration
+    /// changed (`AVAudioEngineConfigurationChange`, observed via
+    /// `observeConfigurationChanges`). Reinstalls the tap for the (possibly
+    /// new) input format, using the gate/analyzer-format/callbacks from the
+    /// most recent `installMicTap` call, and restarts the graph — the
+    /// analyzer keeps consuming the same input stream. Split out of
+    /// `ChatEngine.handleAudioConfigChange` in PR 1.4: this is the audio
+    /// half (reinstall, start, report the new rate); the calibration reset
+    /// and the `.session(.recovered)` cue are not audio facts and stay in
+    /// the engine. Returns the input sample rate for the engine's log line
+    /// (`audio restarted after config change (rate=…)`), unchanged.
+    public func restartAfterConfigChange() throws -> Double {
+        guard let lastGate, let lastAnalyzerFormat, let lastOnLevel, let lastOnBuffer else {
+            throw CLIError("restartAfterConfigChange called before installMicTap")
+        }
+        try installMicTap(
+            gate: lastGate,
+            analyzerFormat: lastAnalyzerFormat,
+            onLevel: lastOnLevel,
+            onBuffer: lastOnBuffer
+        )
+        try start()
+        return inputSampleRate
+    }
+
+    public func play(_ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async {
         guard let player else { return }
-        player.scheduleBuffer(buffer, completionHandler: nil)
-        player.play()
+        schedule(buffer, on: player)
         // Wait out the buffer's duration rather than trusting completion
         // callbacks (which are unreliable across stop()), checking for
         // interruption as we go.
@@ -188,11 +244,29 @@ final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         }
     }
 
-    func stopPlayback() {
+    /// Schedules and starts playback. `AVAudioPlayerNode.scheduleBuffer(_:completionHandler:)`
+    /// has an `async` sibling (`scheduleBuffer(_:) async`), and calling the
+    /// completion-handler form directly from `play` (an `async` function)
+    /// produced "consider using asynchronous alternative function" — the
+    /// pre-existing warning this PR was asked to fix properly. The intent
+    /// (fire-and-forget scheduling, not awaiting completion — `play` tracks
+    /// the buffer's duration itself below, not the node's completion
+    /// callback) is exactly what the non-`async` completion-handler form is
+    /// for, so the fix is to make the call from a synchronous, non-`async`
+    /// context instead of switching to the `async` sibling (which would
+    /// await scheduling completion that nothing here needs) or reaching for
+    /// `@preconcurrency`. No behaviour change: same two calls, same order,
+    /// still synchronous, still on whatever thread `play` runs on.
+    private func schedule(_ buffer: AVAudioPCMBuffer, on player: AVAudioPlayerNode) {
+        player.scheduleBuffer(buffer, completionHandler: nil)
+        player.play()
+    }
+
+    public func stopPlayback() {
         player?.stop()
     }
 
-    func stop() {
+    public func stop() {
         if let configChangeObserver {
             NotificationCenter.default.removeObserver(configChangeObserver)
             self.configChangeObserver = nil
@@ -206,7 +280,7 @@ final class AVAudioBackend: AudioBackend, @unchecked Sendable {
 
 /// Reads a wav file fully and converts it to `format` so it can be scheduled
 /// on a player whose connection format never changes after engine start.
-func convertWavToBuffer(at url: URL, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+public func convertWavToBuffer(at url: URL, format: AVAudioFormat) -> AVAudioPCMBuffer? {
     guard let file = try? AVAudioFile(forReading: url), file.length > 0,
           let source = AVAudioPCMBuffer(
               pcmFormat: file.processingFormat,
@@ -219,7 +293,17 @@ func convertWavToBuffer(at url: URL, format: AVAudioFormat) -> AVAudioPCMBuffer?
     let ratio = format.sampleRate / file.processingFormat.sampleRate
     let capacity = AVAudioFrameCount(Double(source.frameLength) * ratio) + 16
     guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
-    var fed = false
+    // Same `AVAudioConverter.convert(to:error:withInputFrom:)` contract as
+    // `installMicTap`'s converter above (synchronous, repeated, single-thread
+    // callback; the block's `@Sendable` type is stricter than the actual
+    // guarantee): a second, structurally identical occurrence of the pattern
+    // plan §1.6 budgeted once for "the tap" specifically. Flagging here
+    // rather than silently folding it into that budget line — this call
+    // runs on a detached wav-generation task, not the audio render thread,
+    // so it is a second site the plan should account for, not a stretch of
+    // the first.
+    nonisolated(unsafe) var fed = false
+    nonisolated(unsafe) let sourceRef = source
     var convError: NSError?
     converter.convert(to: converted, error: &convError) { _, outStatus in
         if fed {
@@ -228,7 +312,7 @@ func convertWavToBuffer(at url: URL, format: AVAudioFormat) -> AVAudioPCMBuffer?
         }
         fed = true
         outStatus.pointee = .haveData
-        return source
+        return sourceRef
     }
     guard convError == nil, converted.frameLength > 0 else { return nil }
     return converted

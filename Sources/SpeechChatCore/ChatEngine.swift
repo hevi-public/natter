@@ -1226,14 +1226,15 @@ public actor ChatEngine {
     }
 
     /// The engine stopped itself because the audio device configuration
-    /// changed. Reinstall the tap for the (possibly new) input format and
-    /// restart — the analyzer keeps consuming the same input stream.
+    /// changed. The reinstall-tap-and-restart half is
+    /// `AudioBackend.restartAfterConfigChange` (moved there in PR 1.4); the
+    /// calibration reset and the `.session(.recovered)` cue are not audio
+    /// facts and stay here.
     private func handleAudioConfigChange() {
         guard running, let audioBackend else { return }
         do {
-            try installMicTap()
-            try audioBackend.start()
-            log("audio restarted after config change (rate=\(audioBackend.inputSampleRate))")
+            let rate = try audioBackend.restartAfterConfigChange()
+            log("audio restarted after config change (rate=\(rate))")
             // A different input device measures differently — the collected
             // speech samples and threshold no longer describe this mic.
             speechLevels.removeAll()

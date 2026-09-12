@@ -1,12 +1,13 @@
 import AVFoundation
 import Foundation
+import NatterAudio
 import NatterSpeech
 import Testing
-@testable import SpeechChatCore
 
 /// Pins `convertWavToBuffer` (moved verbatim into AVAudioBackend.swift in
-/// PR 0.6) against the one input the headless pipeline feeds it: a
-/// NullSynthesizer WAV, resampled to the 48 kHz mono playback format.
+/// PR 0.6, then into NatterAudio in PR 1.4) against the one input the
+/// headless pipeline feeds it: a NullSynthesizer WAV, resampled to the
+/// 48 kHz mono playback format.
 struct ConvertWavToBufferTests {
     @Test("a 0.1 s silent 16 kHz WAV becomes ~4800 frames of 48 kHz mono")
     func resamplesToPlaybackFormat() async throws {

@@ -26,12 +26,12 @@ public struct AudioGraphReport: Sendable {
 
 /// The engine's audio edge, shaped by exactly what `ChatEngine.startPipeline`,
 /// `handleAudioConfigChange` and `stopInternal` do with an `AVAudioEngine`
-/// (plan §3 PR 0.6; the real implementation is `AVAudioBackend`, moved
-/// verbatim and living in SpeechChatCore until PR 1.4). Call order in a
-/// session: `configure` → `installMicTap` → `observeConfigurationChanges` →
-/// `start`; on a device change `installMicTap` → `start` again; teardown is
-/// `stopPlayback` then `stop`. All graph mutation is driven from the engine
-/// actor, so the serialisation rule L3 is unchanged by this seam.
+/// (plan §3 PR 0.6; the real implementation is `AVAudioBackend`, which moved
+/// here from SpeechChatCore in PR 1.4). Call order in a session: `configure`
+/// → `installMicTap` → `observeConfigurationChanges` → `start`; on a device
+/// change, `restartAfterConfigChange`; teardown is `stopPlayback` then
+/// `stop`. All graph mutation is driven from the engine actor, so the
+/// serialisation rule L3 is unchanged by this seam.
 public protocol AudioBackend: AnyObject, Sendable {
     /// The fixed format every reply buffer is converted to before `play`.
     var playbackFormat: AVAudioFormat { get }
@@ -61,6 +61,16 @@ public protocol AudioBackend: AnyObject, Sendable {
 
     /// The input node's current sample rate, for the restart log line.
     var inputSampleRate: Double { get }
+
+    /// Reinstalls the mic tap (using the gate/analyzer-format/callbacks from
+    /// the most recent `installMicTap` call) and restarts the graph, after a
+    /// device/route change. The audio half of `ChatEngine.handleAudioConfigChange`
+    /// (PR 1.4): the caller still does the calibration reset and the
+    /// `.session(.recovered)` cue, and still logs
+    /// `"audio restarted after config change (rate=…)"` using the returned
+    /// rate. `"audio restart FAILED: …"` is logged by the caller from a
+    /// thrown error, as before.
+    func restartAfterConfigChange() throws -> Double
 
     /// Schedules the buffer and waits out its duration in 100 ms steps while
     /// `isCurrent()` holds (the TTS epoch check). Returns when the buffer has

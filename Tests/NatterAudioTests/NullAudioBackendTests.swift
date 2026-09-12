@@ -49,4 +49,12 @@ struct NullAudioBackendPlaybackTests {
         #expect(try !backend.configure(echoCancellation: false).aecActive)
         #expect(try backend.configure(echoCancellation: true).aecFailure == nil)
     }
+
+    @Test("restartAfterConfigChange never throws and reports the (zero) input rate")
+    func restartAfterConfigChangeSucceeds() throws {
+        // No device to restart, so this is a no-op mirroring the live
+        // backend's call shape for the caller (PR 1.4).
+        let backend = NullAudioBackend()
+        #expect(try backend.restartAfterConfigChange() == 0)
+    }
 }

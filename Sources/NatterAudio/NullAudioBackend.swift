@@ -42,6 +42,13 @@ public final class NullAudioBackend: AudioBackend {
 
     public var inputSampleRate: Double { 0 }
 
+    public func restartAfterConfigChange() throws -> Double {
+        // No device: `installMicTap` and `start` are already no-ops on this
+        // backend, so there is nothing to redo. Present for protocol
+        // conformance so the caller treats both backends identically.
+        0
+    }
+
     public func play(_ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async {
         // Mirrors AVAudioBackend.play without the player: the wait loop is the
         // behaviour under test (the epoch check bounds a cancelled sentence
