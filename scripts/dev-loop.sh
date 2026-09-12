@@ -1351,6 +1351,10 @@ gate() {
         ( cd "$WT" && ./scripts/check-architecture.py ) > "$RUN_DIR/gate-architecture.log" 2>&1 || {
             echo "scripts/check-architecture.py failed" > "$RUN_DIR/gate-note.txt"; return 1; }
     fi
+    if [ -x "$WT/scripts/check-log-vocabulary.sh" ]; then
+        ( cd "$WT" && ./scripts/check-log-vocabulary.sh ) > "$RUN_DIR/gate-vocabulary.log" 2>&1 || {
+            echo "scripts/check-log-vocabulary.sh failed" > "$RUN_DIR/gate-note.txt"; return 1; }
+    fi
     ( cd "$WT" && swift build ) > "$RUN_DIR/gate-build.log" 2>&1 || {
         echo "swift build failed" > "$RUN_DIR/gate-note.txt"; return 1; }
     ( cd "$WT" && swift test ) > "$RUN_DIR/gate-test.log" 2>&1 || {

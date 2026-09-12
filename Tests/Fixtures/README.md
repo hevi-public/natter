@@ -16,6 +16,15 @@ Today:
   recorded `claude --output-format stream-json` line per file, the shapes
   `ClaudeStream.parse(line:)` handles plus the ones it must ignore. Seed of the
   future `ScriptedAgentHarness`.
+- `Tests/NatterTraceTests/Fixtures/legacy-golden-lines.log` — lines copied
+  verbatim from `docs/traces/*.log`; `LegacyLineFormatTests` rebuilds each as
+  a `.raw` event and requires the rendered line to match byte for byte.
+- `Tests/NatterTraceTests/Fixtures/legacy-log-vocabulary.txt` — every literal
+  the recorder-reading `scripts/verify-*.sh` grep or awk for, one per line.
+  `scripts/check-log-vocabulary.sh` (dev-loop gate) fails when a probe uses a
+  literal missing here or the file lists one no probe uses; regenerate with
+  `scripts/check-log-vocabulary.sh --print`. Retired with the probes' move to
+  JSONL (plan Phase 8.5).
 
 When a fixture is needed by more than one target (protocol goldens, replay
 captures), move it to a small `NatterFixtures` resource library rather than

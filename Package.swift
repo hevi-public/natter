@@ -21,8 +21,13 @@ let package = Package(
     platforms: [.macOS(.v26)],
     targets: [
         // Shared voice-chat pipeline: STT, TTS engines, claude session, ChatEngine.
+        // Depends on the two shared Natter* leaves since PR 0.3: the flight
+        // recorder lives in NatterTrace and its path resolution in
+        // NatterSupport.TraceConfig (the only env reader). Edges listed in
+        // architecture/modules.json.
         .target(
             name: "SpeechChatCore",
+            dependencies: ["NatterSupport", "NatterTrace"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
@@ -107,6 +112,25 @@ let package = Package(
         // in SpeechChatCore and SpeechChatApp before anything moves. The
         // only test target allowed to depend on the legacy targets — see
         // "testExtra" in architecture/modules.json.
+        // NatterSupport: TraceConfig path rules (PR 0.3); clock/tick seams (0.4).
+        .testTarget(
+            name: "NatterSupportTests",
+            dependencies: ["NatterSupport", "NatterTestSupport"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterTrace: the legacy-line formatter against real trace lines,
+        // JSONL round trip, sink behaviour. Fixtures carry the grep vocabulary
+        // of scripts/verify-*.sh (checked by scripts/check-log-vocabulary.sh).
+        .testTarget(
+            name: "NatterTraceTests",
+            dependencies: ["NatterTrace", "NatterTestSupport"],
+            resources: [.copy("Fixtures")],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         .testTarget(
             name: "NatterCharacterizationTests",
             dependencies: ["SpeechChatCore", "SpeechChatApp", "NatterTestSupport"],

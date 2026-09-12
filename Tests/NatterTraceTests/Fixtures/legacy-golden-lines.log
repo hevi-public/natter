@@ -1,0 +1,7 @@
+    5.38 === engine start capability=read-only tts=kokoro aecRequested=true
+    9.02 stt vol   [spk=0 turn=0 fin=0] All
+   16.04 tick alive [spk=0 turn=0 fin=2 vol=1 tIdle=0.3 vIdle=0.2 floor=0.0030 lvl50=0.0144 lvl95=0.0892 thr=0.0078/cal trips=55 spN=68]
+  101.99 play end
+   28.84 endpoint fire [tIdle=1.59 vIdle=2.23 thr=0.0072/cal via=both]
+   30.89 === engine stop
+   15.79 CALIBRATE thr=0.0078 floor=0.0030 speechMedian=0.0203 n=68

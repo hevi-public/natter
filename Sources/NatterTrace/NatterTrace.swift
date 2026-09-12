@@ -1,12 +1,13 @@
-/// Typed flight recorder: `NatterEvent` (a kind enum with one case per current
-/// prose log line, `Transcript` wrapper with a sha for redaction), `TraceSink`
-/// with `JSONLFileSink` (per-session files), `LegacyProseSink` (renders today's
-/// exact lines so the verify scripts stay green), `InMemorySink`,
-/// `RedactingSink`; `TraceInvariants` (session/approval/cue rules). Depends on
-/// Support and Protocol only.
-///
-/// Empty on purpose: the target exists so the dependency graph is enforced
-/// before any code moves in (plan Phase 0.2).
+/// Typed flight recorder (ADR 0006). What is here after PR 0.3:
+/// `RecordedEvent` + `EventKind` (the migration case `.raw(String)` first;
+/// typed kinds are added one log family per PR), `TraceSink` with
+/// `LegacyProseSink` (renders today's exact `"%8.2f <text>"` lines so the
+/// verify scripts stay green), `JSONLSink` (one object per line, opt-in),
+/// `InMemorySink`, `MultiSink`, and `FlightRecorder`. Still to come per the
+/// verification design §2: per-session `JSONLFileSink` with retention, the
+/// `Transcript` wrapper with a sha for `RedactingSink`, and `TraceInvariants`.
+/// Depends on Support and Protocol only; reads no environment — paths come
+/// from `NatterSupport.TraceConfig`.
 public enum NatterTraceModule {
     public static let version = 1
 }

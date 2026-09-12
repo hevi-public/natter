@@ -1,5 +1,7 @@
 import AVFoundation
 import Foundation
+import NatterSupport
+import NatterTrace
 import Speech
 
 // MARK: - public contract types (see docs/ChatEngineAPI.md)
@@ -690,53 +692,40 @@ public actor ChatEngine {
     // intermittent field bugs ("it stopped hearing me") can be diagnosed from
     // a real trace instead of guesses. Rotates at ~2MB on engine start.
 
-    private var debugLogHandle: FileHandle?
+    /// Open between commitStart and stopInternal. The prose sink is the old
+    /// debug log, byte-identical (LegacyProseSink owns the path's rotation);
+    /// a JSONL sink is added when SPEECHCHAT_EVENT_LOG names a path. ADR 0006.
+    private var recorder: FlightRecorder?
     private let startedAt = Date()
 
     private func openDebugLog() {
-        // Overridable so a probe can own its recorder outright. The shared
-        // default is written by the GUI app AND every CLI session at once,
-        // and rotation DELETES it (below) — so a script trying to isolate its
-        // own run by byte offset gets a truncated or foreign slice whenever
-        // the app happens to be open. Verified the hard way: two false
-        // regressions in a row from a log the running app was appending to.
-        let url: URL
-        if let override = ProcessInfo.processInfo.environment["SPEECHCHAT_DEBUG_LOG"],
-           !override.isEmpty {
-            url = URL(fileURLWithPath: override)
-            try? FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
-        } else {
-            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("SpeechChat", isDirectory: true)
-            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-            url = base.appendingPathComponent("engine-debug.log")
-        }
-        if let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int,
-           size > 2_000_000 {
-            try? FileManager.default.removeItem(at: url)
-        }
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: nil)
-        }
-        debugLogHandle = try? FileHandle(forWritingTo: url)
-        _ = try? debugLogHandle?.seekToEnd()
+        // Overridable (SPEECHCHAT_DEBUG_LOG, resolved in TraceConfig) so a
+        // probe can own its recorder outright. The shared default is written
+        // by the GUI app AND every CLI session at once, and rotation DELETES
+        // it — so a script trying to isolate its own run by byte offset gets
+        // a truncated or foreign slice whenever the app happens to be open.
+        // Verified the hard way: two false regressions in a row from a log
+        // the running app was appending to.
+        let trace = TraceConfig.fromProcessEnvironment()
+        var sinks: [any TraceSink] = []
+        if let url = trace.legacyLogURL { sinks.append(LegacyProseSink(url: url)) }
+        if let url = trace.jsonlURL { sinks.append(JSONLSink(url: url)) }
+        recorder = FlightRecorder(epoch: startedAt, sinks: sinks)
         let cueScale = Self.thinkingCueScale == 1.0 ? ""
             : " thinkCueScale=\(String(format: "%.2f", Self.thinkingCueScale))"
         log("=== engine start capability=\(config.capability.rawValue) tts=\(config.ttsEngine) aecRequested=\(config.echoCancellation)\(cueScale)")
     }
 
+    /// Every line is still prose (`.raw`) after PR 0.3; families convert to
+    /// typed kinds one PR at a time, each pinned by a golden test.
     private func log(_ line: String) {
-        guard let handle = debugLogHandle else { return }
-        let stamp = String(format: "%8.2f", Date().timeIntervalSince(startedAt))
-        handle.write(Data("\(stamp) \(line)\n".utf8))
+        recorder?.record(.raw(line), at: Date())
     }
 
     /// One line per meaningful event. High-frequency noise (mic levels, ticks,
     /// per-token deltas) is skipped; state context rides along where it helps.
     private func logEvent(_ event: Event) {
-        guard debugLogHandle != nil else { return }
+        guard recorder != nil else { return }
         switch event {
         case .micLevel, .tick, .claudeDelta:
             break
@@ -1462,8 +1451,8 @@ public actor ChatEngine {
             ProcessInfo.processInfo.endActivity(activityToken)
             self.activityToken = nil
         }
-        try? debugLogHandle?.close()
-        debugLogHandle = nil
+        recorder?.close()
+        recorder = nil
         if let configChangeObserver {
             NotificationCenter.default.removeObserver(configChangeObserver)
             self.configChangeObserver = nil
