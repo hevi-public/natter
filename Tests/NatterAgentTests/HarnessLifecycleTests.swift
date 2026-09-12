@@ -35,7 +35,15 @@ struct HarnessLifecycleTests {
         return collected.withLock { $0 }
     }
 
-    @Test("shutdown() finishes the event stream, after a .died describing the exit")
+    /// The reason string of the one `.died` in `events`, or nil.
+    private func diedReason(_ events: [HarnessEvent]) -> String? {
+        for event in events {
+            if case .died(let reason) = event { return reason }
+        }
+        return nil
+    }
+
+    @Test("shutdown() finishes the event stream, with a .died describing the exit")
     func shutdownFinishesTheStream() async throws {
         // `cat` with no arguments sits on stdin, so the process is alive until
         // we end it — the shape a parked `claude` has.
@@ -43,11 +51,8 @@ struct HarnessLifecycleTests {
         harness.shutdown()
         let events = try #require(
             await drain(harness, within: 5), "events never finished after shutdown()")
-        guard case .died(let reason)? = events.last else {
-            Issue.record("expected a trailing .died, got \(events)")
-            return
-        }
-        #expect(reason.hasPrefix("exit status "))
+        #expect(events.count == 1)
+        #expect(diedReason(events)?.hasPrefix("exit status ") == true)
     }
 
     @Test("a subprocess that exits on its own finishes the stream too")
@@ -56,24 +61,26 @@ struct HarnessLifecycleTests {
             standIn: URL(fileURLWithPath: "/bin/echo"), arguments: ["ignored"])
         let events = try #require(
             await drain(harness, within: 5), "events never finished after the process exited")
-        guard case .died? = events.last else {
-            Issue.record("expected a trailing .died, got \(events)")
-            return
-        }
+        #expect(diedReason(events) == "exit status 0")
     }
 
-    @Test("a stream-json line on stdout arrives as its event before the stream ends")
+    /// Order against `.died` is deliberately not asserted: the stdout handler
+    /// and the termination handler are different Dispatch queues, which is why
+    /// the harness defers finishing the stream. What must hold is that the line
+    /// is not LOST, whichever way the race falls.
+    @Test("a stream-json line written just before exit still arrives as its event")
     func stdoutLineBecomesAnEvent() async throws {
         let line = #"{"type":"result","is_error":false,"result":"Hello there."}"#
         let harness = try ClaudeCLIHarness(
             standIn: URL(fileURLWithPath: "/bin/echo"), arguments: [line])
         let events = try #require(await drain(harness, within: 5), "events never finished")
-        guard case .turnDone(let isError, let message)? = events.first else {
-            Issue.record("expected .turnDone first, got \(events)")
-            return
+        #expect(events.count == 2)          // the parsed line and .died
+        let turnDone = events.compactMap { event -> (Bool, String?)? in
+            if case .turnDone(let isError, let message) = event { return (isError, message) }
+            return nil
         }
-        #expect(!isError)
-        #expect(message == "Hello there.")
-        #expect(events.count == 2)          // the event, then .died
+        #expect(turnDone.count == 1)
+        #expect(turnDone.first?.0 == false)
+        #expect(turnDone.first?.1 == "Hello there.")
     }
 }

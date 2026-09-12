@@ -155,11 +155,19 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
             builder.yield(.died("exit status \(process.terminationStatus)\(tail.isEmpty ? "" : " — \(tail)")"))
             // Before PR 2.2 the stream was never finished, so every consumer's
             // `for await` task outlived the process it was reading. The
-            // engine's pump is cancelled on stop, but a stream that finishes
-            // is the contract `AgentHarness.shutdown()` documents, and it is
-            // what lets a test observe the end of a session. `.died` first:
-            // finishing drops anything yielded after it.
-            builder.finish()
+            // engine's pump is cancelled on stop, but a stream that finishes is
+            // the contract `AgentHarness.shutdown()` documents.
+            //
+            // Finishing is deferred by one bounded hop (plan §3 2.2) rather
+            // than done inline: the stdout handler runs on its own Dispatch
+            // queue and can still be holding the exiting process's last line —
+            // a `result` written immediately before exit — and a finished
+            // continuation drops everything yielded after it. The ORDER of
+            // that last line against `.died` is not guaranteed either way;
+            // no consumer depends on it (the engine stops on `.died`).
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) {
+                builder.finish()
+            }
         }
         try process.run()
     }
