@@ -1,6 +1,21 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
+/// The three modules every Natter* module may import (plan §1.2).
+let shared: [Target.Dependency] = ["NatterSupport", "NatterProtocol", "NatterTrace"]
+
+/// One Natter* library target: Swift 6, warnings are errors.
+func natterTarget(_ name: String, dependencies: [Target.Dependency] = []) -> Target {
+    .target(
+        name: name,
+        dependencies: dependencies,
+        swiftSettings: [
+            .swiftLanguageMode(.v6),
+            .treatAllWarnings(as: .error),
+        ]
+    )
+}
+
 let package = Package(
     name: "speechtest",
     platforms: [.macOS(.v26)],
@@ -56,5 +71,36 @@ let package = Package(
                 ])
             ]
         ),
+
+        // ------------------------------------------------------------------
+        // Target module structure (docs/design/2026-09-12-rearchitecture-plan.md
+        // §1.1). Laid out as EMPTY Swift 6 targets first so the dependency
+        // graph is enforced by scripts/check-architecture.py before any code
+        // moves in. Every Natter* target is warnings-as-errors.
+        // ------------------------------------------------------------------
+        // shared
+        natterTarget("NatterSupport"),
+        natterTarget("NatterProtocol"),
+        natterTarget("NatterTrace", dependencies: ["NatterSupport", "NatterProtocol"]),
+        // server
+        natterTarget("NatterAgent", dependencies: shared),
+        natterTarget("NatterApprovals", dependencies: shared),
+        natterTarget("NatterConversation", dependencies: shared + ["NatterAgent", "NatterApprovals"]),
+        natterTarget("NatterPersistence", dependencies: shared),
+        natterTarget("NatterServer", dependencies: shared + [
+            "NatterConversation", "NatterPersistence", "NatterApprovals", "NatterAgent",
+        ]),
+        // client
+        natterTarget("NatterAudio", dependencies: shared),
+        natterTarget("NatterVoiceGate", dependencies: shared),
+        natterTarget("NatterUtterance", dependencies: shared),
+        natterTarget("NatterSpeech", dependencies: shared),
+        natterTarget("NatterCues", dependencies: shared),
+        natterTarget("NatterClient", dependencies: shared + [
+            "NatterAudio", "NatterVoiceGate", "NatterUtterance", "NatterSpeech", "NatterCues",
+        ]),
+        // test support: a regular library (test targets cannot depend on each
+        // other). No product target may depend on it — the check enforces it.
+        natterTarget("NatterTestSupport", dependencies: shared),
     ]
 )

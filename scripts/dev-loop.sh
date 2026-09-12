@@ -1335,15 +1335,21 @@ log "agent exited $AGENT_RC after $(( $(date +%s) - STARTED ))s"
 
 # ------------------------------------------------------------------------- gate
 
-# swift build is the hard gate. verify-narration.sh is the one probe safe to
-# run unattended here: no microphone, no subprocess, ~2s. verify-typed.sh and
-# verify-session.sh are deliberately absent — a running SpeechChat.app corrupts
-# the log slice they judge by, so they fail confidently and wrongly.
+# swift build is the hard gate. check-architecture.py runs first: it takes a
+# second and a wrong module edge should fail before a long build does.
+# verify-narration.sh is the one probe safe to run unattended here: no
+# microphone, no subprocess, ~2s. verify-typed.sh and verify-session.sh are
+# deliberately absent — a running SpeechChat.app corrupts the log slice they
+# judge by, so they fail confidently and wrongly.
 GATE_NOTE=""
 # run_leashed backgrounds what it is given, so gate() runs in a subshell and
 # anything it assigns dies there. The reason travels back by file instead —
 # without this every draft PR explained itself as "the gate failed: ".
 gate() {
+    if [ -x "$WT/scripts/check-architecture.py" ]; then
+        ( cd "$WT" && ./scripts/check-architecture.py ) > "$RUN_DIR/gate-architecture.log" 2>&1 || {
+            echo "scripts/check-architecture.py failed" > "$RUN_DIR/gate-note.txt"; return 1; }
+    fi
     ( cd "$WT" && swift build ) > "$RUN_DIR/gate-build.log" 2>&1 || {
         echo "swift build failed" > "$RUN_DIR/gate-note.txt"; return 1; }
     if [ -x "$WT/scripts/verify-narration.sh" ]; then
@@ -1367,7 +1373,7 @@ run_gate() {
     return $rc
 }
 
-log "gate: swift build + verify-narration.sh"
+log "gate: check-architecture.py + swift build + verify-narration.sh"
 run_gate
 GATE_RC=$?
 
@@ -1380,7 +1386,7 @@ if [ "$GATE_RC" -ne 0 ] && [ "$AGENT_LEASH_FIRED" = "0" ] && [ "$REMAINING" -gt 
     {
         printf 'The verification gate failed: %s\n\n' "$GATE_NOTE"
         printf 'Fix it and commit. Output follows (last 100 lines).\n\n```\n'
-        tail -n 100 "$RUN_DIR/gate-build.log" "$RUN_DIR/gate-narration.log" 2>/dev/null
+        tail -n 100 "$RUN_DIR/gate-architecture.log" "$RUN_DIR/gate-build.log" "$RUN_DIR/gate-narration.log" 2>/dev/null
         printf '\n```\n'
     } > "$RUN_DIR/retry.md"
     run_leashed "$REMAINING" "$RUN_DIR/leash-fired" agent_resume

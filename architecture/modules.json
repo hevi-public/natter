@@ -1,0 +1,33 @@
+{
+  "_comment": "Single source of truth for the module dependency graph (plan §1.2). Read by scripts/check-architecture.py via `swift package dump-package`. An edge not listed here fails the gate; add it in the same PR and say why in the PR body.",
+  "allowed": {
+    "NatterSupport": [],
+    "NatterProtocol": [],
+    "NatterTrace": ["NatterSupport", "NatterProtocol"],
+
+    "NatterAgent": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterApprovals": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterConversation": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterApprovals"],
+    "NatterPersistence": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterServer": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterConversation", "NatterPersistence", "NatterApprovals", "NatterAgent"],
+
+    "NatterAudio": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterVoiceGate": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterUtterance": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterSpeech": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterCues": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterClient": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAudio", "NatterVoiceGate", "NatterUtterance", "NatterSpeech", "NatterCues"],
+
+    "NatterTestSupport": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+
+    "SpeechChatCore": [],
+    "speechtest": ["SpeechChatCore"],
+    "SpeechChatApp": ["SpeechChatCore"],
+    "LayoutLoopProbe": []
+  },
+  "swift6Required": "Natter*",
+  "legacyV5": ["SpeechChatCore", "speechtest", "SpeechChatApp", "LayoutLoopProbe"],
+  "testSupport": "NatterTestSupport",
+  "unsafeFlagsAllowed": ["speechtest", "SpeechChatApp"],
+  "testExtra": {}
+}
