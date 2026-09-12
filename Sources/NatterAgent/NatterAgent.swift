@@ -12,8 +12,11 @@
 /// `voiceCodingAddendum` constants, still compiled and still composed by the
 /// caller until `PromptLibrary` (#52/#53).
 ///
-/// Still to come (plan §1.1): `SystemPrompt` composition; `OneShotModel` with
-/// the `claude -p` one-shot behind `ChatTitler` (PR 2.3); the harness-neutral
+/// Since PR 2.3: `OneShotModel` with `ClaudeOneShot` (the short-lived
+/// `claude -p --output-format json` call) and `ChatTitler` over it — policy
+/// only now, and on its way to `Conversation.autoTitle` in Phase 5.
+///
+/// Still to come (plan §1.1): `SystemPrompt` composition; the harness-neutral
 /// event vocabulary of design doc §D.1 — `turnDone(TurnOutcome)` with
 /// `.interrupted`, which is when `ChatEngine.pendingInterruptAcks` can move in
 /// here (it did NOT in 2.2: see `ClaudeCLIHarness.interrupt()`).
