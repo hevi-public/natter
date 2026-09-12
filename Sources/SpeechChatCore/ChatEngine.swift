@@ -711,15 +711,22 @@ public actor ChatEngine {
         if let url = trace.legacyLogURL { sinks.append(LegacyProseSink(url: url)) }
         if let url = trace.jsonlURL { sinks.append(JSONLSink(url: url)) }
         recorder = FlightRecorder(epoch: startedAt, sinks: sinks)
-        let cueScale = Self.thinkingCueScale == 1.0 ? ""
-            : " thinkCueScale=\(String(format: "%.2f", Self.thinkingCueScale))"
-        log("=== engine start capability=\(config.capability.rawValue) tts=\(config.ttsEngine) aecRequested=\(config.echoCancellation)\(cueScale)")
+        record(.engineStart(
+            capability: config.capability.rawValue,
+            tts: config.ttsEngine,
+            aecRequested: config.echoCancellation,
+            thinkCueScale: Self.thinkingCueScale))
     }
 
-    /// Every line is still prose (`.raw`) after PR 0.3; families convert to
-    /// typed kinds one PR at a time, each pinned by a golden test.
+    /// A typed event; the legacy sink renders it as the line it replaced.
+    private func record(_ kind: EventKind) {
+        recorder?.record(kind, at: Date())
+    }
+
+    /// A prose line not yet converted to a typed kind (`.raw` is migration
+    /// debt: families convert one PR at a time, each pinned by a golden test).
     private func log(_ line: String) {
-        recorder?.record(.raw(line), at: Date())
+        record(.raw(line))
     }
 
     /// One line per meaningful event. High-frequency noise (mic levels, ticks,
@@ -1444,7 +1451,7 @@ public actor ChatEngine {
                 log("EVENT LOOP STALL \(String(format: "%.1f", gap))s at stop (ticks never resumed)")
             }
         }
-        log("=== engine stop")
+        record(.engineStop)
         tickerAlive.set(false)
         tickerAlive = GateFlag(open: true)  // fresh flag for the next start
         if let activityToken {

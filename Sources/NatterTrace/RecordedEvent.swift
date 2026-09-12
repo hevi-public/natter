@@ -23,10 +23,21 @@ public enum EventKind: Sendable, Hashable {
     /// A legacy prose line, verbatim, without its timestamp column.
     case raw(String)
 
+    // MARK: lifecycle (converted in PR 0.3b — the template for every family)
+
+    /// The first line of every run. `thinkCueScale` is always carried (1.0 =
+    /// unscaled); the legacy line prints it only when it is not 1.0, which is
+    /// what `verify-thinking.sh` greps (`thinkCueScale=`) to know the seam
+    /// was applied.
+    case engineStart(capability: String, tts: String, aecRequested: Bool, thinkCueScale: Double)
+    case engineStop
+
     /// The JSONL discriminator, dotted by family (`engine.start`, `perm.ask`).
     public var name: String {
         switch self {
         case .raw: "raw"
+        case .engineStart: "engine.start"
+        case .engineStop: "engine.stop"
         }
     }
 }
@@ -49,6 +60,13 @@ extension EventKind {
         switch self {
         case .raw(let text):
             try container.encode(text, forKey: DataKey("text"))
+        case .engineStart(let capability, let tts, let aecRequested, let thinkCueScale):
+            try container.encode(capability, forKey: DataKey("capability"))
+            try container.encode(tts, forKey: DataKey("tts"))
+            try container.encode(aecRequested, forKey: DataKey("aecRequested"))
+            try container.encode(thinkCueScale, forKey: DataKey("thinkCueScale"))
+        case .engineStop:
+            break
         }
     }
 
@@ -56,6 +74,14 @@ extension EventKind {
         switch name {
         case "raw":
             self = .raw(try data.decode(String.self, forKey: DataKey("text")))
+        case "engine.start":
+            self = .engineStart(
+                capability: try data.decode(String.self, forKey: DataKey("capability")),
+                tts: try data.decode(String.self, forKey: DataKey("tts")),
+                aecRequested: try data.decode(Bool.self, forKey: DataKey("aecRequested")),
+                thinkCueScale: try data.decode(Double.self, forKey: DataKey("thinkCueScale")))
+        case "engine.stop":
+            self = .engineStop
         default:
             throw DecodingError.dataCorrupted(.init(
                 codingPath: data.codingPath,

@@ -43,6 +43,13 @@ public final class FlightRecorder: Sendable {
         switch kind {
         case .raw(let text):
             text
+        case .engineStart(let capability, let tts, let aecRequested, let thinkCueScale):
+            // Moved verbatim from ChatEngine.openDebugLog (commit c21ab94):
+            // the scale suffix appears only when the seam is in use.
+            "=== engine start capability=\(capability) tts=\(tts) aecRequested=\(aecRequested)"
+                + (thinkCueScale == 1.0 ? "" : " thinkCueScale=\(String(format: "%.2f", thinkCueScale))")
+        case .engineStop:
+            "=== engine stop"
         }
     }
 }
