@@ -260,14 +260,21 @@ final class ClaudeStream {
     }
 
     private static func parse(line: Data, into builder: AsyncStream<StreamEvent>.Continuation) {
+        if let event = parse(line: line) { builder.yield(event) }
+    }
+
+    /// One stream-json line to the event it carries, or nil for a line we
+    /// do not act on. Pure and internal so recorded lines can be fed in by
+    /// a test; a line carries at most one event.
+    static func parse(line: Data) -> StreamEvent? {
         guard !line.isEmpty,
               let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let type = json["type"] as? String
-        else { return }
+        else { return nil }
         switch type {
         case "system":
             if json["subtype"] as? String == "init", let session = json["session_id"] as? String {
-                builder.yield(.ready(session: session, model: json["model"] as? String))
+                return .ready(session: session, model: json["model"] as? String)
             }
         case "stream_event":
             guard let event = json["event"] as? [String: Any] else { break }
@@ -276,18 +283,18 @@ final class ClaudeStream {
                 if let delta = event["delta"] as? [String: Any],
                    delta["type"] as? String == "text_delta",
                    let text = delta["text"] as? String {
-                    builder.yield(.delta(text))
+                    return .delta(text)
                 }
             case "content_block_stop":
                 // A text block can end mid-turn (e.g. before tool use); flush
                 // so its trailing sentence gets spoken without waiting for
                 // the whole turn.
-                builder.yield(.blockDone)
+                return .blockDone
             case "content_block_start":
                 if let block = event["content_block"] as? [String: Any],
                    block["type"] as? String == "tool_use",
                    let name = block["name"] as? String {
-                    builder.yield(.toolUse(name: name))
+                    return .toolUse(name: name)
                 }
             default:
                 break
@@ -300,7 +307,7 @@ final class ClaudeStream {
             else { break }
             let input = request["input"] as? [String: Any] ?? [:]
             let argument = PermissionAsk.rawArgument(input: input)
-            builder.yield(.permissionAsk(PermissionAsk(
+            return .permissionAsk(PermissionAsk(
                 requestID: requestID,
                 toolName: toolName,
                 displayName: request["display_name"] as? String ?? toolName,
@@ -310,19 +317,20 @@ final class ClaudeStream {
                 ),
                 rawArgument: argument.text,
                 rawArgumentIsStructured: argument.isStructured
-            )))
+            ))
         case "control_cancel_request":
             if let requestID = json["request_id"] as? String {
-                builder.yield(.permissionCancelled(requestID: requestID))
+                return .permissionCancelled(requestID: requestID)
             }
         case "result":
-            builder.yield(.turnDone(
+            return .turnDone(
                 isError: json["is_error"] as? Bool ?? false,
                 message: json["result"] as? String
-            ))
+            )
         default:
             break
         }
+        return nil
     }
 
     func send(_ text: String) {

@@ -102,5 +102,18 @@ let package = Package(
         // test support: a regular library (test targets cannot depend on each
         // other). No product target may depend on it — the check enforces it.
         natterTarget("NatterTestSupport", dependencies: shared),
+
+        // Characterization tests (plan Phase 0.1): pin today's pure functions
+        // in SpeechChatCore and SpeechChatApp before anything moves. The
+        // only test target allowed to depend on the legacy targets — see
+        // "testExtra" in architecture/modules.json.
+        .testTarget(
+            name: "NatterCharacterizationTests",
+            dependencies: ["SpeechChatCore", "SpeechChatApp", "NatterTestSupport"],
+            resources: [.copy("Fixtures")],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
     ]
 )

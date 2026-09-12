@@ -100,7 +100,7 @@ fi
 
 REPO=${DEV_LOOP_REPO:-hevi-public/natter}
 LEASH=${DEV_LOOP_LEASH:-3600}          # wall clock for the agent, both attempts
-GATE_LEASH=${DEV_LOOP_GATE_LEASH:-900} # separate budget: a hung build must not wedge the loop
+GATE_LEASH=${DEV_LOOP_GATE_LEASH:-900} # separate budget: a hung build or test run must not wedge the loop
 REVIEW_LEASH=${DEV_LOOP_REVIEW_LEASH:-1800} # a review is read-and-comment; half the implementing leash
 FIX_LEASH=${DEV_LOOP_FIX_LEASH:-1800}  # a resumed session answers a comment, it does not redo the hour
 MAX_OPEN_PRS=${DEV_LOOP_MAX_OPEN_PRS:-5}
@@ -1335,8 +1335,9 @@ log "agent exited $AGENT_RC after $(( $(date +%s) - STARTED ))s"
 
 # ------------------------------------------------------------------------- gate
 
-# swift build is the hard gate. check-architecture.py runs first: it takes a
-# second and a wrong module edge should fail before a long build does.
+# swift build and swift test are the hard gate. check-architecture.py runs
+# first: it takes a second and a wrong module edge should fail before a long
+# build does.
 # verify-narration.sh is the one probe safe to run unattended here: no
 # microphone, no subprocess, ~2s. verify-typed.sh and verify-session.sh are
 # deliberately absent — a running SpeechChat.app corrupts the log slice they
@@ -1352,6 +1353,8 @@ gate() {
     fi
     ( cd "$WT" && swift build ) > "$RUN_DIR/gate-build.log" 2>&1 || {
         echo "swift build failed" > "$RUN_DIR/gate-note.txt"; return 1; }
+    ( cd "$WT" && swift test ) > "$RUN_DIR/gate-test.log" 2>&1 || {
+        echo "swift test failed" > "$RUN_DIR/gate-note.txt"; return 1; }
     if [ -x "$WT/scripts/verify-narration.sh" ]; then
         ( cd "$WT" && ./scripts/verify-narration.sh ) > "$RUN_DIR/gate-narration.log" 2>&1 || {
             echo "scripts/verify-narration.sh failed" > "$RUN_DIR/gate-note.txt"; return 1; }
@@ -1373,7 +1376,7 @@ run_gate() {
     return $rc
 }
 
-log "gate: check-architecture.py + swift build + verify-narration.sh"
+log "gate: check-architecture.py + swift build + swift test + verify-narration.sh"
 run_gate
 GATE_RC=$?
 
@@ -1386,7 +1389,7 @@ if [ "$GATE_RC" -ne 0 ] && [ "$AGENT_LEASH_FIRED" = "0" ] && [ "$REMAINING" -gt 
     {
         printf 'The verification gate failed: %s\n\n' "$GATE_NOTE"
         printf 'Fix it and commit. Output follows (last 100 lines).\n\n```\n'
-        tail -n 100 "$RUN_DIR/gate-architecture.log" "$RUN_DIR/gate-build.log" "$RUN_DIR/gate-narration.log" 2>/dev/null
+        tail -n 100 "$RUN_DIR/gate-architecture.log" "$RUN_DIR/gate-build.log" "$RUN_DIR/gate-test.log" "$RUN_DIR/gate-narration.log" 2>/dev/null
         printf '\n```\n'
     } > "$RUN_DIR/retry.md"
     run_leashed "$REMAINING" "$RUN_DIR/leash-fired" agent_resume

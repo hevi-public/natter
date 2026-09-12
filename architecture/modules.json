@@ -29,5 +29,7 @@
   "legacyV5": ["SpeechChatCore", "speechtest", "SpeechChatApp", "LayoutLoopProbe"],
   "testSupport": "NatterTestSupport",
   "unsafeFlagsAllowed": ["speechtest", "SpeechChatApp"],
-  "testExtra": {}
+  "testExtra": {
+    "NatterCharacterizationTests": ["SpeechChatCore", "SpeechChatApp"]
+  }
 }

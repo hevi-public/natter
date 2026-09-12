@@ -885,7 +885,7 @@ public actor ChatEngine {
     /// (audited against a real trace).
     private static let fillerWords: Set<String> = ["uh", "um", "uhm", "erm", "er", "eh", "ah"]
 
-    private static func dedupWords(_ text: String) -> [String] {
+    static func dedupWords(_ text: String) -> [String] {
         text.lowercased()
             .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
             .map(String.init)
@@ -899,9 +899,17 @@ public actor ChatEngine {
     /// recognizer re-delivering that audio — extended or slightly re-worded —
     /// so it replaces the segment.
     private func appendFinalDeduped(_ text: String) {
+        finals = Self.dedupMerge(finals, appending: text)
+    }
+
+    /// The pure half of `appendFinalDeduped`: `finals` with `text` merged in
+    /// (replacing, dropping or appending). Static so it can be pinned by a
+    /// test without an engine.
+    static func dedupMerge(_ finals: [String], appending text: String) -> [String] {
+        var finals = finals
         guard let last = finals.last else {
             finals.append(text)
-            return
+            return finals
         }
         let lastWords = Self.dedupWords(last)
         let newWords = Self.dedupWords(text)
@@ -922,6 +930,7 @@ public actor ChatEngine {
         } else {
             finals.append(text)
         }
+        return finals
     }
 
     /// Tears everything down; safe to call more than once. Returns the
@@ -2356,7 +2365,7 @@ public actor ChatEngine {
         "cool", "nice", "alright", "exactly", "true", "interesting", "wow",
     ]
 
-    private static func isBackchannel(_ text: String) -> Bool {
+    static func isBackchannel(_ text: String) -> Bool {
         backchannels.contains(dedupNormalize(text))
     }
 
