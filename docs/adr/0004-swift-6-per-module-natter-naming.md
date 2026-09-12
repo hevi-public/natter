@@ -1,0 +1,31 @@
+---
+status: accepted
+date: 2026-09-12
+deciders: Hevi, with Claude
+---
+# 0004. Swift 6 language mode per new module; legacy stays in Swift 5 until migrated; `Natter*` naming, legacy renamed last
+
+## Context
+
+Every current target is pinned to `.swiftLanguageMode(.v5)`, so `Sendable` and isolation are not compiler-checked; invariants are enforced by comments with hazard ids and hand-rolled locks (`LockedBox`, `GateFlag`, `Epoch`). The toolchain is Swift 6.2.3 with tools-version 6.2. The product, bundle id, Application Support folder and executable are all still called `SpeechChat*`/`speechtest`, while the project is Natter.
+
+Flipping the whole package to Swift 6 at once would surface hundreds of diagnostics in a 2,830-line actor that is about to be dismantled anyway — work that would be thrown away.
+
+## Decision
+
+1. Every new `Natter*` module and every test target is `.swiftLanguageMode(.v6)` with `.treatAllWarnings(as: .error)`. A warning-free Swift 6 module is the highest-signal lint available and it is binary, so it belongs in the gate.
+2. Legacy targets (`SpeechChatCore`, `SpeechChatApp`, `speechtest`, `LayoutLoopProbe`) stay in Swift 5 until their contents have migrated. `architecture/modules.json` lists them in a `legacyV5` allowlist that the check requires to shrink: a listed target that no longer exists fails the check, and so does any v5 target not on the list.
+3. New modules take `Natter*` names. The legacy product names, bundle id and Application Support folder are renamed in a final phase with a data migration (copy, not move; old folder kept one release), in its own PR so it reverts alone.
+4. Budget for escape hatches: one `@unchecked Sendable` in the agent (process session), one unsafe capture in audio (the tap), one `NSSound` box in cues. Anything beyond is a review finding, and none is silenced without a comment.
+
+## Alternatives rejected
+
+- **Flip everything to Swift 6 now.** Rejected: the diagnostics land in code that is being deleted, and the fixes would have to be redone in the new modules.
+- **Stay in Swift 5 throughout and flip at the end.** Rejected because the compile-time checks are the point of moving code — the expected errors when moving `ClaudeStream` (captured `var buffer`), `TTSWorker` (`Process`) and `Earcons` (`NSSound` box) are real concurrency fixes that should happen as the code moves, while its incident comments are in hand.
+- **Rename to `Natter` first.** Rejected: a bundle-id change is a new TCC identity (the mic prompt reappears) and the Application Support move needs a migration; doing that before the code is stable means doing it twice. Renaming last also keeps `make-app.sh`, the probes and `permission_driver.py` untouched until one deliberate PR.
+
+## Consequences
+
+- Two language modes coexist in one package for the duration of the migration; the architecture check, not a reviewer, tracks which is which.
+- `scripts/check-architecture.py` fails on any `Natter*` target that is not v6, on `unsafeFlags` outside the listed executables, and on a product depending on `NatterTestSupport`.
+- Environment variables `SPEECHCHAT_*` are read alongside `NATTER_*` for one release after the rename.

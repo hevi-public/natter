@@ -1,0 +1,48 @@
+# Architecture decision records
+
+An ADR is a decision with its alternatives and its reasoning, dated. It records *why*, so the decision is not re-litigated three sessions later and so the thinking can be re-entered months later (the context-reinstatement argument in the vault's `CLAUDE.md`, 2026-08-29).
+
+ADRs carry **no "verified against source" stamp**. Reasoning does not rot; only claims about current behaviour do, and those belong in tests, invariant cards and module READMEs — not here. If an ADR must mention what the code does today, it dates the claim and says how it was established, per `CONVENTIONS.md` §1.
+
+## Format
+
+File: `docs/adr/NNNN-slug.md`, numbered in order of acceptance.
+
+```markdown
+---
+status: proposed | accepted | superseded-by: NNNN
+date: YYYY-MM-DD
+deciders: who decided (people first; "with Claude" when an agent drafted it)
+---
+# NNNN. Title as a decision, not a topic
+
+## Context
+What prompted this — the observation, the bug, the roadmap item. Cite vault notes and issue numbers.
+
+## Decision
+What was decided, in one or two paragraphs.
+
+## Alternatives rejected
+Each alternative, and the reason it lost. This section is the one people come back for.
+
+## Consequences
+What follows — including the costs and what is now harder.
+```
+
+A superseded ADR is never edited or deleted; its `status` changes to `superseded-by: NNNN` and the new ADR's Context says what changed.
+
+## Index
+
+| # | Title | Status | Date |
+|---|---|---|---|
+| [0001](0001-client-server-seam-text-not-audio.md) | Re-architect along the client/server seam; the protocol carries text and events, never audio | accepted | 2026-09-12 |
+| [0002](0002-module-structure-first-then-staged-migration.md) | Lay out the module structure first, then migrate in stages | accepted | 2026-09-12 |
+| [0003](0003-in-process-transport-first.md) | In-process transport first; both sides on one executor at the pivot; network transport later | accepted | 2026-09-12 |
+| [0004](0004-swift-6-per-module-natter-naming.md) | Swift 6 language mode per new module; legacy stays in Swift 5 until migrated; `Natter*` naming, legacy renamed last | accepted | 2026-09-12 |
+| [0005](0005-swift-testing-over-xctest.md) | swift-testing over XCTest | accepted | 2026-09-12 |
+| [0006](0006-typed-flight-recorder-per-session-jsonl.md) | Typed flight recorder with per-session JSONL files; legacy prose sink kept byte-identical until the probes read JSONL | accepted | 2026-09-12 |
+| [0007](0007-quality-ratchet-not-thresholds.md) | Quality ratchet, not thresholds; measure mechanically, judge conversationally | accepted | 2026-09-12 |
+| [0008](0008-three-sources-invariant-cards.md) | Three sources of truth; invariant cards replace rationale comments | accepted | 2026-09-12 |
+| [0009](0009-conversation-is-a-reducer-hosted-by-session-server.md) | Conversation is a pure reducer hosted by `SessionServer`, not its own actor | accepted | 2026-09-12 |
+| [0010](0010-approvals-deterministic-announcement-decision-identity.md) | Approvals: deterministic announcement produced server-side only; no decision without a `DecisionInput`; spoken answers only from the audio-lease holder | accepted | 2026-09-12 |
+| [0011](0011-config-split-device-vs-conversation.md) | Config split: per-device `ClientAudioConfig` vs per-conversation `ConversationConfig` | proposed | 2026-09-12 |

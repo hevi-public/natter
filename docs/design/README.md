@@ -1,0 +1,9 @@
+# Design documents
+
+Produced in the owner's planning session of 2026-09-12 and copied here by PR 0.8. They record the design as it stood that day; line references inside them are to the tree at `f396a1a`. Where a later ADR corrects a design document, the document is left as written and the ADR is the correction (see `docs/adr/README.md`).
+
+| Document | What it is | Date |
+|---|---|---|
+| [2026-09-12-rearchitecture-plan.md](2026-09-12-rearchitecture-plan.md) | The approved plan: context, target module map and dependency rules, the protocol, where each `ChatEngine` responsibility goes, verification infrastructure, the ~45-PR migration sequence in nine phases, decisions taken in the plan (§5, flagged for owner review), risks. The authoritative document where the other two disagree with it. | 2026-09-12 |
+| [2026-09-12-target-architecture.md](2026-09-12-target-architecture.md) | The full target architecture the plan condenses: per-module responsibilities, the allowed dependency graph, the wire protocol message by message, key type designs (`AgentHarness`, conversation state machine, audio lease, approvals, clock, artifacts, recorder), the concurrency model per module, extension points. Note: §D.2/§E.1 describe `actor Conversation`; superseded by ADR 0009 (reducer hosted by `SessionServer`). | 2026-09-12 |
+| [2026-09-12-verification-and-auditability.md](2026-09-12-verification-and-auditability.md) | Verification, observability and auditability design: swift-testing layout and fakes, characterization and security tests, the typed flight recorder and its sinks, architecture enforcement, the quality ratchet, documentation architecture (ADRs, invariant cards, stamped READMEs), generated views, CI, and the 13-question security review checklist (§7, copied to `docs/SECURITY-REVIEW-CHECKLIST.md`). Note: its CI table uses a `--skip-tag` flag that `swift test` on Swift 6.2.3 does not have; see the comments in `.github/workflows/ci.yml`. | 2026-09-12 |

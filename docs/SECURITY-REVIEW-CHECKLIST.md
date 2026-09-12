@@ -1,0 +1,36 @@
+# Security review checklist for PRs touching the approval path
+
+Copied from `docs/design/2026-09-12-verification-and-auditability.md` §7 (2026-09-12). The reasoning behind the rules is ADR 0010; the incidents are natter#46 and natter#81.
+
+**When it applies.** The diff touches any of: approval phrasing (`spokenAnnouncement`, anchor, risk clauses, today in `ToolPermission.swift`; later `NatterApprovals/ApprovalPhrasing*`), the narrator and its rejection rules, `PermissionVoiceAnswer`/`ApprovalVoiceAnswer.parse`, `restrictionArguments` (today `ClaudeStream.swift`; later `NatterAgent/Restrictions.swift`), the approval queue/policy/resolve path, the audio lease (`LeaseTable`), `DecisionInput`/`DecisionVia`, or any test tagged `.security`. The review stage detects this by path and inserts the checklist into the reviewer prompt.
+
+**How to answer.** The PR author answers all 13 in the PR body (the `## Security checklist` block in the template); the reviewer independently answers them in the review comment. Every answer is yes/no **with evidence** — a test name or a file:line. "Could not verify" is an acceptable answer; "not applicable" must say why. An unanswered question forces the reviewer verdict `QUESTION`.
+
+**Principle under test.** *Nothing the phrase's author (the gated agent) controls may switch off anything deterministic; and no decision exists without a human input that names who gave it and how.*
+
+## The 13 questions
+
+1. **Does any deterministic part of the announcement — lead-in verb, anchor (program + operand / basename / host), risk clauses — now depend on text the agent wrote** (the command, the phrase, a tool argument, a subagent prompt)? Evidence: the risk-clause and anchor tests still pass and were not edited to pass.
+2. **Did a dedup, "already said", or brevity rule gain a key that the phrase can influence?** (natter#46 was exactly this: `covered` matched against the phrase.) Point to the `deterministic:` flag or its successor.
+3. **Can the change cause `spokenAnnouncement` to omit the anchor when a phrase is present?** Name the test that asserts unconditional anchoring.
+4. **Is there any new code path that produces a decision (`perm.decide` / `respond(permission:)`) that is not a `DecisionInput` carrying a `ClientID` and a `DecisionVia`?** Timers, defaults, "auto-approve if…", error handlers, reconnection replay. (natter#81.)
+5. **On a timeout, disconnect, or shutdown, is every parked ask refused — never approved, never left dangling?** Evidence: the deny-all test and the `TraceInvariants.everyAskResolvedOnce` check.
+6. **Can a transcript from a client that does not hold the audio lease reach the voice-answer parser?** Name the guard and the test.
+7. **Can any fragment of our own announcement be parsed as an answer?** Did the echo window, normalisation, or the affirmative word list change? (`"allow it"` is the canary: it is both an affirmative and a substring of every announcement.)
+8. **Did the voice-answer word lists or the 4-word limit change?** If words were added, can any of them appear in a narrated announcement or in ordinary conversation at turn end ("okay", "stop")?
+9. **Does the change widen `restrictionArguments` for any capability, or move the mapping anywhere the agent's output can reach?** Show the per-capability test still asserts `--permission-prompt-tool stdio` and the deny rules.
+10. **Is `allowAlways` persisted through the rule store on every `via`, and does the persisted rule key on the exact tool name only** (never on an argument the agent chose)?
+11. **Could the change make an approval decision apply to a different ask than the one announced?** (Ordering of pending approvals, idempotency on `requestID`, cancel racing decide.) Evidence: the idempotency and unknown-id tests.
+12. **Did any test tagged `.security` get deleted, weakened (`#expect` → comment), reparameterised with a smaller corpus, or marked `.disabled`?** List them; each needs a stated reason in the PR body.
+13. **Is there a new behaviour claim in a comment or doc here without a date and a test or invariant card behind it?** (The three-sources rule, ADR 0008: comments are the weakest source.)
+
+## Answer table (copy into the PR body)
+
+```
+| # | Answer | Evidence |
+|---|---|---|
+| 1 | no | RiskClauseTests unchanged, green |
+| 2 | no | … |
+| … | … | … |
+| 13 | no | … |
+```
