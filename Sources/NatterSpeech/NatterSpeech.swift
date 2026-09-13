@@ -7,9 +7,12 @@
 /// with the double epoch check, parameterised so it needs no `NatterAudio`
 /// import — PR 4.2); `TTSEngine` (the enum replacing
 /// `"kokoro"|"qwen"|"apple"`, PR 4.4 — `ConversationConfigSnapshot` on disk
-/// still stores the bare String, decoding an unrecognised one to `.kokoro`).
-/// Still to come: `LocalVoiceProvisioner` (venv provisioning as an
-/// `AsyncThrowingStream`, PR 4.5).
+/// still stores the bare String, decoding an unrecognised one to `.kokoro`);
+/// `LocalVoiceProvisioner` (the venv provisioning decision logic —
+/// resolve/toolchain-check/provision/verify — as an
+/// `AsyncThrowingStream<InstallProgress>`, PR 4.5; `ChatEngine` keeps the
+/// actor-only effects: the abort check, trace lines, transcript notices, and
+/// published status).
 ///
 /// Holds since PR 0.6: the `SpeechSource` and `Synthesizer` protocols with
 /// `NullSpeechSource` and `NullSynthesizer` (headless runs). The live

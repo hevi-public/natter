@@ -781,51 +781,43 @@ public actor ChatEngine {
     /// it if it does not. Blocking rather than falling back to the `apple`
     /// voice: a silently substituted voice reads as a bug, and the wait is
     /// once per machine.
+    ///
+    /// The decision logic (resolve → toolchain check → provision → verify)
+    /// moved to `NatterSpeech.LocalVoiceProvisioner.ensureInstalled()` in PR
+    /// 4.5 (plan §3 Phase 4); this loop supplies what only the actor can —
+    /// the abort check between frames, the trace lines, the transcript
+    /// notice (the command goes there because the status capsule is one
+    /// truncating line), and the published status.
     private func ensureLocalVoicesInstalled(_ gen: Int) async throws {
         guard config.ttsEngine != .apple else { return }
-        switch VenvSetup.resolve() {
-        case .ready:
-            return
-        case .incomplete(let python, isManaged: false):
-            // Someone else's venv (a checkout's, or SPEECHCHAT_VENV): say what
-            // is wrong with it, never write to it. The command goes in a notice
-            // because the status capsule is one truncating line.
-            appendNotice("The venv at \(python) is missing voice packages:\n"
-                + VenvSetup.manualInstall(python: python))
-            throw CLIError("the venv at \(python) is missing voice packages — see the note above")
-        case .incomplete, .missing:
-            break
+        do {
+            for try await progress in LocalVoiceProvisioner.ensureInstalled() {
+                switch progress {
+                case .alreadyInstalled:
+                    return
+                case .starting:
+                    log("local voices: no usable venv, provisioning \(VenvSetup.managedVenv.path)")
+                    appendNotice("Setting up the local voices — a one-time download of about a gigabyte. "
+                        + "The conversation starts as soon as it finishes.")
+                    status = .installing("Setting up local voices…")
+                    flushSnapshotIfDirty()
+                case .step(let line):
+                    try checkStillStarting(gen)
+                    log("venv: \(line)")
+                    status = .installing("Setting up local voices — \(Self.abbreviate(line))")
+                    flushSnapshotIfDirty()
+                case .finished:
+                    try checkStillStarting(gen)
+                    log("local voices: ready")
+                    appendNotice("Local voices are ready.")
+                    status = .starting
+                    flushSnapshotIfDirty()
+                }
+            }
+        } catch let failure as LocalVoiceProvisioner.InstallFailure {
+            if let notice = failure.notice { appendNotice(notice) }
+            throw CLIError(failure.message)
         }
-        // Checked before the notice below promises a download: with nothing to
-        // build a venv with, "setting up…" followed by a failure is a worse
-        // story than the instructions on their own.
-        guard VenvSetup.findToolchain() != nil else {
-            appendNotice(VenvSetup.toolchainGuidance)
-            throw CLIError("local voices cannot be set up on this Mac — see the note above")
-        }
-        log("local voices: no usable venv, provisioning \(VenvSetup.managedVenv.path)")
-        appendNotice("Setting up the local voices — a one-time download of about a gigabyte. "
-            + "The conversation starts as soon as it finishes.")
-        status = .installing("Setting up local voices…")
-        flushSnapshotIfDirty()
-        for try await line in VenvSetup.provision() {
-            try checkStillStarting(gen)
-            log("venv: \(line)")
-            status = .installing("Setting up local voices — \(Self.abbreviate(line))")
-            flushSnapshotIfDirty()
-        }
-        try checkStillStarting(gen)
-        // Cancelling the consuming task ends the stream *normally* rather than
-        // throwing, so "the loop ended" is not proof the install finished —
-        // and an aborted install has just deleted its own half-built venv.
-        // Ask the disk instead of trusting the loop.
-        guard case .ready = VenvSetup.resolve() else {
-            throw CLIError("local voice setup did not finish")
-        }
-        log("local voices: ready")
-        appendNotice("Local voices are ready.")
-        status = .starting
-        flushSnapshotIfDirty()
     }
 
     /// The status capsule is one truncating line, and pip/uv progress lines
