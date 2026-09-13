@@ -8,6 +8,7 @@ import NatterSpeech
 import NatterSupport
 import NatterTrace
 import NatterUtterance
+import NatterVoiceGate
 import Speech
 
 // MARK: - public contract types (see docs/ChatEngineAPI.md)
@@ -412,39 +413,13 @@ public actor ChatEngine {
     private var currentUserTurnID: UUID?
     // Without echo cancellation, transcripts of the bot's own voice keep
     // arriving for a while after playback ends (recognition lags the audio).
+    // Stays here (not NatterVoiceGate): it gates a transcript event, paired
+    // with announcementEcho, and touches no mic-level/threshold math — see
+    // VoiceGate's type doc for the same call on `echoCooldownUntil`.
     private var echoCooldownUntil = Date.distantPast
-    // Noise floor tracked while the bot is silent; used by fast energy barge-in.
-    private var noiseFloor: Float = 0.005
-    private var loudBufferCount = 0
-    /// Last time mic energy exceeded the voice threshold (while not speaking);
-    /// the audio-level end-of-speech signal.
-    private var lastVoiceAt = Date.distantPast
-
-    // End-of-speech calibration state. The voice threshold is derived per
-    // session from levels observed while the recognizer confirms speech,
-    // because absolute constants fail: an earphone-class mic delivers speech
-    // below the old 0.004 minimum (field trace), so the energy signal read
-    // "silent" straight through an utterance.
-    /// Recent mic levels (~12s, timestamped) for the heartbeat's percentile
-    /// stats and for backfilling speech samples when volatile text grows.
-    private var recentLevels: [(at: Date, level: Float)] = []
-    /// Mic levels from just before recognizer-confirmed speech events — i.e.
-    /// while the user was demonstrably talking. Median = speech level.
-    private var speechLevels: [Float] = []
-    /// High-water mark of audio already harvested into `speechLevels`.
-    private var speechSampleWatermark = Date.distantPast
-    /// Volatile growth stamps this a little into the future; the noise-floor
-    /// EMA must not absorb buffers while the user is audibly talking.
-    private var speechSampleUntil = Date.distantPast
-    /// Geometric mean of noise floor and observed speech median; nil until
-    /// enough speech has been sampled (legacy absolute threshold applies).
-    private var calibratedThreshold: Float?
-    /// False when calibration finds speech indistinguishable from the floor
-    /// on this input — the energy signal then carries no endpoint weight.
-    private var energyInformative = true
-    /// Threshold crossings since the last heartbeat (rate diagnostic).
-    private var voiceTripCount = 0
-    private var lastLoggedThreshold: Float = -1
+    /// Noise floor / speech-sample calibration and the two-signal endpoint
+    /// arbiter — moved to NatterVoiceGate as `VoiceGate` in PR 3.3 (plan §3).
+    private var voiceGate = VoiceGate()
 
     /// Mic gate for push-to-talk / toggle: when closed, the tap drops buffers
     /// before STT and level metering (read on the audio thread, flipped on
@@ -1067,10 +1042,7 @@ public actor ChatEngine {
             log("audio restarted after config change (rate=\(rate))")
             // A different input device measures differently — the collected
             // speech samples and threshold no longer describe this mic.
-            speechLevels.removeAll()
-            calibratedThreshold = nil
-            energyInformative = true
-            lastLoggedThreshold = -1
+            voiceGate.resetCalibration()
             log("calibration reset (input device changed)")
             if config.auditoryCues { cues.play(.session(.recovered)) }
         } catch {
@@ -1144,15 +1116,15 @@ public actor ChatEngine {
         utteranceAssembler.lastSentUtterance = ""
         utteranceAssembler.lastSentFinals.removeAll()
         partialText = ""
-        recentLevels.removeAll()
-        speechLevels.removeAll()
-        speechSampleUntil = .distantPast
-        speechSampleWatermark = .distantPast
-        calibratedThreshold = nil
-        energyInformative = true
-        voiceTripCount = 0
-        lastLoggedThreshold = -1
-        lastVoiceAt = .distantPast
+        voiceGate.recentLevels.removeAll()
+        voiceGate.speechLevels.removeAll()
+        voiceGate.speechSampleUntil = .distantPast
+        voiceGate.speechSampleWatermark = .distantPast
+        voiceGate.calibratedThreshold = nil
+        voiceGate.energyInformative = true
+        voiceGate.voiceTripCount = 0
+        voiceGate.lastLoggedThreshold = -1
+        voiceGate.lastVoiceAt = .distantPast
         micGate.set(true)
         micArmed = true
         micOpen = true
@@ -1346,70 +1318,28 @@ public actor ChatEngine {
             let accumulation = utteranceAssembler.accumulate(
                 text: text, isFinal: isFinal, inTurn: inTurn, now: clock.now)
             if accumulation.activityBumped, !isFinal {
-                // Growing volatile text = the recognizer heard words in the
-                // last second or so (it lags the audio). Harvest that stretch
-                // of mic levels as speech samples for threshold calibration —
-                // backfilled from the ring, because the recognizer delivers
-                // volatiles in bursts with multi-second freezes mid-speech
-                // (field trace), so a forward-looking window starves.
-                speechSampleUntil = clock.now.addingTimeInterval(0.5)
-                let cutoff = max(speechSampleWatermark, clock.now.addingTimeInterval(-1.0))
-                for entry in recentLevels where entry.at > cutoff {
-                    speechLevels.append(entry.level)
-                }
-                speechSampleWatermark = clock.now
-                if speechLevels.count > 400 { speechLevels.removeFirst(speechLevels.count - 400) }
+                // Speech-sample harvesting moved to NatterVoiceGate as
+                // `VoiceGate.harvestSpeechSample` in PR 3.3 (plan §3).
+                voiceGate.harvestSpeechSample(now: clock.now)
             }
             if let partialPreview = accumulation.partialPreview {
                 partialText = partialPreview
             }
 
         case .micLevel(let level):
-            if !speaking {
-                recentLevels.append((clock.now, level))
-                if recentLevels.count > 150 { recentLevels.removeFirst(recentLevels.count - 150) }
-                let inSpeech = clock.now < speechSampleUntil
-                let threshold = currentVoiceThreshold()
-                // Slow-moving average of ambient level while the bot is quiet —
-                // only from quiet buffers, and never while the recognizer says
-                // the user is talking: on a quiet mic speech runs below any
-                // absolute constant and would get absorbed into the floor,
-                // dragging the calibrated threshold up after it.
-                if !inSpeech, level < max(noiseFloor * 2, threshold * 0.5) {
-                    noiseFloor = noiseFloor * 0.95 + level * 0.05
-                }
-                // Voice-activity timestamp: the audio-level silence signal for
-                // endpointing (arbitrated against the text-settled signal in
-                // the tick case — neither signal alone is trustworthy).
-                if level > threshold {
-                    lastVoiceAt = clock.now
-                    voiceTripCount += 1
-                }
-                loudBufferCount = 0
-            } else if bargeInMode.allowsEnergyInterrupt, aecActive, energyInformative {
-                // Fast barge-in: sustained energy well above the noise floor
-                // while the bot talks means the user is speaking — stop now
-                // instead of waiting ~1.5s for the recognizer to produce text.
-                // Gated on calibration: on a quiet mic the bot's own playback
-                // residue (~0.008) measures far ABOVE the user's speech
-                // (~0.001), and the residue was cancelling every reply in a
-                // continuation loop (field trace, "same line came through
-                // four times"). Uninformative energy = no energy barge-in
-                // (text barge-in still works); a calibrated threshold raises
-                // the bar proportionally.
-                let bargeThreshold = max(noiseFloor * 6, 0.006, (calibratedThreshold ?? 0) * 4)
-                if level > bargeThreshold {
-                    loudBufferCount += 1
-                    if loudBufferCount >= 4 {  // ~350ms of sustained sound
-                        loudBufferCount = 0
-                        if isContinuation() {
-                            continueUtterance(cause: "energy lvl=\(fmt4(level)) floor=\(fmt4(noiseFloor))")
-                        } else {
-                            bargeIn(cause: "energy lvl=\(fmt4(level)) floor=\(fmt4(noiseFloor))")
-                        }
-                    }
-                } else if loudBufferCount > 0 {
-                    loudBufferCount -= 1
+            // The `.micLevel` handler and the energy barge-in decision moved
+            // to NatterVoiceGate as `VoiceGate.ingest` in PR 3.3 (plan §3);
+            // the decision itself (barge-in vs continuation) needs
+            // `isContinuation()`, which reads utterance/turn state VoiceGate
+            // does not own, so it stays here.
+            let outcome = voiceGate.ingest(
+                level: level, now: clock.now, speaking: speaking,
+                energyInterruptAllowed: bargeInMode.allowsEnergyInterrupt && aecActive)
+            if case .energyTrip(let level, let floor) = outcome {
+                if isContinuation() {
+                    continueUtterance(cause: "energy lvl=\(VoiceGate.fmt4(level)) floor=\(VoiceGate.fmt4(floor))")
+                } else {
+                    bargeIn(cause: "energy lvl=\(VoiceGate.fmt4(level)) floor=\(VoiceGate.fmt4(floor))")
                 }
             }
 
@@ -1440,16 +1370,15 @@ public actor ChatEngine {
             // to fire after it. Cheap and self-limiting — once the mute
             // clears, this stops doing anything.
             if speechMuted { refreshMicGate() }
-            recalibrateVoiceThreshold()
+            if let calibrateLine = voiceGate.recalibrateVoiceThreshold() { log(calibrateLine) }
             // Heartbeat (~10s): proves in traces that the event loop is alive,
             // and carries the mic-level stats calibration runs on (percentiles
             // of recent levels, threshold and its mode, trips since the last
             // heartbeat, speech samples collected).
             if tickCount % 40 == 0 {
-                let vIdleStamp = lastVoiceAt == Date.distantPast ? -1 : clock.now.timeIntervalSince(lastVoiceAt)
-                let sorted = recentLevels.map(\.level).sorted()
-                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(utteranceAssembler.finals.count) vol=\(utteranceAssembler.volatileText.isEmpty ? 0 : 1) tIdle=\(String(format: "%.1f", clock.now.timeIntervalSince(utteranceAssembler.lastActivity))) vIdle=\(String(format: "%.1f", vIdleStamp)) floor=\(fmt4(noiseFloor)) lvl50=\(fmt4(Self.percentile(sorted, 0.5))) lvl95=\(fmt4(Self.percentile(sorted, 0.95))) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) trips=\(voiceTripCount) spN=\(speechLevels.count)]")
-                voiceTripCount = 0
+                let vIdleStamp = voiceGate.lastVoiceAt == Date.distantPast ? -1 : clock.now.timeIntervalSince(voiceGate.lastVoiceAt)
+                let stats = voiceGate.heartbeatStats()
+                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(utteranceAssembler.finals.count) vol=\(utteranceAssembler.volatileText.isEmpty ? 0 : 1) tIdle=\(String(format: "%.1f", clock.now.timeIntervalSince(utteranceAssembler.lastActivity))) vIdle=\(String(format: "%.1f", vIdleStamp)) floor=\(VoiceGate.fmt4(stats.floor)) lvl50=\(VoiceGate.fmt4(stats.lvl50)) lvl95=\(VoiceGate.fmt4(stats.lvl95)) thr=\(VoiceGate.fmt4(stats.threshold))/\(stats.mode) trips=\(stats.trips) spN=\(stats.speechSampleCount)]")
             }
             // "Still waiting on you." Sits ABOVE the guard below on purpose:
             // a parked ask holds the turn open, so `inTurn` is true the whole
@@ -1470,7 +1399,7 @@ public actor ChatEngine {
                 hasPendingApprovals: !pendingApprovals.isEmpty,
                 turnAudioFinishedCount: turnAudioFinishedCount,
                 turnSentenceCount: turnSentenceCount,
-                lastVoiceAt: lastVoiceAt,
+                lastVoiceAt: voiceGate.lastVoiceAt,
                 auditoryCues: config.auditoryCues)))
             guard !speaking, !inTurn else { return }
             // Which modes let silence decide the send, and when, lives on
@@ -1479,28 +1408,21 @@ public actor ChatEngine {
                 // Gated close-flush: send once the recognizer has delivered
                 // the tail of the pre-close audio, or when it has clearly
                 // gone quiet, or at a hard ceiling.
-                if let closeAt = micClosePendingAt {
-                    let sinceClose = clock.now.timeIntervalSince(closeAt)
-                    let sinceTranscript = clock.now.timeIntervalSince(lastTranscriptEventAt)
-                    // Tail flushed: a post-close final followed by a quiet beat.
-                    let tailSettled = lastFinalAt > closeAt && sinceTranscript > 0.35
-                    // Already settled before the close: the last final predates
-                    // the press, no voice was heard after it, and no volatile
-                    // is pending — nothing is still buffered in the recognizer.
-                    let preSettled = lastFinalAt <= closeAt && utteranceAssembler.volatileText.isEmpty
-                        && lastVoiceAt <= lastFinalAt && sinceClose > 0.6
-                    // Recognizer went quiet without finalizing (its output can
-                    // simply stop mid-utterance, field trace): don't hold the
-                    // user's send hostage — promote what we have; a straggler
-                    // final later runs the gated-tail repair.
-                    let tailQuiet = sinceClose > 0.8 && sinceTranscript > 1.5
-                    if tailSettled {
+                // Gated close-flush decision moved to NatterVoiceGate as
+                // `VoiceGate.gatedFlushDecision` in PR 3.3 (plan §3); the
+                // reason strings (with their timings) are still built here.
+                if let closeAt = micClosePendingAt,
+                   let decision = voiceGate.gatedFlushDecision(
+                       now: clock.now, closeAt: closeAt, lastTranscriptEventAt: lastTranscriptEventAt,
+                       lastFinalAt: lastFinalAt, volatileTextEmpty: utteranceAssembler.volatileText.isEmpty) {
+                    switch decision {
+                    case .tailSettled(let sinceClose):
                         flushGatedSend(reason: "tail settled \(String(format: "%.2f", sinceClose))s after close")
-                    } else if preSettled {
+                    case .preSettled:
                         flushGatedSend(reason: "pre-settled before close")
-                    } else if tailQuiet {
+                    case .tailQuiet(let sinceClose):
                         flushGatedSend(reason: "recognizer quiet \(String(format: "%.2f", sinceClose))s after close")
-                    } else if sinceClose > 4.5 {
+                    case .ceiling(let sinceClose):
                         flushGatedSend(reason: "ceiling (\(String(format: "%.2f", sinceClose))s after close)")
                     }
                 }
@@ -1512,43 +1434,38 @@ public actor ChatEngine {
             // straight through the utterance, and sends fired 60ms after a
             // final (field trace). Requiring agreement makes a stuck-idle
             // signal harmless — it simply defers to the other.
-            // Energy's veto has a horizon, though: while the recognizer has
-            // produced text recently, the sound energy hears is corroborated
-            // as speech and the veto holds through recognizer stalls (bursty
-            // volatile delivery freezes 3-4s mid-speech, field trace). Once
-            // NO text has changed for voiceTrustSeconds, whatever keeps
-            // tripping the threshold isn't producing words — presume
-            // non-speech room noise and release the send rather than hold
-            // accumulated finals hostage forever. Uninformative energy
-            // (never tripped, or flagged by calibration) never vetoes.
+            // Endpoint decision (both-signals-agree, energy's trust horizon)
+            // moved to NatterVoiceGate as `VoiceGate.endpointDecision` in PR
+            // 3.3 (plan §3) — see its doc for the full reasoning.
             let textIdle = clock.now.timeIntervalSince(utteranceAssembler.lastActivity)
-            let voiceIdle = lastVoiceAt == Date.distantPast
-                ? Double.infinity : clock.now.timeIntervalSince(lastVoiceAt)
-            let voiceQuiet = voiceIdle > requiredPauseSeconds()
-            let voiceOverruled = textIdle > Self.voiceTrustSeconds
-            let vStr = voiceIdle == .infinity ? "inf" : String(format: "%.2f", voiceIdle)
-            guard textIdle > requiredPauseSeconds(),
-                  !energyInformative || voiceQuiet || voiceOverruled else {
+            let requiredPause = VoiceGate.requiredPauseSeconds(
+                finals: utteranceAssembler.finals, pauseSeconds: config.pauseSeconds)
+            let decision = voiceGate.endpointDecision(
+                now: clock.now, textIdle: textIdle, requiredPauseSeconds: requiredPause)
+            switch decision {
+            case .hold(let voiceIdle):
                 // Something is accumulated but the endpoint is holding —
                 // log why (rate-limited) so "it didn't send" is diagnosable
                 // from the trace, not guesses.
                 if !utteranceAssembler.finals.isEmpty || !utteranceAssembler.volatileText.isEmpty,
                    clock.now.timeIntervalSince(lastHoldLogAt) > 2.0 {
                     lastHoldLogAt = clock.now
-                    log("endpoint hold [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) fin=\(utteranceAssembler.finals.count) vol=\(utteranceAssembler.volatileText.isEmpty ? 0 : 1)]")
+                    let vStr = voiceIdle == .infinity ? "inf" : String(format: "%.2f", voiceIdle)
+                    log("endpoint hold [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(VoiceGate.fmt4(voiceGate.currentVoiceThreshold()))/\(voiceGate.thresholdMode()) fin=\(utteranceAssembler.finals.count) vol=\(utteranceAssembler.volatileText.isEmpty ? 0 : 1)]")
                 }
                 return
+            case .fire(let via, let voiceIdle):
+                guard !utteranceAssembler.finals.isEmpty || !utteranceAssembler.volatileText.isEmpty else { return }
+                let vStr = voiceIdle == .infinity ? "inf" : String(format: "%.2f", voiceIdle)
+                log("endpoint fire [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(VoiceGate.fmt4(voiceGate.currentVoiceThreshold()))/\(voiceGate.thresholdMode()) via=\(via)]")
+                // Promote the hanging volatile through the dedup gate (a raw
+                // append here welded duplicates in, per the field trace).
+                guard let taken = utteranceAssembler.promoteAndTake() else { return }
+                if let promoted = taken.promotedVolatile {
+                    log("PROMOTE volatile at endpoint: \(String(promoted.prefix(60)))")
+                }
+                sendUtterance(taken.utterance, segments: taken.segments)
             }
-            guard !utteranceAssembler.finals.isEmpty || !utteranceAssembler.volatileText.isEmpty else { return }
-            let via = !energyInformative ? "textonly" : (voiceQuiet ? "both" : "overrule")
-            log("endpoint fire [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) via=\(via)]")
-            // Promote the hanging volatile through the dedup gate (a raw
-            // append here welded duplicates in, per the field trace).
-            guard let taken = utteranceAssembler.promoteAndTake() else { return }
-            if let promoted = taken.promotedVolatile {
-                log("PROMOTE volatile at endpoint: \(String(promoted.prefix(60)))")
-            }
-            sendUtterance(taken.utterance, segments: taken.segments)
 
         case .forceSend:
             guard !inTurn, !speaking else { return }
@@ -1872,66 +1789,10 @@ public actor ChatEngine {
     // backchannels/isBackchannel moved to NatterUtterance as
     // `UtteranceAssembler.isBackchannel` in PR 3.2 (plan §3).
 
-    // MARK: end-of-speech signal calibration
-
-    /// How long energy may veto the send after the last text change. Within
-    /// this window, threshold trips are treated as the user's voice (the
-    /// recognizer corroborated speech recently — it just delivers volatiles
-    /// in bursts with multi-second freezes). Beyond it, trips with no words
-    /// to show for them are presumed non-speech room noise, and the send is
-    /// released: noise costs bounded latency, never starvation (the "never
-    /// sends under game audio" field symptom).
-    private static let voiceTrustSeconds = 6.0
-
-    private func currentVoiceThreshold() -> Float {
-        calibratedThreshold ?? max(noiseFloor * 3, 0.004)
-    }
-
-    /// "cal" = calibrated from observed speech, "leg" = legacy absolute
-    /// formula (not enough speech sampled yet), "off" = energy declared
-    /// uninformative (speech indistinguishable from the floor on this input).
-    private func thresholdMode() -> String {
-        energyInformative ? (calibratedThreshold != nil ? "cal" : "leg") : "off"
-    }
-
-    /// Re-derives the voice threshold from observed speech levels: the
-    /// geometric mean of the noise floor and the speech median sits
-    /// proportionally between them however quiet the mic is. (The fixed
-    /// 0.004 minimum sat ABOVE this user's speech, so energy never tripped
-    /// while they talked.) When speech is indistinguishable from the floor,
-    /// the energy signal is declared uninformative and endpointing runs on
-    /// text idle alone until the picture changes.
-    private func recalibrateVoiceThreshold() {
-        guard speechLevels.count >= 60 else { return }
-        let median = speechLevels.sorted()[speechLevels.count / 2]
-        let informative = median > noiseFloor * 2
-        let flipped = informative != energyInformative
-        energyInformative = informative
-        guard informative else {
-            calibratedThreshold = nil
-            if flipped {
-                lastLoggedThreshold = -1
-                log("CALIBRATE energy uninformative (speechMedian=\(fmt4(median)) floor=\(fmt4(noiseFloor))) — text-idle endpointing only")
-            }
-            return
-        }
-        let threshold = max(sqrt(noiseFloor * median), noiseFloor * 1.5)
-        calibratedThreshold = threshold
-        if flipped || lastLoggedThreshold <= 0 || threshold > lastLoggedThreshold * 1.25
-            || threshold < lastLoggedThreshold * 0.8 {
-            lastLoggedThreshold = threshold
-            log("CALIBRATE thr=\(fmt4(threshold)) floor=\(fmt4(noiseFloor)) speechMedian=\(fmt4(median)) n=\(speechLevels.count)")
-        }
-    }
-
-    private static func percentile(_ sorted: [Float], _ p: Double) -> Float {
-        guard !sorted.isEmpty else { return 0 }
-        return sorted[min(sorted.count - 1, Int(Double(sorted.count) * p))]
-    }
-
-    private func fmt4(_ value: Float) -> String {
-        String(format: "%.4f", value)
-    }
+    // End-of-speech signal calibration (voiceTrustSeconds,
+    // currentVoiceThreshold, thresholdMode, recalibrateVoiceThreshold,
+    // percentile, fmt4) moved to NatterVoiceGate as `VoiceGate` in PR 3.3
+    // (plan §3); call sites use `voiceGate.*`/`VoiceGate.*`.
 
     // MARK: conversation helpers (ported from the CLI event loop)
 
@@ -2027,38 +1888,9 @@ public actor ChatEngine {
         if running { status = .listening }
     }
 
-    /// The silence needed before the accumulated speech is sent, scaled by how
-    /// finished the utterance sounds: a trailing connective or filler word
-    /// ("and", "uh", "you know", a comma) means the speaker is collecting
-    /// their thoughts, so wait much longer; no terminal punctuation waits a
-    /// little longer; a completed sentence sends at the configured pause.
-    /// Smart pause DISABLED at the user's request (2026-08-25): the linguistic
-    /// endpointing delayed sends noticeably for their speaking style while the
-    /// transcription-stall bug was being chased. Flip to true to re-enable.
-    private static let smartPauseEnabled = false
-
-    private func requiredPauseSeconds() -> Double {
-        guard Self.smartPauseEnabled else { return config.pauseSeconds }
-        let text = utteranceAssembler.finals.joined(separator: " ").trimmingCharacters(in: .whitespaces).lowercased()
-        guard !text.isEmpty else { return config.pauseSeconds }
-        if text.hasSuffix(",") { return min(config.pauseSeconds * 3, 2.5) }
-        let stripped = text.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?…"))
-        // Connectives and fillers only. Common words that legitimately end
-        // sentences ("that", "is", "the", …) must NOT be here — they delayed
-        // every send for speakers whose sentences end plainly.
-        let danglers = [
-            "and", "but", "or", "so", "because", "like", "uh", "um", "eh",
-            "you know", "i mean", "kind of", "sort of", "also",
-            "if", "when", "could you", "can you",
-        ]
-        if danglers.contains(where: { stripped == $0 || stripped.hasSuffix(" " + $0) }) {
-            return min(config.pauseSeconds * 3, 2.5)
-        }
-        if text.hasSuffix(".") || text.hasSuffix("!") || text.hasSuffix("?") {
-            return config.pauseSeconds
-        }
-        return min(config.pauseSeconds * 2, 1.8)
-    }
+    // requiredPauseSeconds (incl. the disabled smart-pause table) moved to
+    // NatterVoiceGate as `VoiceGate.requiredPauseSeconds` in PR 3.3 (plan §3);
+    // the one call site passes utteranceAssembler.finals/config.pauseSeconds.
 
     // takeUtterance moved to NatterUtterance as `UtteranceAssembler.takeUtterance`
     // in PR 3.2 (plan §3); call sites use `utteranceAssembler.takeUtterance()`.

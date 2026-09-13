@@ -34,13 +34,14 @@ let package = Package(
         // target re-exports each as a `public typealias`
         // (ProtocolReexports.swift). Since PR 3.2 also NatterUtterance, for
         // the `UtteranceAssembler` ChatEngine now holds instead of the dedup/
-        // backchannel/takeUtterance logic inline. Edges listed in
-        // architecture/modules.json.
+        // backchannel/takeUtterance logic inline. Since PR 3.3 also
+        // NatterVoiceGate, for the `VoiceGate` holding calibration and
+        // endpointing. Edges listed in architecture/modules.json.
         .target(
             name: "SpeechChatCore",
             dependencies: [
                 "NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues",
-                "NatterProtocol", "NatterUtterance",
+                "NatterProtocol", "NatterUtterance", "NatterVoiceGate",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
@@ -210,6 +211,19 @@ let package = Package(
         .testTarget(
             name: "NatterUtteranceTests",
             dependencies: ["NatterUtterance", "NatterTestSupport"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterVoiceGate (PR 3.3): percentile, recalibrateVoiceThreshold
+        // (the >=60 samples rule, geometric mean, energyInformative flip),
+        // currentVoiceThreshold's mode selection, and the endpoint arbiter's
+        // four text-idle x voice-quiet/overruled combinations, plus the
+        // gated-flush decision's four reasons — all pure, no clock needed
+        // since every reducer takes `now` explicitly.
+        .testTarget(
+            name: "NatterVoiceGateTests",
+            dependencies: ["NatterVoiceGate", "NatterTestSupport"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
