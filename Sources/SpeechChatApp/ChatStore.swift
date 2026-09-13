@@ -1,5 +1,7 @@
 import Foundation
+import NatterPersistence
 import NatterSpeech
+import NatterSupport
 import SpeechChatCore
 
 /// A persisted config snapshot for a conversation.
@@ -198,55 +200,48 @@ struct Conversation: Identifiable, Codable, Equatable {
 /// Loads/saves the full conversation list as JSON under Application Support.
 /// Writes are debounced (~1s) so a streaming reply doesn't hit disk on every
 /// delta; `saveNow` is available for an immediate flush (e.g. before quit).
+///
+/// A thin wrapper over `NatterPersistence.JSONFileStore` since PR 7.4: the
+/// debounce, the atomic write, the pinned encoder settings and the
+/// tolerate-a-missing-or-corrupt-file policy were written out here, in
+/// `PreferencesStore` and in `PermissionRuleStore` three times over. The file's
+/// LOCATION, including the new `SPEECHCHAT_CONVERSATIONS_FILE` override, is
+/// `NatterSupport.AppSupportLocator`'s.
 @MainActor
 final class ChatStore {
-    private let fileURL: URL
+    private let file: JSONFileStore<[Conversation]>
 
-    init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("SpeechChat", isDirectory: true)
-        self.fileURL = dir.appendingPathComponent("conversations.json")
+    /// `fileURL` is for tests, the same seam and for the same reason as
+    /// `PermissionRuleStore.init(fileURL:)`: a temp file beats `setenv` in a
+    /// process whose other tests read the environment. Production passes nil and
+    /// gets the locator's answer, override included.
+    init(fileURL: URL? = nil) {
+        self.file = JSONFileStore(
+            fileURL: fileURL ?? AppSupportLocator.fromProcessEnvironment().conversationsFile,
+            label: "ChatStore")
     }
 
-    private var saveTask: Task<Void, Never>?
-
     /// Loads persisted conversations, tolerating a missing or corrupt file
-    /// (returns an empty array in either case rather than throwing).
+    /// (returns an empty array in either case rather than throwing). A corrupt
+    /// file now says so on stdout; before PR 7.4 it became an empty chat list
+    /// with no sign anything had gone wrong.
     func load() -> [Conversation] {
-        do {
-            let data = try Data(contentsOf: fileURL)
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            return try decoder.decode([Conversation].self, from: data)
-        } catch {
+        guard let loaded = file.load() else {
+            if let diagnostic = file.lastLoadDiagnostic, diagnostic.isFault {
+                print(diagnostic.message)
+            }
             return []
         }
+        return loaded
     }
 
     /// Schedules a debounced write; a new call within the window resets the timer.
     func scheduleSave(_ conversations: [Conversation]) {
-        saveTask?.cancel()
-        saveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            guard !Task.isCancelled else { return }
-            self?.saveNow(conversations)
-        }
+        file.scheduleSave(conversations)
     }
 
     /// Writes immediately, bypassing the debounce.
     func saveNow(_ conversations: [Conversation]) {
-        saveTask?.cancel()
-        saveTask = nil
-        do {
-            let dir = fileURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(conversations)
-            try data.write(to: fileURL, options: .atomic)
-        } catch {
-            print("ChatStore: failed to save conversations: \(error)")
-        }
+        file.saveNow(conversations)
     }
 }

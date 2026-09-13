@@ -43,10 +43,12 @@ public enum VenvSetup {
     /// python3 on the machine" is never enough on its own.
     static let supportedPythons = ["3.12", "3.11", "3.10"]
 
-    /// The venv this app owns, and the only one it ever writes to.
+    /// The venv this app owns, and the only one it ever writes to. The path is
+    /// `NatterSupport.AppSupportLocator`'s since PR 7.4 — one owner of the
+    /// Application Support folder, so PR 8.3's move (which has to relocate this
+    /// venv and verify it still runs `tts_worker.py`) is a change to one file.
     public static var managedVenv: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("SpeechChat/venv", isDirectory: true)
+        AppSupportLocator(directory: AppSupportLocator.userDomainDirectory).venvDirectory
     }
 
     public static func python(of venv: URL) -> String {

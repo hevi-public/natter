@@ -1,0 +1,92 @@
+import Foundation
+import NatterSupport
+import Testing
+
+/// `AppSupportLocator` is the single owner of the Application Support folder
+/// name and of the three file overrides (plan §1.1). What is worth pinning is
+/// exactly that: the names, the override rule, and the fact that nothing here
+/// reads the process environment on its own — every rule is a function of a
+/// dictionary, which is what lets a test assert it without `setenv`.
+struct AppSupportLocatorTests {
+    private static let directory = URL(fileURLWithPath: "/tmp/app-support-locator", isDirectory: true)
+
+    private static func locator(_ environment: [String: String] = [:]) -> AppSupportLocator {
+        AppSupportLocator(directory: directory, overrides: environment)
+    }
+
+    @Test("with no overrides, every file sits in the one directory under its own name")
+    func defaultNames() {
+        let locator = Self.locator()
+        #expect(locator.conversationsFile.path == "/tmp/app-support-locator/conversations.json")
+        #expect(locator.preferencesFile.path == "/tmp/app-support-locator/preferences.json")
+        #expect(locator.permissionRulesFile.path == "/tmp/app-support-locator/tool-permissions.json")
+        #expect(locator.legacyTraceLogFile.path == "/tmp/app-support-locator/engine-debug.log")
+        #expect(locator.venvDirectory.path == "/tmp/app-support-locator/venv")
+    }
+
+    @Test("each of the three keys redirects its own file and nothing else", arguments: [
+        (AppSupportLocator.conversationsFileKey, "conversations.json"),
+        (AppSupportLocator.preferencesFileKey, "preferences.json"),
+        (AppSupportLocator.permissionRulesFileKey, "tool-permissions.json"),
+    ])
+    func overrideIsPerFile(key: String, defaultName: String) {
+        let locator = Self.locator([key: "/elsewhere/redirected.json"])
+        let paths = [locator.conversationsFile, locator.preferencesFile, locator.permissionRulesFile]
+            .map(\.path)
+        #expect(paths.filter { $0 == "/elsewhere/redirected.json" }.count == 1)
+        #expect(!paths.contains("/tmp/app-support-locator/" + defaultName))
+    }
+
+    /// The rule each store carried separately before PR 7.4: an empty override
+    /// is not a path, and treating it as one wrote to "".
+    @Test("an override set to the empty string is ignored, not treated as a path")
+    func emptyOverrideIgnored() {
+        let locator = Self.locator([
+            AppSupportLocator.conversationsFileKey: "",
+            AppSupportLocator.preferencesFileKey: "",
+            AppSupportLocator.permissionRulesFileKey: "",
+        ])
+        #expect(locator.conversationsFile.path == "/tmp/app-support-locator/conversations.json")
+        #expect(locator.preferencesFile.path == "/tmp/app-support-locator/preferences.json")
+        #expect(locator.permissionRulesFile.path == "/tmp/app-support-locator/tool-permissions.json")
+    }
+
+    /// The venv and the trace log are paths, not overridable files, here: the
+    /// venv is a directory of installed wheels and the log's own override
+    /// (`SPEECHCHAT_DEBUG_LOG`) belongs to `TraceConfig` with the rest of the
+    /// tracing rules. A file-override key must not move either by accident.
+    @Test("the venv and the default trace log ignore the three file overrides")
+    func unredirectedPaths() {
+        let locator = Self.locator([
+            AppSupportLocator.conversationsFileKey: "/elsewhere/a.json",
+            AppSupportLocator.preferencesFileKey: "/elsewhere/b.json",
+            AppSupportLocator.permissionRulesFileKey: "/elsewhere/c.json",
+            "SPEECHCHAT_DEBUG_LOG": "/elsewhere/d.log",
+        ])
+        #expect(locator.legacyTraceLogFile.path == "/tmp/app-support-locator/engine-debug.log")
+        #expect(locator.venvDirectory.path == "/tmp/app-support-locator/venv")
+    }
+
+    /// PR 8.3 renames this folder, and the point of one owner is that it is one
+    /// edit. Pinned so a second spelling cannot reappear quietly.
+    @Test("the folder name is SpeechChat and lives in exactly one place")
+    func folderName() {
+        #expect(AppSupportLocator.folderName == "SpeechChat")
+        #expect(AppSupportLocator.userDomainDirectory.lastPathComponent == "SpeechChat")
+        #expect(
+            AppSupportLocator.userDomainDirectory.deletingLastPathComponent().path
+                .hasSuffix("Application Support"))
+    }
+
+    /// `TraceConfig.defaultLegacyLogURL` is the locator's `legacyTraceLogFile`
+    /// since PR 7.4; the probe scripts read that path when they do not override
+    /// it, so the two must not drift.
+    @Test("TraceConfig's default prose log is the locator's trace log path")
+    func traceConfigAgrees() {
+        #expect(
+            TraceConfig.defaultLegacyLogURL
+                == AppSupportLocator(directory: AppSupportLocator.userDomainDirectory)
+                    .legacyTraceLogFile)
+        #expect(TraceConfig.fromEnvironment([:]).legacyLogURL == TraceConfig.defaultLegacyLogURL)
+    }
+}

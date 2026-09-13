@@ -66,17 +66,13 @@ public enum ProcessEnvironment {
         inherited["SPEECHCHAT_NO_NARRATOR"] != nil
     }
 
-    /// `SPEECHCHAT_PERMISSIONS_FILE` — where `PermissionRuleStore` keeps the
-    /// always-allow rules, overridable so a probe can exercise the real
-    /// persistence path without rewriting the user's own rules
-    /// (`scripts/verify-permission.sh a`). nil when unset OR empty: an empty
-    /// override is not a path, and treating it as one wrote to "".
-    public static var permissionRulesFileOverride: String? {
-        guard let value = inherited["SPEECHCHAT_PERMISSIONS_FILE"], !value.isEmpty else {
-            return nil
-        }
-        return value
-    }
+    // `permissionRulesFileOverride` lived here between PR 5.1 and PR 7.4. It is
+    // now one of `AppSupportLocator`'s three file overrides, with the same key
+    // and the same "set and non-empty" rule: a store asks the locator where its
+    // file is and gets the override folded in, instead of each store combining
+    // an override accessor here with a default path of its own. The
+    // process-environment read is still this file's — the locator reads
+    // `inherited` above.
 
     // MARK: - NatterClient seam (PR 6.2)
 

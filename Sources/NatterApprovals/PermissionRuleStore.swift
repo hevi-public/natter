@@ -1,32 +1,29 @@
 import Combine
 import Foundation
+import NatterPersistence
 import NatterProtocol
 import NatterSupport
 
 // Moved whole from `SpeechChatCore/ToolPermissionStore.swift` in PR 5.1 (plan
 // §3 Phase 5), renamed `ToolPermissionStore` -> `PermissionRuleStore`.
 //
-// Plan §1.1 puts only the ON-DISK half here and the rest in NatterPersistence
-// (PR 7.4, `JSONFileStore<T>` + `AppSupportLocator`). Moving the whole
-// `@MainActor` class now and splitting it there is the smaller diff by a wide
-// margin: the class is 116 lines of which the file format, the load/save pair
-// and the history cap are all "the on-disk half", and the `@Published`
-// projections are what SettingsSheet binds to. Splitting it twice costs a
-// second round of call-site churn for no property gained in between. THE SPLIT
-// IS STILL OWED: when `JSONFileStore<T>` lands in 7.4, `load`/`save`/`fileURL`
-// and `ToolPermissionFile` move behind it and this type keeps only the rules
-// and the @Published mirrors.
+// PR 7.4 paid the split PR 5.1 left owed: the on-disk half — the file format,
+// the load/save pair, the debounce-free immediate write, the atomic replace and
+// the encoder settings — is `NatterPersistence.JSONFileStore<PermissionRuleFile>`
+// now, and what is left here is the rules, the history cap and the `@Published`
+// mirrors SettingsSheet binds to. The path, including the
+// `SPEECHCHAT_PERMISSIONS_FILE` override that PR 5.1 routed through
+// `ProcessEnvironment`, is `NatterSupport.AppSupportLocator`'s.
 //
-// The one behavioural seam the move needed: `SPEECHCHAT_PERMISSIONS_FILE` is
-// read through `NatterSupport.ProcessEnvironment.permissionRulesFileOverride`,
-// because `scripts/check-architecture.py` rule 6 allows the process-environment
-// read only inside NatterSupport (the rule greps for the literal spelling, so
-// this comment must not carry it either). Same key, same "set and non-empty"
-// test, same default path.
+// The edge this adds — NatterApprovals → NatterPersistence — is the plan's own
+// (§1.1 puts `PermissionRuleStore`'s disk half in NatterPersistence); it points
+// this way rather than the other because PR 5.1 decided, and recorded, that the
+// RULES stay beside the rest of the approval logic. NatterPersistence imports
+// only the three shared leaves, so the graph stays acyclic.
 
 /// One recorded answer to a tool-permission prompt, for the settings list.
 /// Seeds the future permissions panel — for now it just has to be inspectable.
-public struct ToolDecisionRecord: Codable, Equatable, Identifiable {
+public struct ToolDecisionRecord: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var toolName: String
     public var friendlyName: String
@@ -44,9 +41,16 @@ public struct ToolDecisionRecord: Codable, Equatable, Identifiable {
     }
 }
 
-private struct ToolPermissionFile: Codable {
-    var alwaysAllowed: [String] = []
-    var decisions: [ToolDecisionRecord] = []
+/// The file's shape. `public` since PR 7.4 only because it is the `Value` of a
+/// generic `JSONFileStore`; nothing outside this file constructs one.
+public struct PermissionRuleFile: Codable, Sendable {
+    public var alwaysAllowed: [String] = []
+    public var decisions: [ToolDecisionRecord] = []
+
+    public init(alwaysAllowed: [String] = [], decisions: [ToolDecisionRecord] = []) {
+        self.alwaysAllowed = alwaysAllowed
+        self.decisions = decisions
+    }
 }
 
 /// Persisted tool-permission rules and decision history.
@@ -71,7 +75,10 @@ public final class PermissionRuleStore: ObservableObject {
     @Published public private(set) var decisions: [ToolDecisionRecord] = []
 
     private static let historyLimit = 200
-    private let fileURL: URL
+    private let file: JSONFileStore<PermissionRuleFile>
+
+    /// Where the rules are, for a caller that wants to say so in a diagnostic.
+    public var fileURL: URL { file.fileURL }
 
     /// `fileURL` is for tests only: a temp file, so the real persistence path runs
     /// against something disposable. It exists because the alternative — setting
@@ -80,31 +87,28 @@ public final class PermissionRuleStore: ObservableObject {
     /// another thread is undefined behaviour, not merely untidy. Measured: doing
     /// that made `NatterSupportTests`' `ProcessEnvironment` rows fail ~1 run in 20
     /// and is the likeliest cause of a replay-harness timeout in the same runs
-    /// (PR 5.2b, 2026-09-13). Production passes nil and the env seam below is
-    /// unchanged, so `scripts/verify-permission.sh a` still works as it did.
+    /// (PR 5.2b, 2026-09-13). Production passes nil and the env seam — now
+    /// `AppSupportLocator`'s — is unchanged, so `scripts/verify-permission.sh a`
+    /// still works as it did.
     public init(fileURL: URL? = nil) {
-        if let fileURL {
-            self.fileURL = fileURL
-        } else if let override = ProcessEnvironment.permissionRulesFileOverride {
-            // Overridable so a probe can exercise the real persistence path
-            // without rewriting the user's actual rules
-            // (scripts/verify-permission.sh a).
-            self.fileURL = URL(fileURLWithPath: override)
-        } else {
-            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            let dir = base.appendingPathComponent("SpeechChat", isDirectory: true)
-            self.fileURL = dir.appendingPathComponent("tool-permissions.json")
-        }
+        self.file = JSONFileStore(
+            fileURL: fileURL ?? AppSupportLocator.fromProcessEnvironment().permissionRulesFile,
+            label: "PermissionRuleStore")
         load()
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL) else { return }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let file = try? decoder.decode(ToolPermissionFile.self, from: data) else { return }
-        alwaysAllowed = Set(file.alwaysAllowed)
-        decisions = file.decisions
+        guard let stored = file.load() else {
+            // A missing file means "no rules", which is a first launch, not a
+            // fault. A corrupt one also means "no rules" — unchanged — but now
+            // says so instead of disappearing silently.
+            if let diagnostic = file.lastLoadDiagnostic, diagnostic.isFault {
+                print(diagnostic.message)
+            }
+            return
+        }
+        alwaysAllowed = Set(stored.alwaysAllowed)
+        decisions = stored.decisions
     }
 
     /// Records an answer, and promotes it to a standing rule when the user
@@ -132,19 +136,11 @@ public final class PermissionRuleStore: ObservableObject {
         save()
     }
 
+    /// Immediate, not debounced: a standing rule the user just granted has to
+    /// survive a crash in the next second, and the write is one small file.
     private func save() {
-        let file = ToolPermissionFile(alwaysAllowed: alwaysAllowed.sorted(), decisions: decisions)
-        do {
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(file).write(to: fileURL, options: .atomic)
-        } catch {
-            print("PermissionRuleStore: failed to save: \(error)")
-        }
+        file.saveNow(PermissionRuleFile(
+            alwaysAllowed: alwaysAllowed.sorted(), decisions: decisions))
     }
 }
 

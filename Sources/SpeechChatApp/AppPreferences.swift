@@ -1,7 +1,9 @@
 import Foundation
+import NatterPersistence
+import NatterSupport
 
 /// App-level preferences that belong to no single conversation.
-struct AppPreferences: Codable, Equatable {
+struct AppPreferences: Codable, Equatable, Sendable {
     /// The model a conversation runs when it hasn't pinned one of its own
     /// (`ChatConfig.model == nil`). Always a concrete id from `ModelCatalog`.
     var defaultModel: String = ModelCatalog.fallbackDefault
@@ -17,27 +19,26 @@ struct AppPreferences: Codable, Equatable {
 /// file means defaults, never a crash).
 @MainActor
 final class PreferencesStore {
-    private let fileURL: URL
+    private let file: JSONFileStore<AppPreferences>
 
-    init() {
-        // Overridable so a probe can exercise the real persistence path
-        // without rewriting the user's own preferences (parity with
-        // SPEECHCHAT_PERMISSIONS_FILE).
-        if let override = ProcessInfo.processInfo.environment["SPEECHCHAT_PREFERENCES_FILE"],
-           !override.isEmpty {
-            self.fileURL = URL(fileURLWithPath: override)
-        } else {
-            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            let dir = base.appendingPathComponent("SpeechChat", isDirectory: true)
-            self.fileURL = dir.appendingPathComponent("preferences.json")
-        }
+    /// `fileURL` is for tests, the same seam as `ChatStore` and
+    /// `PermissionRuleStore`. Production passes nil: the path, including the
+    /// `SPEECHCHAT_PREFERENCES_FILE` override a probe sets so it can exercise the
+    /// real persistence path without rewriting the user's own preferences, is
+    /// `NatterSupport.AppSupportLocator`'s since PR 7.4.
+    init(fileURL: URL? = nil) {
+        self.file = JSONFileStore(
+            fileURL: fileURL ?? AppSupportLocator.fromProcessEnvironment().preferencesFile,
+            label: "PreferencesStore")
     }
 
     func load() -> AppPreferences {
-        guard let data = try? Data(contentsOf: fileURL),
-              let stored = try? JSONDecoder().decode(AppPreferences.self, from: data)
-        else { return AppPreferences() }
-        var prefs = stored
+        guard var prefs = file.load() else {
+            if let diagnostic = file.lastLoadDiagnostic, diagnostic.isFault {
+                print(diagnostic.message)
+            }
+            return AppPreferences()
+        }
         // Folds a pre-alias id (claude-sonnet-5) onto its tier; a value that
         // maps to nothing must not leave the picker with nothing selected.
         prefs.defaultModel = ModelCatalog.normalized(prefs.defaultModel) ?? ModelCatalog.fallbackDefault
@@ -45,15 +46,6 @@ final class PreferencesStore {
     }
 
     func save(_ preferences: AppPreferences) {
-        do {
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(preferences).write(to: fileURL, options: .atomic)
-        } catch {
-            print("PreferencesStore: failed to save preferences: \(error)")
-        }
+        file.saveNow(preferences)
     }
 }

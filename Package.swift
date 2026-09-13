@@ -131,9 +131,15 @@ let package = Package(
         // 4.4 (plan §3 Phase 4): SettingsSheet's TTS-engine picker and
         // ChatStore's `ConversationConfigSnapshot.makeConfig()` both need
         // the `TTSEngine` enum directly.
+        // NatterPersistence added in PR 7.4: `ChatStore` and `PreferencesStore`
+        // are wrappers over `JSONFileStore<T>`, and the persisted conversation
+        // record itself (`Conversation`, `TitleSource`,
+        // `ConversationConfigRecord`) lives there.
         .executableTarget(
             name: "SpeechChatApp",
-            dependencies: ["SpeechChatCore", "NatterSpeech", "TranscriptViewKit"],
+            dependencies: [
+                "SpeechChatCore", "NatterSpeech", "NatterPersistence", "TranscriptViewKit",
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ],
@@ -167,7 +173,14 @@ let package = Package(
         natterTarget("NatterTrace", dependencies: ["NatterSupport", "NatterProtocol"]),
         // server
         natterTarget("NatterAgent", dependencies: shared),
-        natterTarget("NatterApprovals", dependencies: shared),
+        // NatterApprovals → NatterPersistence since PR 7.4: `PermissionRuleStore`'s
+        // on-disk half is `JSONFileStore<PermissionRuleFile>` now, which is the
+        // split plan §1.1 asked for and PR 5.1 deferred. The edge points this way
+        // (rather than the rule store moving wholesale into NatterPersistence)
+        // because PR 5.1 decided the RULES belong beside the rest of the approval
+        // logic; NatterPersistence imports only the three shared leaves, so the
+        // graph stays acyclic.
+        natterTarget("NatterApprovals", dependencies: shared + ["NatterPersistence"]),
         natterTarget("NatterConversation", dependencies: shared + ["NatterAgent", "NatterApprovals"]),
         natterTarget("NatterPersistence", dependencies: shared),
         natterTarget("NatterServer", dependencies: shared + [
@@ -309,6 +322,22 @@ let package = Package(
                 "NatterApprovals", "NatterProtocol", "NatterAgent", "NatterTestSupport",
             ],
             resources: [.copy("Fixtures")],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterPersistence (PR 7.4): `JSONFileStore<T>` — a missing and a
+        // corrupt file each yielding nil plus a diagnostic, N scheduled saves
+        // coalescing into ONE write, the atomic write leaving no partial or temp
+        // file behind, and a byte-level golden pinning the encoder settings so
+        // the three existing files on the owner's machine keep their shape. Since
+        // PR 7.4b also the persisted conversation record: the pre-ADR-0011 key
+        // layout decoding unchanged, and re-encoding byte-identically.
+        // NatterProtocol for `ChatTurn`/`ConversationConfig`, which the record is
+        // built from (modules.json testExtra).
+        .testTarget(
+            name: "NatterPersistenceTests",
+            dependencies: ["NatterPersistence", "NatterProtocol", "NatterTestSupport"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

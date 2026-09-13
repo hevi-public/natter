@@ -1,5 +1,7 @@
 {
   "_comment": "Single source of truth for the module dependency graph (plan §1.2). Read by scripts/check-architecture.py via `swift package dump-package`. An edge not listed here fails the gate; add it in the same PR and say why in the PR body.",
+  "_comment_7_4_NatterApprovals": "PR 7.4: NatterApprovals \u2192 NatterPersistence for JSONFileStore<PermissionRuleFile> \u2014 PermissionRuleStore's on-disk half, the split plan \u00a71.1 asked for and PR 5.1 deferred. The edge points this way, rather than the rule store moving wholesale, because PR 5.1 decided and recorded that the RULES stay beside the rest of the approval logic; NatterPersistence imports only the three shared leaves, so the graph stays acyclic.",
+  "_comment_7_4_SpeechChatApp": "PR 7.4: SpeechChatApp \u2192 NatterPersistence for JSONFileStore<T> behind ChatStore/PreferencesStore, and (7.4b) for the persisted conversation record \u2014 Conversation, TitleSource and ConversationConfigRecord moved there, built from NatterProtocol types only.",
   "_comment_TranscriptViewKit": "PR 7.3: the transcript scroll view's FOLLOW/UNPIN modifier stack, pulled out of ChatView.swift so LayoutLoopProbe (issue #31's regression harness) composes the same view instead of hand-maintaining a mirrored copy. Pure SwiftUI, no product types — hence no edges of its own, and legacyV5 rather than Natter* (see Package.swift).",
   "allowed": {
     "NatterSupport": [],
@@ -7,7 +9,7 @@
     "NatterTrace": ["NatterSupport", "NatterProtocol"],
 
     "NatterAgent": ["NatterSupport", "NatterProtocol", "NatterTrace"],
-    "NatterApprovals": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterApprovals": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterPersistence"],
     "NatterConversation": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterApprovals"],
     "NatterPersistence": ["NatterSupport", "NatterProtocol", "NatterTrace"],
     "NatterServer": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterConversation", "NatterPersistence", "NatterApprovals", "NatterAgent"],
@@ -24,7 +26,7 @@
     "SpeechChatCore": ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues", "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals", "NatterConversation", "NatterServer", "NatterClient"],
     "speechtest": ["SpeechChatCore", "NatterSpeech"],
     "TranscriptViewKit": [],
-    "SpeechChatApp": ["SpeechChatCore", "NatterSpeech", "TranscriptViewKit"],
+    "SpeechChatApp": ["SpeechChatCore", "NatterSpeech", "NatterPersistence", "TranscriptViewKit"],
     "LayoutLoopProbe": ["TranscriptViewKit"]
   },
   "swift6Required": "Natter*",
@@ -44,6 +46,8 @@
     "NatterServerTests": ["NatterProtocol", "NatterConversation", "NatterAgent", "NatterApprovals"],
     "_comment_NatterConversationTests": "PR 5.3: NatterProtocol for ChatTurn/ChatStatus, NatterAgent for HarnessEvent, NatterApprovals for DecisionInput/ApprovalEffect — the reducer's event and effect vocabulary is built from all three, and NatterConversation imports all three itself.",
     "NatterConversationTests": ["NatterProtocol", "NatterAgent", "NatterApprovals"],
+    "_comment_NatterPersistenceTests": "PR 7.4: NatterProtocol for ChatTurn and ConversationConfig \u2014 the persisted conversation record is built from them, and NatterPersistence imports NatterProtocol itself.",
+    "NatterPersistenceTests": ["NatterProtocol"],
     "NatterTraceTests": ["NatterSupport"],
     "NatterCuesTests": ["NatterSupport"],
     "NatterReplayTests": ["SpeechChatCore", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterCues"]

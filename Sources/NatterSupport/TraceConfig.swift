@@ -28,10 +28,12 @@ public struct TraceConfig: Sendable, Equatable {
 
     /// The default prose log: shared by the GUI app and every CLI session,
     /// which is why the verify scripts override it (ADR 0006).
+    ///
+    /// The PATH is `AppSupportLocator`'s since PR 7.4 (one owner of the folder,
+    /// so PR 8.3's move to `…/Natter/` is a change to one file); the OVERRIDE
+    /// rule below stays here with the rest of the tracing rules.
     public static var defaultLegacyLogURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("SpeechChat", isDirectory: true)
-            .appendingPathComponent("engine-debug.log")
+        AppSupportLocator(directory: AppSupportLocator.userDomainDirectory).legacyTraceLogFile
     }
 
     /// Pure: takes the environment as a dictionary so tests need no process state.
