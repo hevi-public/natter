@@ -283,9 +283,19 @@ public struct ApprovalResolved: Codable, Sendable, Equatable {
 
 // MARK: - server → client
 
-/// The conversation-scoped, sequenced half of §B.4. The server stamps each of
-/// these with a `Seq` and appends it to the replay ring (6.1); nothing here
-/// knows about that, which is why the reducer can emit them purely.
+/// §B.4, as far as the code reaches.
+///
+/// The first block is the conversation-scoped, sequenced half the reducer
+/// produces (PR 5.4): the server stamps each with a `Seq` and appends it to the
+/// replay ring, and nothing here knows about that, which is why the reducer can
+/// emit them purely. The second block is what `SessionServer` itself produces
+/// (PR 6.1) — a reply, a catch-up and the lease — none of which a conversation
+/// can know about.
+///
+/// Still absent, and each for the same reason as in 5.4: `welcome`/`bye` and the
+/// conversation list need a session object with more than one conversation in
+/// it, `artifact` needs a producer, and `audioHolderState` needs a second device
+/// to relay to.
 public enum ServerMessage: Codable, Sendable, Equatable {
     case exchangeAccepted(ExchangeAccepted)
     case exchangeWithdrawn(ExchangeID, reason: WithdrawReason)
@@ -302,6 +312,19 @@ public enum ServerMessage: Codable, Sendable, Equatable {
     case notice(Notice)
     case stateCore(StateCore)
     case conversationFailed(reason: FailureReason)
+
+    // MARK: session-scoped (PR 6.1) — unsequenced, or `sessionSeq`-stamped
+
+    /// The answer to one client envelope, keyed by its `MessageID`.
+    case ack(Ack)
+    /// Catch-up for a subscriber whose cursor is older than the replay ring, or
+    /// absent. Carries its own `Seq`; the live stream continues after it.
+    case snapshot(ConversationSnapshot)
+    case leaseGranted(LeaseGrant)
+    case leaseRevoked(role: ClientRole, reason: LeaseRevoked)
+    /// Broadcast to everyone. `holder: nil` means the role is FREE — the server
+    /// never auto-assigns it (§D.3).
+    case leaseHolderChanged(role: ClientRole, holder: LeaseHolder?)
 }
 
 // MARK: - client → server
@@ -386,11 +409,36 @@ public struct ApprovalDecision: Codable, Sendable, Equatable {
     }
 }
 
-/// The conversation-scoped half of §B.3. `hello`, `subscribe`, the conversation
-/// lifecycle and the lease messages arrive with the transport (6.1) — they are
-/// about a session, and there is no session object to be wrong about yet.
+/// What a client asks for, to the extent there is something to ask.
+///
+/// `hello`, `subscribeList` and the conversation lifecycle
+/// (`create`/`configure`/`rename`/`delete`) are still absent: they are about a
+/// session holding MANY conversations, and there is one. `audioState` is absent
+/// because there is no second device to relay it to.
 public enum ClientMessage: Codable, Sendable, Equatable {
     case utterance(Utterance)
     case interrupt(Interrupt)
     case approvalDecision(ApprovalDecision)
+
+    // MARK: session (PR 6.1)
+
+    case subscribe(Subscribe)
+    case unsubscribe(ConversationID)
+    case leaseClaim(LeaseClaim)
+    case leaseRenew(LeaseToken)
+    case leaseRelease(LeaseToken)
+}
+
+/// Attach to a conversation's event stream. `cursor` is the last `Seq` the client
+/// applied: inside the replay ring it is caught up event by event, otherwise it
+/// gets a `snapshot` and the live stream after it (§B.5). nil asks for a snapshot
+/// outright, which is what a fresh client wants.
+public struct Subscribe: Codable, Sendable, Equatable {
+    public let conversationID: ConversationID
+    public let cursor: Seq?
+
+    public init(conversationID: ConversationID, cursor: Seq?) {
+        self.conversationID = conversationID
+        self.cursor = cursor
+    }
 }

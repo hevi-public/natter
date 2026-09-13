@@ -26,6 +26,12 @@ struct ConversationMessagesCodableTests {
     static let clientID = ClientID(
         rawValue: UUID(uuidString: "33333333-3333-4333-8333-333333333333")!)
     static let approvalID = ApprovalID(rawValue: "req-1")
+    static let messageID = MessageID(
+        rawValue: UUID(uuidString: "44444444-4444-4444-8444-444444444444")!)
+    static let leaseToken = LeaseToken(
+        rawValue: UUID(uuidString: "55555555-5555-4555-8555-555555555555")!)
+    static let leaseHolder = LeaseHolder(
+        clientID: clientID, displayName: "iPhone", since: t0)
 
     static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -46,6 +52,7 @@ struct ConversationMessagesCodableTests {
         case exchangeAccepted, exchangeWithdrawn, turnState, replyDelta, replyBlockDone
         case toolActivity, approvalRequested, approvalPhrased, approvalCancelled
         case approvalResolved, notice, stateCore, conversationFailed
+        case ack, snapshot, leaseGranted, leaseRevoked, leaseHolderChanged
     }
 
     static func kind(_ message: ServerMessage) -> ServerKind {
@@ -63,6 +70,11 @@ struct ConversationMessagesCodableTests {
         case .notice: return .notice
         case .stateCore: return .stateCore
         case .conversationFailed: return .conversationFailed
+        case .ack: return .ack
+        case .snapshot: return .snapshot
+        case .leaseGranted: return .leaseGranted
+        case .leaseRevoked: return .leaseRevoked
+        case .leaseHolderChanged: return .leaseHolderChanged
         }
     }
 
@@ -113,6 +125,29 @@ struct ConversationMessagesCodableTests {
             json: #"{"stateCore":{"_0":{"harness":{"resolvedModel":"claude-sonnet-4-6","sessionID":"s-1"},"pendingApprovals":2,"phase":"awaitingApproval","queueDepth":1}}}"#),
         Case(message: .conversationFailed(reason: .harnessDied("exit 1")),
              json: #"{"conversationFailed":{"reason":{"harnessDied":{"_0":"exit 1"}}}}"#),
+        // PR 6.1: the session-scoped half `SessionServer` itself produces.
+        Case(message: .ack(Ack(messageID: messageID, result: .rejected(Notice(
+            exchangeID: nil, kind: .warning,
+            text: "Only the device holding the microphone can answer out loud.")))),
+            json: #"{"ack":{"_0":{"messageID":{"rawValue":"44444444-4444-4444-8444-444444444444"},"result":{"rejected":{"_0":{"kind":"warning","spoken":false,"text":"Only the device holding the microphone can answer out loud."}}}}}}"#),
+        Case(message: .snapshot(ConversationSnapshot(
+            conversationID: conversationID, seq: Seq(rawValue: 7),
+            transcript: [TranscriptEntry(role: .user, text: "what time is it", isComplete: true)],
+            pendingApprovals: [],
+            stateCore: StateCore(
+                phase: .working, queueDepth: 1, pendingApprovals: 0, harness: nil),
+            at: t0)),
+            json: #"{"snapshot":{"_0":{"at":1000000,"conversationID":{"rawValue":"11111111-1111-4111-8111-111111111111"},"pendingApprovals":[],"seq":{"rawValue":7},"stateCore":{"pendingApprovals":0,"phase":"working","queueDepth":1},"transcript":[{"isComplete":true,"role":"user","text":"what time is it"}]}}}"#),
+        Case(message: .leaseGranted(LeaseGrant(
+            role: .audio, token: leaseToken, holder: clientID,
+            grantedAt: t0, expiresAt: t0.addingTimeInterval(15), renewEvery: 5)),
+            json: #"{"leaseGranted":{"_0":{"expiresAt":1000015,"grantedAt":1000000,"holder":{"rawValue":"33333333-3333-4333-8333-333333333333"},"renewEvery":5,"role":"audio","token":{"rawValue":"55555555-5555-4555-8555-555555555555"}}}}"#),
+        Case(message: .leaseRevoked(role: .audio, reason: .takenOver(by: leaseHolder)),
+             json: #"{"leaseRevoked":{"reason":{"takenOver":{"by":{"clientID":{"rawValue":"33333333-3333-4333-8333-333333333333"},"displayName":"iPhone","since":1000000}}},"role":"audio"}}"#),
+        // `holder: nil` encodes as an ABSENT key, not as null — the role being
+        // free is the default state and a decoder must read it from the gap.
+        Case(message: .leaseHolderChanged(role: .audio, holder: nil),
+             json: #"{"leaseHolderChanged":{"role":"audio"}}"#),
     ]
 
     @Test("every ServerMessage case encodes to its pinned JSON", arguments: serverCases)
@@ -137,6 +172,7 @@ struct ConversationMessagesCodableTests {
 
     enum ClientKind: String, CaseIterable {
         case utterance, interrupt, approvalDecision
+        case subscribe, unsubscribe, leaseClaim, leaseRenew, leaseRelease
     }
 
     static func kind(_ message: ClientMessage) -> ClientKind {
@@ -144,6 +180,11 @@ struct ConversationMessagesCodableTests {
         case .utterance: return .utterance
         case .interrupt: return .interrupt
         case .approvalDecision: return .approvalDecision
+        case .subscribe: return .subscribe
+        case .unsubscribe: return .unsubscribe
+        case .leaseClaim: return .leaseClaim
+        case .leaseRenew: return .leaseRenew
+        case .leaseRelease: return .leaseRelease
         }
     }
 
@@ -160,6 +201,18 @@ struct ConversationMessagesCodableTests {
             conversationID: conversationID, approvalID: approvalID, decision: .deny,
             via: .voice, heardAt: t0, capturedWhileSpeaking: false)),
             json: #"{"approvalDecision":{"_0":{"approvalID":{"rawValue":"req-1"},"capturedWhileSpeaking":false,"conversationID":{"rawValue":"11111111-1111-4111-8111-111111111111"},"decision":"deny","heardAt":1000000,"via":"voice"}}}"#),
+        // PR 6.1: attaching, and the audio lease.
+        Case(message: .subscribe(Subscribe(
+            conversationID: conversationID, cursor: Seq(rawValue: 7))),
+            json: #"{"subscribe":{"_0":{"conversationID":{"rawValue":"11111111-1111-4111-8111-111111111111"},"cursor":{"rawValue":7}}}}"#),
+        Case(message: .unsubscribe(conversationID),
+             json: #"{"unsubscribe":{"_0":{"rawValue":"11111111-1111-4111-8111-111111111111"}}}"#),
+        Case(message: .leaseClaim(LeaseClaim(role: .audio, ttl: 15, takeover: true)),
+             json: #"{"leaseClaim":{"_0":{"role":"audio","takeover":true,"ttl":15}}}"#),
+        Case(message: .leaseRenew(leaseToken),
+             json: #"{"leaseRenew":{"_0":{"rawValue":"55555555-5555-4555-8555-555555555555"}}}"#),
+        Case(message: .leaseRelease(leaseToken),
+             json: #"{"leaseRelease":{"_0":{"rawValue":"55555555-5555-4555-8555-555555555555"}}}"#),
     ]
 
     @Test("every ClientMessage case encodes to its pinned JSON", arguments: clientCases)
@@ -220,4 +273,32 @@ struct ConversationMessagesCodableTests {
         let machine = Set(DecisionVia.allCases).subtracting(human)
         #expect(machine == [.policy, .interrupt, .teardown, .timeout])
     }
+    // MARK: the envelopes they travel in (PR 6.1, §B.2)
+
+    @Test("a ClientEnvelope encodes to its pinned JSON and round-trips")
+    func clientEnvelope() throws {
+        let envelope = ClientEnvelope(
+            messageID: Self.messageID, clientID: Self.clientID, sentAt: Self.t0,
+            body: .unsubscribe(Self.conversationID))
+        let json = #"{"body":{"unsubscribe":{"_0":{"rawValue":"11111111-1111-4111-8111-111111111111"}}},"clientID":{"rawValue":"33333333-3333-4333-8333-333333333333"},"messageID":{"rawValue":"44444444-4444-4444-8444-444444444444"},"sentAt":1000000}"#
+        #expect(String(decoding: try Self.encoder.encode(envelope), as: UTF8.self) == json)
+        #expect(try Self.decoder.decode(ClientEnvelope.self, from: Data(json.utf8)) == envelope)
+    }
+
+    /// The two sequence spaces are separate keys, and an unset one is an absent
+    /// key: a conversation event carries `seq` and no `sessionSeq`, and the
+    /// reverse for a lease change. A decoder telling the two apart by which key
+    /// is present is the point.
+    @Test("a ServerEnvelope encodes to its pinned JSON and round-trips")
+    func serverEnvelope() throws {
+        let envelope = ServerEnvelope(
+            seq: Seq(rawValue: 9), conversationID: Self.conversationID, at: Self.t0,
+            body: .replyBlockDone(Self.exchangeID, blockIndex: 0))
+        let json = #"{"at":1000000,"body":{"replyBlockDone":{"_0":{"rawValue":"22222222-2222-4222-8222-222222222222"},"blockIndex":0}},"conversationID":{"rawValue":"11111111-1111-4111-8111-111111111111"},"seq":{"rawValue":9}}"#
+        #expect(String(decoding: try Self.encoder.encode(envelope), as: UTF8.self) == json)
+        let decoded = try Self.decoder.decode(ServerEnvelope.self, from: Data(json.utf8))
+        #expect(decoded == envelope)
+        #expect(decoded.sessionSeq == nil)
+    }
+
 }

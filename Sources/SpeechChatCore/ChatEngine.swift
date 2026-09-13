@@ -6,6 +6,7 @@ import NatterAudio
 import NatterConversation
 import NatterCues
 import NatterProtocol
+import NatterServer
 import NatterSpeech
 import NatterSupport
 import NatterTrace
@@ -77,31 +78,35 @@ public struct ChatConfig: Sendable {
 /// UISnapshot values — no shared mutable state across tasks.
 public actor ChatEngine {
     public private(set) var status: ChatStatus = .idle { didSet { uiDirty = true } }
-    /// The server-side half of the conversation — the transcript, the turn in
-    /// flight, the parked approvals, the harness's own facts — as a value in
-    /// NatterConversation since PR 5.3 (plan §3 Phase 5.3, ADR 0009). Every
-    /// event that moves it goes through `conversationEvent(_:)`, which runs the
-    /// pure reducer and applies the effects it returns; the engine keeps the
-    /// client half of the same turn (the chunker, the cues, playback, the mic).
-    /// `SessionServer` hosts this same value in 6.1 and the reducer does not
-    /// change.
+    /// The server. It owns the conversation (`ConversationState` + the reducer),
+    /// the agent harness, the audio lease, the replay ring and the subscriber
+    /// table — everything plan §1.1 gives `NatterServer` — since PR 6.1. Every
+    /// event that moves the conversation goes through `conversationEvent(_:)`,
+    /// which asks the server to reduce it and applies the effects it hands back;
+    /// the engine keeps the client half of the same turn (the chunker, the cues,
+    /// playback, the mic) until 6.2, and becomes a façade over the two halves in
+    /// 6.3.
     ///
-    /// `didSet` on the whole value, inherited from the `ApprovalQueue` field it
-    /// absorbed and for the same reason: every mutation is a candidate UI change,
-    /// and the flag only costs a coalesced snapshot that the view model's
-    /// field-by-field diff drops again (`flushSnapshotIfDirty` /
-    /// `EngineViewModel.apply`). Losing a real change is the expensive
-    /// direction, which is what a hand-maintained list of "which operations
-    /// dirty the UI" eventually does. It deliberately does NOT read `oldValue`,
-    /// so it costs no copy of the transcript: measured on this toolchain
-    /// (2026-09-13), an in-place `turns[i].text += delta` through an observed
-    /// property like this one does not move the array's buffer, while an observer
-    /// INSIDE `TranscriptLog` would (H7, and still forbidden there).
-    private var conversation: ConversationState { didSet { uiDirty = true } }
+    /// Built in `init` and not in `startPipeline`, against the plan's wording. It
+    /// holds the conversation, and the conversation exists before the pipeline
+    /// does: `seedSnapshot`/`makeSnapshot` read the restored transcript, and
+    /// `stop()` on a never-started engine must still return it. Two owners of one
+    /// transcript for the length of a start is exactly the drift this move is
+    /// removing. What `startPipeline` does own is the HARNESS (`launchHarness`)
+    /// and the in-process client's lease claim — both of which need a live
+    /// pipeline.
+    private let server: SessionServer
+    /// The version the last published snapshot was built from. `ConversationState`
+    /// used to be a field here with `didSet { uiDirty = true }`; with the value
+    /// inside the server, the same signal is a monotone counter compared here —
+    /// see `flushSnapshotIfDirty`, which already does exactly this for
+    /// `TranscriptLog.revision`, and `SessionServer.stateVersion` for why it is a
+    /// counter rather than a callback.
+    private var lastPublishedStateVersion: UInt64 = 0
     /// Read-only view for the snapshot, `stop()` and the dirty check. Every
     /// mutation goes through the reducer or `ConversationState`'s own transcript
     /// operations, which is what keeps the revisions honest.
-    private var transcriptLog: TranscriptLog { conversation.transcript }
+    private var transcriptLog: TranscriptLog { server.transcript }
     private var partialText: String = "" { didSet { uiDirty = true } }
     /// Whether the mic is currently live. Always true in `.open` mode; in
     /// push-to-talk / toggle it tracks press state (drives the talk button).
@@ -111,8 +116,8 @@ public actor ChatEngine {
     /// this session's model to. Both are the harness's own facts and both live
     /// in `ConversationState` since PR 5.3; they reach the app through
     /// UISnapshot / EngineFinalState exactly as before.
-    private var claudeSessionID: String? { conversation.claudeSessionID }
-    private var activeModel: String? { conversation.activeModel }
+    private var claudeSessionID: String? { server.claudeSessionID }
+    private var activeModel: String? { server.activeModel }
     /// The tool-permission state machine: asks parked on the user (oldest
     /// first), the standing "always allow" rules, the own-announcement echo
     /// window and which ask the in-flight narration belongs to. A value in
@@ -124,7 +129,7 @@ public actor ChatEngine {
     ///
     /// Reads through to the queue so the ~10 call sites below, the snapshot and
     /// the two cue schedulers keep their spelling.
-    private var pendingApprovals: [PermissionAsk] { conversation.approvals.pending }
+    private var pendingApprovals: [PermissionAsk] { server.pendingApprovals }
     /// Every settled ask leaves the engine through here (PR 5.2b), which is what
     /// lets the app and the CLI persist an "always allow" whichever channel
     /// answered it. Before this, only the card's buttons reached
@@ -259,9 +264,15 @@ public actor ChatEngine {
         self.startedAt = clock.now
         self.utteranceAssembler = UtteranceAssembler(now: clock.now)
         self.bargeInMode = config.bargeIn
-        self.conversation = ConversationState(
-            restoredTranscript: Self.normalizeRestored(restoredTranscript),
-            alwaysAllowedTools: config.alwaysAllowedTools
+        // The harness factory, not a harness: `startPipeline` asks the server to
+        // launch one (and `stopInternal` to shut it down), so the server owns the
+        // agent session for the whole of its life (§1.4).
+        self.server = SessionServer(
+            conversation: ConversationState(
+                restoredTranscript: Self.normalizeRestored(restoredTranscript),
+                alwaysAllowedTools: config.alwaysAllowedTools
+            ),
+            harnessFactory: { try backends.harness(config) }
         )
         let (stream, continuation) =
             AsyncStream<UISnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -417,8 +428,17 @@ public actor ChatEngine {
     /// it is one `AgentHarness` among possible others, not "the claude".
     private var audioBackend: (any AudioBackend)?
     private var speechSource: (any SpeechSource)?
-    private var harness: PipelineBackends.Harness?
+    /// The agent session moved into `SessionServer` in PR 6.1 (§1.4: "`claude:
+    /// ClaudeStream?` → `HarnessSession` owned per conversation — the thing that
+    /// becomes plural"). `startPipeline` still builds the pump around the stream
+    /// `server.launchHarness()` returns, so the events reach this actor in exactly
+    /// the order and on exactly the task they always did.
     private var synthesizer: (any Synthesizer)?
+    /// This process's client identity. One client, in-process, holding the audio
+    /// lease for the session (plan §1.5: "a lone client claims on start and
+    /// behaves exactly as today"). Per-install persistence is the app's when there
+    /// is a second device to tell apart from this one.
+    private let clientID = ClientID()
     /// The Event-stream continuation, boxed so the nonisolated control funcs
     /// can yield without touching the actor. Set in startPipeline, cleared in
     /// stopInternal; yield on a finished/cleared stream is a safe no-op. (G1)
@@ -457,7 +477,7 @@ public actor ChatEngine {
     /// two current turn ids and `pendingInterruptAcks` moved into
     /// `ConversationState` in PR 5.3 (plan §3 Phase 5.3). The ~20 `inTurn` reads
     /// below keep their spelling through this; the rest read `conversation.*`.
-    private var inTurn: Bool { conversation.inTurn }
+    private var inTurn: Bool { server.inTurn }
     /// The sentence buffer the chunker consumes. Deliberately NOT in
     /// `ConversationState`: plan §1.4 puts `SentenceChunker` on the client
     /// ("`replyBuffer`, sentence extraction → `SentenceChunker` on
@@ -916,8 +936,17 @@ public actor ChatEngine {
         // spawning the claude/TTS subprocesses.
         try checkStillStarting(gen)
 
-        let harness = try backends.harness(config)
-        self.harness = harness
+        // The server owns the agent session since PR 6.1; this is still the same
+        // `backends.harness(config)` call, made through the factory it was handed
+        // in `init`, in the same position.
+        let harnessEvents = try server.launchHarness()
+        // One client, one microphone: claim the audio lease here, with a TTL
+        // longer than any session (see `SessionServer.Options.audioLeaseTTL`), so
+        // the spoken-answer rule (ADR 0010 §3) has a holder to compare against and
+        // nothing about today's behaviour changes.
+        server.claim(
+            LeaseClaim(role: .audio, ttl: SessionServer.Options().audioLeaseTTL),
+            from: clientID, name: "this Mac", now: clock.now)
         // Persistent TTS process for the local engines, the system synthesizer
         // for `apple` — the choice is PipelineBackends.live's, as is the
         // harness launch spec above.
@@ -928,7 +957,7 @@ public actor ChatEngine {
         // (TTS model loads) default-priority detached tasks starved for 10s+
         // in the field, freezing transcription delivery mid-conversation.
         tasks.append(Task.detached(priority: .userInitiated) {
-            for await harnessEvent in harness.events {
+            for await harnessEvent in harnessEvents {
                 switch harnessEvent {
                 case .ready(let session, let model):
                     eventBuilder.yield(.claudeReady(session: session, model: model))
@@ -1088,7 +1117,7 @@ public actor ChatEngine {
             message: "The conversation ended before the user answered.",
             note: nil
         )
-        harness?.shutdown()
+        server.shutdownHarness()
         synthesizer?.shutdown()
         // Unconditional, unlike the denyPendingApprovals call above: an ask
         // withdrawn mid-narration leaves nothing parked but the model call
@@ -1101,17 +1130,16 @@ public actor ChatEngine {
         tasks.removeAll()
         speechPipeline = nil
         eventBox.set(nil)
-        harness = nil
         synthesizer = nil
         audioBackend = nil
         speechSource = nil
-        conversation.markAssistantTurnComplete()
+        server.markAssistantTurnComplete()
         speaking = false
-        conversation.inTurn = false
+        server.endTurn()
         // Pending asks were refused above, so this only drops the echo window
         // and the narration bookkeeping; `alwaysAllowed` deliberately survives
         // (it is the user's standing intent, and was never cleared here either).
-        conversation.approvals.reset()
+        server.resetApprovals()
         approvalHoldCue.reset()
         thinkingCue.reset()
         utteranceAssembler.finals.removeAll()
@@ -1134,7 +1162,7 @@ public actor ChatEngine {
         micOpen = true
         micGatePolicy.speechMuteUntil = .distantPast
         micGatePolicy.speechMuted = false
-        conversation.pendingInterruptAcks = 0
+        server.clearInterruptAcks()
         micClosePendingAt = nil
         lastTranscriptEventAt = .distantPast
         lastFinalAt = .distantPast
@@ -1161,9 +1189,14 @@ public actor ChatEngine {
     /// silently stall transcript updates.
     private func flushSnapshotIfDirty() {
         if transcriptLog.revision != lastPublishedRevision { uiDirty = true }
+        // The conversation's own dirty signal since PR 6.1: the state is the
+        // server's, so the `didSet` that used to mark it here is a counter compared
+        // here. One bump per mutation, which is one per `didSet` before it.
+        if server.stateVersion != lastPublishedStateVersion { uiDirty = true }
         guard uiDirty else { return }
         uiDirty = false
         lastPublishedRevision = transcriptLog.revision
+        lastPublishedStateVersion = server.stateVersion
         snapshotSeq &+= 1
         let snap = makeSnapshot()
         // Two destinations for the same frame: the stream feeds the VM's
@@ -1221,7 +1254,7 @@ public actor ChatEngine {
             // CANNOT settle anything: it is non-mutating and returns at most a
             // `DecisionInput` for `resolve` to carry out (natter#81; see its doc
             // for the other half of that rule).
-            switch conversation.approvals.voiceAnswer(
+            switch server.voiceAnswer(
                 text: text, isFinal: isFinal, now: clock.now, speaking: speaking
             ) {
             case .noPendingAsk, .notAnAnswer:
@@ -1399,8 +1432,8 @@ public actor ChatEngine {
                 inTurn: inTurn,
                 speaking: speaking,
                 hasPendingApprovals: !pendingApprovals.isEmpty,
-                turnAudioFinishedCount: conversation.turnAudioFinishedCount,
-                turnSentenceCount: conversation.turnSentenceCount,
+                turnAudioFinishedCount: server.turnAudioFinishedCount,
+                turnSentenceCount: server.turnSentenceCount,
                 lastVoiceAt: voiceGate.lastVoiceAt,
                 auditoryCues: config.auditoryCues)))
             guard !speaking, !inTurn else { return }
@@ -1509,7 +1542,7 @@ public actor ChatEngine {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
             // Typed "yes"/"no" answers a pending prompt too (no echo risk here).
-            if let input = conversation.approvals.typedAnswer(trimmed) {
+            if let input = server.typedAnswer(trimmed) {
                 resolve(input)
                 return
             }
@@ -1628,7 +1661,7 @@ public actor ChatEngine {
             // A cancelled sentence was not heard — crediting it disabled
             // legitimate continuations (audited).
             if !cancelled {
-                conversation.turnAudioFinishedCount += 1
+                server.noteReplyAudioFinished()
                 cueIfSpeechFinished()
             }
             utteranceAssembler.lastActivity = clock.now
@@ -1748,10 +1781,10 @@ public actor ChatEngine {
     /// A barge-in disarms that flag in interruptPlayback, so an interrupted
     /// reply is silent.
     private func cueIfSpeechFinished() {
-        guard conversation.endOfSpeechCuePending, !inTurn, !speaking,
-              conversation.turnAudioFinishedCount > 0,
-              conversation.turnAudioFinishedCount >= conversation.turnSentenceCount else { return }
-        conversation.endOfSpeechCuePending = false
+        guard server.endOfSpeechCuePending, !inTurn, !speaking,
+              server.turnAudioFinishedCount > 0,
+              server.turnAudioFinishedCount >= server.turnSentenceCount else { return }
+        server.clearEndOfSpeechCue()
         if config.auditoryCues { cues.play(.turn(.replyDone)) }
     }
 
@@ -1759,7 +1792,7 @@ public actor ChatEngine {
         _ = epoch.bump()
         audioBackend?.stopPlayback()
         speaking = false
-        conversation.endOfSpeechCuePending = false
+        server.clearEndOfSpeechCue()
         replyBuffer = ""
         // The reply is over as far as the mic is concerned: drop the tail so
         // the user is heard immediately, not 0.4s from now. (Every caller
@@ -1793,8 +1826,8 @@ public actor ChatEngine {
     /// were answered, so their speech is a new thought.
     private func isContinuation() -> Bool {
         !utteranceAssembler.lastSentUtterance.isEmpty
-            && conversation.turnAudioFinishedCount == 0
-            && clock.now.timeIntervalSince(conversation.turnStartedAt) < config.newThoughtSeconds
+            && server.turnAudioFinishedCount == 0
+            && clock.now.timeIntervalSince(server.turnStartedAt) < config.newThoughtSeconds
     }
 
     private func continueUtterance(cause: String) {
@@ -1855,7 +1888,7 @@ public actor ChatEngine {
         speechPipeline?.enqueue(SpeechRequest(
             text: SentenceChunker.cleanForSpeech(text), type: type, voice: voice, epoch: queuedEpoch
         ))
-        conversation.turnSentenceCount += 1
+        server.noteSentenceQueued()
     }
 
     /// The voice for a speech type. `.announcement` is resolved once and
@@ -1876,7 +1909,7 @@ public actor ChatEngine {
     /// install progress, and the `.notice` approval effect); the transcript
     /// operation is `ConversationState.appendNotice` since PR 5.3.
     private func appendNotice(_ text: String) {
-        conversation.appendNotice(text)
+        server.appendNotice(text)
     }
 
     // MARK: - conversation (NatterConversation, PR 5.3)
@@ -1889,15 +1922,22 @@ public actor ChatEngine {
         SpeechFacts(epoch: epoch.current(), speaking: speaking)
     }
 
-    /// Runs one event through the pure reducer and carries out what it returns.
-    /// The only way conversation state changes.
+    /// Hands one event to the server and carries out what comes back. The only way
+    /// conversation state changes.
     ///
     /// Synchronous throughout, like the two appliers below and for the same
     /// reason: every caller is inside `handle` (or, for `.narrated`, a child task
     /// resuming on this actor) and `handle` must never gain an `await` (hazard
-    /// G2). ADR 0009 trades a per-conversation actor for exactly this property.
+    /// G2). ADR 0009 trades a per-conversation actor for exactly this property, and
+    /// ADR 0003 is why `SessionServer` is a class on this actor's executor rather
+    /// than an actor of its own — a `await server.handle(…)` here would be the one
+    /// thing the pivot may not introduce.
+    ///
+    /// The server keeps the `.emit(ServerMessage)` effects (stamping each with a
+    /// `Seq`, ringing it and fanning it out) and hands the rest back in order, so
+    /// `apply` below sees exactly the list PR 5.3 gave it.
     private func conversationEvent(_ event: ConversationEvent) {
-        apply(ConversationReducer.reduce(&conversation, event, now: clock.now))
+        apply(server.handle(event, now: clock.now))
     }
 
     /// Carries out one `ConversationEffect` list, in order (PR 5.3). The order
@@ -1909,12 +1949,12 @@ public actor ChatEngine {
         for effect in effects {
             switch effect {
             case .harnessSend(let utterance):
-                harness?.send(utterance)
+                server.harnessSend(utterance)
 
             case .harnessInterrupt:
                 // The ack this will come back as is counted by the reducer
                 // (`ConversationState.pendingInterruptAcks`).
-                harness?.interrupt()
+                server.harnessInterrupt()
 
             case .replyText(let text):
                 // The chunker is client-side (plan §1.4) and so is the buffer it
@@ -1922,14 +1962,14 @@ public actor ChatEngine {
                 // a turn the user is still listening to.
                 replyBuffer += text
                 for sentence in SentenceChunker.extractSentences(from: &replyBuffer) {
-                    speak(sentence, as: .reply, epoch: conversation.turnEpoch)
+                    speak(sentence, as: .reply, epoch: server.turnEpoch)
                 }
 
             case .replyFlush:
                 let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
                 replyBuffer = ""
                 if !rest.isEmpty {
-                    speak(rest, as: .reply, epoch: conversation.turnEpoch)
+                    speak(rest, as: .reply, epoch: server.turnEpoch)
                 }
 
             case .replyDiscard:
@@ -1961,17 +2001,12 @@ public actor ChatEngine {
                 apply([approvalEffect])
 
             case .emit:
-                // PR 5.4: the sequenced conversation messages are DEFINED and
-                // produced, and nothing consumes them — deliberately. This actor
-                // already holds the transcript and the snapshot the reducer
-                // maintains, so folding these into `TranscriptLog`/`UISnapshot`
-                // would make a second writer of state that has one: a behaviour
-                // change dressed as a no-op, and the kind that shows up as a
-                // double notice six weeks later. 6.1 stamps them with a `Seq` and
-                // puts them on the transport; 6.2's client reduces its own view
-                // from them and this actor stops holding either. What keeps the
-                // sequence honest meanwhile is a golden per transition-table row
-                // (`Tests/NatterConversationTests/Goldens/`).
+                // Unreachable since PR 6.1: `SessionServer.handle` takes the
+                // sequenced messages out of the list — stamping each with a `Seq`,
+                // appending it to the replay ring and fanning it out to the
+                // subscribers — and returns only what the host must do. The case
+                // stays because the enum does, and an exhaustive switch is how a
+                // new effect gets noticed.
                 break
 
             case .rearmApprovalHold:
@@ -1995,7 +2030,7 @@ public actor ChatEngine {
         for effect in effects {
             switch effect {
             case .respond(let response):
-                harness?.respond(
+                server.harnessRespond(
                     permission: response.requestID,
                     allow: response.allow,
                     message: response.message
@@ -2011,7 +2046,7 @@ public actor ChatEngine {
                 guard config.auditoryCues else { continue }
                 cues.play(.approval(Self.earcon(for: cue)))
             case .openTurn:
-                conversation.openTurns()
+                server.openTurns()
             case .notice(let text):
                 appendNotice(text)
             case .log(let line):
@@ -2105,8 +2140,48 @@ public actor ChatEngine {
     /// Answers one ask. The `DecisionInput` is the only way in, so there is no
     /// path — timer, default, error handler — that can approve a tool without a
     /// human input naming how it was given (natter#81, ADR 0010 §2).
+    ///
+    /// Routed through the server's `receive` since PR 6.1 rather than straight at
+    /// the reducer, so that the rule ADR 0010 §3 exists for is on the live path and
+    /// not merely implemented: a spoken answer is accepted only from the client
+    /// holding the audio lease, and never from one whose words were captured while
+    /// our own voice was playing. In process both always hold — this client claims
+    /// the lease at start, and `ApprovalQueue.voiceAnswer` has already refused a
+    /// "yes" heard under the announcement — so nothing about today's behaviour
+    /// changes; what changes is that the rule now has a caller. 6.3 replaces this
+    /// body with the client sending the same envelope over the transport.
+    ///
+    /// The ack is deliberately dropped. The three channels that reach here
+    /// (`decidePermission` from the card, a typed answer, a spoken one) have no
+    /// means of retrying and nothing to show a refusal on; when the client owns its
+    /// own view of the ask it will render the `Notice` the ack carries.
     private func resolve(_ input: DecisionInput) {
-        conversationEvent(.decision(input))
+        apply(server.receive(
+            ClientEnvelope(
+                clientID: clientID, sentAt: clock.now,
+                body: .approvalDecision(ApprovalDecision(
+                    conversationID: server.primaryConversationID,
+                    approvalID: ApprovalID(rawValue: input.requestID),
+                    decision: input.decision,
+                    via: Self.via(input.source),
+                    heardAt: input.source == .voice ? clock.now : nil,
+                    capturedWhileSpeaking: input.source == .voice && speaking))),
+            speech: speechFacts, now: clock.now
+        ).effects)
+    }
+
+    /// `NatterApprovals.DecisionSource` → the wire's wider `DecisionVia`, the same
+    /// mapping `ConversationReducer.via` makes: `.ui` is §D.4's `touch`, there
+    /// being no separate case for a keypress that is not an utterance. The server
+    /// maps it back, and refuses every `DecisionVia` case that is not one of these
+    /// three — a resolution nobody gave is not something a client may claim
+    /// (natter#81).
+    private static func via(_ source: DecisionSource) -> DecisionVia {
+        switch source {
+        case .voice: return .voice
+        case .typed: return .typed
+        case .ui: return .touch
+        }
     }
 
     /// Refuses everything still parked, so the subprocess is never left
@@ -2119,7 +2194,7 @@ public actor ChatEngine {
     /// because the one thing about its order that must not move (answer the
     /// agent, THEN kill the process) is stated there.
     private func denyPendingApprovals(reason: String, message: String, note: String?) {
-        apply(conversation.approvals.denyAll(reason: reason, message: message, note: note))
+        apply(server.denyAllApprovals(reason: reason, message: message, note: note))
         rearmApprovalHoldCue()
     }
 

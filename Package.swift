@@ -42,14 +42,19 @@ let package = Package(
         // (ApprovalsReexports.swift). Since PR 5.3 also NatterConversation: the
         // transcript log, the turn state machine and the approval hosting moved
         // there as `ConversationState` + `ConversationReducer`, and the engine
-        // holds the state as a value and applies the effects.
+        // holds the state as a value and applies the effects. Since PR 6.1 also
+        // NatterServer: the conversation value, the agent harness, the audio
+        // lease, the replay ring and the subscriber table moved into
+        // `SessionServer`, which the engine builds in `init` and calls
+        // synchronously from `handle` (ADR 0003: both halves on one executor
+        // until the network transport arrives).
         // Edges listed in architecture/modules.json.
         .target(
             name: "SpeechChatCore",
             dependencies: [
                 "NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues",
                 "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals",
-                "NatterConversation",
+                "NatterConversation", "NatterServer",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
@@ -284,6 +289,27 @@ let package = Package(
             // read (and with NATTER_UPDATE_GOLDENS written) through `#filePath` in
             // the source tree, so a copy in .build would be the wrong file.
             exclude: ["Goldens"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterServer (PR 6.1): the `LeaseTable` rows plan §2 names (one holder,
+        // refuse without takeover, takeover, expiry frees and broadcasts, renew
+        // extends, release), idempotency (same `MessageID` twice → one reducer
+        // event, cached ack), replay-from-cursor inside the ring, the snapshot
+        // fallback's `Projection(from: snapshot) == Projection(replaying: history)`
+        // equivalence, and the `.security` row for a spoken decision from a
+        // non-holder. NatterProtocol for the envelopes/lease/`Projection`,
+        // NatterConversation for `ConversationState`/`SpeechFacts`, NatterAgent for
+        // the `ScriptedHarness` the server launches, NatterApprovals for
+        // `PermissionAsk`/`ApprovalEffect` — the server's own vocabulary is made of
+        // all four (modules.json testExtra).
+        .testTarget(
+            name: "NatterServerTests",
+            dependencies: [
+                "NatterServer", "NatterProtocol", "NatterConversation", "NatterAgent",
+                "NatterApprovals", "NatterTestSupport",
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
