@@ -20,7 +20,7 @@
 
     "NatterTestSupport": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterSpeech", "NatterCues"],
 
-    "SpeechChatCore": ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues", "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals"],
+    "SpeechChatCore": ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues", "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals", "NatterConversation"],
     "speechtest": ["SpeechChatCore", "NatterSpeech"],
     "SpeechChatApp": ["SpeechChatCore", "NatterSpeech"],
     "LayoutLoopProbe": []
@@ -34,6 +34,8 @@
     "NatterAgentTests": ["NatterProtocol"],
     "_comment_NatterApprovalsTests": "PR 5.1: NatterProtocol for PermissionAsk; NatterAgent for ClaudePermissionRequest, because the narration fixture rows are can_use_tool input objects and the test must build the ask exactly as `speechtest narrate` does. A test target reaching across to a sibling server module is allowed here and nowhere in the product: NatterApprovals itself does not import NatterAgent.",
     "NatterApprovalsTests": ["NatterProtocol", "NatterAgent"],
+    "_comment_NatterConversationTests": "PR 5.3: NatterProtocol for ChatTurn/ChatStatus, NatterAgent for HarnessEvent, NatterApprovals for DecisionInput/ApprovalEffect — the reducer's event and effect vocabulary is built from all three, and NatterConversation imports all three itself.",
+    "NatterConversationTests": ["NatterProtocol", "NatterAgent", "NatterApprovals"],
     "NatterTraceTests": ["NatterSupport"],
     "NatterCuesTests": ["NatterSupport"],
     "NatterReplayTests": ["SpeechChatCore", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterCues"]

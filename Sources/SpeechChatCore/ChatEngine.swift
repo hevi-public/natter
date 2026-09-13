@@ -3,6 +3,7 @@ import Foundation
 import NatterAgent
 import NatterApprovals
 import NatterAudio
+import NatterConversation
 import NatterCues
 import NatterProtocol
 import NatterSpeech
@@ -76,37 +77,54 @@ public struct ChatConfig: Sendable {
 /// UISnapshot values — no shared mutable state across tasks.
 public actor ChatEngine {
     public private(set) var status: ChatStatus = .idle { didSet { uiDirty = true } }
-    private var transcriptLog: TranscriptLog
+    /// The server-side half of the conversation — the transcript, the turn in
+    /// flight, the parked approvals, the harness's own facts — as a value in
+    /// NatterConversation since PR 5.3 (plan §3 Phase 5.3, ADR 0009). Every
+    /// event that moves it goes through `conversationEvent(_:)`, which runs the
+    /// pure reducer and applies the effects it returns; the engine keeps the
+    /// client half of the same turn (the chunker, the cues, playback, the mic).
+    /// `SessionServer` hosts this same value in 6.1 and the reducer does not
+    /// change.
+    ///
+    /// `didSet` on the whole value, inherited from the `ApprovalQueue` field it
+    /// absorbed and for the same reason: every mutation is a candidate UI change,
+    /// and the flag only costs a coalesced snapshot that the view model's
+    /// field-by-field diff drops again (`flushSnapshotIfDirty` /
+    /// `EngineViewModel.apply`). Losing a real change is the expensive
+    /// direction, which is what a hand-maintained list of "which operations
+    /// dirty the UI" eventually does. It deliberately does NOT read `oldValue`,
+    /// so it costs no copy of the transcript: measured on this toolchain
+    /// (2026-09-13), an in-place `turns[i].text += delta` through an observed
+    /// property like this one does not move the array's buffer, while an observer
+    /// INSIDE `TranscriptLog` would (H7, and still forbidden there).
+    private var conversation: ConversationState { didSet { uiDirty = true } }
+    /// Read-only view for the snapshot, `stop()` and the dirty check. Every
+    /// mutation goes through the reducer or `ConversationState`'s own transcript
+    /// operations, which is what keeps the revisions honest.
+    private var transcriptLog: TranscriptLog { conversation.transcript }
     private var partialText: String = "" { didSet { uiDirty = true } }
     /// Whether the mic is currently live. Always true in `.open` mode; in
     /// push-to-talk / toggle it tracks press state (drives the talk button).
     private var micOpen = true { didSet { uiDirty = true } }
-    /// The claude session id backing this conversation — set once the
-    /// session's init event arrives (same id when resuming). Reaches the app
-    /// through UISnapshot / EngineFinalState.
-    private var claudeSessionID: String? { didSet { uiDirty = true } }
-    /// What the CLI resolved this session's model to, from the init event.
-    /// The app launches by alias ("sonnet"), so this is the only place the
-    /// concrete id (and hence which generation is running) can be learned.
-    private var activeModel: String? { didSet { uiDirty = true } }
+    /// The claude session id backing this conversation (set once the session's
+    /// init event arrives — same id when resuming) and what the CLI resolved
+    /// this session's model to. Both are the harness's own facts and both live
+    /// in `ConversationState` since PR 5.3; they reach the app through
+    /// UISnapshot / EngineFinalState exactly as before.
+    private var claudeSessionID: String? { conversation.claudeSessionID }
+    private var activeModel: String? { conversation.activeModel }
     /// The tool-permission state machine: asks parked on the user (oldest
     /// first), the standing "always allow" rules, the own-announcement echo
     /// window and which ask the in-flight narration belongs to. A value in
-    /// NatterApprovals since PR 5.2 (plan §3 Phase 5); the engine supplies the
-    /// four things only it has — the harness handle, the cue player, the TTS
-    /// pipeline and the recorder — by applying the returned effects in order
-    /// (see `apply(_ effects: [ApprovalEffect])`).
+    /// NatterApprovals since PR 5.2 (plan §3 Phase 5), hosted inside
+    /// `ConversationState` since PR 5.3; the engine supplies the four things
+    /// only it has — the harness handle, the cue player, the TTS pipeline and
+    /// the recorder — by applying the returned effects in order (see
+    /// `apply(_ effects: [ApprovalEffect])`).
     ///
-    /// `didSet` on the whole value rather than on a pending-asks array: every
-    /// mutation of the queue is a candidate UI change, and the flag only costs a
-    /// coalesced snapshot that the view model's field-by-field diff drops again
-    /// (`flushSnapshotIfDirty` / `EngineViewModel.apply`). Losing a real change
-    /// is the expensive direction, which is what a hand-maintained list of
-    /// "which operations dirty the UI" eventually does.
-    private var approvals: ApprovalQueue { didSet { uiDirty = true } }
     /// Reads through to the queue so the ~10 call sites below, the snapshot and
     /// the two cue schedulers keep their spelling.
-    private var pendingApprovals: [PermissionAsk] { approvals.pending }
+    private var pendingApprovals: [PermissionAsk] { conversation.approvals.pending }
     /// Every settled ask leaves the engine through here (PR 5.2b), which is what
     /// lets the app and the CLI persist an "always allow" whichever channel
     /// answered it. Before this, only the card's buttons reached
@@ -240,9 +258,11 @@ public actor ChatEngine {
         self.cues = cues
         self.startedAt = clock.now
         self.utteranceAssembler = UtteranceAssembler(now: clock.now)
-        self.approvals = ApprovalQueue(alwaysAllowed: config.alwaysAllowedTools)
         self.bargeInMode = config.bargeIn
-        self.transcriptLog = TranscriptLog(restored: Self.normalizeRestored(restoredTranscript))
+        self.conversation = ConversationState(
+            restoredTranscript: Self.normalizeRestored(restoredTranscript),
+            alwaysAllowedTools: config.alwaysAllowedTools
+        )
         let (stream, continuation) =
             AsyncStream<UISnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
         self.snapshots = stream
@@ -432,24 +452,20 @@ public actor ChatEngine {
     /// type doc for why `lastActivity` moved in alongside the text state.
     private var utteranceAssembler: UtteranceAssembler
     private var speaking = false
-    private var inTurn = false
-    private var turnEpoch = 0
+    /// `inTurn`, `turnEpoch`, `turnStartedAt`, `turnSentenceCount`,
+    /// `turnAudioFinishedCount`, `endOfSpeechCuePending`, `turnsAppended`, the
+    /// two current turn ids and `pendingInterruptAcks` moved into
+    /// `ConversationState` in PR 5.3 (plan §3 Phase 5.3). The ~20 `inTurn` reads
+    /// below keep their spelling through this; the rest read `conversation.*`.
+    private var inTurn: Bool { conversation.inTurn }
+    /// The sentence buffer the chunker consumes. Deliberately NOT in
+    /// `ConversationState`: plan §1.4 puts `SentenceChunker` on the client
+    /// ("`replyBuffer`, sentence extraction → `SentenceChunker` on
+    /// `replyDelta`/`replyBlockDone` | C") and §1.2 forbids a server module
+    /// importing NatterSpeech, so the reducer emits `.replyText`/`.replyFlush`/
+    /// `.replyDiscard` and this is what they act on. 6.2 moves it to the client
+    /// with the chunker, where the wire's `replyDelta` already puts it.
     private var replyBuffer = ""
-    /// Reply audio sentences fully played since the last send — the "has the
-    /// user actually heard an answer" signal that bounds continuations.
-    private var turnAudioFinishedCount = 0
-    private var turnStartedAt = Date.distantPast
-    private var turnSentenceCount = 0
-    /// Armed at send, disarmed by the end-of-speech cue or a barge-in, so the
-    /// "your turn" cue sounds at most once per reply and never after an
-    /// interrupted one.
-    private var endOfSpeechCuePending = false
-    // The user bubble is appended at send time (and withdrawn by an invisible
-    // continuation cancel); the assistant bubble only once the reply actually
-    // starts, so a cancelled send leaves no empty reply behind.
-    private var turnsAppended = false
-    private var currentAssistantTurnID: UUID?
-    private var currentUserTurnID: UUID?
     // Without echo cancellation, transcripts of the bot's own voice keep
     // arriving for a while after playback ends (recognition lags the audio).
     // Stays here (not NatterVoiceGate): it gates a transcript event, paired
@@ -479,21 +495,6 @@ public actor ChatEngine {
     /// `alwaysAllowedTools`.) Named `bargeInMode` because `bargeIn(cause:)` is
     /// a method on this type.
     private var bargeInMode: BargeInMode { didSet { uiDirty = true } }
-    /// Interrupt acks still expected from claude — every `interrupt()` we
-    /// issue comes back as a `turnDone err=true`. A late ack must not be
-    /// misattributed to the NEXT turn: a field trace showed one arriving
-    /// 230ms after the continuation's re-send, painting a phantom
-    /// "claude error: (turn aborted)" notice and clearing `inTurn` while the
-    /// new turn was still streaming.
-    ///
-    /// PR 2.2 left this here rather than moving it into `ClaudeCLIHarness` as
-    /// plan §3/§1.6 expected: the swallow is two flight-recorder lines the
-    /// verify probes read (`clde turnDone err=true`, then `interrupt ack
-    /// consumed (N still pending)`), so a harness that swallowed the event
-    /// would have to hand the engine both the event and the count back to keep
-    /// them byte-identical. It moves when `HarnessEvent.turnDone` carries an
-    /// `.interrupted` outcome and the trace line changes with it (Phase 5).
-    private var pendingInterruptAcks = 0
     /// Set when a gated-mode close requested a send. The tick loop flushes it
     /// once the recognizer's tail has settled (or a ceiling passes) — a
     /// state-checked flush instead of the audited fire-and-forget 600ms timer
@@ -1104,13 +1105,13 @@ public actor ChatEngine {
         synthesizer = nil
         audioBackend = nil
         speechSource = nil
-        markAssistantTurnComplete()
+        conversation.markAssistantTurnComplete()
         speaking = false
-        inTurn = false
+        conversation.inTurn = false
         // Pending asks were refused above, so this only drops the echo window
         // and the narration bookkeeping; `alwaysAllowed` deliberately survives
         // (it is the user's standing intent, and was never cleared here either).
-        approvals.reset()
+        conversation.approvals.reset()
         approvalHoldCue.reset()
         thinkingCue.reset()
         utteranceAssembler.finals.removeAll()
@@ -1133,7 +1134,7 @@ public actor ChatEngine {
         micOpen = true
         micGatePolicy.speechMuteUntil = .distantPast
         micGatePolicy.speechMuted = false
-        pendingInterruptAcks = 0
+        conversation.pendingInterruptAcks = 0
         micClosePendingAt = nil
         lastTranscriptEventAt = .distantPast
         lastFinalAt = .distantPast
@@ -1220,7 +1221,7 @@ public actor ChatEngine {
             // CANNOT settle anything: it is non-mutating and returns at most a
             // `DecisionInput` for `resolve` to carry out (natter#81; see its doc
             // for the other half of that rule).
-            switch approvals.voiceAnswer(
+            switch conversation.approvals.voiceAnswer(
                 text: text, isFinal: isFinal, now: clock.now, speaking: speaking
             ) {
             case .noPendingAsk, .notAnAnswer:
@@ -1398,8 +1399,8 @@ public actor ChatEngine {
                 inTurn: inTurn,
                 speaking: speaking,
                 hasPendingApprovals: !pendingApprovals.isEmpty,
-                turnAudioFinishedCount: turnAudioFinishedCount,
-                turnSentenceCount: turnSentenceCount,
+                turnAudioFinishedCount: conversation.turnAudioFinishedCount,
+                turnSentenceCount: conversation.turnSentenceCount,
                 lastVoiceAt: voiceGate.lastVoiceAt,
                 auditoryCues: config.auditoryCues)))
             guard !speaking, !inTurn else { return }
@@ -1508,7 +1509,7 @@ public actor ChatEngine {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
             // Typed "yes"/"no" answers a pending prompt too (no echo risk here).
-            if let input = approvals.typedAnswer(trimmed) {
+            if let input = conversation.approvals.typedAnswer(trimmed) {
                 resolve(input)
                 return
             }
@@ -1528,89 +1529,48 @@ public actor ChatEngine {
                 sendUtterance(taken.utterance, segments: taken.segments)
             }
 
+        // Everything the agent says is one `ConversationEvent.harness` since PR
+        // 5.3: the reducer owns the turn state machine, the transcript and the
+        // approval queue, and returns what this actor must do (see
+        // `apply(_ effects: [ConversationEffect])`). The engine's own `Event`
+        // cases stay as they are — `logEvent` renders each one's trace line, and
+        // those lines are the probes' API.
         case .claudeBlockDone:
-            if inTurn, epoch.current() == turnEpoch {
-                let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-                replyBuffer = ""
-                if !rest.isEmpty {
-                    speak(rest, as: .reply, epoch: turnEpoch)
-                }
-            }
+            conversationEvent(.harness(.blockDone, speech: speechFacts))
 
         case .claudeToolUse(let name):
-            if inTurn {
-                appendTurnsIfNeeded()
-                appendNotice("[\(name)…]")
-            }
+            conversationEvent(.harness(.toolUse(name: name), speech: speechFacts))
 
         case .permissionAsk(let ask):
-            // Auto-allow by a standing rule, or park and announce the first one:
-            // `ApprovalQueue.ask` decides which and returns the effects in the
-            // order they must happen.
-            apply(approvals.ask(ask))
+            conversationEvent(.harness(.permissionAsk(ask), speech: speechFacts))
 
         case .permissionCancelled(let requestID):
-            apply(approvals.cancelled(requestID: requestID))
-            rearmApprovalHoldCue()
+            conversationEvent(.harness(.permissionCancelled(requestID: requestID),
+                                       speech: speechFacts))
 
         case .permissionDecision(let requestID, let decision):
             // A stale id is simply not found by `decide` — never an error.
             resolve(DecisionInput(requestID: requestID, decision: decision, source: .ui))
 
         case .claudeDelta(let text):
-            guard inTurn else { return }
-            appendTurnsIfNeeded()
-            if let id = currentAssistantTurnID { transcriptLog.appendText(text, to: id) }
-            guard epoch.current() == turnEpoch else { return }
-            replyBuffer += text
-            for sentence in SentenceChunker.extractSentences(from: &replyBuffer) {
-                speak(sentence, as: .reply, epoch: turnEpoch)
-            }
+            conversationEvent(.harness(.delta(text), speech: speechFacts))
 
         case .claudeTurnDone(let isError, let message):
-            // Our own interrupt() comes back as a turnDone err=true. If a
-            // continuation already re-sent by the time the ack arrives, this
-            // event describes the CANCELLED turn — swallowing it is the only
-            // correct move (acting on it painted a phantom error notice and
-            // cleared inTurn under the live turn, field trace).
-            if isError, pendingInterruptAcks > 0 {
-                pendingInterruptAcks -= 1
-                log("interrupt ack consumed (\(pendingInterruptAcks) still pending)")
-                return
-            }
-            if inTurn {
-                if isError {
-                    appendTurnsIfNeeded()
-                    markAssistantTurnComplete()
-                    appendNotice("claude error: \(message ?? "(turn aborted)")")
-                } else {
-                    if epoch.current() == turnEpoch {
-                        let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !rest.isEmpty {
-                            speak(rest, as: .reply, epoch: turnEpoch)
-                        }
-                    }
-                    markAssistantTurnComplete()
-                }
-            }
-            inTurn = false
-            replyBuffer = ""
-            // lastSentUtterance deliberately survives turn completion: the
-            // reply audio may still be synthesizing/queued, and speech that
-            // resumes before any of it is heard reclaims the utterance as a
-            // continuation (isContinuation gates on turnAudioFinishedCount).
-            utteranceAssembler.lastActivity = clock.now
-            cueIfSpeechFinished()
-            if running, !speaking { status = .listening }
+            // The interrupt-ack swallow is the reducer's now, and its two trace
+            // lines are still in order: `logEvent` wrote `clde turnDone err=true`
+            // above, before this line, and the reducer's `.log` effect writes
+            // `interrupt ack consumed (N still pending)` below it. The client
+            // tail (silence bookkeeping, the end-of-speech cue) is ordered by
+            // the `.turnEnded` effect.
+            conversationEvent(.harness(.turnDone(isError: isError, message: message),
+                                       speech: speechFacts))
 
         case .claudeReady(let session, let model):
-            // Arrives on every init event: resume keeps the same id, a fresh
-            // session delivers a new one.
-            claudeSessionID = session
-            if let model { activeModel = model }
+            conversationEvent(.harness(.ready(session: session, model: model),
+                                       speech: speechFacts))
 
         case .claudeFailed(let reason):
-            failAndStop("claude process died: \(reason)")
+            conversationEvent(.harness(.died(reason), speech: speechFacts))
 
         case .sttFailed(let message):
             failAndStop("transcriber error: \(message)")
@@ -1668,7 +1628,7 @@ public actor ChatEngine {
             // A cancelled sentence was not heard — crediting it disabled
             // legitimate continuations (audited).
             if !cancelled {
-                turnAudioFinishedCount += 1
+                conversation.turnAudioFinishedCount += 1
                 cueIfSpeechFinished()
             }
             utteranceAssembler.lastActivity = clock.now
@@ -1788,10 +1748,10 @@ public actor ChatEngine {
     /// A barge-in disarms that flag in interruptPlayback, so an interrupted
     /// reply is silent.
     private func cueIfSpeechFinished() {
-        guard endOfSpeechCuePending, !inTurn, !speaking,
-              turnAudioFinishedCount > 0,
-              turnAudioFinishedCount >= turnSentenceCount else { return }
-        endOfSpeechCuePending = false
+        guard conversation.endOfSpeechCuePending, !inTurn, !speaking,
+              conversation.turnAudioFinishedCount > 0,
+              conversation.turnAudioFinishedCount >= conversation.turnSentenceCount else { return }
+        conversation.endOfSpeechCuePending = false
         if config.auditoryCues { cues.play(.turn(.replyDone)) }
     }
 
@@ -1799,7 +1759,7 @@ public actor ChatEngine {
         _ = epoch.bump()
         audioBackend?.stopPlayback()
         speaking = false
-        endOfSpeechCuePending = false
+        conversation.endOfSpeechCuePending = false
         replyBuffer = ""
         // The reply is over as far as the mic is concerned: drop the tail so
         // the user is heard immediately, not 0.4s from now. (Every caller
@@ -1808,25 +1768,19 @@ public actor ChatEngine {
         refreshMicGate()
     }
 
+    /// The user cut the assistant off. The server half — the `BARGE-IN` line,
+    /// deny-all BEFORE the harness interrupt (a parked ask holds the turn open,
+    /// so the interrupt alone would not end it; verified against the CLI, the
+    /// subprocess survives this pair and the next turn works), the ack
+    /// accounting, closing the assistant turn and the `[interrupted]` notice —
+    /// is `ConversationReducer` since PR 5.3, which is where that ordering is
+    /// now tested. What stays here is the client's: stopping playback (ordered
+    /// by the reducer's `.stopSpeaking`, so its position in the trace is
+    /// unchanged) and forgetting what was last sent, which is the assembler's.
     private func bargeIn(cause: String) {
-        log("BARGE-IN [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)] via=\(cause)")
-        interruptPlayback()
-        // Deny first, THEN interrupt: a parked ask holds the turn open, so
-        // the interrupt alone would not end it. Verified against the CLI —
-        // the subprocess survives this pair and the next turn works.
-        denyPendingApprovals(
-            reason: "barge-in", message: "Interrupted by the user.", note: "interrupted"
-        )
-        if inTurn {
-            harness?.interrupt()
-            pendingInterruptAcks += 1
-            inTurn = false
-        }
+        conversationEvent(.bargeIn(cause: cause, speech: speechFacts))
         utteranceAssembler.lastSentUtterance = ""
         utteranceAssembler.lastSentFinals.removeAll()
-        markAssistantTurnComplete()
-        appendNotice("[interrupted]")
-        if running { status = .listening }
     }
 
     /// The user resumed talking right after an eager send, before the reply
@@ -1839,36 +1793,23 @@ public actor ChatEngine {
     /// were answered, so their speech is a new thought.
     private func isContinuation() -> Bool {
         !utteranceAssembler.lastSentUtterance.isEmpty
-            && turnAudioFinishedCount == 0
-            && clock.now.timeIntervalSince(turnStartedAt) < config.newThoughtSeconds
+            && conversation.turnAudioFinishedCount == 0
+            && clock.now.timeIntervalSince(conversation.turnStartedAt) < config.newThoughtSeconds
     }
 
     private func continueUtterance(cause: String) {
-        log("CONTINUE [restoring \(utteranceAssembler.lastSentFinals.count) segments, turn=\(inTurn ? 1 : 0)] via=\(cause)")
-        interruptPlayback()
-        denyPendingApprovals(
-            reason: "continuation", message: "Interrupted by the user.", note: "interrupted"
-        )
-        if inTurn {
-            harness?.interrupt()
-            pendingInterruptAcks += 1
-        }
-        inTurn = false
+        // The server half — the `CONTINUE` line, deny-all, the interrupt, the
+        // ack accounting and withdrawing the exchange's two transcript turns —
+        // is `ConversationReducer.continuation` since PR 5.3. Playback is
+        // stopped by its `.stopSpeaking` effect, in the same position.
+        conversationEvent(.continuation(
+            cause: cause, restoringSegments: utteranceAssembler.lastSentFinals.count))
         // Restore the original finalized segments (not the joined string) so
         // the recognizer's extended re-emission of the last segment still
         // matches the dedup's prefix check instead of duplicating words.
         // Put the reclaimed words straight back on the preview line — waiting
         // for the next transcript event leaves a visible flicker gap.
         partialText = utteranceAssembler.restoreForContinuation()
-        // Invisible repair: since no reply audio was heard (isContinuation
-        // guarantees it), both the cancelled send's bubble AND the partial
-        // reply bubble come out — the merged re-send replaces them wholesale.
-        if let id = currentUserTurnID { transcriptLog.remove(id: id) }
-        currentUserTurnID = nil
-        if let id = currentAssistantTurnID { transcriptLog.remove(id: id) }
-        currentAssistantTurnID = nil
-        turnsAppended = false
-        if running { status = .listening }
     }
 
     // requiredPauseSeconds (incl. the disabled smart-pause table) moved to
@@ -1878,45 +1819,20 @@ public actor ChatEngine {
     // takeUtterance moved to NatterUtterance as `UtteranceAssembler.takeUtterance`
     // in PR 3.2 (plan §3); call sites use `utteranceAssembler.takeUtterance()`.
 
+    /// One user turn leaves. The client half is here — the `.sent` cue, the
+    /// assembler's record of what was sent (which is what a continuation
+    /// restores) and clearing the preview line; the server half (the `SEND`
+    /// line, the turn state, the user's transcript bubble, `.thinking`, and the
+    /// harness write) is `ConversationReducer.send` since PR 5.3.
+    ///
+    /// `appendTurnsIfNeeded` and `markAssistantTurnComplete` went with it, as
+    /// `ConversationState.openTurns()` / `.markAssistantTurnComplete()`.
     private func sendUtterance(_ utterance: String, segments: [String]) {
-        log("SEND \(String(utterance.prefix(80)))")
         if config.auditoryCues { cues.play(.turn(.sent)) }
-        inTurn = true
-        turnEpoch = epoch.current()
-        replyBuffer = ""
         utteranceAssembler.lastSentUtterance = utterance
         utteranceAssembler.lastSentFinals = segments
-        turnStartedAt = clock.now
-        turnSentenceCount = 0
-        turnAudioFinishedCount = 0
-        endOfSpeechCuePending = true
-        turnsAppended = false
-        currentAssistantTurnID = nil
         partialText = ""
-        // The user's bubble appears the moment the send happens; a
-        // continuation that cancels this send removes it again (unless the
-        // reply had already surfaced, where the seam gets a notice instead).
-        let userID = UUID()
-        currentUserTurnID = userID
-        transcriptLog.append(ChatTurn(id: userID, role: .user, text: utterance, isComplete: true))
-        if running { status = .thinking }
-        harness?.send(utterance)
-    }
-
-    /// Appends the empty assistant turn the first time the reply produces
-    /// output, so a turn that never answers (cancelled by a continuation)
-    /// leaves no empty bubble.
-    private func appendTurnsIfNeeded() {
-        guard !turnsAppended else { return }
-        turnsAppended = true
-        let assistantID = UUID()
-        currentAssistantTurnID = assistantID
-        transcriptLog.append(ChatTurn(id: assistantID, role: .assistant, text: "", isComplete: false))
-    }
-
-    private func markAssistantTurnComplete() {
-        if let id = currentAssistantTurnID { transcriptLog.markComplete(id: id) }
-        currentAssistantTurnID = nil
+        conversationEvent(.send(utterance: utterance, speech: speechFacts))
     }
 
     /// Queues one utterance for synthesis. The single place `turnSentenceCount`
@@ -1934,7 +1850,7 @@ public actor ChatEngine {
         speechPipeline?.enqueue(SpeechRequest(
             text: SentenceChunker.cleanForSpeech(text), type: type, voice: voice, epoch: queuedEpoch
         ))
-        turnSentenceCount += 1
+        conversation.turnSentenceCount += 1
     }
 
     /// The voice for a speech type. `.announcement` is resolved once and
@@ -1951,8 +1867,98 @@ public actor ChatEngine {
         return announcementVoice
     }
 
+    /// Still spelled this way at its remaining call sites (the local-voice
+    /// install progress, and the `.notice` approval effect); the transcript
+    /// operation is `ConversationState.appendNotice` since PR 5.3.
     private func appendNotice(_ text: String) {
-        transcriptLog.append(ChatTurn(id: UUID(), role: .notice, text: text, isComplete: true))
+        conversation.appendNotice(text)
+    }
+
+    // MARK: - conversation (NatterConversation, PR 5.3)
+
+    /// What the reducer needs to know about the client's audio right now. Both
+    /// facts are the client's by plan §1.3 and both are read by code that moved
+    /// into the reducer, so they travel with the event instead of being mirrored
+    /// where they could drift (see `SpeechFacts`).
+    private var speechFacts: SpeechFacts {
+        SpeechFacts(epoch: epoch.current(), speaking: speaking)
+    }
+
+    /// Runs one event through the pure reducer and carries out what it returns.
+    /// The only way conversation state changes.
+    ///
+    /// Synchronous throughout, like the two appliers below and for the same
+    /// reason: every caller is inside `handle` (or, for `.narrated`, a child task
+    /// resuming on this actor) and `handle` must never gain an `await` (hazard
+    /// G2). ADR 0009 trades a per-conversation actor for exactly this property.
+    private func conversationEvent(_ event: ConversationEvent) {
+        apply(ConversationReducer.reduce(&conversation, event, now: clock.now))
+    }
+
+    /// Carries out one `ConversationEffect` list, in order (PR 5.3). The order
+    /// IS the behaviour: the `BARGE-IN` line precedes `.stopSpeaking`, which
+    /// precedes the deny-all responses, which precede `.harnessInterrupt` —
+    /// exactly the sequence the trace and the verify probes have, and the one
+    /// the reducer's tests pin.
+    private func apply(_ effects: [ConversationEffect]) {
+        for effect in effects {
+            switch effect {
+            case .harnessSend(let utterance):
+                harness?.send(utterance)
+
+            case .harnessInterrupt:
+                // The ack this will come back as is counted by the reducer
+                // (`ConversationState.pendingInterruptAcks`).
+                harness?.interrupt()
+
+            case .replyText(let text):
+                // The chunker is client-side (plan §1.4) and so is the buffer it
+                // consumes: the reducer has already decided this text belongs to
+                // a turn the user is still listening to.
+                replyBuffer += text
+                for sentence in SentenceChunker.extractSentences(from: &replyBuffer) {
+                    speak(sentence, as: .reply, epoch: conversation.turnEpoch)
+                }
+
+            case .replyFlush:
+                let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                replyBuffer = ""
+                if !rest.isEmpty {
+                    speak(rest, as: .reply, epoch: conversation.turnEpoch)
+                }
+
+            case .replyDiscard:
+                replyBuffer = ""
+
+            case .stopSpeaking:
+                interruptPlayback()
+
+            case .turnEnded:
+                // lastSentUtterance deliberately survives turn completion: the
+                // reply audio may still be synthesizing/queued, and speech that
+                // resumes before any of it is heard reclaims the utterance as a
+                // continuation (isContinuation gates on turnAudioFinishedCount).
+                utteranceAssembler.lastActivity = clock.now
+                cueIfSpeechFinished()
+
+            case .status(let next):
+                // The `running` guard stays here: a status written after
+                // teardown would contradict what `stop()` returned (H1).
+                if running { status = next }
+
+            case .log(let line):
+                log(line)
+
+            case .fail(let message):
+                failAndStop(message)
+
+            case .approval(let approvalEffect):
+                apply([approvalEffect])
+
+            case .rearmApprovalHold:
+                rearmApprovalHoldCue()
+            }
+        }
     }
 
     // MARK: tool-permission approvals
@@ -1986,7 +1992,7 @@ public actor ChatEngine {
                 guard config.auditoryCues else { continue }
                 cues.play(.approval(Self.earcon(for: cue)))
             case .openTurn:
-                appendTurnsIfNeeded()
+                conversation.openTurns()
             case .notice(let text):
                 appendNotice(text)
             case .log(let line):
@@ -2068,28 +2074,33 @@ public actor ChatEngine {
     /// finished line, because the queue is the only producer of an announcement
     /// (ADR 0010 §1).
     private func speakAnnouncement(for requestID: String, object: String?) {
-        apply(approvals.narrationResult(requestID: requestID, phrase: object, now: clock.now))
-        // The hold cue's lead-in is measured from the QUESTION, not from the
-        // ask landing (see approvalHoldCueLeadIn). With the narrator's head
-        // start in between the two, re-arming at arrival would start the
-        // count up to a deadline early and drop the ping onto the
-        // announcement it is supposed to wait behind.
-        rearmApprovalHoldCue()
+        // The hold cue's re-arm is the reducer's `.rearmApprovalHold` effect
+        // since PR 5.3, emitted here and not when the ask arrived: the lead-in
+        // is measured from the QUESTION (see approvalHoldCueLeadIn), and with
+        // the narrator's head start in between the two, re-arming at arrival
+        // would start the count up to a deadline early and drop the ping onto
+        // the announcement it is supposed to wait behind.
+        conversationEvent(.narrated(requestID: requestID, phrase: object))
     }
 
     /// Answers one ask. The `DecisionInput` is the only way in, so there is no
     /// path — timer, default, error handler — that can approve a tool without a
     /// human input naming how it was given (natter#81, ADR 0010 §2).
     private func resolve(_ input: DecisionInput) {
-        apply(approvals.decide(input))
-        rearmApprovalHoldCue()
+        conversationEvent(.decision(input))
     }
 
     /// Refuses everything still parked, so the subprocess is never left
-    /// waiting — and a resumed session has no dangling tool_use. Used by
-    /// barge-in, continuation repair, and teardown.
+    /// waiting — and a resumed session has no dangling tool_use.
+    ///
+    /// Teardown only since PR 5.3: barge-in and continuation repair deny through
+    /// the reducer, which is where the deny-all-before-interrupt ordering is now
+    /// tested. `stopInternal` keeps its own call because it is a field-by-field
+    /// teardown the plan deletes at 6.3 rather than turns into an event — and
+    /// because the one thing about its order that must not move (answer the
+    /// agent, THEN kill the process) is stated there.
     private func denyPendingApprovals(reason: String, message: String, note: String?) {
-        apply(approvals.denyAll(reason: reason, message: message, note: note))
+        apply(conversation.approvals.denyAll(reason: reason, message: message, note: note))
         rearmApprovalHoldCue()
     }
 

@@ -1,12 +1,26 @@
 /// Server side. `ConversationState` plus the pure
-/// `ConversationReducer.reduce(&state, event, now) -> [Effect]`: the exchange
-/// queue (input → output pairs), turn state machine, `TranscriptLog`, harness
-/// lifecycle and relaunch-with-resume, approval hosting, notices, tool
-/// activity, artifacts, auto-title. Hosted by `SessionServer` (no separate
-/// actor in v1).
+/// `ConversationReducer.reduce(&state, event, now) -> [Effect]`: the turn state
+/// machine, `TranscriptLog`, approval hosting, notices and tool activity.
+/// Hosted by `SessionServer` (no separate actor in v1 — ADR 0009).
 ///
-/// Empty on purpose: the target exists so the dependency graph is enforced
-/// before any code moves in (plan Phase 0.2).
+/// Since PR 5.3 (plan §3 Phase 5.3):
+///   - `TranscriptLog.swift` — moved from `SpeechChatCore/UIBridge.swift` with
+///     the H7 no-observer rule and its reasoning.
+///   - `ConversationState.swift` — the transcript, the turn in flight
+///     (`inTurn`, `turnEpoch`, the two sentence counters, `turnsAppended`, the
+///     two current turn ids, `pendingInterruptAcks`), the hosted
+///     `ApprovalQueue`, and the harness's own facts (`claudeSessionID`,
+///     `activeModel`); plus the transcript operations `openTurns`,
+///     `markAssistantTurnComplete`, `appendNotice`, `withdrawExchange`.
+///   - `ConversationReducer.swift` — `ConversationEvent`, `ConversationEffect`
+///     and the reduce: every claude case of the engine's event loop, the server
+///     halves of send / barge-in / continuation, and the approval delegations.
+///
+/// Still owed here (plan §1.1, §D.2): the exchange queue (`[Exchange]`, `phase`
+/// replacing `inTurn`, `ExchangeID` replacing the epoch comparison), harness
+/// lifecycle and relaunch-with-resume, artifacts, auto-title, and
+/// `ConversationConfig`. They arrive with `SessionServer` in 6.1, where there is
+/// something plural for them to be about.
 public enum NatterConversationModule {
     public static let version = 1
 }

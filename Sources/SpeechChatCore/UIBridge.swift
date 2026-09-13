@@ -117,54 +117,10 @@ public struct EngineFinalState: Sendable {
     public let pendingSpeechText: String?
 }
 
-// MARK: - TranscriptLog
-
-/// Transcript plus O(1) change tokens. Every mutation goes through these
-/// methods; `turns` is private(set) so nothing else CAN change the content,
-/// and the revisions therefore cannot silently fall behind it.
-/// `revision` bumps on any change; `structureRevision` bumps only when turns
-/// are added or removed.
-///
-/// NOTE deliberately NO `didSet` on `turns` and no property observer anywhere
-/// here: an observer on the array would force a full COW copy on every
-/// in-place `turns[i].text += delta` (~100x/s during a reply). (H7)
-struct TranscriptLog {
-    private(set) var turns: [ChatTurn]
-    private(set) var revision: UInt64 = 0
-    private(set) var structureRevision: UInt64 = 0
-
-    init(restored: [ChatTurn]) { turns = restored }   // seed: revisions stay 0
-
-    mutating func append(_ turn: ChatTurn) {
-        turns.append(turn)
-        revision &+= 1
-        structureRevision &+= 1
-    }
-
-    mutating func remove(id: UUID) {
-        let before = turns.count
-        turns.removeAll { $0.id == id }
-        guard turns.count != before else { return }   // no false bump
-        revision &+= 1
-        structureRevision &+= 1
-    }
-
-    mutating func appendText(_ text: String, to id: UUID) {
-        guard !text.isEmpty, let i = turns.firstIndex(where: { $0.id == id }) else { return }
-        turns[i].text += text
-        revision &+= 1
-    }
-
-    /// Idempotent: a second markComplete on the same turn must not bump the
-    /// revision (stopInternal and bargeIn both call it possibly after
-    /// claudeTurnDone already did) — a false bump would make the VM reassign
-    /// an equal transcript and re-fire AppModel's store sink.
-    mutating func markComplete(id: UUID) {
-        guard let i = turns.firstIndex(where: { $0.id == id }), !turns[i].isComplete else { return }
-        turns[i].isComplete = true
-        revision &+= 1
-    }
-}
+// TranscriptLog moved to NatterConversation in PR 5.3 (plan §1.1 puts it on the
+// server: the transcript is the conversation's, and §1.3 has the client reducing
+// its own copy from sequenced events while keeping the revision counters, H7).
+// `UISnapshot` above still carries `[ChatTurn]` plus both revisions, unchanged.
 
 // MARK: - EngineViewModel
 

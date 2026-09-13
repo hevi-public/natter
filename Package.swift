@@ -39,12 +39,17 @@ let package = Package(
         // endpointing. Since PR 5.1 also NatterApprovals: the approval
         // phrasing, the voice-answer parser, the narrator and the rule store
         // moved there and this target re-exports each as a `public typealias`
-        // (ApprovalsReexports.swift). Edges listed in architecture/modules.json.
+        // (ApprovalsReexports.swift). Since PR 5.3 also NatterConversation: the
+        // transcript log, the turn state machine and the approval hosting moved
+        // there as `ConversationState` + `ConversationReducer`, and the engine
+        // holds the state as a value and applies the effects.
+        // Edges listed in architecture/modules.json.
         .target(
             name: "SpeechChatCore",
             dependencies: [
                 "NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues",
                 "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals",
+                "NatterConversation",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
@@ -257,6 +262,24 @@ let package = Package(
                 "NatterApprovals", "NatterProtocol", "NatterAgent", "NatterTestSupport",
             ],
             resources: [.copy("Fixtures")],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterConversation (PR 5.3): the transition table from
+        // docs/design/2026-09-12-target-architecture.md §D.2 as parameterised
+        // rows, the deny-all-before-interrupt ordering, the interrupt-ack
+        // accounting, continuation withdrawal, and the structural "no effect
+        // requires an await" guard ADR 0009 trades a per-conversation actor for.
+        // NatterAgent for `HarnessEvent` and NatterApprovals for
+        // `DecisionInput`/`ApprovalEffect`, both of which the reducer's own
+        // vocabulary is made of (modules.json testExtra).
+        .testTarget(
+            name: "NatterConversationTests",
+            dependencies: [
+                "NatterConversation", "NatterProtocol", "NatterAgent", "NatterApprovals",
+                "NatterTestSupport",
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
