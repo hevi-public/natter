@@ -1,4 +1,5 @@
 import Foundation
+import NatterSupport
 
 /// Client side. Pure textual utterance assembly, moved verbatim out of
 /// `ChatEngine` (plan §3 PR 3.2): dedup of re-delivered recognizer finals,
@@ -46,8 +47,14 @@ public struct UtteranceAssembler: Sendable {
     // MARK: - dedup
 
     /// Lowercased alphanumerics only, so "Hello.text," and "hello text" compare equal.
+    ///
+    /// The body moved to `NatterSupport.SpokenText.normalizedForComparison` in PR
+    /// 5.2: `ApprovalQueue`'s own-announcement echo window needs the same
+    /// comparison, and a server module may not import this client one — see that
+    /// file for why a second copy was the wrong answer. This spelling stays
+    /// because every call site and test in this module uses it.
     public static func dedupNormalize(_ text: String) -> String {
-        String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+        SpokenText.normalizedForComparison(text)
     }
 
     /// Pure hesitation fillers, stripped before prefix comparison — the

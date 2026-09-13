@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import NatterAgent
+import NatterApprovals
 import NatterAudio
 import NatterCues
 import NatterProtocol
@@ -88,20 +89,24 @@ public actor ChatEngine {
     /// The app launches by alias ("sonnet"), so this is the only place the
     /// concrete id (and hence which generation is running) can be learned.
     private var activeModel: String? { didSet { uiDirty = true } }
-    /// Tool-permission asks parked on the user, oldest first. The claude
-    /// subprocess is blocked on each one, so this list is the difference
-    /// between "waiting for you" and "stuck".
-    private var pendingApprovals: [PermissionAsk] = [] { didSet { uiDirty = true } }
-    /// Tools answered with "always allow": seeded from the app's persisted
-    /// rules and grown in-session, so the same prompt never repeats.
-    private var alwaysAllowed: Set<String> = []
-    /// The approval announcement we just spoke, normalized, and how long its
-    /// echo may still be arriving. The announcement ends in "allow it?", and
-    /// with AEC residue the recognizer can hand that phrase straight back
-    /// (the known self-barge-in path) — approving on it would let the app
-    /// approve itself. A fragment of our own announcement is refused inside
-    /// this window; a user's "yes" is unaffected, being absent from it.
-    private var announcementEcho: (normalized: String, until: Date)?
+    /// The tool-permission state machine: asks parked on the user (oldest
+    /// first), the standing "always allow" rules, the own-announcement echo
+    /// window and which ask the in-flight narration belongs to. A value in
+    /// NatterApprovals since PR 5.2 (plan §3 Phase 5); the engine supplies the
+    /// four things only it has — the harness handle, the cue player, the TTS
+    /// pipeline and the recorder — by applying the returned effects in order
+    /// (see `apply(_ effects: [ApprovalEffect])`).
+    ///
+    /// `didSet` on the whole value rather than on a pending-asks array: every
+    /// mutation of the queue is a candidate UI change, and the flag only costs a
+    /// coalesced snapshot that the view model's field-by-field diff drops again
+    /// (`flushSnapshotIfDirty` / `EngineViewModel.apply`). Losing a real change
+    /// is the expensive direction, which is what a hand-maintained list of
+    /// "which operations dirty the UI" eventually does.
+    private var approvals: ApprovalQueue { didSet { uiDirty = true } }
+    /// Reads through to the queue so the ~10 call sites below, the snapshot and
+    /// the two cue schedulers keep their spelling.
+    private var pendingApprovals: [PermissionAsk] { approvals.pending }
     /// "Still waiting on you" and "still working", both pure state machines in
     /// NatterCues since PR 1.3 (their state, their durations and the reasoning
     /// for every number moved with them). The engine keeps the two seams that
@@ -144,13 +149,15 @@ public actor ChatEngine {
     private lazy var narrator = ApprovalNarrator(log: { [weak self] line in
         Task { await self?.log(line) }
     })
-    /// The in-flight narration and the ask it belongs to, so a newly-announced
-    /// ask does not leave the previous one's model call running behind it, and
-    /// a withdrawn ask takes its narration with it.
+    /// The in-flight narration's `Task`. WHICH ask it belongs to is state and
+    /// lives in `approvals.narratingRequestID` (PR 5.2); a running task is not
+    /// state, so it stayed here and `.cancelNarration` is how the queue reaches
+    /// it. The queue has already decided whether this cancel is the right one —
+    /// the engine just cancels what it holds.
     ///
     /// Kept here rather than in `tasks`: that array lives for the whole
     /// session and would collect one dead entry per approval.
-    private var narration: (requestID: String, task: Task<Void, Never>)?
+    private var narration: Task<Void, Never>?
     /// How long the announcement waits on the narrator before speaking the
     /// deterministic line instead. Measured warm latency is ~0.3-0.75s, and
     /// the `approvalNeeded` cue has already sounded at t=0, so this is a
@@ -208,7 +215,7 @@ public actor ChatEngine {
         self.cues = cues
         self.startedAt = clock.now
         self.utteranceAssembler = UtteranceAssembler(now: clock.now)
-        self.alwaysAllowed = config.alwaysAllowedTools
+        self.approvals = ApprovalQueue(alwaysAllowed: config.alwaysAllowedTools)
         self.bargeInMode = config.bargeIn
         self.transcriptLog = TranscriptLog(restored: Self.normalizeRestored(restoredTranscript))
         let (stream, continuation) =
@@ -1057,8 +1064,11 @@ public actor ChatEngine {
         synthesizer?.shutdown()
         // Unconditional, unlike the denyPendingApprovals call above: an ask
         // withdrawn mid-narration leaves nothing parked but the model call
-        // still running, and it is not in `tasks` to be swept below.
-        cancelNarration()
+        // still running, and it is not in `tasks` to be swept below. Goes
+        // straight at the task rather than through the queue for that reason —
+        // the queue, having nothing parked, has nothing to cancel.
+        narration?.cancel()
+        narration = nil
         for task in tasks { task.cancel() }
         tasks.removeAll()
         speechPipeline = nil
@@ -1070,7 +1080,10 @@ public actor ChatEngine {
         markAssistantTurnComplete()
         speaking = false
         inTurn = false
-        announcementEcho = nil
+        // Pending asks were refused above, so this only drops the echo window
+        // and the narration bookkeeping; `alwaysAllowed` deliberately survives
+        // (it is the user's standing intent, and was never cleared here either).
+        approvals.reset()
         approvalHoldCue.reset()
         thinkingCue.reset()
         utteranceAssembler.finals.removeAll()
@@ -1174,28 +1187,26 @@ public actor ChatEngine {
             // (its `text.count >= 4` gate discards "yes" outright). Only a
             // short, unambiguous utterance counts — anything else falls
             // through and reaches claude as ordinary speech.
-            if !pendingApprovals.isEmpty {
-                // Our own announcement, back through the mic. Observed in a
-                // headless probe: "The agent wants to use Bash, allow it."
-                // arrives as a FINAL a few seconds after it plays. It must
-                // neither answer the prompt (the app approving itself) nor
-                // reach the barge-in branch below, which would deny the
-                // prompt the app just asked. Drop the event outright.
-                if isOwnAnnouncementEcho(text) {
-                    // Finals only: the recognizer emits a volatile per word
-                    // and logging each one buries the trace (9 lines for one
-                    // sentence, observed).
-                    if isFinal { log("perm own-announcement echo dropped: \(String(text.prefix(40)))") }
-                    return
-                }
-                if isFinal, !speaking, let answer = PermissionVoiceAnswer.parse(text) {
-                    let ask = pendingApprovals[0]
-                    utteranceAssembler.finals.removeAll()
-                    utteranceAssembler.volatileText = ""
-                    partialText = ""
-                    resolve(ask, decision: answer.decision, via: "voice")
-                    return
-                }
+            //
+            // Which of those it is, including our own announcement coming back
+            // through the mic, is `ApprovalQueue.voiceAnswer`'s decision — and it
+            // CANNOT settle anything: it is non-mutating and returns at most a
+            // `DecisionInput` for `resolve` to carry out (natter#81; see its doc
+            // for the other half of that rule).
+            switch approvals.voiceAnswer(
+                text: text, isFinal: isFinal, now: clock.now, speaking: speaking
+            ) {
+            case .noPendingAsk, .notAnAnswer:
+                break
+            case .ownAnnouncementEcho(let line):
+                if let line { log(line) }
+                return
+            case .answer(let input):
+                utteranceAssembler.finals.removeAll()
+                utteranceAssembler.volatileText = ""
+                partialText = ""
+                resolve(input)
+                return
             }
             // Backchannels while a reply is playing or pending ("mm-hmm",
             // "yeah", "okay") are the user following along, not an
@@ -1470,8 +1481,8 @@ public actor ChatEngine {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
             // Typed "yes"/"no" answers a pending prompt too (no echo risk here).
-            if let ask = pendingApprovals.first, let answer = PermissionVoiceAnswer.parse(trimmed) {
-                resolve(ask, decision: answer.decision, via: "typed")
+            if let input = approvals.typedAnswer(trimmed) {
+                resolve(input)
                 return
             }
             // Typed text feeds the same send path as finalized speech: it
@@ -1506,46 +1517,18 @@ public actor ChatEngine {
             }
 
         case .permissionAsk(let ask):
-            // Already granted forever: answer immediately and say so in the
-            // transcript, so an auto-approval is never invisible.
-            if alwaysAllowed.contains(ask.toolName) {
-                harness?.respond(permission: ask.requestID, allow: true)
-                log("perm auto-allow \(ask.toolName)")
-                appendTurnsIfNeeded()
-                appendNotice("[\(ask.friendlyName) — allowed automatically]")
-                return
-            }
-            pendingApprovals.append(ask)
-            if config.auditoryCues { cues.play(.approval(.requested)) }
-            // Only the first pending ask is announced: a burst of parallel
-            // tool calls must not turn into a burst of speech, and an ask
-            // queued behind the one on screen must not restart the hold
-            // already counting for it. (That re-arm now lives in
-            // speakAnnouncement, which runs when the question is actually
-            // queued rather than merely started.)
-            if pendingApprovals.count == 1 {
-                announce(ask)
-            }
+            // Auto-allow by a standing rule, or park and announce the first one:
+            // `ApprovalQueue.ask` decides which and returns the effects in the
+            // order they must happen.
+            apply(approvals.ask(ask))
 
         case .permissionCancelled(let requestID):
-            // The CLI withdrew the ask (its turn was interrupted). Drop it —
-            // responding to a withdrawn id is a no-op on its side anyway.
-            pendingApprovals.removeAll { $0.requestID == requestID }
-            // Its narration goes with it. Nothing else would stop it: this
-            // path can empty pendingApprovals, and denyPendingApprovals —
-            // the only other cancel site, including at teardown — returns
-            // early when the list is already empty.
-            cancelNarration(for: requestID)
+            apply(approvals.cancelled(requestID: requestID))
             rearmApprovalHoldCue()
 
         case .permissionDecision(let requestID, let decision):
-            // A stale id (double click, a card the CLI already withdrew) is
-            // simply not found — never an error.
-            guard let ask = pendingApprovals.first(where: { $0.requestID == requestID }) else {
-                log("perm decision for unknown id [\(requestID.prefix(8))] ignored")
-                return
-            }
-            resolve(ask, decision: decision, via: "ui")
+            // A stale id is simply not found by `decide` — never an error.
+            resolve(DecisionInput(requestID: requestID, decision: decision, source: .ui))
 
         case .claudeDelta(let text):
             guard inTurn else { return }
@@ -1947,27 +1930,86 @@ public actor ChatEngine {
 
     // MARK: tool-permission approvals
 
+    /// Carries out one `ApprovalEffect` list, in order (PR 5.2). The order IS
+    /// the behaviour: the granted/denied cue is emitted ahead of `.respond` so
+    /// an eyes-free confirmation follows the user's "yes" rather than the
+    /// subprocess round trip, and the deny-all path's `.respond`s come before
+    /// anything that could end the turn.
+    ///
+    /// Synchronous throughout, for the same reason `apply(_:[CueAction])` is:
+    /// every caller is inside `handle` and that must never gain an `await`
+    /// (hazard G2). `.startNarration` spawns a task but does not await it.
+    private func apply(_ effects: [ApprovalEffect]) {
+        for effect in effects {
+            switch effect {
+            case .respond(let response):
+                harness?.respond(
+                    permission: response.requestID,
+                    allow: response.allow,
+                    message: response.message
+                )
+            case .speak(let line, let type):
+                // Current epoch, NOT turnEpoch: the ask can outlive the epoch
+                // its turn started in, and a stale epoch would silently drop the
+                // audio. Read HERE and not when the ask arrived — the narrator's
+                // head start is long enough for an interruption to bump it in
+                // between.
+                speak(line, as: type, epoch: epoch.current())
+            case .cue(let cue):
+                guard config.auditoryCues else { continue }
+                cues.play(.approval(Self.earcon(for: cue)))
+            case .openTurn:
+                appendTurnsIfNeeded()
+            case .notice(let text):
+                appendNotice(text)
+            case .log(let line):
+                log(line)
+            case .startNarration(let ask):
+                startNarration(for: ask)
+            case .cancelNarration:
+                narration?.cancel()
+                narration = nil
+            case .decided:
+                // The hook PR 5.2b hangs persistence on. Nothing consumes it
+                // yet: an always-allow rule still only reaches
+                // `PermissionRuleStore` from `AppModel.decide` /
+                // `Chat.answerApproval`, i.e. the UI and key paths — which is
+                // the bug the disabled "always-allow answered by voice persists"
+                // test records.
+                break
+            }
+        }
+    }
+
+    /// `ApprovalCue` → `Earcons.Cue.Approval`. NatterApprovals is a server
+    /// module and NatterCues a client one, so the approval state machine names
+    /// the sound and the engine — which owns the player — knows which sound that
+    /// is (plan §1.2). Exhaustive on purpose: a new cue fails the build here
+    /// rather than going silent.
+    private static func earcon(for cue: ApprovalCue) -> Earcons.Cue.Approval {
+        switch cue {
+        case .requested: return .requested
+        case .waiting: return .waiting
+        case .granted: return .granted
+        case .denied: return .denied
+        }
+    }
+
     /// Starts the approval announcement. The narrator gets a bounded head
     /// start to turn the tool's argument into speakable words; whatever it
     /// has by the deadline — possibly nothing — is what gets spoken.
-    private func announce(_ ask: PermissionAsk) {
-        cancelNarration()
+    ///
+    /// Which ask the narration belongs to is `approvals.narratingRequestID`;
+    /// this only owns the `Task`, and the queue has already emitted
+    /// `.cancelNarration` ahead of this effect if one was in flight.
+    private func startNarration(for ask: PermissionAsk) {
         // ApprovalNarrator is an actor, so the child tasks can hold it
         // directly instead of hopping back through the engine for it.
         let narrator = self.narrator
-        narration = (ask.requestID, Task { [weak self] in
+        narration = Task { [weak self] in
             let object = await Self.narrate(ask, with: narrator)
-            await self?.speakAnnouncement(for: ask, object: object)
-        })
-    }
-
-    /// Drops the in-flight narration. `requestID` cancels only the narration
-    /// belonging to that ask; nil cancels whatever is running.
-    private func cancelNarration(for requestID: String? = nil) {
-        guard let narration else { return }
-        if let requestID, narration.requestID != requestID { return }
-        narration.task.cancel()
-        self.narration = nil
+            await self?.speakAnnouncement(for: ask.requestID, object: object)
+        }
     }
 
     /// The narrator's phrase, or nil if it did not have one in time. Losing
@@ -1996,24 +2038,13 @@ public actor ChatEngine {
     }
 
     /// Speaks the approval request, and remembers what was said so the
-    /// recognizer cannot feed it back to us as an answer.
-    private func speakAnnouncement(for ask: PermissionAsk, object: String?) {
-        // The narrator's head start is time the user can act in: a spoken
-        // "yes", a click, a withdrawn request and a barge-in all land through
-        // the same actor. Asking about an ask that is no longer the one in
-        // front of the user is worse than not asking at all.
-        guard pendingApprovals.first?.requestID == ask.requestID else {
-            log("perm narrate dropped (ask gone) [\(ask.requestID.prefix(8))]")
-            return
-        }
-        let line = ask.spokenAnnouncement(object: object)
-        log("perm narrate \(object == nil ? "template" : "model") \(line)")
-        announcementEcho = (UtteranceAssembler.dedupNormalize(line), clock.now.addingTimeInterval(6))
-        // Current epoch, NOT turnEpoch: the ask can outlive the epoch its
-        // turn started in, and a stale epoch would silently drop the audio.
-        // Read HERE and not when the ask arrived — the narrator's head start
-        // is long enough for an interruption to bump it in between.
-        speak(line, as: .announcement, epoch: epoch.current())
+    /// recognizer cannot feed it back to us as an answer. Both decisions — is
+    /// this still the ask in front of the user, and what exactly is the line —
+    /// belong to `ApprovalQueue.narrationResult`; the phrase goes in, never a
+    /// finished line, because the queue is the only producer of an announcement
+    /// (ADR 0010 §1).
+    private func speakAnnouncement(for requestID: String, object: String?) {
+        apply(approvals.narrationResult(requestID: requestID, phrase: object, now: clock.now))
         // The hold cue's lead-in is measured from the QUESTION, not from the
         // ask landing (see approvalHoldCueLeadIn). With the narrator's head
         // start in between the two, re-arming at arrival would start the
@@ -2022,66 +2053,22 @@ public actor ChatEngine {
         rearmApprovalHoldCue()
     }
 
-    private func isOwnAnnouncementEcho(_ text: String) -> Bool {
-        guard let echo = announcementEcho, clock.now < echo.until else { return false }
-        let candidate = UtteranceAssembler.dedupNormalize(text)
-        return !candidate.isEmpty && echo.normalized.contains(candidate)
-    }
-
-    /// Answers one ask and records what happened. `allowAlways` also grows
-    /// the in-session rule set, so the same tool stops prompting immediately
-    /// — the app persists it in parallel for the next session.
-    private func resolve(_ ask: PermissionAsk, decision: PermissionDecision, via: String) {
-        // Before the respond() round trip: eyes-free, the confirmation is the
-        // answer landing, and it has to follow the user's "yes" immediately
-        // enough to read as a response to it. Approved and denied are
-        // deliberately different sounds — "did it register" and "which way
-        // did it go" are the same question when you can't see the card.
-        if config.auditoryCues {
-            cues.play(.approval(decision.isAllow ? .granted : .denied))
-        }
-        pendingApprovals.removeAll { $0.requestID == ask.requestID }
+    /// Answers one ask. The `DecisionInput` is the only way in, so there is no
+    /// path — timer, default, error handler — that can approve a tool without a
+    /// human input naming how it was given (natter#81, ADR 0010 §2).
+    private func resolve(_ input: DecisionInput) {
+        apply(approvals.decide(input))
         rearmApprovalHoldCue()
-        if decision == .allowAlways { alwaysAllowed.insert(ask.toolName) }
-        harness?.respond(
-            permission: ask.requestID,
-            allow: decision.isAllow,
-            message: decision.isAllow ? nil : "The user denied this tool."
-        )
-        log("perm \(decision.rawValue) \(ask.toolName) via=\(via)")
-        appendTurnsIfNeeded()
-        appendNotice("[\(ask.friendlyName) — \(decision.displayName.lowercased())]")
-        // The next queued ask (parallel tool calls) gets its own announcement.
-        if let next = pendingApprovals.first { announce(next) }
     }
 
     /// Refuses everything still parked, so the subprocess is never left
     /// waiting — and a resumed session has no dangling tool_use. Used by
     /// barge-in, continuation repair, and teardown.
-    ///
-    /// `note` is nil only at teardown, where the transcript is about to be
-    /// settled and a trailing notice would be noise. Everywhere else the
-    /// user must be able to see that their interruption also refused a tool
-    /// — a silently-dropped prompt looks like the app forgot the question.
     private func denyPendingApprovals(reason: String, message: String, note: String?) {
-        guard !pendingApprovals.isEmpty else { return }
-        log("perm deny-all (\(reason)) n=\(pendingApprovals.count)")
-        // Once for the batch, not per ask, and on exactly the condition the
-        // visible note uses: an interruption that also refused a tool must
-        // not be silent, but teardown (note == nil) has no one left to tell.
-        if note != nil, config.auditoryCues { cues.play(.approval(.denied)) }
-        for ask in pendingApprovals {
-            harness?.respond(permission: ask.requestID, allow: false, message: message)
-            if let note { appendNotice("[\(ask.friendlyName) — denied (\(note))]") }
-        }
-        pendingApprovals.removeAll()
+        apply(approvals.denyAll(reason: reason, message: message, note: note))
         rearmApprovalHoldCue()
-        announcementEcho = nil
-        // Nothing is left to announce. speakAnnouncement would refuse anyway
-        // (its ask is gone), but a model call still running for a question
-        // no one will be asked is pure waste.
-        cancelNarration()
     }
+
 
     /// Carries out what a cue scheduler decided, in order (PR 1.3).
     ///
