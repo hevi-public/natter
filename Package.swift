@@ -342,7 +342,10 @@ let package = Package(
         // every `ServerMessage`/`ClientMessage` sample through the codec. Since PR
         // 6.3 also `ClientProjection` (the fold, stable row identity, the revision
         // counters, the strict divergence report) and `ClientStatus`'s composition
-        // table row by row. NatterProtocol
+        // table row by row. Since PR 7.1 also `EngineLifecycleCoordinator` — the
+        // app's engine-lifecycle state machine, driven by a fake engine that parks
+        // inside `stop()` for as long as a test likes; no new dependency, since the
+        // machine is expressed against two local protocols. NatterProtocol
         // for the messages and the transport; NatterSupport for `ManualClock` and
         // `LockedBox`; NatterCues for the `RecordingCuePlayer` a `VoiceClient` is
         // built over (modules.json testExtra).

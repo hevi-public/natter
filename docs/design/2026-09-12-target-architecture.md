@@ -284,7 +284,7 @@ The app keeps a `@MainActor` view model fed by a coalesced stream — the shape 
 | `seq`, `emittedAt` | kept as-is on `ClientViewState` for the monotonic apply guard and the lag instrumentation |
 | new | `conversationID`, `queue: [ExchangeSummary]`, `artifacts`, `lease: LeaseStatus`, `audioHolder: LeaseHolder?`, `otherConversations: [ConversationSummary]` |
 
-`EngineViewModel.apply` (`UIBridge.swift:287–351`) becomes `ConversationViewModel.apply(_ s: ClientViewState)`, same field order rule (H4), same per-field equality guards, same `drainLatest` rescue reading a `Mutex<ClientViewState?>` box. `EngineFinalState` (`UIBridge.swift:110–117`) disappears: the server is the authority on the transcript and session id, so nothing needs to be harvested from a dying engine — there is no dying engine. *(As implemented at PR 6.3: it is still here. There is still a dying engine, because `AppModel` swaps one per conversation; 7.1's lifecycle coordinator is what removes the swaps and with them this type.)*
+`EngineViewModel.apply` (`UIBridge.swift:287–351`) becomes `ConversationViewModel.apply(_ s: ClientViewState)`, same field order rule (H4), same per-field equality guards, same `drainLatest` rescue reading a `Mutex<ClientViewState?>` box. `EngineFinalState` (`UIBridge.swift:110–117`) disappears: the server is the authority on the transcript and session id, so nothing needs to be harvested from a dying engine — there is no dying engine. *(As implemented at PR 6.3: it is still here. There is still a dying engine, because `AppModel` swaps one per conversation; 7.1's lifecycle coordinator is what removes the swaps and with them this type.)* *(As implemented at PR 7.1, 2026-09-13: still here, and 7.1 was never what deletes it — it extracts the swap machine without removing the swaps. The coordinator reads it through `LifecycleFinalState` (`diedOnItsOwn`, `unsentSpeech`) and hands the concrete value back to the app for the transcript and session id, so the type is now behind a two-property seam and dies with the swaps.)*
 
 ---
 
@@ -364,7 +364,7 @@ Legend: **S** server-side, **C** client-side, **S/C** straddles (resolution in t
 | `ToolPermissionStore` | `ApprovalPolicy` (rules) + `PermissionRuleStore` (disk) | S | |
 | `Earcons` | NatterCues | C | |
 | `ChatTitler` | `Conversation.autoTitle` via `OneShotModel` | S | titling moves server-side; `AppModel.regenerateTitle` guards (`AppModel.swift:494–527`) move with it |
-| AppModel lifecycle chain 61–113, swap/settle 119–135, 347–419, 536–618 | deleted; selection = subscribe, config = `configureConversation`, harness relaunch is the conversation's own business | app | the largest net deletion in the plan |
+| AppModel lifecycle chain 61–113, swap/settle 119–135, 347–419, 536–618 | deleted; selection = subscribe, config = `configureConversation`, harness relaunch is the conversation's own business | app | the largest net deletion in the plan. *(As implemented at PR 7.1, 2026-09-13: the machine is EXTRACTED, not yet deleted — `NatterClient/EngineLifecycleCoordinator.swift`, reached from `AppModel` through `reconfigure`/`switchSelection`/`discard`/`start`/`stop`/`shutdownForTermination`. The line citations above are stale from that commit on; what is left in AppModel at those sites is the app-shaped half — which record settles, how an engine is built.)* |
 | `ToolPermissionStore` use in `AppModel.decide` 426–429 | gone; server persists | app | |
 | `ChatStore`/`ConversationConfigSnapshot` | NatterPersistence `ConversationStore` | S | |
 | `EventLoopWaker`, `StemControl`, `ChatView` monitor | NatterApp, unchanged; the waker feeds `drainLatest` on the new view model | app | |
@@ -722,7 +722,7 @@ Unchanged in principle, relocated into NatterAudio: the only code on the audio r
 | Only finalized text is sent (`2554–2556`) | Preserved in `UtteranceAssembler.take()`. |
 | Announcement interception above backchannel above barge-in (`1593–1598`) | Preserved in `UtteranceAssembler.ingest`, tested with the three orderings. |
 | Hazards H1 (CLI reads actor not mirror) | Replaced: the CLI reads `await client.phase` after `start()`; same rule, new name. |
-| AppModel FIFO lifecycle chain (G6, `AppModel.swift:61–113`) | Deleted: no engine swaps. The remaining async op is `shutdownForTermination` → `server.shutdown()` + `client.stop()`, still behind `.terminateLater` (G7). |
+| AppModel FIFO lifecycle chain (G6, `AppModel.swift:61–113`) | Deleted: no engine swaps. The remaining async op is `shutdownForTermination` → `server.shutdown()` + `client.stop()`, still behind `.terminateLater` (G7). **As implemented at PR 7.1 (2026-09-13): PRESERVED and moved**, to `NatterClient.EngineLifecycleCoordinator` — there are still engine swaps, so the chain, the epoch, the intent and the stash are all still load-bearing; what changed is that they are now pinned by 24 tests over a fake engine with controllable `stop()` latency instead of by comment. The row comes true when the client subscribes instead of being rebuilt. |
 
 ---
 
@@ -791,5 +791,5 @@ Unchanged in principle, relocated into NatterAudio: the only code on the audio r
 - `/Users/hevi/Projects/claude_code/natter_refactor/natter/Sources/SpeechChatCore/ClaudeStream.swift` — becomes `ClaudeCLIHarness` behind `AgentHarness`; the compiled-in system prompt at lines 3–18 moves to `SystemPrompt`.
 - `/Users/hevi/Projects/claude_code/natter_refactor/natter/Sources/SpeechChatCore/ToolPermission.swift` — `ApprovalPhrasing` and `ApprovalVoiceAnswer`; the risk-clause logic at 190–261 must move verbatim and stay server-side.
 - `/Users/hevi/Projects/claude_code/natter_refactor/natter/Sources/SpeechChatCore/UIBridge.swift` — `TranscriptLog` moves to the server, `UISnapshot`/`EngineViewModel` become `ClientViewState`/`ConversationViewModel` with the same apply rules and rescue path.
-- `/Users/hevi/Projects/claude_code/natter_refactor/natter/Sources/SpeechChatApp/AppModel.swift` — the lifecycle chain (61–113, 347–419, 536–618) is what the server-owned conversation deletes; `decide` at 426–429 is the persistence bug the server-side resolve path fixes.
+- `/Users/hevi/Projects/claude_code/natter_refactor/natter/Sources/SpeechChatApp/AppModel.swift` — the lifecycle chain (61–113, 347–419, 536–618) is what the server-owned conversation deletes; `decide` at 426–429 is the persistence bug the server-side resolve path fixes. *(Since PR 7.1, 2026-09-13, the chain lives in `Sources/NatterClient/EngineLifecycleCoordinator.swift`; the line numbers here are the pre-7.1 file.)*
 - `/Users/hevi/Projects/claude_code/natter_refactor/natter/Package.swift` — the module graph in A.2 is enforced here first (stage 0).
