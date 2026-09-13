@@ -126,6 +126,34 @@ public enum ChatStatus: Sendable, Equatable, Codable {
     case thinking      // utterance sent, reply not yet audible
     case speaking      // reply audio playing
     case failed(String)
+
+    /// Is there a session to stop? Three views asked this by switching over every
+    /// case, identically, and each copy had to be kept in step with a new case by
+    /// hand (PR 7.2). Matched case by case rather than `!= .idle` so a `.failed`
+    /// engine — which has nothing left to stop — is not described as running, and
+    /// exhaustively rather than with a `default` so a new case is a compile error
+    /// here instead of a silently-wrong answer at four call sites.
+    ///
+    /// It is a view-level predicate and reads the MainActor mirror, so it lags one
+    /// drain around start/stop boundaries (accepted delta E.2.1/E.2.2). `micGate`
+    /// remains the audio-thread ground truth; nothing here gates audio.
+    public var isRunning: Bool {
+        switch self {
+        case .starting, .installing, .listening, .thinking, .speaking: return true
+        case .idle, .failed: return false
+        }
+    }
+
+    /// Is there something in flight for barge-in to cancel? Deliberately NOT
+    /// `isRunning`: a `.listening` engine is running with nothing to interrupt, and
+    /// offering Interrupt there is what made the button read as dead. Kept as its
+    /// own predicate for that reason.
+    public var canInterrupt: Bool {
+        switch self {
+        case .thinking, .speaking: return true
+        case .idle, .starting, .installing, .listening, .failed: return false
+        }
+    }
 }
 
 public struct ChatTurn: Identifiable, Sendable, Equatable, Codable {

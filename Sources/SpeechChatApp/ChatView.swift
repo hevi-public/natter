@@ -253,11 +253,7 @@ struct ChatView: View {
         // return synchronously and cannot await the actor. The mirror can lag
         // around start/stop boundaries; worst case a Space press yields into a
         // stopped engine's cleared continuation — a documented no-op.
-        let running: Bool
-        switch liveVM.status {
-        case .idle, .failed: running = false
-        default: running = true
-        }
+        let running = liveVM.status.isRunning
         // isRenamingChat first: a chat-name field (sidebar row or the title
         // header) is NOT draftFieldFocused, and this monitor sees events
         // bound for it too — without the check, typing "my chat" loses the
@@ -667,19 +663,9 @@ struct ChatView: View {
 
     // MARK: - Controls
 
-    private var isRunning: Bool {
-        switch viewModel.status {
-        case .idle, .failed: return false
-        default: return true
-        }
-    }
+    private var isRunning: Bool { viewModel.status.isRunning }
 
-    private var canInterrupt: Bool {
-        switch viewModel.status {
-        case .thinking, .speaking: return true
-        default: return false
-        }
-    }
+    private var canInterrupt: Bool { viewModel.status.canInterrupt }
 
     private var controlsRow: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1132,16 +1118,14 @@ struct ConversationSidebarView: View {
         return isRunning(conversation) ? "The running session will be stopped first. " + base : base
     }
 
-    /// Matched case by case rather than `!= .idle` so a `.failed` engine —
-    /// which has nothing left to stop — is not described as running.
+    /// A row is running only if it is the selected one AND its engine has something
+    /// to stop — `ChatStatus.isRunning` is where the case-by-case answer lives now
+    /// (PR 7.2), so this and the two in `ChatView` cannot drift apart.
     private func isRunning(_ conversation: Conversation) -> Bool {
         guard conversation.id == model.selectedConversationID,
               let status = model.viewModel?.status
         else { return false }
-        switch status {
-        case .starting, .installing, .listening, .thinking, .speaking: return true
-        case .idle, .failed: return false
-        }
+        return status.isRunning
     }
 
     private func confirmDeletion(_ conversation: Conversation) {
