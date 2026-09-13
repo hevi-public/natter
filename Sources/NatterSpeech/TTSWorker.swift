@@ -48,9 +48,15 @@ public final class TTSWorker: @unchecked Sendable {
     /// type.
     private let lineBuffer = LockedBox<Data>(Data())
 
-    public convenience init(engineName: String) throws {
-        guard let engine = LocalTTS.engines[engineName] else {
-            throw CLIError("unknown TTS engine '\(engineName)'")
+    /// `engine` is `TTSEngine` since PR 4.4 (plan §3 Phase 4) — was a bare
+    /// `String`, so a caller could ask for anything and this threw at
+    /// runtime; the enum now makes `.kokoro`/`.qwen` the only inputs the
+    /// type system allows, and the guard below is defensive only (`.apple`
+    /// is never in `LocalTTS.engines`, and `PipelineBackends.live` never
+    /// constructs a `TTSWorker` for it).
+    public convenience init(engine: TTSEngine) throws {
+        guard let engine = LocalTTS.engines[engine] else {
+            throw CLIError("unknown TTS engine '\(engine.rawValue)'")
         }
         let python = try LocalTTS.findPython()
         let script = try LocalTTS.findResource("tts_worker.py")

@@ -14,15 +14,24 @@ public enum LocalTTS {
         let defaultVoice: String
     }
 
-    static let engines: [String: Engine] = [
+    // Keyed by `TTSEngine` since PR 4.4 (plan §3 Phase 4) — `.apple` is
+    // deliberately absent, exactly as the old String-keyed table never had
+    // an "apple" entry (it isn't an MLX engine; see `SpeechType.voice` and
+    // `PipelineBackends.live`, which both branch on `.apple` before this
+    // table is ever consulted).
+    static let engines: [TTSEngine: Engine] = [
         // Expressive; supports --instruct for style directions.
         // Speakers: serena, vivian, uncle_fu, ryan, aiden, ono_anna, sohee, eric, dylan
-        "qwen": Engine(model: "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit", defaultVoice: "vivian"),
+        .qwen: Engine(model: "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit", defaultVoice: "vivian"),
         // Small and fast with smooth, stable narrator prosody.
         // Voices: af_heart, af_bella, af_nicole, bf_emma, bf_isabella (b = British), …
-        "kokoro": Engine(model: "mlx-community/Kokoro-82M-bf16", defaultVoice: "af_heart"),
+        .kokoro: Engine(model: "mlx-community/Kokoro-82M-bf16", defaultVoice: "af_heart"),
     ]
 
+    /// `engineName` stays a raw `String` here: this is the CLI-facing
+    /// `speechtest speak --engine` path (TTS.swift), which validates the
+    /// argument (`TTSEngine(rawValue:)`) itself before ever reaching this
+    /// call — unrecognised strings never get this far.
     public static func speak(engineName: String, text: String, voice: String?, instruct: String?, outPath: String?) async throws {
         let wav = try await generateWav(engineName: engineName, text: text, voice: voice, instruct: instruct)
         defer { try? FileManager.default.removeItem(at: wav) }
@@ -38,7 +47,7 @@ public enum LocalTTS {
 
     /// Generates speech to a temp wav file and returns its URL; caller deletes it.
     static func generateWav(engineName: String, text: String, voice: String?, instruct: String?) async throws -> URL {
-        guard let engine = engines[engineName] else {
+        guard let parsedEngine = TTSEngine(rawValue: engineName), let engine = engines[parsedEngine] else {
             throw CLIError("unknown engine '\(engineName)' (use apple, qwen, or kokoro)")
         }
         let python = try findPython()

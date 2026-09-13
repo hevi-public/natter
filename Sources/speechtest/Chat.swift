@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import NatterSpeech
 import SpeechChatCore
 
 /// Interruptible voice conversation with a persistent, streaming Claude
@@ -9,7 +10,15 @@ import SpeechChatCore
 func runChat(_ args: [String]) async throws {
     let opts = Options(args)
     var config = ChatConfig()
-    config.ttsEngine = opts.named["engine"] ?? "kokoro"
+    // PR 4.4: ttsEngine is now `TTSEngine`, not a bare String — mirrors the
+    // --barge-in/--mic/--capability validate-or-throw shape below rather than
+    // accepting anything and failing later, deep in the pipeline.
+    if let engine = opts.named["engine"] {
+        guard let parsed = TTSEngine(rawValue: engine) else {
+            throw CLIError("unknown --engine '\(engine)' (kokoro | qwen | apple)")
+        }
+        config.ttsEngine = parsed
+    }
     config.ttsVoice = opts.named["voice"]
     config.localeID = opts.named["locale"]
     // Short pause = eager send; a false trigger mid-thought is repaired by the
@@ -120,7 +129,7 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
         throw CLIError(message)
     }
 
-    print("chat ready (tts: \(config.ttsEngine), streaming claude session, echo cancellation: \(config.echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"), barge-in: \(config.bargeIn.rawValue))"
+    print("chat ready (tts: \(config.ttsEngine.rawValue), streaming claude session, echo cancellation: \(config.echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"), barge-in: \(config.bargeIn.rawValue))"
         + (headless ? " [headless: no microphone, silent playback, typed input only]" : ""))
     if config.micMode == .open {
         print("speak when ready; pause \(String(format: "%.1f", config.pauseSeconds))s (or Space) to send — keep talking to continue your thought; talk over the bot to interrupt; Return to quit\n")

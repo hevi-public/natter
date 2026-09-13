@@ -1,3 +1,4 @@
+import NatterSpeech
 import SwiftUI
 import SpeechChatCore
 
@@ -22,8 +23,6 @@ struct SettingsSheet: View {
     private let onApply: (ChatConfig, String) -> Void
     private let onRevoke: (String) -> Void
 
-    private static let engines = ["kokoro", "qwen", "apple"]
-
     init(
         config: ChatConfig,
         defaultModel: String,
@@ -45,8 +44,8 @@ struct SettingsSheet: View {
             Form {
                 Section("Voice") {
                     Picker("TTS engine", selection: $draft.ttsEngine) {
-                        ForEach(Self.engines, id: \.self) { engine in
-                            Text(engine.capitalized).tag(engine)
+                        ForEach(TTSEngine.allCases, id: \.self) { engine in
+                            Text(engine.rawValue.capitalized).tag(engine)
                         }
                     }
                     TextField("Voice (engine default if empty)", text: voiceBinding)

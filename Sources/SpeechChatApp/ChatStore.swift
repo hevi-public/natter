@@ -1,4 +1,5 @@
 import Foundation
+import NatterSpeech
 import SpeechChatCore
 
 /// A persisted config snapshot for a conversation.
@@ -9,6 +10,11 @@ import SpeechChatCore
 /// `resumeSessionID` is deliberately excluded here — `Conversation.claudeSessionID`
 /// is the canonical source for that.
 struct ConversationConfigSnapshot: Codable, Equatable {
+    /// Stays a bare `String` on disk (PR 4.4, plan §3 Phase 4) even though
+    /// `ChatConfig.ttsEngine` is now `TTSEngine`: a conversation saved by a
+    /// future engine, or hand-edited, must still decode instead of losing
+    /// the whole conversation. `makeConfig()` parses it, falling back to
+    /// `.kokoro` with a notice for anything `TTSEngine(rawValue:)` rejects.
     var ttsEngine: String
     var ttsVoice: String?
     var localeID: String?
@@ -32,7 +38,7 @@ struct ConversationConfigSnapshot: Codable, Equatable {
     var micMode: String?
 
     init(_ config: ChatConfig) {
-        ttsEngine = config.ttsEngine
+        ttsEngine = config.ttsEngine.rawValue
         ttsVoice = config.ttsVoice
         localeID = config.localeID
         pauseSeconds = config.pauseSeconds
@@ -52,7 +58,17 @@ struct ConversationConfigSnapshot: Codable, Equatable {
     /// at its default (`nil`) — callers set it from `Conversation.claudeSessionID`.
     func makeConfig() -> ChatConfig {
         var config = ChatConfig()
-        config.ttsEngine = ttsEngine
+        // An unrecognised stored string (a future engine's name, or hand
+        // corruption) falls back to the default rather than failing the
+        // whole decode — same shape as the unknown-micMode/bargeIn fallbacks
+        // below, plus a notice since silently swapping the user's chosen
+        // voice engine out from under them is more surprising than falling
+        // back to the reply text's default barge-in mode.
+        if let parsed = TTSEngine(rawValue: ttsEngine) {
+            config.ttsEngine = parsed
+        } else {
+            print("ConversationConfigSnapshot: unknown ttsEngine '\(ttsEngine)', using \(TTSEngine.kokoro.rawValue)")
+        }
         config.ttsVoice = ttsVoice
         config.localeID = localeID
         config.pauseSeconds = pauseSeconds

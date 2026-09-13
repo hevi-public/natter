@@ -40,7 +40,7 @@ public struct PipelineBackends: Sendable {
     var synthesizer: @Sendable (ChatConfig) throws -> any Synthesizer
 
     /// Today's construction, moved from `startPipeline` unchanged: the
-    /// `ttsEngine == "apple"` choice between `appleGenerateWav` and a
+    /// `ttsEngine == .apple` choice between `appleGenerateWav` and a
     /// persistent `TTSWorker`, the `ClaudeCLIHarness` launch spec, the
     /// `SpeechAnalyzer` pair for `config.localeID`.
     public static let live = PipelineBackends(
@@ -69,10 +69,10 @@ public struct PipelineBackends: Sendable {
             // Persistent TTS process: model loads once (overlapping chat startup),
             // then each sentence costs only generation time instead of a full
             // process spawn + model load.
-            if config.ttsEngine == "apple" {
+            if config.ttsEngine == .apple {
                 return AppleSynthesizer()
             }
-            return try TTSWorker(engineName: config.ttsEngine)
+            return try TTSWorker(engine: config.ttsEngine)
         }
     )
 

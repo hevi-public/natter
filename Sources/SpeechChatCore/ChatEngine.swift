@@ -14,7 +14,7 @@ import Speech
 // MARK: - public contract types (see docs/ChatEngineAPI.md)
 
 public struct ChatConfig: Sendable {
-    public var ttsEngine: String = "kokoro"      // "kokoro" | "qwen" | "apple"
+    public var ttsEngine: TTSEngine = .kokoro    // PR 4.4: was a bare String
     public var ttsVoice: String? = nil            // engine-specific voice name
     public var localeID: String? = nil            // STT locale, nil = current
     public var micMode: MicMode = .open           // open mic / push-to-talk / toggle
@@ -512,7 +512,7 @@ public actor ChatEngine {
         recorder = FlightRecorder(epoch: startedAt, sinks: sinks)
         record(.engineStart(
             capability: config.capability.rawValue,
-            tts: config.ttsEngine,
+            tts: config.ttsEngine.rawValue,
             aecRequested: config.echoCancellation,
             thinkCueScale: Self.thinkingCueScale))
     }
@@ -782,7 +782,7 @@ public actor ChatEngine {
     /// voice: a silently substituted voice reads as a bug, and the wait is
     /// once per machine.
     private func ensureLocalVoicesInstalled(_ gen: Int) async throws {
-        guard config.ttsEngine != "apple" else { return }
+        guard config.ttsEngine != .apple else { return }
         switch VenvSetup.resolve() {
         case .ready:
             return

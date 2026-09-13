@@ -1,4 +1,5 @@
 import Foundation
+import NatterSpeech
 import Testing
 @testable import SpeechChatApp
 @testable import SpeechChatCore
@@ -31,7 +32,7 @@ struct ConversationConfigSnapshotTests {
     /// assignment in either direction shows.
     static func fullyNonDefaultConfig() -> ChatConfig {
         var cfg = ChatConfig()
-        cfg.ttsEngine = "apple"
+        cfg.ttsEngine = .apple
         cfg.ttsVoice = "Samantha"
         cfg.localeID = "en-GB"
         cfg.micMode = .toggle
@@ -133,6 +134,18 @@ struct ConversationConfigSnapshotTests {
         #expect(cfg.micMode == .open)
         // Unknown mode string → nil → legacy flag (absent → true) → .full.
         #expect(cfg.bargeIn == .full)
+    }
+
+    /// PR 4.4 (plan §3 Phase 4): `ttsEngine` on disk stays a bare `String` so
+    /// a snapshot naming a future engine (or corrupted by hand) still
+    /// decodes; `makeConfig()` falls back to `.kokoro` rather than losing the
+    /// conversation. Constructed directly rather than via `decodeLegacy`,
+    /// which bakes `"ttsEngine":"kokoro"` into its base JSON.
+    @Test("an unrecognised stored ttsEngine falls back to kokoro rather than failing")
+    func unknownTTSEngineFallsBack() throws {
+        let json = #"{"ttsEngine":"eleven-labs","pauseSeconds":1.4,"newThoughtSeconds":4,"echoCancellation":true}"#
+        let snapshot = try JSONDecoder().decode(ConversationConfigSnapshot.self, from: Data(json.utf8))
+        #expect(snapshot.makeConfig().ttsEngine == .kokoro)
     }
 
     /// Drift guard: a field added to ChatConfig must be either carried by the

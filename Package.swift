@@ -83,10 +83,13 @@ let package = Package(
                 .swiftLanguageMode(.v5)
             ]
         ),
-        // SwiftUI app (macOS) over the same core.
+        // SwiftUI app (macOS) over the same core. NatterSpeech added in PR
+        // 4.4 (plan §3 Phase 4): SettingsSheet's TTS-engine picker and
+        // ChatStore's `ConversationConfigSnapshot.makeConfig()` both need
+        // the `TTSEngine` enum directly.
         .executableTarget(
             name: "SpeechChatApp",
-            dependencies: ["SpeechChatCore"],
+            dependencies: ["SpeechChatCore", "NatterSpeech"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ],

@@ -87,7 +87,7 @@ final class TraceReplayer {
     /// `ChatConfig`'s own default, so a scenario only states what it changes.
     static func defaultConfig() -> ChatConfig {
         var config = ChatConfig()
-        config.ttsEngine = "apple"      // never consulted; the synthesizer is a fake
+        config.ttsEngine = .apple        // never consulted; the synthesizer is a fake
         return config
     }
 

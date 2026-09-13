@@ -16,12 +16,12 @@ extension SpeechType {
     /// deliberately pick something else, and skip any candidate equal to that
     /// voice — a user who has already chosen the alternate as their reply
     /// voice must still hear a contrast, not silence the distinction.
-    public func voice(engine: String, conversationVoice: String?) -> String? {
+    public func voice(engine: TTSEngine, conversationVoice: String?) -> String? {
         switch self {
         case .reply:
             return conversationVoice
         case .announcement:
-            guard engine != "apple" else {
+            guard engine != .apple else {
                 return Self.appleAnnouncementVoice(replyVoice: conversationVoice)
             }
             let replyVoice = conversationVoice ?? LocalTTS.engines[engine]?.defaultVoice
@@ -32,14 +32,16 @@ extension SpeechType {
         }
     }
 
-    /// Alternates for the local neural engines, in preference order.
-    private static let announcementVoices: [String: [String]] = [
+    /// Alternates for the local neural engines, in preference order. Keyed by
+    /// `TTSEngine` since PR 4.4 (plan §3 Phase 4); `.apple` never appears
+    /// here — it is handled entirely by `appleAnnouncementVoice` above.
+    private static let announcementVoices: [TTSEngine: [String]] = [
         // "b" is British in Kokoro's naming — a clear accent change from the
         // American default (af_heart) at the same quality and speed.
-        "kokoro": ["bf_emma", "bf_isabella", "af_nicole", "af_bella"],
+        .kokoro: ["bf_emma", "bf_isabella", "af_nicole", "af_bella"],
         // Qwen's speakers differ more than Kokoro's, so any of these reads as
         // a different person rather than a different mood.
-        "qwen": ["ryan", "serena", "eric", "aiden"],
+        .qwen: ["ryan", "serena", "eric", "aiden"],
     ]
 
     /// AVSpeechSynthesizer has no fixed voice ids to hardcode — what is

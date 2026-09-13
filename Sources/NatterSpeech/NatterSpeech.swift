@@ -5,9 +5,11 @@
 /// `SpeechRequest`); `SentenceChunker` (`extractSentences`, `cleanForSpeech`);
 /// `LocalTTS`, `VenvSetup`; `SpeechPipeline` (the synth + playback stages
 /// with the double epoch check, parameterised so it needs no `NatterAudio`
-/// import — PR 4.2). Still to come: the `TTSEngine` enum replacing
-/// `"kokoro"|"qwen"|"apple"` (PR 4.4), `LocalVoiceProvisioner` (venv
-/// provisioning as an `AsyncThrowingStream`, PR 4.5).
+/// import — PR 4.2); `TTSEngine` (the enum replacing
+/// `"kokoro"|"qwen"|"apple"`, PR 4.4 — `ConversationConfigSnapshot` on disk
+/// still stores the bare String, decoding an unrecognised one to `.kokoro`).
+/// Still to come: `LocalVoiceProvisioner` (venv provisioning as an
+/// `AsyncThrowingStream`, PR 4.5).
 ///
 /// Holds since PR 0.6: the `SpeechSource` and `Synthesizer` protocols with
 /// `NullSpeechSource` and `NullSynthesizer` (headless runs). The live

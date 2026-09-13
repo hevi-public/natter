@@ -35,8 +35,14 @@ func runSpeak(_ args: [String]) async throws {
 
     // Default engine: Kokoro (local MLX model) — the user's current favorite.
     // Use --engine apple for AVSpeechSynthesizer, --engine qwen for Qwen3-TTS.
-    let engineName = opts.named["engine"] ?? "kokoro"
-    if engineName != "apple" {
+    // PR 4.4: validated against `TTSEngine` rather than compared as a bare
+    // string; `LocalTTS.speak` keeps taking the raw name (its own CLI-facing
+    // surface), now known-good by construction.
+    let engineName = opts.named["engine"] ?? TTSEngine.kokoro.rawValue
+    guard let engine = TTSEngine(rawValue: engineName) else {
+        throw CLIError("speak: unknown --engine '\(engineName)' (kokoro | qwen | apple)")
+    }
+    if engine != .apple {
         try await LocalTTS.speak(
             engineName: engineName,
             text: text,
