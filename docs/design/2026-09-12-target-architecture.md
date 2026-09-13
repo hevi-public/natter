@@ -274,17 +274,17 @@ The app keeps a `@MainActor` view model fed by a coalesced stream — the shape 
 
 | `UISnapshot` field (`UIBridge.swift:20–102`) | Source in the new design |
 |---|---|
-| `status` | composed by NatterClient from `stateCore.phase` (server) and its own audio state: `launching→starting`, local venv install → `installing`, `idle` + mic live → `listening`, `working` → `thinking`, local playback → `speaking`, `awaitingApproval`, `failed(FailureReason)` (typed, no longer `String`) |
-| `transcript`, `transcriptRevision`, `structureRevision` | `TranscriptLog` reduced client-side from `exchangeAccepted`/`replyDelta`/`toolActivity`/`notice`/`approvalResolved`/`exchangeWithdrawn`, revision counters kept exactly (H7) |
+| `status` *(composed since PR 6.3: `NatterClient.ClientStatus.compose`, pinned row by row by `ClientStatusCompositionTests`; `.awaitingApproval` maps to `.thinking` because that is the value a parked ask left standing before, and `.failed` stays a `String` until 7.5)* | composed by NatterClient from `stateCore.phase` (server) and its own audio state: `launching→starting`, local venv install → `installing`, `idle` + mic live → `listening`, `working` → `thinking`, local playback → `speaking`, `awaitingApproval`, `failed(FailureReason)` (typed, no longer `String`) |
+| `transcript`, `transcriptRevision`, `structureRevision` | `TranscriptLog` reduced client-side from `exchangeAccepted`/`replyDelta`/`toolActivity`/`notice`/`approvalResolved`/`exchangeWithdrawn`, revision counters kept exactly (H7) — *as implemented at PR 6.3 in `ClientProjection` over `NatterProtocol.Projection`, with row identity minted client-side (`Projection.rowIDs`) because the wire carries none and the app's list, store record and `Equatable` comparison are all built on `ChatTurn.id`* |
 | `partialText` | client-local, from `UtteranceAssembler.preview` |
 | `micOpen`, `bargeIn` | client-local (`MicGate` mirror, live barge-in policy) |
 | `claudeSessionID`, `activeModel` | `stateCore.harness.sessionID` / `.resolvedModel` |
-| `pendingApprovals` | `[ApprovalRequest]` from `approvalRequested`/`approvalPhrased`/`approvalCancelled`/`approvalResolved` |
+| `pendingApprovals` | `[ApprovalRequest]` from `approvalRequested`/`approvalPhrased`/`approvalCancelled`/`approvalResolved` — *at PR 6.3 still mapped back to `[PermissionAsk]` for the frame, because that is what the card and the CLI read; the type changes with the view (7.3)* |
 | `pendingSpeechText` | client-local assembler contents |
 | `seq`, `emittedAt` | kept as-is on `ClientViewState` for the monotonic apply guard and the lag instrumentation |
 | new | `conversationID`, `queue: [ExchangeSummary]`, `artifacts`, `lease: LeaseStatus`, `audioHolder: LeaseHolder?`, `otherConversations: [ConversationSummary]` |
 
-`EngineViewModel.apply` (`UIBridge.swift:287–351`) becomes `ConversationViewModel.apply(_ s: ClientViewState)`, same field order rule (H4), same per-field equality guards, same `drainLatest` rescue reading a `Mutex<ClientViewState?>` box. `EngineFinalState` (`UIBridge.swift:110–117`) disappears: the server is the authority on the transcript and session id, so nothing needs to be harvested from a dying engine — there is no dying engine.
+`EngineViewModel.apply` (`UIBridge.swift:287–351`) becomes `ConversationViewModel.apply(_ s: ClientViewState)`, same field order rule (H4), same per-field equality guards, same `drainLatest` rescue reading a `Mutex<ClientViewState?>` box. `EngineFinalState` (`UIBridge.swift:110–117`) disappears: the server is the authority on the transcript and session id, so nothing needs to be harvested from a dying engine — there is no dying engine. *(As implemented at PR 6.3: it is still here. There is still a dying engine, because `AppModel` swaps one per conversation; 7.1's lifecycle coordinator is what removes the swaps and with them this type.)*
 
 ---
 
@@ -709,12 +709,12 @@ Unchanged in principle, relocated into NatterAudio: the only code on the audio r
 
 | Invariant today | Fate |
 |---|---|
-| No `await` in `handle(_:)` (`ChatEngine.swift:1328–1333`, G5) | Preserved on both actors and made checkable: `ConversationReducer.reduce` and `ClientReducer.reduce` are synchronous pure functions; the actors only apply effects. A test asserts the effect list contains no "awaiting" effect kinds. |
+| No `await` in `handle(_:)` (`ChatEngine.swift:1328–1333`, G5) | Preserved on both actors and made checkable: `ConversationReducer.reduce` and `ClientReducer.reduce` are synchronous pure functions; the actors only apply effects. A test asserts the effect list contains no "awaiting" effect kinds. **As implemented at PR 6.3: preserved, with one actor rather than three** — `SessionServer` and `VoiceClient` are `final class`es on the façade's executor (ADR 0003) and the in-process link is a synchronous hand-off, so `handle` is 65 code lines with zero `await` and so is `stopInternal`. |
 | Snapshot stream finished only in `deinit` (H2) | Preserved for `VoiceClient.viewStates`. Server→subscriber streams are finished explicitly on unsubscribe/disconnect, which is fine because the server owns their lifetime. |
 | `micGate` is audio-thread ground truth; single writer `refreshMicGate` (8b) | Preserved as `MicGate` + `MicPolicy.refresh()`. |
 | Epoch invalidation of TTS with the double check after conversion (`1242–1248`) | Preserved verbatim in `SpeechPipeline`; the epoch becomes `Atomic<Int>`. Additionally bumped on `leaseRevoked` and `exchangeWithdrawn`. |
-| `pendingInterruptAcks` (`661–667`) | Replaced by accounting inside `ClaudeCLISession`; the conversation sees clean `turnDone(.interrupted)`. |
-| `stop()` atomic on the actor with load-bearing field-capture order (`932–942`, G3) | Replaced: there is nothing to capture; the server holds the transcript and session id, the client holds pending speech which never leaves it. |
+| `pendingInterruptAcks` (`661–667`) | Replaced by accounting inside `ClaudeCLISession`; the conversation sees clean `turnDone(.interrupted)`. **As implemented at PR 5.3 and unchanged at 6.3: still in `ConversationState`**, because the swallow is two flight-recorder lines the probes read (`clde turnDone err=true`, then `interrupt ack consumed`); it moves when `HarnessEvent.turnDone` carries `.interrupted` and those lines change with it. |
+| `stop()` atomic on the actor with load-bearing field-capture order (`932–942`, G3) | Replaced: there is nothing to capture; the server holds the transcript and session id, the client holds pending speech which never leaves it. **As implemented at PR 6.3 (2026-09-13): PRESERVED, not replaced.** There is still something to capture, because `AppModel` still swaps engines and still consumes `EngineFinalState`: `status`/`pendingSpeechText` before teardown, `transcript` after it (teardown's `closeTurnAtStop` is the last transcript mutation). The transcript comes from the CLIENT's view and the session id from the server — row identity is client-local, so the app's mirror and this read have to agree about it. The row disappears with `EngineFinalState` at 7.1, when there are no engine swaps left. |
 | Generation check after every await in startup (`1034–1036`) | Preserved in `AudioSession.start()` (client) and `Conversation.launch()` (server). |
 | VM apply order `status` → `transcript` → `partialText` (H4) | Preserved in `ConversationViewModel.apply`. |
 | `latestSnapshot` rescue + waker (`UIBridge.swift:375–386`) | Preserved; it addresses MainActor starvation, which the split does not change. |

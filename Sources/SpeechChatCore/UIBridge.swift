@@ -12,10 +12,13 @@ import NatterClient
 // counters, H7).
 //
 // What is left here is `EngineFinalState`, which is not a client type: it is the
-// engine's own answer to "what was true when you stopped", and §B.7 deletes it
-// outright at the pivot ("the server is the authority on the transcript and
-// session id, so nothing needs to be harvested from a dying engine — there is no
-// dying engine").
+// engine's own answer to "what was true when you stopped". §B.7 deletes it outright
+// ("the server is the authority on the transcript and session id, so nothing needs to
+// be harvested from a dying engine — there is no dying engine") and PR 6.3 did not,
+// because AppModel still swaps engines per conversation and still consumes it: what
+// deletes it is 7.1's lifecycle coordinator, once there are no swaps. Since 6.3 its
+// `transcript` is the CLIENT's view of the conversation and its `claudeSessionID` the
+// server's — see `ChatEngine.stop()` for why those two come from different halves.
 
 // MARK: - EngineFinalState
 

@@ -35,7 +35,7 @@ public enum ApprovalNarrationPreview {
     /// Runs both layers over one ask. No deadline: the point of the preview is
     /// to see what the narrator actually says and how long it took, which a
     /// 0.8 s cut-off would hide (the engine's own deadline is in
-    /// `ChatEngine.narrate`, over `FirstAnswer`).
+    /// `NarrationRace.phrase`, over `FirstAnswer`).
     public static func run(ask: PermissionAsk) async -> Result {
         let narrator = ApprovalNarrator(log: { fputs("  [\($0)]\n", stderr) })
         await narrator.prewarm()

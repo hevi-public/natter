@@ -19,10 +19,10 @@ public enum ClientEffect: Sendable, Equatable {
     /// numbers in it are known rather than reconstructed by the host.
     case log(String)
 
-    /// One user turn is ready to leave. The host names the `ExchangeID` and runs
-    /// the conversation's half (`ChatEngine.sendUtterance`); 6.3 has the client
-    /// sending `ClientMessage.utterance` itself.
-    case send(utterance: String, segments: [String])
+    /// One user turn is ready to leave. The host names the `ExchangeID` and sends
+    /// `ClientMessage.utterance` over the link; `source` is how the words arrived,
+    /// which only this side knows (§B.3's `Utterance.Source`).
+    case send(utterance: String, segments: [String], source: Utterance.Source)
 
     /// The user cut the assistant off. `cause` is the trace's `via=` text.
     case bargeIn(cause: String)
@@ -30,9 +30,20 @@ public enum ClientEffect: Sendable, Equatable {
     /// The user had not finished — reclaim the exchange.
     case continuation(cause: String)
 
-    /// Publish a status. The host keeps its own `if running` guard: a status
-    /// written after teardown would contradict what `stop()` returned (H1).
-    case status(ChatStatus)
+    /// A human answered the ask at the head of the queue, out loud or by typing.
+    ///
+    /// The client classified it — it heard the utterance, it holds the window over
+    /// the announcement it spoke, and a spoken "yes" has to be consumed here before
+    /// it can become a barge-in (ADR 0010's amendment of 2026-09-13). The host turns
+    /// it into `ClientMessage.approvalDecision` and the SERVER decides whether it is
+    /// allowed: `via: .voice` only from the audio-lease holder, never one captured
+    /// while our own voice was playing. A refusal comes back as an `Ack` and a
+    /// `perm voice rejected …` line, never as a decision.
+    ///
+    /// (There is no `.status` case any more: the client composes its own
+    /// `ChatStatus` from `stateCore.phase` plus its audio facts — `ClientStatus` —
+    /// so a status is something it IS, not something it asks for.)
+    case approvalAnswer(requestID: String, decision: PermissionDecision, via: DecisionVia)
 
     /// The pipeline cannot continue (`ChatEngine.failAndStop`).
     case fail(String)
@@ -48,6 +59,20 @@ public enum ClientEffect: Sendable, Equatable {
     /// them before the `.bargeIn` the host has not carried out yet would publish
     /// `.speaking` over a reply that has just been cancelled.
     case finishOpeningMic
+
+    /// "Now fold this transcript into the accumulated utterance." Same device as
+    /// `.finishOpeningMic` and load-bearing for the same reason, with the data
+    /// carried rather than remembered: a continuation REPLACES `finals` with the
+    /// segments it reclaims (`UtteranceAssembler.restoreForContinuation`), so text
+    /// accumulated before it would be thrown away — and the preview the
+    /// accumulation computes depends on `inTurn`, which the interrupt has just
+    /// changed. Both are why the host re-reads the turn facts when it applies this.
+    case accumulate(text: String, isFinal: Bool)
+
+    /// The typed counterpart: merge one typed line into the accumulated finals and
+    /// send what that makes. After the interrupt, for the same reason — it appends
+    /// to `finals`, which a continuation would otherwise overwrite.
+    case appendTyped(String)
 }
 
 /// What the client needs to know about the turn the SERVER owns.
@@ -69,18 +94,18 @@ public struct TurnFacts: Sendable, Equatable {
     public var endOfSpeechCuePending: Bool
     /// When the send happened, for the continuation window.
     public var startedAt: Date
-    /// Asks parked on the user, for the hold cue and the thinking ladder.
-    public var pendingApprovalCount: Int
 
+    /// (`pendingApprovalCount` was here until PR 6.3: the client has its own view of
+    /// the parked asks now — `ClientProjection` — so a count handed in beside it
+    /// would be a second copy of the same fact.)
     public init(
         inTurn: Bool, sentenceCount: Int, audioFinishedCount: Int,
-        endOfSpeechCuePending: Bool, startedAt: Date, pendingApprovalCount: Int
+        endOfSpeechCuePending: Bool, startedAt: Date
     ) {
         self.inTurn = inTurn
         self.sentenceCount = sentenceCount
         self.audioFinishedCount = audioFinishedCount
         self.endOfSpeechCuePending = endOfSpeechCuePending
         self.startedAt = startedAt
-        self.pendingApprovalCount = pendingApprovalCount
     }
 }

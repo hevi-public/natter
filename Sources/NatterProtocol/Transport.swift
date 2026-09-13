@@ -1,4 +1,5 @@
 import Foundation
+import NatterSupport
 
 // MARK: - transport (plan §1.3, target-architecture §B.6, ADR 0003)
 //
@@ -103,6 +104,84 @@ public enum InProcessLink {
         listener.accept(server)
         return client
     }
+
+    /// The link ADR 0003 actually describes: both peers on ONE executor, so an
+    /// envelope crosses inside the caller's own call rather than through a task.
+    ///
+    /// PR 6.3. `pair()` above delivers through an `AsyncStream`, which means a
+    /// consuming task, which means the peer sees the envelope one hop LATER —
+    /// measured in PR 6.2 as the client's view lagging the server by an event on
+    /// every turn (three divergence reports per turn on the headless probe). With
+    /// the client's projection now the source of truth for what the app shows,
+    /// that lag would be a frame published before the event that caused it had
+    /// been applied. So delivery is a hand-off into a queue the peer drains
+    /// synchronously, in the same `handle`.
+    ///
+    /// The codec stays in the path, which is the whole point of shipping the
+    /// in-process link first: a type that is not wire-safe fails here, today.
+    public static func synchronous(codec: WireCodec = .json) -> SynchronousInProcessLink {
+        SynchronousInProcessLink(codec: codec)
+    }
+}
+
+/// Two queues and a codec: the in-process link with no tasks in it.
+///
+/// Not a `ClientTransport`/`ServerConnection`, deliberately. Those three
+/// protocols describe a transport that can SUSPEND — `send` is `async throws` and
+/// `inbound` is a stream a task consumes — and the one property this type exists
+/// to have is that neither peer ever suspends or schedules anything to reach the
+/// other. Conforming would mean handing out an `inbound` stream that is never fed
+/// (a lie a future reader would try to iterate). The socket transport implements
+/// the protocols; this is what ADR 0003 confines to one executor until then.
+///
+/// Lock-protected rather than executor-trusting (`LockedBox`, the same choice as
+/// `ChatEngine.eventBox`): the server fans out through a `@Sendable` closure and a
+/// queue that assumed its caller was the façade's executor would be a comment
+/// instead of a guarantee.
+public final class SynchronousInProcessLink: Sendable {
+    private let codec: WireCodec
+    private let toClient = LockedBox<[ServerEnvelope]>([])
+    private let toServer = LockedBox<[ClientEnvelope]>([])
+
+    init(codec: WireCodec) { self.codec = codec }
+
+    /// Server → client, through the codec. Never suspends; nothing is scheduled.
+    public func deliverToClient(_ envelope: ServerEnvelope) throws {
+        let decoded = try codec.decodeServer(try codec.encode(envelope))
+        toClient.mutate { $0.append(decoded) }
+    }
+
+    /// Everything delivered since the last call, oldest first.
+    public func takeToClient() -> [ServerEnvelope] {
+        toClient.mutate { queued in
+            let all = queued
+            queued.removeAll()
+            return all
+        }
+    }
+
+    /// Client → server, through the codec.
+    public func deliverToServer(_ envelope: ClientEnvelope) throws {
+        let decoded = try codec.decodeClient(try codec.encode(envelope))
+        toServer.mutate { $0.append(decoded) }
+    }
+
+    public func takeToServer() -> [ClientEnvelope] {
+        toServer.mutate { queued in
+            let all = queued
+            queued.removeAll()
+            return all
+        }
+    }
+
+    /// Both directions empty — teardown, and a restart's clean slate.
+    public func reset() {
+        toClient.set([])
+        toServer.set([])
+    }
+
+    /// For the host's own assertions and for tests: is anything waiting?
+    public var isEmpty: Bool { toClient.get().isEmpty && toServer.get().isEmpty }
 }
 
 public final class InProcessListener: ServerListener {

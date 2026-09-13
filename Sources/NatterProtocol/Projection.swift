@@ -40,9 +40,40 @@ public struct Projection: Sendable {
         public init() {}
     }
 
+    /// What one folded message moved, so a client can keep O(1) change tokens
+    /// without comparing transcripts (H7: the revision counters exist precisely
+    /// because comparing or copying the transcript per delta is the cost to avoid).
+    /// PR 6.3.
+    public struct Change: OptionSet, Sendable, Equatable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+
+        /// A row's text or completeness changed.
+        public static let transcript = Change(rawValue: 1 << 0)
+        /// Rows were added or removed (implies `.transcript`).
+        public static let rows = Change(rawValue: 1 << 1)
+        public static let approvals = Change(rawValue: 1 << 2)
+        public static let stateCore = Change(rawValue: 1 << 3)
+    }
+
     public private(set) var state = State()
     /// The highest `Seq` folded in; nil before the first sequenced envelope.
     public private(set) var cursor: Seq?
+    /// One identity per transcript row, minted here and deliberately NOT on the
+    /// wire (PR 6.3).
+    ///
+    /// `TranscriptEntry` carries no id because the server's transcript rows are
+    /// keyed by a bare `UUID` that means nothing to anyone else (see that type),
+    /// and two clients caught up by different routes must still compare equal —
+    /// which they could not if identity travelled. But a VIEW diffs by identity:
+    /// today's `ChatTurn.id` is what the app's list, its store record and its
+    /// `Equatable` comparison are built on, so a client that re-identified its rows
+    /// on every frame would rewrite the stored conversation on every frame. So the
+    /// fold mints one id per row and keeps it for the row's life: append gives a
+    /// new one, a withdrawal takes exactly the ids of the rows it removed, and a
+    /// snapshot whose transcript is the one we already hold keeps the ids we gave
+    /// it (which is the restore case — the snapshot is those very rows coming back).
+    public private(set) var rowIDs: [UUID] = []
 
     /// Where the exchange in flight keeps its two transcript rows. Indices and
     /// not ids because the wire carries no transcript row id — `TranscriptEntry`'s
@@ -65,30 +96,62 @@ public struct Projection: Sendable {
         state.pendingApprovals = snapshot.pendingApprovals
         state.stateCore = snapshot.stateCore
         cursor = snapshot.seq
+        rowIDs = snapshot.transcript.map { _ in UUID() }
+    }
+
+    /// Seeds the fold with rows a client already holds and the identities it
+    /// already gave them (PR 6.3).
+    ///
+    /// The app restores a conversation from disk and hands those rows to both
+    /// halves: the server seeds its `TranscriptLog` with them, and the client shows
+    /// them before it has subscribed to anything. The `snapshot` that arrives at
+    /// subscribe time is therefore those same rows coming back — so seeding here
+    /// lets `apply` recognise them and keep the ids, instead of re-identifying the
+    /// whole transcript and making the app rewrite its stored record.
+    public init(restored entries: [TranscriptEntry], rowIDs: [UUID]) {
+        precondition(entries.count == rowIDs.count, "one id per restored row")
+        state.transcript = entries
+        self.rowIDs = rowIDs
     }
 
     /// Folds one envelope in, advancing the cursor. An envelope at or before the
     /// cursor is dropped: replay overlapping what a snapshot already carried is
     /// normal (§B.5), and applying it twice would duplicate a transcript row.
-    public mutating func apply(_ envelope: ServerEnvelope) {
+    @discardableResult
+    public mutating func apply(_ envelope: ServerEnvelope) -> Change {
         if let seq = envelope.seq {
-            if let cursor, seq <= cursor { return }
+            if let cursor, seq <= cursor { return [] }
             cursor = seq
         }
-        apply(envelope.body)
+        return apply(envelope.body)
     }
 
-    public mutating func apply(_ message: ServerMessage) {
+    @discardableResult
+    public mutating func apply(_ message: ServerMessage) -> Change {
         switch message {
         case .snapshot(let snapshot):
+            // A snapshot of the rows we already hold is the restore case (see
+            // `init(restored:rowIDs:)`) and keeps their identities; anything else
+            // replaces state wholesale, ids included.
+            let same = snapshot.transcript == state.transcript
+            let kept = rowIDs
+            var change: Change = []
+            if !same {
+                change.insert(.transcript)
+                if snapshot.transcript.count != state.transcript.count { change.insert(.rows) }
+            }
+            if snapshot.pendingApprovals != state.pendingApprovals { change.insert(.approvals) }
+            if snapshot.stateCore != state.stateCore { change.insert(.stateCore) }
             self = Projection(from: snapshot)
+            if same { rowIDs = kept }
+            return change
 
         case .exchangeAccepted(let accepted):
             exchange = accepted.exchangeID
             assistantIndex = nil
-            state.transcript.append(
-                TranscriptEntry(role: .user, text: accepted.input, isComplete: true))
+            appendRow(TranscriptEntry(role: .user, text: accepted.input, isComplete: true))
             userIndex = state.transcript.count - 1
+            return [.transcript, .rows]
 
         case .turnState(let change):
             switch change.state {
@@ -97,45 +160,52 @@ public struct Projection: Sendable {
                 // opens the assistant row (first delta or first tool use), and
                 // again when the last parked ask is answered — the guard is the
                 // wire's form of `turnsAppended`.
-                guard assistantIndex == nil else { return }
-                state.transcript.append(
-                    TranscriptEntry(role: .assistant, text: "", isComplete: false))
+                guard assistantIndex == nil else { return [] }
+                appendRow(TranscriptEntry(role: .assistant, text: "", isComplete: false))
                 assistantIndex = state.transcript.count - 1
+                return [.transcript, .rows]
             case .done:
-                markAssistantComplete()
+                return markAssistantComplete()
             case .queued, .sent, .awaitingApproval:
-                break
+                return []
             }
 
         case .replyDelta(let delta):
-            guard let index = assistantIndex, !delta.text.isEmpty else { return }
+            guard let index = assistantIndex, !delta.text.isEmpty else { return [] }
             state.transcript[index].text += delta.text
+            return [.transcript]
 
         case .replyBlockDone:
-            break
+            return []
 
         case .toolActivity(let activity):
-            state.transcript.append(
+            appendRow(
                 TranscriptEntry(role: .notice, text: "[\(activity.toolName)…]", isComplete: true))
+            return [.transcript, .rows]
 
         case .notice(let notice):
-            state.transcript.append(
-                TranscriptEntry(role: .notice, text: notice.text, isComplete: true))
+            appendRow(TranscriptEntry(role: .notice, text: notice.text, isComplete: true))
+            return [.transcript, .rows]
 
         case .exchangeWithdrawn:
             // Both rows come out: no reply audio was heard, so the merged re-send
             // replaces the pair wholesale. Highest index first, so the lower one
-            // is still where it was.
-            for index in [userIndex, assistantIndex].compactMap({ $0 }).sorted(by: >) {
+            // is still where it was — and each id leaves with its row, so a notice
+            // BETWEEN them (a tool activity line) keeps the identity it had.
+            let removing = [userIndex, assistantIndex].compactMap { $0 }.sorted(by: >)
+            for index in removing {
                 state.transcript.remove(at: index)
+                rowIDs.remove(at: index)
             }
             userIndex = nil
             assistantIndex = nil
             exchange = nil
+            return removing.isEmpty ? [] : [.transcript, .rows]
 
         case .approvalRequested(let request):
-            guard !state.pendingApprovals.contains(where: { $0.id == request.id }) else { return }
+            guard !state.pendingApprovals.contains(where: { $0.id == request.id }) else { return [] }
             state.pendingApprovals.append(request)
+            return [.approvals]
 
         case .approvalPhrased:
             // The narrated upgrade changes what is SPOKEN, not what is displayed,
@@ -143,31 +213,51 @@ public struct Projection: Sendable {
             // client that has started speaking must keep (ADR 0010 §1). Whoever
             // owns the speech tracks the upgrade; the projection does not rewrite
             // the request it already published.
-            break
+            return []
 
         case .approvalCancelled(let id, _):
-            state.pendingApprovals.removeAll { $0.id == id }
+            return removeApproval { $0.id == id }
 
         case .approvalResolved(let resolved):
-            state.pendingApprovals.removeAll { $0.id == resolved.id }
+            return removeApproval { $0.id == resolved.id }
 
         case .stateCore(let core):
+            guard state.stateCore != core else { return [] }
             state.stateCore = core
+            return [.stateCore]
 
         case .conversationFailed:
             // The phase change arrives as its own `stateCore(phase: .failed)`;
             // this message carries the reason, which is a notice's job to show.
-            break
+            return []
 
         case .ack, .leaseGranted, .leaseRevoked, .leaseHolderChanged:
             // Session-scoped: about this device, not about the conversation.
-            break
+            return []
         }
     }
 
-    private mutating func markAssistantComplete() {
-        guard let index = assistantIndex else { return }
-        state.transcript[index].isComplete = true
+    /// The single place a row and its identity are appended together.
+    private mutating func appendRow(_ entry: TranscriptEntry) {
+        state.transcript.append(entry)
+        rowIDs.append(UUID())
+    }
+
+    private mutating func removeApproval(
+        where matches: (ApprovalRequest) -> Bool
+    ) -> Change {
+        let before = state.pendingApprovals.count
+        state.pendingApprovals.removeAll(where: matches)
+        return state.pendingApprovals.count == before ? [] : [.approvals]
+    }
+
+    /// Idempotent, like `TranscriptLog.markComplete`: a second completion must not
+    /// report a change, or the client would publish a frame for nothing.
+    private mutating func markAssistantComplete() -> Change {
+        guard let index = assistantIndex else { return [] }
         assistantIndex = nil
+        guard !state.transcript[index].isComplete else { return [] }
+        state.transcript[index].isComplete = true
+        return [.transcript]
     }
 }

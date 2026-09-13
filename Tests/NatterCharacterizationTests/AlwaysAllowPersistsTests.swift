@@ -100,6 +100,10 @@ struct AlwaysAllowPersistsTests {
         await engine.drain()
         _ = await engine.stop()
         #expect(store.resolved.map(\.source) == [source])
+        // The approval path is where the client's wire-derived view of the
+        // conversation is most easily wrong (asks parked and resolved, notices from
+        // three different producers), and the engine's own check is report-only.
+        #expect(!lines(sink).contains { $0.hasPrefix("app projection mismatch") })
         return (store, harness, lines(sink))
     }
 

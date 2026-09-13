@@ -16,6 +16,16 @@ import Testing
 ///
 /// The messages carry no `Seq` and no envelope: the server stamps those when it
 /// exists (6.1, §B.2/§B.5). What this pins is the ORDER and the CONTENT.
+///
+/// What it does NOT show, since PR 6.3: the wire messages the HOST produces while
+/// applying this list — the approval queue's `.openTurn` and `.notice` effects, which
+/// `SessionServer` turns into `turnState(.streaming)` and `notice(…)` as it appends
+/// them. The rule is one producer per transcript row, emitting where it appends (see
+/// `SessionServer.postNotice`), and these goldens render one side of it. So the
+/// approval rows below end with `turnState`/`stateCore` and the "[Bash — allowed
+/// once]" line arrives a moment later, under the assistant row it belongs to — which
+/// is the order the app has always shown and, until 6.3, not the order the wire
+/// described.
 struct ConversationWireTests {
     /// Sorted keys and a fixed date strategy so the golden is stable across runs
     /// and machines; pretty-printed because a person reads the diff.

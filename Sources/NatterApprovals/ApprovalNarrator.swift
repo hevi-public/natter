@@ -17,7 +17,7 @@ import NatterSupport
 //      exactly once, in `init`, for the reason recorded below.
 //   3. `actor` -> `public actor` plus `public` on `init`/`prewarm`/
 //      `phrase(for:)`: the engine is in another module now. It keeps the 0.8 s
-//      race itself (see `FirstAnswer.swift`).
+//      race itself (`NarrationRace`, see `FirstAnswer.swift`).
 //
 // `ClaudePermissionRequest` (NatterAgent) is gone from this file: a server
 // module may not import another server module's adapter, and only the preview

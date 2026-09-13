@@ -25,8 +25,9 @@ public typealias ToolDecisionRecord = NatterApprovals.ToolDecisionRecord
 /// `PermissionVoiceAnswer` in the move).
 public typealias ApprovalVoiceAnswer = NatterApprovals.ApprovalVoiceAnswer
 public typealias PermissionVoiceAnswer = NatterApprovals.ApprovalVoiceAnswer
-/// Declaration: NatterApprovals/ApprovalNarrator.swift, with the 0.8 s race
-/// still in `ChatEngine.narrate` over NatterApprovals/FirstAnswer.swift.
+/// Declaration: NatterApprovals/ApprovalNarrator.swift; the 0.8 s race is
+/// `NarrationRace` in NatterApprovals/FirstAnswer.swift since PR 6.3 (it was
+/// `ChatEngine.narrate`).
 public typealias ApprovalNarrator = NatterApprovals.ApprovalNarrator
 public typealias FirstAnswer = NatterApprovals.FirstAnswer
 /// Declaration: NatterApprovals/ApprovalNarrationPreview.swift.

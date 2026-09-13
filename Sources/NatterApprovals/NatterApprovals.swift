@@ -16,8 +16,8 @@
 ///   - `ApprovalNarrator.swift` + `FirstAnswer.swift` +
 ///     `ApprovalNarrationPreview.swift` — the on-device paraphraser behind
 ///     `#if canImport(FoundationModels)`, its rejection rules, the single-shot
-///     race the engine's 0.8 s deadline is built from, and the `narrate`
-///     preview.
+///     race the 0.8 s deadline is built from — `NarrationRace`, which moved in
+///     from `ChatEngine.narrate` in PR 6.3 — and the `narrate` preview.
 ///   - `PermissionRuleStore.swift` — the persisted always-allow rules and
 ///     decision history (was `ToolPermissionStore`).
 ///

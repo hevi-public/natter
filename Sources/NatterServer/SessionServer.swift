@@ -80,21 +80,49 @@ public final class SessionServer {
 
     /// A client attached to a conversation's event stream, with its own cursor.
     private final class Subscriber {
+        /// Where this subscriber's envelopes go.
+        ///
+        /// `.stream` is §B.6's shape, which is what a socket connection will be fed
+        /// from. `.direct` is the in-process one ADR 0003 confines to a single
+        /// executor: the envelope is handed over inside this call, so the peer's
+        /// view of the conversation is current before the event that changed it has
+        /// finished being handled. PR 6.2 delivered through a stream and a task and
+        /// the client's view lagged the server by one event on every turn; with the
+        /// client's projection now the source of truth for the frame, that lag
+        /// would be a frame published before its own cause.
+        enum Sink {
+            case stream(AsyncStream<ServerEnvelope>.Continuation)
+            case direct(@Sendable (ServerEnvelope) -> Void)
+        }
+
         let id: SubscriberID
         let clientID: ClientID
         let conversationID: ConversationID
         var cursor: Seq?
-        let out: AsyncStream<ServerEnvelope>.Continuation
+        let sink: Sink
 
         init(
             id: SubscriberID, clientID: ClientID, conversationID: ConversationID,
-            cursor: Seq?, out: AsyncStream<ServerEnvelope>.Continuation
+            cursor: Seq?, sink: Sink
         ) {
             self.id = id
             self.clientID = clientID
             self.conversationID = conversationID
             self.cursor = cursor
-            self.out = out
+            self.sink = sink
+        }
+
+        func yield(_ envelope: ServerEnvelope) {
+            switch sink {
+            case .stream(let continuation): continuation.yield(envelope)
+            case .direct(let deliver): deliver(envelope)
+            }
+        }
+
+        /// Streams are finished explicitly on unsubscribe (the server owns their
+        /// lifetime); a direct sink has nothing to end.
+        func finish() {
+            if case .stream(let continuation) = sink { continuation.finish() }
         }
     }
 
@@ -211,17 +239,26 @@ public final class SessionServer {
         return publish(effects, now: now)
     }
 
-    /// Stamps, rings and fans out the `.emit`s; returns everything else untouched
-    /// and in the same order.
+    /// Stamps, rings and fans out the `.emit`s, drops the `.status`es, and returns
+    /// everything else untouched and in the same order.
+    ///
+    /// `.status` is absorbed here since PR 6.3, for the same reason `.emit` is: it
+    /// is no longer something the host does. §B.7 has the CLIENT composing its
+    /// `ChatStatus` from `stateCore.phase` plus its own audio facts, and a status
+    /// the server pushed at the host as well would be a second producer of the one
+    /// value the app displays. The effect stays in the reducer's vocabulary because
+    /// the transition table and its golden describe the conversation's own view of
+    /// its phase — `stateCore` is the wire form of exactly that, and the two are
+    /// emitted together on every row.
     private func publish(_ effects: [ConversationEffect], now: Date) -> [ConversationEffect] {
         var rest: [ConversationEffect] = []
         rest.reserveCapacity(effects.count)
         for effect in effects {
-            guard case .emit(let message) = effect else {
-                rest.append(effect)
-                continue
+            switch effect {
+            case .emit(let message): broadcast(message, now: now)
+            case .status: break
+            default: rest.append(effect)
             }
-            broadcast(message, now: now)
         }
         return rest
     }
@@ -250,7 +287,7 @@ public final class SessionServer {
             sessionSeq: SessionSeq(rawValue: nextSessionSeq), at: now, body: message)
         nextSessionSeq += 1
         for subscriber in subscribers.values where subscriber.clientID == client {
-            subscriber.out.yield(envelope)
+            subscriber.yield(envelope)
         }
     }
 
@@ -258,12 +295,12 @@ public final class SessionServer {
         let envelope = ServerEnvelope(
             sessionSeq: SessionSeq(rawValue: nextSessionSeq), at: now, body: message)
         nextSessionSeq += 1
-        for subscriber in subscribers.values { subscriber.out.yield(envelope) }
+        for subscriber in subscribers.values { subscriber.yield(envelope) }
     }
 
     private func deliver(_ envelope: ServerEnvelope, toSubscribersOf id: ConversationID) {
         for subscriber in subscribers.values where subscriber.conversationID == id {
-            subscriber.out.yield(envelope)
+            subscriber.yield(envelope)
             if let seq = envelope.seq { subscriber.cursor = seq }
         }
     }
@@ -281,35 +318,54 @@ public final class SessionServer {
         _ request: Subscribe, from client: ClientID, now: Date
     ) -> Subscription {
         let (stream, continuation) = AsyncStream<ServerEnvelope>.makeStream()
+        let id = attach(request, from: client, now: now, sink: .stream(continuation))
+        return Subscription(id: id, envelopes: stream)
+    }
+
+    /// The same subscription, delivered by a synchronous hand-off instead of
+    /// through a stream — the in-process client (PR 6.3; see `Subscriber.Sink`).
+    /// The catch-up envelopes are delivered BEFORE this returns, so the caller is
+    /// up to date the moment it has a subscriber id.
+    @discardableResult
+    public func subscribe(
+        _ request: Subscribe, from client: ClientID, now: Date,
+        deliver: @escaping @Sendable (ServerEnvelope) -> Void
+    ) -> SubscriberID {
+        attach(request, from: client, now: now, sink: .direct(deliver))
+    }
+
+    private func attach(
+        _ request: Subscribe, from client: ClientID, now: Date, sink: Subscriber.Sink
+    ) -> SubscriberID {
         let id = SubscriberID()
         let hosted = conversations[request.conversationID]
         let subscriber = Subscriber(
             id: id, clientID: client, conversationID: request.conversationID,
-            cursor: request.cursor, out: continuation)
+            cursor: request.cursor, sink: sink)
         subscribers[id] = subscriber
         guard let hosted else {
-            continuation.finish()
-            return Subscription(id: id, envelopes: stream)
+            subscriber.finish()
+            return id
         }
         if let caughtUp = hosted.ring.events(after: request.cursor) {
             for envelope in caughtUp {
-                continuation.yield(envelope)
+                subscriber.yield(envelope)
                 subscriber.cursor = envelope.seq
             }
         } else {
             let snapshot = self.snapshot(at: now)
-            continuation.yield(ServerEnvelope(
+            subscriber.yield(ServerEnvelope(
                 conversationID: request.conversationID, at: now, body: .snapshot(snapshot)))
             subscriber.cursor = snapshot.seq
         }
-        return Subscription(id: id, envelopes: stream)
+        return id
     }
 
     /// Detaches a subscriber and finishes its stream. Explicit, unlike the
     /// client's own view-state stream (H2): the server owns these streams'
     /// lifetimes, so ending one is a decision rather than a deinit.
     public func unsubscribe(_ id: SubscriberID) {
-        subscribers.removeValue(forKey: id)?.out.finish()
+        subscribers.removeValue(forKey: id)?.finish()
     }
 
     public var subscriberCount: Int { subscribers.count }
@@ -592,39 +648,87 @@ public final class SessionServer {
 
     /// The `ApprovalEffect.openTurn` the host applies: opens the exchange's turn
     /// pair if the reply has produced anything.
-    public func openTurns() { state.openTurns() }
-
-    public func appendNotice(_ text: String) { state.appendNotice(text) }
-
-    /// Non-mutating classification, called directly because a classification is a
-    /// query and not an event (PR 5.3's note). It cannot settle anything: it
-    /// returns at most a `DecisionInput` for `receive`/`handle` to carry out.
-    public func voiceAnswer(
-        text: String, isFinal: Bool, now: Date, speaking: Bool
-    ) -> VoiceAnswerOutcome {
-        state.approvals.voiceAnswer(text: text, isFinal: isFinal, now: now, speaking: speaking)
+    ///
+    /// Tells the subscribers too, since PR 6.3 — the same `turnState(.streaming)`
+    /// the reducer's own `openTurns` helper emits, for the same reason (§D.2: "the
+    /// turn has produced something"). Before the cutover this accessor appended a
+    /// row to the server's transcript that no client was ever told about, which a
+    /// client deriving its view from the wire would simply not have.
+    public func openTurns(now: Date) {
+        guard !state.turnsAppended else { return }
+        state.openTurns()
+        guard let exchangeID = state.currentExchangeID else { return }
+        broadcast(.turnState(TurnStateChange(
+            exchangeID: exchangeID, state: .streaming, at: now)), now: now)
     }
 
-    public func typedAnswer(_ text: String) -> DecisionInput? {
-        state.approvals.typedAnswer(text)
+    /// One transcript line the host appends, told to every subscriber in the same
+    /// breath (PR 6.3).
+    ///
+    /// The rule this enforces is "one producer per transcript row, emitting where it
+    /// appends": the reducer emits the rows it appends itself (a tool activity, a
+    /// `[interrupted]`, an agent error), and everything the HOST appends — the
+    /// approval queue's `.notice` effects and the local-voice install progress — goes
+    /// through here. Before it, the reducer emitted the approval notices while
+    /// `handle` was still running and the host appended the row afterwards, so the
+    /// two copies of the transcript disagreed about the ORDER of a notice and the
+    /// assistant row above it (found by the strict comparison the cutover enabled,
+    /// not by reasoning).
+    public func postNotice(_ text: String, now: Date) {
+        state.appendNotice(text)
+        broadcast(.notice(Notice(exchangeID: state.currentExchangeID, kind: .info, text: text)),
+                  now: now)
     }
 
     /// Teardown's deny-all. It keeps its own entry point rather than going through
     /// the reducer because `ChatEngine.stopInternal` is a field-by-field teardown
     /// the pivot deletes, and the one thing about its order that must not move —
     /// answer the agent, THEN kill the process — is stated there.
+    ///
+    /// One `approvalResolved(via: .teardown)` per refused ask since PR 6.3: a
+    /// resolution nobody gave, exactly like the reducer's `.interrupt` batch, and
+    /// the only way a client that derives `pendingApprovals` from the wire learns
+    /// that the questions on its screen are gone. `DecisionVia.teardown` exists for
+    /// precisely this and had no producer until now.
     public func denyAllApprovals(
-        reason: String, message: String, note: String?
+        reason: String, message: String, note: String?, now: Date
     ) -> [ApprovalEffect] {
         var copy = state
+        let refused = copy.approvals.pending
         let effects = copy.approvals.denyAll(reason: reason, message: message, note: note)
         state = copy
+        guard !refused.isEmpty else { return effects }
+        for ask in refused {
+            broadcast(.approvalResolved(NatterProtocol.ApprovalResolved(
+                id: ApprovalID(rawValue: ask.requestID), decision: .deny,
+                via: .teardown, byClient: nil, at: now)), now: now)
+        }
+        broadcast(.stateCore(state.stateCore()), now: now)
         return effects
     }
 
-    public func markAssistantTurnComplete() { state.markAssistantTurnComplete() }
-
-    public func endTurn() { state.inTurn = false }
+    /// Teardown's last transcript mutation: close the open assistant row and end
+    /// the turn.
+    ///
+    /// `markAssistantTurnComplete()` + `inTurn = false` as two statements before PR
+    /// 6.3, and silent. It has to be told now, because the row it completes is one
+    /// the app keeps: `stop()` returns the CLIENT's transcript (it is the copy the
+    /// app's mirror and its store record are built from), and a completion that
+    /// never reached the wire would have the app persist its last assistant turn as
+    /// unfinished — the drift `ChatEngine.stop()`'s field-capture comment is about.
+    /// An open assistant row implies a live exchange (every other path completes it
+    /// first), so `.done(.interrupted)` is the honest rendering: the user ended the
+    /// session mid-turn.
+    public func closeTurnAtStop(now: Date) {
+        let exchangeID = state.currentExchangeID
+        let hadOpenRow = state.currentAssistantTurnID != nil
+        state.markAssistantTurnComplete()
+        state.inTurn = false
+        state.currentExchangeID = nil
+        guard hadOpenRow, let exchangeID else { return }
+        broadcast(.turnState(TurnStateChange(
+            exchangeID: exchangeID, state: .done(.interrupted), at: now)), now: now)
+    }
 
     public func resetApprovals() { state.approvals.reset() }
 

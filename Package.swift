@@ -54,7 +54,10 @@ let package = Package(
         // `ViewStatePublisher`, and the audio/gate/assembler/cue/chunker half became
         // `VoiceClient`. This target is now the one place a server object and a
         // client object coexist — which §1.2 permits only at the app layer, and is
-        // exactly what the façade is.
+        // exactly what the façade is. Since PR 6.3 that is all it is: one
+        // `SessionServer`, one `VoiceClient`, one synchronous `InProcessLink` and one
+        // `FlightRecorder`, with the conversation's source of truth for the VIEW on
+        // the client side of the link.
         // Edges listed in architecture/modules.json.
         .target(
             name: "SpeechChatCore",
@@ -335,9 +338,11 @@ let package = Package(
         // NatterClient (PR 6.2): `ConversationViewModel.apply`'s H4 order against a
         // coalesced frame carrying assistant growth and a fresh partial, the
         // `drainLatest` rescue and its `seq` guard, `ViewStatePublisher`'s
-        // emit-only-when-dirty and monotone `seq`, the `ShadowProjection`
-        // divergence report, and `InProcessLink` round-tripping every
-        // `ServerMessage`/`ClientMessage` sample through the codec. NatterProtocol
+        // emit-only-when-dirty and monotone `seq`, and `InProcessLink` round-tripping
+        // every `ServerMessage`/`ClientMessage` sample through the codec. Since PR
+        // 6.3 also `ClientProjection` (the fold, stable row identity, the revision
+        // counters, the strict divergence report) and `ClientStatus`'s composition
+        // table row by row. NatterProtocol
         // for the messages and the transport; NatterSupport for `ManualClock` and
         // `LockedBox`; NatterCues for the `RecordingCuePlayer` a `VoiceClient` is
         // built over (modules.json testExtra).

@@ -72,8 +72,8 @@ public enum ConversationEvent: Sendable {
     case decision(DecisionInput)
 
     /// The narration race finished, with a phrase or with nothing in time. The
-    /// race itself is unstructured and stays in the engine (see
-    /// `ChatEngine.narrate`); this is its result coming back on the actor.
+    /// race itself is unstructured and lives in `NatterApprovals.NarrationRace`;
+    /// this is its result coming back on the host's actor.
     case narrated(requestID: String, phrase: String?)
 }
 
@@ -354,9 +354,12 @@ public enum ConversationReducer {
             effects.append(.emit(.approvalResolved(NatterProtocol.ApprovalResolved(
                 id: ApprovalID(rawValue: ask.requestID), decision: .allowAlways,
                 via: .policy, byClient: nil, at: now))))
-            effects.append(.emit(.notice(Notice(
-                exchangeID: state.currentExchangeID, kind: .info,
-                text: "[\(ask.friendlyName) — allowed automatically]"))))
+            // The transcript line is NOT emitted here. `ApprovalQueue.ask` returns it
+            // as `.openTurn` + `.notice(…)`, which the HOST applies — after this list
+            // — and the host's `postNotice` is what puts it on the wire, in that
+            // position. Emitting it here as well gave a client the line BEFORE the
+            // assistant row it belongs after, which is what the PR 6.3 consistency
+            // check caught on the first run (see the `.decision` case below).
             return effects
         }
         effects.append(.emit(.approvalRequested(request(for: ask, in: state))))
@@ -380,9 +383,18 @@ public enum ConversationReducer {
             effects.append(.emit(.approvalResolved(NatterProtocol.ApprovalResolved(
                 id: ApprovalID(rawValue: ask.requestID), decision: input.decision,
                 via: via(input.source), byClient: nil, at: now))))
-            effects.append(.emit(.notice(Notice(
-                exchangeID: state.currentExchangeID, kind: .info,
-                text: "[\(ask.friendlyName) — \(input.decision.displayName.lowercased())]"))))
+            // ONE PRODUCER PER TRANSCRIPT ROW, and this is not it (PR 6.3).
+            //
+            // `ApprovalQueue.decide` returns `[… , .openTurn, .notice("[Bash —
+            // allowed once]")]` and the HOST applies both, in that order, after this
+            // list: the assistant row is opened first and the line goes under it.
+            // Everything emitted HERE is broadcast while `handle` is still running —
+            // i.e. before any of that — so a notice emitted here reached a client
+            // ahead of the row it follows. Measured, not reasoned: it was the first
+            // and only thing the strict wire/server comparison reported
+            // ("transcript[1] role wire=notice legacy=assistant"). The host's
+            // `SessionServer.postNotice` is the producer, which puts the message
+            // exactly where the row it describes is.
             // §D.2: awaitingApproval → streaming once everything parked is
             // answered. The agent's turn was never not streaming — it was the
             // tool that was waiting.

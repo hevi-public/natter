@@ -34,17 +34,23 @@ import NatterVoiceGate
 // 3. It takes `now` everywhere and holds a clock only for the places that used
 //    to read `clock.now` inside a moved block. Same rule as the reducers.
 //
-// NOT here, and why: the `.transcript` case's orchestration and the typed-text
-// case. Both interleave client state with a query only the server can answer —
-// `ApprovalQueue.voiceAnswer`/`typedAnswer` — and §1.2 forbids a client module
-// importing NatterApprovals. That is a real gap in the plan, not a shortcut:
-// §1.4 gives the client the echo window and the server the
-// `capturedWhileSpeaking` refusal, but leaves `ApprovalVoiceAnswer.parse` — the
-// thing that decides a short utterance IS an answer — on the server while giving
-// the client the utterance. Until that is resolved (move the parser to a shared
-// leaf, or have the client forward short utterances for classification), the
-// engine is the only place that sees both modules and the interception stays
-// there. The FIELDS it touches have all moved here.
+// Since PR 6.3 it also owns the two cases 6.2 had to leave behind — `.transcript`
+// and `.userText` — and its own view of the conversation:
+//
+// 4. The CLASSIFICATION of a spoken or typed answer is here, because the client
+//    owns the utterance: a "yes" has to be recognised before it can become a
+//    barge-in or ordinary speech, which is one event with no room for a round
+//    trip. `ApprovalVoiceAnswer.parse` and `AnnouncementEcho` moved to
+//    NatterSupport for exactly this (ADR 0010's amendment of 2026-09-13). What
+//    the client CANNOT do is decide that the answer counts: it hands the host an
+//    `.approvalAnswer` effect, the host sends `ClientMessage.approvalDecision`,
+//    and the server accepts `via: .voice` only from the audio-lease holder.
+//
+// 5. `ClientProjection` — the transcript, the parked asks and `stateCore` reduced
+//    from the wire — is held here and is what the host's frame is built from
+//    (§B.7). 6.2 kept it as a shadow beside the legacy state; the lag that made
+//    the shadow unreliable is gone now that the link hands envelopes over
+//    synchronously, so this is the source of truth for what the app shows.
 public final class VoiceClient {
     // MARK: configuration
 
@@ -130,6 +136,20 @@ public final class VoiceClient {
     private let config: Config
     private let clock: any EngineClock
     private let cues: any CuePlayer
+
+    // MARK: the conversation, as this client knows it
+
+    /// Reduced from the `ServerMessage`s the link delivers; what the host's frame
+    /// is built from since PR 6.3 (see `ClientProjection`).
+    private let projection: ClientProjection
+    /// The window over the announcement THIS client spoke, so our own voice coming
+    /// back through the microphone cannot answer our own question (natter#81, ADR
+    /// 0010 §3 — "the client's own announcement-echo window remains as defence in
+    /// depth"). Opened by `speak` for an `.announcement`, which is the only place a
+    /// line is handed to the pipeline, so it cannot be forgotten at a call site.
+    /// The server's `ApprovalQueue` holds one over the line it COMPOSED; both are
+    /// `NatterSupport.AnnouncementEcho`, one implementation.
+    private var announcementEcho = AnnouncementEcho()
 
     // MARK: devices (nil while stopped)
 
@@ -238,11 +258,16 @@ public final class VoiceClient {
         config: Config,
         clock: any EngineClock,
         cues: any CuePlayer,
-        restoredPendingSpeech: String? = nil
+        restoredPendingSpeech: String? = nil,
+        restoredTranscript: [ChatTurn] = []
     ) {
         self.config = config
         self.clock = clock
         self.cues = cues
+        // Seeded with the restored rows AND their identities: the `snapshot` that
+        // arrives when this client subscribes is those same rows coming back, so the
+        // fold recognises them and the app's stored record is not re-identified.
+        projection = ClientProjection(restored: restoredTranscript)
         bargeInMode = config.bargeIn
         assembler = UtteranceAssembler(now: clock.now)
         if let pending = restoredPendingSpeech {
@@ -254,6 +279,36 @@ public final class VoiceClient {
     // MARK: - reading, for the host's frame
 
     public var isSpeaking: Bool { speaking }
+    /// The client's view of the conversation — every server-derived field of one
+    /// frame (§B.7). `version` is the dirty signal, like `viewVersion` for the
+    /// device facts.
+    public var transcript: [ChatTurn] { projection.turns }
+    public var transcriptRevision: UInt64 { projection.transcriptRevision }
+    public var structureRevision: UInt64 { projection.structureRevision }
+    public var pendingApprovals: [PermissionAsk] { projection.pendingApprovals }
+    public var hasPendingApprovals: Bool { projection.pendingApprovalCount > 0 }
+    public var claudeSessionID: String? { projection.claudeSessionID }
+    public var activeModel: String? { projection.activeModel }
+    public var conversationPhase: ConversationPhase? { projection.conversationPhase }
+    public var projectionVersion: UInt64 { projection.version }
+    public var projectionCursor: Seq? { projection.cursor }
+
+    /// One envelope off the link, folded into the view. Called by the host inside
+    /// the same `handle` that produced it — the whole point of the synchronous link
+    /// (ADR 0003): the frame published at the end of an event already describes that
+    /// event.
+    public func receive(_ envelope: ServerEnvelope) {
+        projection.apply(envelope)
+    }
+
+    /// Report-only, and the host calls it in DEBUG only: does the wire describe the
+    /// conversation the server holds? See `ClientProjection.divergence`.
+    public func projectionDivergence(
+        transcript: [ChatTurn], pendingApprovals: [PermissionAsk]
+    ) -> String? {
+        projection.divergence(transcript: transcript, pendingApprovals: pendingApprovals)
+    }
+
     /// How many finalized segments are accumulated — the `fin=` field of the `stt`
     /// trace line, which the host writes.
     public var finalsCount: Int { assembler.finals.count }
@@ -411,7 +466,20 @@ public final class VoiceClient {
         lastTickAt = .distantPast
         lastHoldLogAt = .distantPast
         lastBargeOffLogAt = .distantPast
+        announcementEcho.clear()
+        // `projection` is deliberately NOT reset. It is this client's view of the
+        // CONVERSATION, which outlives the pipeline exactly as the server's
+        // `TranscriptLog` does (`stopInternal` never cleared that either): `stop()`
+        // returns this transcript, and a restart re-subscribes and is handed a
+        // snapshot of the same rows, which keeps their identities. Clearing it here
+        // would hand the app an empty conversation to persist.
     }
+
+    /// The client's view of the conversation, emptied — a different conversation, not
+    /// a restart of this one. Nothing in the package calls it yet (the app builds a
+    /// new engine per conversation); it exists because `reset()` deliberately does
+    /// not, and the distinction should be nameable.
+    public func forgetConversation() { projection.reset() }
 
     /// The client half of a device/route change: the backend reinstalls the tap
     /// and restarts; the calibration reset and the `.session(.recovered)` cue are
@@ -492,10 +560,13 @@ public final class VoiceClient {
     public func finishOpeningMic() -> [ClientEffect] {
         // A barge-in clears the playback mute, and the gate has to reflect both
         // that and the arming `openMic` did.
-        var effects = refreshMicGate()
+        let effects = refreshMicGate()
         // Fresh utterance boundary for the silence bookkeeping.
         assembler.lastActivity = clock.now
-        if !speaking { effects.append(.status(.listening)) }
+        // The published status used to be an effect here (`.status(.listening)` when
+        // not speaking). It is composed now — `speaking` is false by the time this
+        // runs, because the interrupt this tail is deferred behind has happened, and
+        // the conversation's phase is the server's half (`ClientStatus`).
         return effects
     }
 
@@ -601,14 +672,173 @@ public final class VoiceClient {
         assembler.volatileText = ""
         assembler.finals.append(trimmed)
         guard let taken = assembler.takeUtterance() else { return [] }
-        return [.send(utterance: taken.utterance, segments: taken.segments)]
+        return [.send(utterance: taken.utterance, segments: taken.segments, source: .typed)]
     }
 
     /// Explicit gesture: send everything now, volatile included — through the
     /// dedup gate, without waiting for finalization.
     public func forceSend(facts: TurnFacts) -> [ClientEffect] {
         guard !facts.inTurn, !speaking, let taken = assembler.promoteAndTake() else { return [] }
-        return [.send(utterance: taken.utterance, segments: taken.segments)]
+        return [.send(
+            utterance: taken.utterance, segments: taken.segments,
+            source: .voice(segments: taken.segments))]
+    }
+
+    // MARK: - one transcript, one typed line (PR 6.3)
+    //
+    // `ChatEngine.handle`'s `.transcript` and `.userText` cases, moved whole. The
+    // interception ORDER is the behaviour and is unchanged: echo cooldown → our own
+    // announcement → a spoken answer → backchannel → gated tail → barge-in-off
+    // guard → the length gates → accumulation. Every `return` below is one of that
+    // switch's early returns, and every log line is byte-identical (the probes read
+    // them).
+    //
+    // Two effects come back last rather than being done here: `.accumulate` and
+    // `.appendTyped`. Both have to happen AFTER the interrupt the host carries out —
+    // a continuation replaces `finals` with the segments it reclaims, and the
+    // reclaimed count is in the `CONTINUE` line the server writes before that — so
+    // they are handed back for the host to apply in order. See `ClientEffect`.
+
+    /// One recognizer result.
+    public func transcript(text: String, isFinal: Bool, facts: TurnFacts) -> [ClientEffect] {
+        noteTranscriptArrived(isFinal: isFinal)
+        if isEchoCooldown() {
+            // Likely echo of the bot's own voice trailing the reply: drop the EVENT
+            // only. (The old code wiped finals wholesale here, erasing accumulated
+            // user speech — audited data loss.)
+            return []
+        }
+        // A pending approval owns the next short yes/no. This MUST sit above the
+        // backchannel guard ("yes", "ok", "sure" are all on that list and would be
+        // dropped) and above the barge-in branch (its `text.count >= 4` gate
+        // discards "yes" outright). Only a short, unambiguous utterance counts —
+        // anything else falls through and reaches the agent as ordinary speech.
+        if let intercepted = approvalAnswer(text: text, isFinal: isFinal) { return intercepted }
+        // Backchannels while a reply is playing or pending ("mm-hmm", "yeah",
+        // "okay") are the user following along, not an interruption and not content
+        // — a field trace showed "Mm-hmm." killing playback and then getting sent as
+        // its own turn.
+        if isBackchannel(text), speaking || facts.inTurn || isContinuation(facts: facts) {
+            return [.log(
+                "backchannel ignored [spk=\(speaking ? 1 : 0) turn=\(facts.inTurn ? 1 : 0)]:"
+                + " \(String(text.prefix(30)))")]
+        }
+        var effects: [ClientEffect] = []
+        if isGatedAndClosed {
+            // Tail results for PRE-close audio, arriving after the gated send (the
+            // recognizer lags by seconds). These are the user's words, not new
+            // input: they must never barge into or cancel a reply as if freshly
+            // spoken, and they must not strand.
+            if isFinal, isGatedTailDuplicate(text) {
+                // Re-recognition of audio the send already covered.
+                return [.log("gated tail duplicate dropped: \(String(text.prefix(40)))")]
+            }
+            if isContinuation(facts: facts), isFinal || text.count >= 4,
+               bargeInMode.allowsSpeechInterrupt {
+                // Nothing of the reply has been heard yet — reclaim the sent
+                // fragment, merge the tail in, and let the close-flush re-send the
+                // whole thought. With barge-in off nothing from the mic may cancel a
+                // reply, so the tail falls through to the follow-up leg below
+                // instead: the words still land, just after the turn ends.
+                effects.append(.continuation(cause: "gated tail"))
+                armGatedFlush(reset: true)
+            } else if isFinal, !text.isEmpty {
+                // Reply already heard (or long past): the tail becomes a follow-up
+                // send once the turn is idle.
+                armGatedFlush(reset: false)
+            }
+            // Fall through to the shared accumulation below.
+        } else if speaking || facts.inTurn {
+            // Barge-in off: while the assistant has the floor the mic cannot
+            // interrupt it, reclaim it, OR accumulate — the whole point of the
+            // switch is that a noisy room cannot reach the reply, and words kept
+            // here would surface as a spurious follow-up turn the moment it ended.
+            // The user waits the reply out; explicit gestures (Interrupt, talk key,
+            // typing) still cut in, and a parked permission ask still owns the next
+            // "yes"/"no" (handled above this branch).
+            guard bargeInMode.allowsSpeechInterrupt else {
+                if let line = bargeInOffLine(text: text, facts: facts) { return [line] }
+                return []
+            }
+            // Without echo cancellation the bot hears its own voice while audio
+            // plays — ignore the mic in that mode. Short fragments are ignored as
+            // echo/noise everywhere.
+            if speaking, !aecActive { return [] }
+            guard text.count >= 4 else { return [] }
+            // While the agent is silently working (tools running, nothing playing),
+            // demand a longer utterance before cancelling — a cough or side remark
+            // shouldn't kill a coding task mid-run.
+            if facts.inTurn, !speaking, !isContinuation(facts: facts), text.count < 12 {
+                return []
+            }
+            effects.append(interrupt(facts: facts, cause: "speech \"\(String(text.suffix(24)))\""))
+        } else if isContinuation(facts: facts), text.count >= 4,
+                  bargeInMode.allowsSpeechInterrupt {
+            // Turn already completed but its audio hasn't reached the user yet
+            // (still synthesizing / queued): resuming speech reclaims the utterance
+            // the same way — the reply is discarded unheard and the merged thought
+            // re-sends. Skipped with barge-in off; the words fall through to the
+            // accumulation below as a fresh utterance, since the turn itself is
+            // already over here.
+            effects.append(.continuation(cause: "speech \"\(String(text.suffix(24)))\""))
+        }
+        effects.append(.accumulate(text: text, isFinal: isFinal))
+        return effects
+    }
+
+    /// One typed line (the app's text field, the CLI's stdin).
+    public func typed(_ text: String, facts: TurnFacts) -> [ClientEffect] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        // A typed "yes"/"no" answers a pending prompt too (no echo risk here, which
+        // is why the window is not consulted).
+        if let ask = projection.pendingApprovals.first,
+           let answer = ApprovalVoiceAnswer.parse(trimmed) {
+            return [.approvalAnswer(
+                requestID: ask.requestID, decision: answer.decision, via: .typed)]
+        }
+        // Typed text feeds the same send path as finalized speech: it merges with
+        // any pending finals, and repairs an eager send the same way resumed speech
+        // would.
+        var effects: [ClientEffect] = []
+        if speaking || facts.inTurn {
+            effects.append(interrupt(facts: facts, cause: "typed"))
+        }
+        effects.append(.appendTyped(trimmed))
+        return effects
+    }
+
+    /// Has a parked ask just been answered out loud? nil = the utterance is not
+    /// about the approval and belongs to the conversation.
+    ///
+    /// The client's half of ADR 0010 §3, and the two steps are in this order for a
+    /// reason each: our own announcement is refused FIRST, including for volatiles
+    /// (a volatile of our own voice reaching the barge-in branch would cancel the
+    /// very question we are waiting on), and only a FINAL heard while we are not
+    /// speaking can be an answer (a "yes" under the announcement is either the
+    /// announcement or a user who cannot yet have heard the question). Whether the
+    /// answer is ALLOWED is the server's: it refuses `via: .voice` from a client
+    /// that does not hold the audio lease, and this client says so by handing the
+    /// host an `.approvalAnswer` rather than a decision.
+    private func approvalAnswer(text: String, isFinal: Bool) -> [ClientEffect]? {
+        guard let ask = projection.pendingApprovals.first else { return nil }
+        if announcementEcho.contains(text, now: clock.now) {
+            // `log` only for finals: the recognizer emits a volatile per word, and
+            // logging each one buried the trace (9 lines for one sentence, observed).
+            return isFinal
+                ? [.log("perm own-announcement echo dropped: \(String(text.prefix(40)))")]
+                : []
+        }
+        guard isFinal, !speaking, let answer = ApprovalVoiceAnswer.parse(text) else { return nil }
+        // The answer consumed the utterance — it must not also reach the agent.
+        clearAccumulatedSpeech()
+        return [.approvalAnswer(
+            requestID: ask.requestID, decision: answer.decision, via: .voice)]
+    }
+
+    /// Barge-in or continuation, the one judgement both moved cases make.
+    private func interrupt(facts: TurnFacts, cause: String) -> ClientEffect {
+        isContinuation(facts: facts) ? .continuation(cause: cause) : .bargeIn(cause: cause)
     }
 
     // MARK: - mic level
@@ -669,7 +899,7 @@ public final class VoiceClient {
         effects.append(contentsOf: apply(approvalHoldCue.tick(
             now: clock.now,
             inputs: ApprovalHoldInputs(
-                hasPendingApprovals: facts.pendingApprovalCount > 0,
+                hasPendingApprovals: hasPendingApprovals,
                 auditoryCues: config.auditoryCues,
                 speaking: speaking))))
         // "Still working." Above the guard for the same reason.
@@ -679,7 +909,7 @@ public final class VoiceClient {
                 running: running,
                 inTurn: facts.inTurn,
                 speaking: speaking,
-                hasPendingApprovals: facts.pendingApprovalCount > 0,
+                hasPendingApprovals: hasPendingApprovals,
                 turnAudioFinishedCount: facts.audioFinishedCount,
                 turnSentenceCount: facts.sentenceCount,
                 lastVoiceAt: voiceGate.lastVoiceAt,
@@ -731,7 +961,9 @@ public final class VoiceClient {
         micClosePendingAt = nil
         var effects: [ClientEffect] = [.log("gated flush [\(reason)]")]
         guard let taken = assembler.promoteAndTake() else { return effects }
-        effects.append(.send(utterance: taken.utterance, segments: taken.segments))
+        effects.append(.send(
+            utterance: taken.utterance, segments: taken.segments,
+            source: .voice(segments: taken.segments)))
         return effects
     }
 
@@ -763,7 +995,9 @@ public final class VoiceClient {
             if let promoted = taken.promotedVolatile {
                 effects.append(.log("PROMOTE volatile at endpoint: \(String(promoted.prefix(60)))"))
             }
-            effects.append(.send(utterance: taken.utterance, segments: taken.segments))
+            effects.append(.send(
+                utterance: taken.utterance, segments: taken.segments,
+                source: .voice(segments: taken.segments)))
             return effects
         }
     }
@@ -834,7 +1068,8 @@ public final class VoiceClient {
         // Barge-in off: the mic goes deaf for the duration, so the assistant's own
         // voice never reaches the recognizer at all.
         effects.append(contentsOf: refreshMicGate())
-        effects.append(.status(.speaking))
+        // `.status(.speaking)` was an effect here until PR 6.3; `speaking == true`
+        // IS that status now (`ClientStatus.compose`).
         return effects
     }
 
@@ -844,19 +1079,24 @@ public final class VoiceClient {
     /// sentence must not re-arm the tail, and the engine's call site for the whole
     /// of the reasoning.)
     public func spokenEnd(
-        cancelled: Bool, answerExpected: Bool, hasPendingApprovals: Bool, facts: TurnFacts
+        cancelled: Bool, type: SpeechType, facts: TurnFacts
     ) -> [ClientEffect] {
+        // An approval announcement is the ONE utterance the user is meant to answer
+        // the instant it stops, so it does not get the mute tail — and whether an ask
+        // is still parked is this client's own view since PR 6.3, not a fact handed
+        // in by the host.
+        let answerExpected = type == .announcement && hasPendingApprovals
         speaking = false
         micGatePolicy.noteSpokenEnd(
             cancelled: cancelled, answerExpected: answerExpected, now: clock.now)
-        var effects = refreshMicGate()
+        let effects = refreshMicGate()
         // Restart the hold cue's lead-in after anything spoken — the announcement
         // included, deliberately (see approvalHoldCueLeadIn: the question's own
         // ending is the turn signal now, and this ping is not AEC-cancelled, so at
         // the re-arm it would sound straight into the answer). `speaking` flaps per
         // SENTENCE, so the tick's `!speaking` check alone would let a tick land in
         // an inter-sentence gap.
-        if hasPendingApprovals { approvalHoldCue.restartLeadIn(at: clock.now) }
+        if hasPendingApprovals { approvalHoldCue.restartLeadIn(at: clock.now) }   // see above
         assembler.lastActivity = clock.now
         // Echo is only possible if the mic was actually live during playback — in
         // gated modes with the gate shut there is nothing to cool down (the
@@ -864,7 +1104,10 @@ public final class VoiceClient {
         if !aecActive, micGatePolicy.micArmed {
             echoCooldownUntil = clock.now.addingTimeInterval(2.0)
         }
-        effects.append(.status(facts.inTurn ? .thinking : .listening))
+        // `.status(facts.inTurn ? .thinking : .listening)` was an effect here until
+        // PR 6.3. It is the same value composed: `speaking` is false now, so the
+        // conversation's phase decides, and `.working`/`.awaitingApproval` →
+        // `.thinking`, `.idle` → `.listening`.
         return effects
     }
 
@@ -922,6 +1165,11 @@ public final class VoiceClient {
     /// the same pipeline.
     public func speak(_ text: String, as type: SpeechType, epoch queuedEpoch: Int) -> [ClientEffect] {
         let voice = self.voice(for: type)
+        // Our own question, for as long as its echo may still be arriving. Here and
+        // not at a call site because this is the ONE place a line reaches the
+        // pipeline: a window opened anywhere else could be forgotten by the next
+        // path that learns to speak an announcement (natter#81).
+        if type == .announcement { announcementEcho.spoke(text, at: clock.now) }
         var effects: [ClientEffect] = []
         // Replies are ~100 sentences a session and would drown the trace; an
         // announcement is rare and its voice is the thing worth proving.
@@ -954,7 +1202,7 @@ public final class VoiceClient {
     /// every change to the parked asks comes through here, so the cue cannot
     /// outlive the ask it belongs to. Each newly-parked ask gets its own budget —
     /// it is its own unanswered question.
-    public func rearmApprovalHold(hasPendingApprovals: Bool) {
+    public func rearmApprovalHold() {
         guard hasPendingApprovals else {
             approvalHoldCue.reset()
             return

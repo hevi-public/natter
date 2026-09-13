@@ -11,7 +11,7 @@ import NatterSupport
 // `[ApprovalEffect]` the caller applies; the engine supplies the four things
 // only it can (the harness handle, the cue player, the TTS pipeline, the
 // recorder) and keeps the one genuinely unstructured piece, the 0.8 s narration
-// race, for the reason recorded at `ChatEngine.narrate`.
+// race, for the reason recorded at `NarrationRace` (FirstAnswer.swift).
 //
 // Why a value type and an effect list rather than a protocol the engine
 // implements: the two properties this module exists to hold are properties of

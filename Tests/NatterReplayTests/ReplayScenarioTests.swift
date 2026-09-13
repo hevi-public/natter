@@ -31,6 +31,19 @@ struct ReplayScenarioTests {
             Comment(rawValue: "trace invariants: "
                 + replayer.violations.map(\.description).joined(separator: "\n")),
             sourceLocation: sourceLocation)
+        // The client's view of the conversation is built from the wire since PR 6.3,
+        // and the engine compares it with the server's own transcript on every
+        // published frame (DEBUG). A divergence is report-only in the product, so it
+        // would not fail a run on its own — and `app *` lines are deliberately not in
+        // a golden's vocabulary. Every scenario therefore asserts it here: these are
+        // the sessions with barge-ins, continuations, gated flushes and parked asks in
+        // them, which is exactly where the two copies could drift.
+        #expect(
+            replayer.recordedLines.filter { $0.hasPrefix("app projection mismatch") }.isEmpty,
+            Comment(rawValue: "wire/server transcript divergence: "
+                + replayer.recordedLines.filter { $0.hasPrefix("app projection mismatch") }
+                    .joined(separator: "\n")),
+            sourceLocation: sourceLocation)
         try Goldens.expect(replayer.decisions, named: script.name, sourceLocation: sourceLocation)
         return replayer
     }
