@@ -9,11 +9,22 @@ import Testing
 /// forever — the first call hung, and whichever response line actually
 /// arrived resolved the (mismatched) second call instead.
 ///
+/// Fixing that surfaced a second, independent bug in the same PR: two
+/// `write()` calls per request (the JSON payload, then a lone newline) are
+/// not atomic against each other, so two truly concurrent `generate` calls
+/// can interleave their writes and corrupt the line the worker reads —
+/// `handle(line:)`'s `try?` JSON parse then silently drops it, and its
+/// waiter hangs forever. Invisible before the single-waiter fix (concurrent
+/// calls were already broken a different way); `concurrentGenerateCallsBothResolve`
+/// caught it directly once the FIFO queue made two calls actually overlap on
+/// the wire for the first time. Fixed by writing the payload and its newline
+/// in one `write()` (atomic up to `PIPE_BUF`, POSIX).
+///
 /// Driven against a stand-in subprocess (`/bin/cat`, which echoes each
 /// request line straight back) rather than the real Python worker, mirroring
 /// `HarnessLifecycleTests`' `ClaudeCLIHarness.init(standIn:)` pattern — this
 /// Mac has no MLX/Kokoro model to load, and the fix is about the
-/// continuation bookkeeping, not synthesis.
+/// continuation bookkeeping and the wire protocol, not synthesis.
 struct TTSWorkerConcurrencyTests {
     /// Runs `work` on its own task and reports whether it finished within
     /// `seconds` — the pre-fix bug's signature was exactly one of two
@@ -54,6 +65,31 @@ struct TTSWorkerConcurrencyTests {
         // all, rather than one hanging forever.
         #expect(await firstDone, "the first generate() call never resolved")
         #expect(await secondDone, "the second generate() call never resolved")
+    }
+
+    @Test("many truly concurrent generate calls all resolve, none corrupted by an interleaved write")
+    func manyConcurrentGenerateCallsAllResolve() async throws {
+        let worker = try TTSWorker(standIn: URL(fileURLWithPath: "/bin/cat"), defaultVoice: "narrator")
+        defer { worker.shutdown() }
+
+        // 20 concurrent writers gives the scheduler many chances to
+        // interleave two `write()` calls if `generate` ever goes back to
+        // issuing one for the payload and one for the newline — the bug
+        // `concurrentGenerateCallsBothResolve` above catches with just two,
+        // but not reliably every run.
+        let resolvedCount = await withTaskGroup(of: Bool.self) { group in
+            for index in 0..<20 {
+                group.addTask {
+                    await self.resolves(within: 5) {
+                        _ = try? await worker.generate(text: "request \(index)", voice: nil)
+                    }
+                }
+            }
+            var count = 0
+            for await didResolve in group where didResolve { count += 1 }
+            return count
+        }
+        #expect(resolvedCount == 20, "\(20 - resolvedCount) of 20 concurrent generate() calls never resolved")
     }
 
     @Test("a dead worker fails every pending waiter, not just the newest")

@@ -103,15 +103,30 @@ public final class TTSWorker: @unchecked Sendable {
 
     public func generate(text: String, voice: String?) async throws -> URL {
         let request: [String: Any] = ["text": text, "voice": voice ?? defaultVoice]
-        guard let data = try? JSONSerialization.data(withJSONObject: request) else {
+        guard var line = try? JSONSerialization.data(withJSONObject: request) else {
             throw CLIError("TTS worker: unencodable request")
         }
+        // One write, not two. A second concurrent `generate` writes its own
+        // line right after this one, on another thread, with nothing
+        // ordering the two calls relative to each other — only the FIFO
+        // queue above orders their CONTINUATIONS. Two separate `write()`
+        // calls (payload, then a lone newline) can interleave with another
+        // call's two writes, so the line the worker actually reads is
+        // corrupted (two JSON objects run together with no separator, or a
+        // stray newline splits one JSON object in half) — `handle(line:)`'s
+        // `try?` JSON parse then silently drops it, and whichever waiter it
+        // was meant for hangs forever. Found via PR 4.3's own concurrency
+        // test once the single-waiter fix made two calls actually overlap on
+        // the wire for the first time. A single `write()` of the whole line
+        // (payload + newline) is atomic for any write no larger than
+        // `PIPE_BUF` (POSIX; 4096 bytes on Darwin) — comfortably true for a
+        // spoken sentence — so concurrent writers can no longer interleave.
+        line.append(0x0A)
         return try await withCheckedThrowingContinuation { continuation in
             lock.lock()
             waiters.append(continuation)
             lock.unlock()
-            stdinPipe.fileHandleForWriting.write(data)
-            stdinPipe.fileHandleForWriting.write(Data([0x0A]))
+            stdinPipe.fileHandleForWriting.write(line)
         }
     }
 
