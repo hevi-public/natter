@@ -1,6 +1,6 @@
 # NatterVoiceGate
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-13, commit 7b19347, by Claude Fable 5.1 (PR 3.4)
 
 ## Purpose
 

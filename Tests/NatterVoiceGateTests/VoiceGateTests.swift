@@ -368,13 +368,11 @@ struct VoiceGateTests {
         #expect(decision == nil)
     }
 
-    // MARK: requiredPauseSeconds (disabled smart-pause table)
+    // MARK: requiredPauseSeconds (smart-pause table deleted PR 3.4, 2026-09-13)
 
-    @Test("requiredPauseSeconds always returns the flat configured pause while smart pause is disabled")
-    func requiredPauseSecondsDisabled() {
-        #expect(VoiceGate.smartPauseEnabled == false)
-        #expect(VoiceGate.requiredPauseSeconds(finals: ["and"], pauseSeconds: 1.4) == 1.4)
-        #expect(VoiceGate.requiredPauseSeconds(finals: ["A complete sentence."], pauseSeconds: 1.4) == 1.4)
-        #expect(VoiceGate.requiredPauseSeconds(finals: [], pauseSeconds: 1.4) == 1.4)
+    @Test("requiredPauseSeconds always returns the flat configured pause")
+    func requiredPauseSecondsIsFlat() {
+        #expect(VoiceGate.requiredPauseSeconds(pauseSeconds: 1.4) == 1.4)
+        #expect(VoiceGate.requiredPauseSeconds(pauseSeconds: 0.8) == 0.8)
     }
 }

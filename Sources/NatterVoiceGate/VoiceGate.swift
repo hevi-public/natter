@@ -4,10 +4,11 @@ import Foundation
 /// of `ChatEngine` (plan §3 PR 3.3): the noise-floor EMA, speech-sample
 /// harvesting, `recalibrateVoiceThreshold`, energy barge-in detection, and
 /// the two-signal `EndpointArbiter` (`endpointDecision`/`gatedFlushDecision`)
-/// including `requiredPauseSeconds` and its disabled smart-pause table,
-/// moved as-is. No behaviour change: every formula, threshold and log-line
-/// fragment below is byte-identical to the engine's old private state and
-/// functions.
+/// including `requiredPauseSeconds`, moved as-is. No behaviour change: every
+/// formula, threshold and log-line fragment below is byte-identical to the
+/// engine's old private state and functions. `requiredPauseSeconds`'s
+/// disabled smart-pause dangler table (moved in PR 3.3) was deleted outright
+/// in PR 3.4, 2026-09-13, owner decision — see the function's own comment.
 ///
 /// State: `noiseFloor`, `loudBufferCount`, `lastVoiceAt`, `recentLevels`,
 /// `speechLevels`, `speechSampleWatermark`, `speechSampleUntil`,
@@ -323,39 +324,18 @@ public struct VoiceGate: Sendable {
 
     // MARK: - required pause
 
-    /// The silence needed before the accumulated speech is sent, scaled by how
-    /// finished the utterance sounds: a trailing connective or filler word
-    /// ("and", "uh", "you know", a comma) means the speaker is collecting
-    /// their thoughts, so wait much longer; no terminal punctuation waits a
-    /// little longer; a completed sentence sends at the configured pause.
-    /// Smart pause DISABLED at the user's request (2026-08-25): the linguistic
-    /// endpointing delayed sends noticeably for their speaking style while the
-    /// transcription-stall bug was being chased. Flip to true to re-enable.
-    ///
-    /// Moved as-is per plan §3 PR 3.3, including the table — the owner
-    /// decides separately whether to delete it (plan §3, PR 3.4).
-    public static let smartPauseEnabled = false
-
-    public static func requiredPauseSeconds(finals: [String], pauseSeconds: Double) -> Double {
-        guard smartPauseEnabled else { return pauseSeconds }
-        let text = finals.joined(separator: " ").trimmingCharacters(in: .whitespaces).lowercased()
-        guard !text.isEmpty else { return pauseSeconds }
-        if text.hasSuffix(",") { return min(pauseSeconds * 3, 2.5) }
-        let stripped = text.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?…"))
-        // Connectives and fillers only. Common words that legitimately end
-        // sentences ("that", "is", "the", …) must NOT be here — they delayed
-        // every send for speakers whose sentences end plainly.
-        let danglers = [
-            "and", "but", "or", "so", "because", "like", "uh", "um", "eh",
-            "you know", "i mean", "kind of", "sort of", "also",
-            "if", "when", "could you", "can you",
-        ]
-        if danglers.contains(where: { stripped == $0 || stripped.hasSuffix(" " + $0) }) {
-            return min(pauseSeconds * 3, 2.5)
-        }
-        if text.hasSuffix(".") || text.hasSuffix("!") || text.hasSuffix("?") {
-            return pauseSeconds
-        }
-        return min(pauseSeconds * 2, 1.8)
+    /// The silence needed before the accumulated speech is sent. Used to
+    /// scale by how finished the utterance sounded — a trailing connective
+    /// or filler word ("and", "uh", "you know", a comma) waited much longer,
+    /// no terminal punctuation waited a little longer, a completed sentence
+    /// sent at the configured pause — via a dangler-word table keyed off
+    /// `finals`. That linguistic endpointing was disabled at the user's
+    /// request on 2026-08-25 (it delayed sends noticeably for their speaking
+    /// style while the transcription-stall bug was being chased), moved
+    /// as-is (still disabled) in PR 3.3, and the dangler table deleted
+    /// outright on 2026-09-13 — owner decision, in favour of the
+    /// fragment-merge direction (natter#5) rather than re-enabling it.
+    public static func requiredPauseSeconds(pauseSeconds: Double) -> Double {
+        pauseSeconds
     }
 }

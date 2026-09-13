@@ -229,6 +229,7 @@ Spokes (#16): a second `ConversationState` with `role = .spoke(parent:)` and no 
 - **3.2 NatterUtterance** (Loop): 876–925, 2352–2361, 2557–2562, 1006–1011, 1724–1745, 2026–2029, 2340–2343, 1635–1641, 2504–2509 + `finals`/`volatileText`/`lastSentUtterance`/`lastSentFinals` → `UtteranceAssembler`; goldens unchanged.
 - **3.3 NatterVoiceGate** (Loop impl, Human field run: occluded-window recipe): 598–631, 1747–1793 (returns `.energyTrip`), 2363–2422, 1714–1722, 1828–1833, 1976–2011 (`endpointDecision`), 1945–1975 (`gatedFlushDecision`), 2529–2552 as-is, 1428–1432 → `VoiceGate`; every `endpoint hold/fire` line unchanged.
 - **3.4 Delete `smartPauseEnabled` table** (owner call, Loop once approved).
+  - *As implemented: deleted.* Owner decided 2026-09-13 (in favour of the fragment-merge direction, natter#5, rather than re-enabling linguistic endpointing). Removed the `smartPauseEnabled` constant and the dangler-word table from `VoiceGate.requiredPauseSeconds`, which now just returns `pauseSeconds` (the `finals` parameter, no longer needed, was dropped and the one call site in `VoiceClient.swift` updated); the disabled path already returned `pauseSeconds`, so no golden changed. `VoiceGateTests` updated to match; the removal reasoning and its 2026-08-25/2026-09-13 dates are recorded in a comment on `requiredPauseSeconds` itself.
 - **3.5 `MicGatePolicy`** (Loop): 2287–2346, 658–660, 2236–2246; `GateFlag` stays ground truth.
 
 ### Phase 4 — Speech backends → NatterSpeech
@@ -389,7 +390,7 @@ Spokes (#16): a second `ConversationState` with `role = .spoke(parent:)` and no 
 - **Conversation is a reducer hosted by `SessionServer`, not its own actor** (§1.6).
 - **`NatterApprovals` is its own module; `NatterTrace` is separate from `NatterSupport`; `natter trace` is a CLI subcommand, not a fourth executable.**
 - **Verify scripts stay byte-identical until Phase 8**, then convert to JSONL; `verify-thinking.sh` and the scale seam retire only once the Swift twin exists (1.3) and the pivot has landed.
-- **`smartPauseEnabled` dead table:** moved as-is in 3.3, deleted in 3.4 only on your say-so.
+- **`smartPauseEnabled` dead table:** moved as-is in 3.3, deleted in 3.4 only on your say-so. *(Resolved 2026-09-13: deleted — see 3.4's "As implemented" note.)*
 
 ## 6. Risks and open questions
 

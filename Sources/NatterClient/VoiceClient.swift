@@ -949,8 +949,7 @@ public final class VoiceClient {
     /// (`VoiceGate.endpointDecision`, PR 3.3 — see its doc for the reasoning).
     private func endpoint() -> [ClientEffect] {
         let textIdle = clock.now.timeIntervalSince(assembler.lastActivity)
-        let requiredPause = VoiceGate.requiredPauseSeconds(
-            finals: assembler.finals, pauseSeconds: config.pauseSeconds)
+        let requiredPause = VoiceGate.requiredPauseSeconds(pauseSeconds: config.pauseSeconds)
         switch voiceGate.endpointDecision(
             now: clock.now, textIdle: textIdle, requiredPauseSeconds: requiredPause) {
         case .hold(let voiceIdle):
