@@ -25,6 +25,8 @@ struct ConversationEffectTests {
         .log("SEND hello"),
         .fail("claude process died: exit 1"),
         .approval(.log("perm allowOnce Bash via=voice")),
+        .emit(.stateCore(StateCore(
+            phase: .idle, queueDepth: 0, pendingApprovals: 0, harness: nil))),
         .rearmApprovalHold,
     ]
 
@@ -56,10 +58,11 @@ struct ConversationEffectTests {
         // The reducer must not reorder, filter or re-compose what `ApprovalQueue`
         // returned — the order IS the behaviour there too (PR 5.2), and the
         // announcement has exactly one producer (ADR 0010 §1).
-        var state = ConversationState()
+        var state = ConversationState(id: ConversationTransitionTests.conversationID)
         _ = ConversationReducer.reduce(
             &state,
-            .send(utterance: "go", speech: ConversationTransitionTests.live),
+            .send(utterance: "go", exchangeID: ConversationTransitionTests.exchangeID,
+                  speech: ConversationTransitionTests.live),
             now: ConversationTransitionTests.t0)
         let ask = ConversationTransitionTests.ask()
         var queue = state.approvals
@@ -67,6 +70,9 @@ struct ConversationEffectTests {
         let throughReducer = ConversationReducer.reduce(
             &state, .harness(.permissionAsk(ask), speech: ConversationTransitionTests.live),
             now: ConversationTransitionTests.t0)
-        #expect(throughReducer == direct.map { ConversationEffect.approval($0) })
+        // The wire messages PR 5.4 added come AFTER the queue's own effects and
+        // change none of them.
+        let legacy = throughReducer.filter { $0.kind != .emit }
+        #expect(legacy == direct.map { ConversationEffect.approval($0) })
     }
 }

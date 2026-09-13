@@ -15,7 +15,7 @@ enum EffectKind: String, CaseIterable, Sendable {
     case replyText, replyFlush, replyDiscard
     case stopSpeaking, turnEnded
     case status, log, fail
-    case approval, rearmApprovalHold
+    case approval, emit, rearmApprovalHold
 }
 
 extension ConversationEffect {
@@ -32,6 +32,7 @@ extension ConversationEffect {
         case .log: return .log
         case .fail: return .fail
         case .approval: return .approval
+        case .emit: return .emit
         case .rearmApprovalHold: return .rearmApprovalHold
         }
     }
@@ -52,6 +53,11 @@ extension ConversationEffect {
     /// - `fail`: `failAndStop`, which is `stopInternal` — itself await-free (G3).
     /// - `approval`: `ApprovalEffect`'s own applier, where the one asynchronous
     ///   thing (narration) is SPAWNED as a child task and not awaited.
+    /// - `emit`: a `ServerMessage` into a subscriber's stream, which is an
+    ///   `AsyncStream.Continuation.yield` — non-blocking by construction, and the
+    ///   reason §1.6 can say the server's effects are "synchronous harness writes,
+    ///   stream yields, recorder calls, store calls". Ignored outright today
+    ///   (PR 5.4).
     /// - `rearmApprovalHold`: a value-type scheduler call.
     var requiresAwait: Bool {
         switch kind {
@@ -59,7 +65,7 @@ extension ConversationEffect {
              .replyText, .replyFlush, .replyDiscard,
              .stopSpeaking, .turnEnded,
              .status, .log, .fail,
-             .approval, .rearmApprovalHold:
+             .approval, .emit, .rearmApprovalHold:
             return false
         }
     }

@@ -20,6 +20,13 @@ struct ConversationTransitionTests {
     // MARK: fixtures
 
     static let t0 = Date(timeIntervalSince1970: 1_000_000)
+    /// Fixed ids so the wire goldens are not a fresh UUID every run. The
+    /// conversation's id is injectable for exactly this reason; the exchange id is
+    /// the client's to choose, so a test simply chooses one.
+    static let conversationID = ConversationID(
+        rawValue: UUID(uuidString: "11111111-1111-4111-8111-111111111111")!)
+    static let exchangeID = ExchangeID(
+        rawValue: UUID(uuidString: "22222222-2222-4222-8222-222222222222")!)
     /// Nothing is playing and the turn's speech epoch still holds — the ordinary
     /// case, and the one every row uses unless it is about the exception.
     static let live = SpeechFacts(epoch: 7, speaking: false)
@@ -34,7 +41,7 @@ struct ConversationTransitionTests {
     static func state(
         after events: [ConversationEvent] = [], alwaysAllowed: Set<String> = []
     ) -> ConversationState {
-        var state = ConversationState(alwaysAllowedTools: alwaysAllowed)
+        var state = ConversationState(id: conversationID, alwaysAllowedTools: alwaysAllowed)
         for event in events {
             _ = ConversationReducer.reduce(&state, event, now: t0)
         }
@@ -48,7 +55,9 @@ struct ConversationTransitionTests {
         ConversationReducer.reduce(&state, event, now: now)
     }
 
-    static let sent: [ConversationEvent] = [.send(utterance: "what time is it", speech: live)]
+    static let sent: [ConversationEvent] = [
+        .send(utterance: "what time is it", exchangeID: exchangeID, speech: live),
+    ]
     static let streaming: [ConversationEvent] = sent + [.harness(.delta("It is "), speech: live)]
 
     // MARK: the table
@@ -57,6 +66,10 @@ struct ConversationTransitionTests {
         let description: String
         let given: [ConversationEvent]
         let when: ConversationEvent
+        /// What the reducer must return, by kind. `.emit` is excluded: the wire
+        /// messages are the same transitions said a second way, and
+        /// `ConversationWireTests` pins them as a golden rather than counting
+        /// them here.
         let effects: [EffectKind]
         /// Is a turn in flight afterwards? (§D.2's `phase`, as the boolean 5.3
         /// still has.)
@@ -65,7 +78,7 @@ struct ConversationTransitionTests {
 
     static let table: [Row] = [
         Row(description: "(none) --send--> sent: the SEND line, the reply buffer, .thinking, the harness write",
-            given: [], when: .send(utterance: "hello", speech: live),
+            given: [], when: .send(utterance: "hello", exchangeID: exchangeID, speech: live),
             effects: [.log, .replyDiscard, .status, .harnessSend], inTurn: true),
         Row(description: "sent --textDelta--> streaming: the text is spoken",
             given: sent, when: .harness(.delta("Half past four."), speech: live),
@@ -130,7 +143,7 @@ struct ConversationTransitionTests {
     func transition(_ row: Row) {
         var state = Self.state(after: row.given)
         let effects = Self.reduce(&state, row.when)
-        #expect(effects.map(\.kind) == row.effects)
+        #expect(effects.filter { $0.kind != .emit }.map(\.kind) == row.effects)
         #expect(state.inTurn == row.inTurn)
     }
 
@@ -169,7 +182,8 @@ struct ConversationTransitionTests {
         #expect(state.pendingInterruptAcks == 1)
         // The user speaks again and the merged thought is re-sent, so a turn is
         // live when the cancelled turn's ack finally arrives.
-        _ = Self.reduce(&state, .send(utterance: "hello again", speech: Self.live))
+        _ = Self.reduce(&state, .send(utterance: "hello again", exchangeID: Self.exchangeID,
+                                      speech: Self.live))
         let turnsBefore = state.transcript.turns.count
 
         let swallowed = Self.reduce(
@@ -184,7 +198,8 @@ struct ConversationTransitionTests {
         // really failing, and it says so.
         let real = Self.reduce(
             &state, .harness(.turnDone(isError: true, message: "(turn aborted)"), speech: Self.live))
-        #expect(real.map(\.kind) == [.replyDiscard, .turnEnded, .status])
+        #expect(real.filter { $0.kind != .emit }.map(\.kind)
+            == [.replyDiscard, .turnEnded, .status])
         #expect(state.inTurn == false)
         #expect(state.transcript.turns.last?.role == .notice)
         #expect(state.transcript.turns.last?.text == "claude error: (turn aborted)")
@@ -192,7 +207,9 @@ struct ConversationTransitionTests {
 
     @Test("a continuation withdraws the user turn and the partial assistant turn")
     func continuationWithdrawsTheExchange() {
-        var state = Self.state(after: [.send(utterance: "Open the file", speech: Self.live)])
+        var state = Self.state(after: [
+            .send(utterance: "Open the file", exchangeID: Self.exchangeID, speech: Self.live),
+        ])
         _ = Self.reduce(&state, .harness(.delta("Which file"), speech: Self.live))
         #expect(state.transcript.turns.map(\.role) == [.user, .assistant])
         let structureBefore = state.transcript.structureRevision
@@ -220,15 +237,21 @@ struct ConversationTransitionTests {
 
     @Test("a delta whose speech epoch has moved reaches the transcript but not the speakers")
     func staleEpochDropsTheAudioOnly() {
-        var state = Self.state(after: [.send(utterance: "go", speech: Self.live)])
+        var state = Self.state(after: [
+            .send(utterance: "go", exchangeID: Self.exchangeID, speech: Self.live),
+        ])
         let moved = SpeechFacts(epoch: Self.live.epoch + 1, speaking: false)
-        #expect(Self.reduce(&state, .harness(.delta("unwanted"), speech: moved)).isEmpty)
+        // `.emit` excluded: the text IS on the wire, and a second client that is
+        // not holding audio still sees it (`ConversationWireTests`).
+        #expect(Self.reduce(&state, .harness(.delta("unwanted"), speech: moved))
+            .filter { $0.kind != .emit }.isEmpty)
         #expect(state.transcript.turns.last?.text == "unwanted",
                 "the text was really said; only the audio is unwanted")
-        #expect(Self.reduce(&state, .harness(.blockDone, speech: moved)).isEmpty)
+        #expect(Self.reduce(&state, .harness(.blockDone, speech: moved))
+            .filter { $0.kind != .emit }.isEmpty)
         // A turnDone still ends the turn — it just has nothing left to speak.
         #expect(Self.reduce(&state, .harness(.turnDone(isError: false, message: nil), speech: moved))
-            .map(\.kind) == [.replyDiscard, .turnEnded, .status])
+            .filter { $0.kind != .emit }.map(\.kind) == [.replyDiscard, .turnEnded, .status])
     }
 
     @Test("after an interrupt, the cancelled turn's deltas are dropped entirely")
@@ -238,14 +261,17 @@ struct ConversationTransitionTests {
         let turnsBefore = state.transcript.turns.count
         // The agent is still generating when the interrupt reaches it; those
         // deltas belong to a turn that is over.
-        #expect(Self.reduce(&state, .harness(.delta(" more text"), speech: Self.live)).isEmpty)
+        #expect(Self.reduce(&state, .harness(.delta(" more text"), speech: Self.live)).isEmpty,
+                "not even on the wire: the exchange it belonged to is gone")
         #expect(state.transcript.turns.count == turnsBefore)
     }
 
     @Test("the send stamps the turn with the epoch it was sent under")
     func sendStampsTheEpoch() {
         var state = Self.state()
-        _ = Self.reduce(&state, .send(utterance: "go", speech: SpeechFacts(epoch: 3, speaking: false)))
+        _ = Self.reduce(&state, .send(utterance: "go", exchangeID: Self.exchangeID,
+                                      speech: SpeechFacts(epoch: 3, speaking: false)))
+        #expect(state.currentExchangeID == Self.exchangeID)
         #expect(state.turnEpoch == 3)
         #expect(state.turnStartedAt == Self.t0)
         #expect(state.endOfSpeechCuePending, "the end-of-speech cue is armed by the send")
@@ -259,7 +285,8 @@ struct ConversationTransitionTests {
     func standingRuleAutoAllows() {
         var state = Self.state(after: Self.streaming, alwaysAllowed: ["Bash"])
         let effects = Self.reduce(&state, .harness(.permissionAsk(Self.ask()), speech: Self.live))
-        #expect(effects.map(\.kind) == [.approval, .approval, .approval, .approval])
+        #expect(effects.filter { $0.kind != .emit }.map(\.kind)
+            == [.approval, .approval, .approval, .approval])
         #expect(effects.contains(.approval(.log("perm auto-allow Bash"))))
         #expect(state.approvals.pending.isEmpty)
         // No `.rearmApprovalHold`: nothing is parked on the user, and the hold
@@ -287,7 +314,8 @@ struct ConversationTransitionTests {
         var state = Self.state(after: Self.streaming)
         let effects = Self.reduce(
             &state, .decision(DecisionInput(requestID: "gone", decision: .allowOnce, source: .ui)))
-        #expect(effects.map(\.kind) == [.approval, .rearmApprovalHold])
+        #expect(effects.filter { $0.kind != .emit }.map(\.kind)
+            == [.approval, .rearmApprovalHold])
         #expect(state.inTurn, "a stale answer is not an error and ends nothing")
     }
 
@@ -309,7 +337,7 @@ struct ConversationTransitionTests {
     func deathCarriesTheReason() {
         var state = Self.state(after: Self.sent)
         #expect(Self.reduce(&state, .harness(.died("exit 1"), speech: Self.live))
-            == [.fail("claude process died: exit 1")])
+            .filter { $0.kind != .emit } == [.fail("claude process died: exit 1")])
     }
 
     // MARK: the trace lines the probes read
@@ -317,13 +345,15 @@ struct ConversationTransitionTests {
     @Test("the decision lines are byte-identical to the ones ChatEngine wrote")
     func traceLinesAreUnchanged() {
         var state = Self.state()
-        #expect(Self.reduce(&state, .send(utterance: "tell me about the build", speech: Self.live))
+        #expect(Self.reduce(&state, .send(utterance: "tell me about the build",
+                                          exchangeID: Self.exchangeID, speech: Self.live))
             .first == .log("SEND tell me about the build"))
         // 80 characters, and not one more: `scripts/diff-decisions.sh` compares
         // these against field traces.
         var long = Self.state()
         let utterance = String(repeating: "a", count: 100)
-        #expect(Self.reduce(&long, .send(utterance: utterance, speech: Self.live)).first
+        #expect(Self.reduce(&long, .send(utterance: utterance, exchangeID: Self.exchangeID,
+                                         speech: Self.live)).first
             == .log("SEND " + String(repeating: "a", count: 80)))
 
         var bargeIn = Self.state(after: Self.streaming)

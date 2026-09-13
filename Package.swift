@@ -280,6 +280,10 @@ let package = Package(
                 "NatterConversation", "NatterProtocol", "NatterAgent", "NatterApprovals",
                 "NatterTestSupport",
             ],
+            // Not resources, for the same reason as NatterReplayTests: a golden is
+            // read (and with NATTER_UPDATE_GOLDENS written) through `#filePath` in
+            // the source tree, so a copy in .build would be the wrong file.
+            exclude: ["Goldens"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

@@ -82,9 +82,14 @@ public struct DecisionInput: Sendable, Equatable {
 ///
 /// Plan §D.4's wire `ApprovalResolved` carries `id` rather than the whole ask,
 /// plus `byClient` and `at`. It carries the ask here because the rule store
-/// records `friendlyName` and `inputSummary` alongside the decision, and the
-/// wire version cannot exist until `ApprovalRequest` does; `byClient` waits for
-/// a `ClientID` to mean something.
+/// records `friendlyName` and `inputSummary` alongside the decision; `byClient`
+/// waits for a `ClientID` to mean something.
+///
+/// Since PR 5.4 the wire twin exists as `NatterProtocol.ApprovalResolved`, so the
+/// two share a name and a module qualifier tells them apart (the handful of sites
+/// that see both spell `NatterProtocol.ApprovalResolved`). They are genuinely two
+/// things — this one is what `PermissionRuleStore` records, that one is what every
+/// client is told — and they converge when 7.4 splits the rule store out.
 public struct ApprovalResolved: Sendable, Equatable {
     public let ask: PermissionAsk
     public let decision: PermissionDecision

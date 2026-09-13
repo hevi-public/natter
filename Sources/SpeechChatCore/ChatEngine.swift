@@ -1832,7 +1832,12 @@ public actor ChatEngine {
         utteranceAssembler.lastSentUtterance = utterance
         utteranceAssembler.lastSentFinals = segments
         partialText = ""
-        conversationEvent(.send(utterance: utterance, speech: speechFacts))
+        // The exchange id is the client's (plan §1.3), and this is the client
+        // half: one per send, naming the input→output pair the wire messages
+        // carry. 6.2's `VoiceClient` generates it where the utterance is
+        // assembled and sends it in the `utterance` command.
+        conversationEvent(.send(
+            utterance: utterance, exchangeID: ExchangeID(), speech: speechFacts))
     }
 
     /// Queues one utterance for synthesis. The single place `turnSentenceCount`
@@ -1954,6 +1959,20 @@ public actor ChatEngine {
 
             case .approval(let approvalEffect):
                 apply([approvalEffect])
+
+            case .emit:
+                // PR 5.4: the sequenced conversation messages are DEFINED and
+                // produced, and nothing consumes them — deliberately. This actor
+                // already holds the transcript and the snapshot the reducer
+                // maintains, so folding these into `TranscriptLog`/`UISnapshot`
+                // would make a second writer of state that has one: a behaviour
+                // change dressed as a no-op, and the kind that shows up as a
+                // double notice six weeks later. 6.1 stamps them with a `Seq` and
+                // puts them on the transport; 6.2's client reduces its own view
+                // from them and this actor stops holding either. What keeps the
+                // sequence honest meanwhile is a golden per transition-table row
+                // (`Tests/NatterConversationTests/Goldens/`).
+                break
 
             case .rearmApprovalHold:
                 rearmApprovalHoldCue()

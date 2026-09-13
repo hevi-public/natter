@@ -49,10 +49,13 @@ public enum ConversationEvent: Sendable {
     /// Everything the agent said, verbatim from `NatterAgent.HarnessEvent`.
     case harness(HarnessEvent, speech: SpeechFacts)
 
-    /// One user turn leaves for the agent. `segments` is deliberately absent:
-    /// the finalized segments are restored by the client's assembler on a
-    /// continuation and the conversation never reads them.
-    case send(utterance: String, speech: SpeechFacts)
+    /// One user turn leaves for the agent. The exchange id is the CLIENT's by
+    /// plan §1.3 — it names the input→output pair before the server has seen it,
+    /// which is what makes a re-send idempotent and a withdrawal nameable.
+    /// `segments` is deliberately absent: the finalized segments are restored by
+    /// the client's assembler on a continuation and the conversation never reads
+    /// them.
+    case send(utterance: String, exchangeID: ExchangeID, speech: SpeechFacts)
 
     /// The user cut the assistant off. `cause` is the trace's `via=` text, built
     /// by whoever detected it (energy, speech, a key, a mic press).
@@ -136,6 +139,19 @@ public enum ConversationEffect: Sendable, Equatable {
     /// the host's existing applier, in order (PR 5.2).
     case approval(ApprovalEffect)
 
+    /// One sequenced conversation message for every subscribed client
+    /// (`NatterProtocol.ServerMessage`, PR 5.4).
+    ///
+    /// Nothing consumes these yet — `ChatEngine.apply` ignores them — and that is
+    /// deliberate rather than unfinished: the engine already holds the transcript
+    /// and the snapshot the reducer maintains, so folding these into
+    /// `TranscriptLog`/`UISnapshot` would make a SECOND writer of state that has
+    /// one, which is a behaviour change dressed as a no-op. 6.1 stamps them with
+    /// a `Seq` and puts them on the transport, and 6.2's client reduces its own
+    /// view from them. Until then what holds the sequence honest is a golden per
+    /// transition-table row (`Tests/NatterConversationTests/Goldens/`).
+    case emit(ServerMessage)
+
     /// `pendingApprovals` changed: re-arm the approval hold cue (the client's
     /// single-writer rule, `ChatEngine.rearmApprovalHoldCue`). Emitted exactly
     /// where the engine called it before — after a cancellation, a decision, a
@@ -156,18 +172,19 @@ public enum ConversationReducer {
         case .harness(let harnessEvent, let speech):
             return harness(&state, harnessEvent, speech: speech, now: now)
 
-        case .send(let utterance, let speech):
-            return send(&state, utterance: utterance, speech: speech, now: now)
+        case .send(let utterance, let exchangeID, let speech):
+            return send(&state, utterance: utterance, exchangeID: exchangeID,
+                        speech: speech, now: now)
 
         case .bargeIn(let cause, let speech):
-            return bargeIn(&state, cause: cause, speaking: speech.speaking)
+            return bargeIn(&state, cause: cause, speaking: speech.speaking, now: now)
 
         case .continuation(let cause, let restoringSegments):
-            return continuation(&state, cause: cause, restoringSegments: restoringSegments)
+            return continuation(&state, cause: cause, restoringSegments: restoringSegments,
+                                now: now)
 
         case .decision(let input):
-            // A stale id is not found by `decide` and is logged, never an error.
-            return state.approvals.decide(input).map { .approval($0) } + [.rearmApprovalHold]
+            return decision(&state, input, now: now)
 
         case .narrated(let requestID, let phrase):
             // The queue decides whether this is still the ask in front of the
@@ -178,9 +195,16 @@ public enum ConversationReducer {
             // ask landing: with the narrator's head start in between, re-arming
             // at arrival would start the count early and drop the ping onto the
             // announcement it is supposed to wait behind.
-            return state.approvals
+            let approvalEffects = state.approvals
                 .narrationResult(requestID: requestID, phrase: phrase, now: now)
-                .map { .approval($0) } + [.rearmApprovalHold]
+            var effects = approvalEffects.map { ConversationEffect.approval($0) }
+            // The line comes out of the queue's own `.speak` effect rather than
+            // being composed again here: one producer (ADR 0010 §1).
+            for case .speak(let line, _) in approvalEffects {
+                effects.append(.emit(.approvalPhrased(
+                    ApprovalID(rawValue: requestID), spokenAnnouncement: line)))
+            }
+            return effects + [.rearmApprovalHold]
         }
     }
 
@@ -196,48 +220,78 @@ public enum ConversationReducer {
             // session delivers a new one.
             state.claudeSessionID = session
             if let model { state.activeModel = model }
-            return []
+            return [.emit(.stateCore(state.stateCore()))]
 
         case .delta(let text):
             guard state.inTurn else { return [] }
-            state.openTurns()
+            var effects = openTurns(&state, now: now)
             if let id = state.currentAssistantTurnID { state.transcript.appendText(text, to: id) }
+            if let exchangeID = state.currentExchangeID {
+                // BEFORE the epoch guard: the text was really produced, and
+                // whether to SPEAK it is the client's call, taken with its own
+                // speech epoch (`ReplyDelta`'s doc).
+                effects.append(.emit(.replyDelta(ReplyDelta(
+                    exchangeID: exchangeID, blockIndex: state.replyBlockIndex, text: text))))
+            }
             // The transcript keeps the text of a cancelled turn (it was really
             // said); only the AUDIO is dropped, by the epoch.
-            guard speech.epoch == state.turnEpoch else { return [] }
-            return [.replyText(text)]
+            guard speech.epoch == state.turnEpoch else { return effects }
+            return effects + [.replyText(text)]
 
         case .blockDone:
-            guard state.inTurn, speech.epoch == state.turnEpoch else { return [] }
-            return [.replyFlush]
+            guard state.inTurn else { return [] }
+            var effects: [ConversationEffect] = []
+            if let exchangeID = state.currentExchangeID {
+                effects.append(.emit(.replyBlockDone(exchangeID, blockIndex: state.replyBlockIndex)))
+            }
+            state.replyBlockIndex += 1
+            guard speech.epoch == state.turnEpoch else { return effects }
+            return effects + [.replyFlush]
 
         case .toolUse(let name):
             guard state.inTurn else { return [] }
-            state.openTurns()
+            var effects = openTurns(&state, now: now)
+            // The transcript notice is the pre-wire rendering of `toolActivity`;
+            // §1.4 turns it into a `TranscriptEntry(.toolActivity)` the client
+            // composes, which is why there is no `.notice` emitted beside it.
             state.appendNotice("[\(name)…]")
-            return []
+            if let exchangeID = state.currentExchangeID {
+                effects.append(.emit(.toolActivity(ToolActivity(
+                    exchangeID: exchangeID, toolName: name, friendlyName: name,
+                    phase: .started))))
+            }
+            return effects
 
         case .permissionAsk(let ask):
-            // Auto-allow by a standing rule, or park and announce the first one:
-            // `ApprovalQueue.ask` decides which and returns the effects in the
-            // order they must happen. No `.rearmApprovalHold` here — see that
-            // case's doc.
-            return state.approvals.ask(ask).map { .approval($0) }
+            return permissionAsk(&state, ask, now: now)
 
         case .permissionCancelled(let requestID):
-            return state.approvals.cancelled(requestID: requestID)
-                .map { .approval($0) } + [.rearmApprovalHold]
+            let wasParked = state.approvals.pending.contains { $0.requestID == requestID }
+            var effects = state.approvals.cancelled(requestID: requestID)
+                .map { ConversationEffect.approval($0) }
+            if wasParked {
+                effects.append(.emit(.approvalCancelled(
+                    ApprovalID(rawValue: requestID), reason: "the agent withdrew the request")))
+                effects.append(.emit(.stateCore(state.stateCore())))
+            }
+            return effects + [.rearmApprovalHold]
 
         case .turnDone(let isError, let message):
-            return turnDone(&state, isError: isError, message: message, speech: speech)
+            return turnDone(&state, isError: isError, message: message,
+                            speech: speech, now: now)
 
         case .died(let reason):
-            return [.fail("claude process died: \(reason)")]
+            return [
+                .emit(.conversationFailed(reason: .harnessDied(reason))),
+                .emit(.stateCore(state.stateCore(phase: .failed))),
+                .fail("claude process died: \(reason)"),
+            ]
         }
     }
 
     private static func turnDone(
-        _ state: inout ConversationState, isError: Bool, message: String?, speech: SpeechFacts
+        _ state: inout ConversationState, isError: Bool, message: String?,
+        speech: SpeechFacts, now: Date
     ) -> [ConversationEffect] {
         // Our own interrupt() comes back as a turnDone err=true. If a
         // continuation already re-sent by the time the ack arrives, this
@@ -251,18 +305,31 @@ public enum ConversationReducer {
             return [.log("interrupt ack consumed (\(state.pendingInterruptAcks) still pending)")]
         }
         var effects: [ConversationEffect] = []
+        let exchangeID = state.currentExchangeID
+        var notice: String?
         if state.inTurn {
             if isError {
-                state.openTurns()
+                effects += openTurns(&state, now: now)
                 state.markAssistantTurnComplete()
-                state.appendNotice("claude error: \(message ?? "(turn aborted)")")
+                notice = "claude error: \(message ?? "(turn aborted)")"
+                state.appendNotice(notice!)
             } else {
                 if speech.epoch == state.turnEpoch { effects.append(.replyFlush) }
                 state.markAssistantTurnComplete()
             }
         }
         state.inTurn = false
+        state.currentExchangeID = nil
         effects.append(.replyDiscard)
+        if let exchangeID {
+            effects.append(.emit(.turnState(TurnStateChange(
+                exchangeID: exchangeID, state: .done(isError ? .error : .ok), at: now))))
+            if let notice {
+                effects.append(.emit(.notice(Notice(
+                    exchangeID: exchangeID, kind: .error, text: notice))))
+            }
+        }
+        effects.append(.emit(.stateCore(state.stateCore())))
         effects.append(.turnEnded)
         // `!speaking`: the reply's audio may still be playing, and `.listening`
         // would contradict it. `.speaking`'s own end re-publishes the status.
@@ -270,12 +337,119 @@ public enum ConversationReducer {
         return effects
     }
 
+    /// A parked ask: announced to the user, or answered by a standing rule.
+    private static func permissionAsk(
+        _ state: inout ConversationState, _ ask: PermissionAsk, now: Date
+    ) -> [ConversationEffect] {
+        // Auto-allow by a standing rule, or park and announce the first one:
+        // `ApprovalQueue.ask` decides which and returns the effects in the order
+        // they must happen. No `.rearmApprovalHold` here — see that case's doc.
+        let autoAllowed = state.approvals.alwaysAllowed.contains(ask.toolName)
+        var effects = state.approvals.ask(ask).map { ConversationEffect.approval($0) }
+        if autoAllowed {
+            // Resolved by policy, not by anybody answering now: `via: .policy`,
+            // which is precisely a case `DecisionSource` refuses to have
+            // (natter#81). The decision it replays is the `allowAlways` a person
+            // gave at an earlier ask.
+            effects.append(.emit(.approvalResolved(NatterProtocol.ApprovalResolved(
+                id: ApprovalID(rawValue: ask.requestID), decision: .allowAlways,
+                via: .policy, byClient: nil, at: now))))
+            effects.append(.emit(.notice(Notice(
+                exchangeID: state.currentExchangeID, kind: .info,
+                text: "[\(ask.friendlyName) — allowed automatically]"))))
+            return effects
+        }
+        effects.append(.emit(.approvalRequested(request(for: ask, in: state))))
+        if let exchangeID = state.currentExchangeID {
+            effects.append(.emit(.turnState(TurnStateChange(
+                exchangeID: exchangeID, state: .awaitingApproval, at: now))))
+        }
+        effects.append(.emit(.stateCore(state.stateCore())))
+        return effects
+    }
+
+    /// One human answer. The `ApprovalRequest` the client answered is gone from
+    /// the queue by the time `decide` returns, so its friendly name is read first.
+    private static func decision(
+        _ state: inout ConversationState, _ input: DecisionInput, now: Date
+    ) -> [ConversationEffect] {
+        let ask = state.approvals.pending.first { $0.requestID == input.requestID }
+        // A stale id is not found by `decide` and is logged, never an error.
+        var effects = state.approvals.decide(input).map { ConversationEffect.approval($0) }
+        if let ask {
+            effects.append(.emit(.approvalResolved(NatterProtocol.ApprovalResolved(
+                id: ApprovalID(rawValue: ask.requestID), decision: input.decision,
+                via: via(input.source), byClient: nil, at: now))))
+            effects.append(.emit(.notice(Notice(
+                exchangeID: state.currentExchangeID, kind: .info,
+                text: "[\(ask.friendlyName) — \(input.decision.displayName.lowercased())]"))))
+            // §D.2: awaitingApproval → streaming once everything parked is
+            // answered. The agent's turn was never not streaming — it was the
+            // tool that was waiting.
+            if state.approvals.pending.isEmpty, state.inTurn,
+               let exchangeID = state.currentExchangeID {
+                effects.append(.emit(.turnState(TurnStateChange(
+                    exchangeID: exchangeID, state: .streaming, at: now))))
+            }
+            effects.append(.emit(.stateCore(state.stateCore())))
+        }
+        return effects + [.rearmApprovalHold]
+    }
+
+    /// `NatterApprovals.DecisionSource` → the wire's wider `DecisionVia`. `.ui`
+    /// becomes `.touch`, which is §D.4's name for "answered on the card" — the
+    /// CLI's y/a/n keys included, there being no separate case for a keypress that
+    /// is not an utterance.
+    private static func via(_ source: DecisionSource) -> DecisionVia {
+        switch source {
+        case .voice: return .voice
+        case .typed: return .typed
+        case .ui: return .touch
+        }
+    }
+
+    /// The wire form of a parked ask. `spokenAnnouncement` is the DETERMINISTIC
+    /// line, composed by the one producer (`ApprovalPhrasing`); a narrated
+    /// upgrade follows as `approvalPhrased`, and ADR 0010's rule is that a client
+    /// already speaking ignores it.
+    private static func request(
+        for ask: PermissionAsk, in state: ConversationState
+    ) -> ApprovalRequest {
+        ApprovalRequest(
+            id: ApprovalID(rawValue: ask.requestID),
+            conversationID: state.id,
+            exchangeID: state.currentExchangeID,
+            toolName: ask.toolName,
+            friendlyName: ask.friendlyName,
+            summary: ask.inputSummary,
+            rawArgument: ask.rawArgument,
+            rawArgumentIsStructured: ask.rawArgumentIsStructured,
+            spokenAnnouncement: ask.spokenAnnouncement,
+            askedAt: ask.askedAt)
+    }
+
+    /// Opens the exchange's turn pair, and says so on the wire the first time:
+    /// §D.2's `sent → streaming` is exactly "the turn has produced something",
+    /// which is what `turnsAppended` has always meant (first delta OR first tool).
+    private static func openTurns(
+        _ state: inout ConversationState, now: Date
+    ) -> [ConversationEffect] {
+        guard !state.turnsAppended else { return [] }
+        state.openTurns()
+        guard let exchangeID = state.currentExchangeID else { return [] }
+        return [.emit(.turnState(TurnStateChange(
+            exchangeID: exchangeID, state: .streaming, at: now)))]
+    }
+
     // MARK: the user
 
     private static func send(
-        _ state: inout ConversationState, utterance: String, speech: SpeechFacts, now: Date
+        _ state: inout ConversationState, utterance: String, exchangeID: ExchangeID,
+        speech: SpeechFacts, now: Date
     ) -> [ConversationEffect] {
         state.inTurn = true
+        state.currentExchangeID = exchangeID
+        state.replyBlockIndex = 0
         state.turnEpoch = speech.epoch
         state.turnStartedAt = now
         state.turnSentenceCount = 0
@@ -290,6 +464,10 @@ public enum ConversationReducer {
         state.transcript.append(ChatTurn(id: userID, role: .user, text: utterance, isComplete: true))
         return [
             .log("SEND \(String(utterance.prefix(80)))"),
+            .emit(.exchangeAccepted(ExchangeAccepted(
+                exchangeID: exchangeID, input: utterance, queuePosition: 0, acceptedAt: now))),
+            .emit(.turnState(TurnStateChange(exchangeID: exchangeID, state: .sent, at: now))),
+            .emit(.stateCore(state.stateCore())),
             .replyDiscard,
             .status(.thinking),
             .harnessSend(utterance),
@@ -297,7 +475,7 @@ public enum ConversationReducer {
     }
 
     private static func bargeIn(
-        _ state: inout ConversationState, cause: String, speaking: Bool
+        _ state: inout ConversationState, cause: String, speaking: Bool, now: Date
     ) -> [ConversationEffect] {
         var effects: [ConversationEffect] = [
             .log("BARGE-IN [spk=\(speaking ? 1 : 0) turn=\(state.inTurn ? 1 : 0)] via=\(cause)"),
@@ -305,32 +483,48 @@ public enum ConversationReducer {
         ]
         // Deny first, THEN interrupt: a parked ask holds the turn open, so the
         // interrupt alone would not end it.
-        effects += denyAll(&state, reason: "barge-in", note: "interrupted")
+        effects += denyAll(&state, reason: "barge-in", note: "interrupted", now: now)
+        let exchangeID = state.currentExchangeID
         if state.inTurn {
             effects.append(.harnessInterrupt)
             state.pendingInterruptAcks += 1
             state.inTurn = false
         }
+        state.currentExchangeID = nil
         state.markAssistantTurnComplete()
         state.appendNotice("[interrupted]")
+        if let exchangeID {
+            effects.append(.emit(.turnState(TurnStateChange(
+                exchangeID: exchangeID, state: .done(.interrupted), at: now))))
+            effects.append(.emit(.notice(Notice(
+                exchangeID: exchangeID, kind: .info, text: "[interrupted]"))))
+        }
+        effects.append(.emit(.stateCore(state.stateCore())))
         effects.append(.status(.listening))
         return effects
     }
 
     private static func continuation(
-        _ state: inout ConversationState, cause: String, restoringSegments: Int
+        _ state: inout ConversationState, cause: String, restoringSegments: Int, now: Date
     ) -> [ConversationEffect] {
         var effects: [ConversationEffect] = [
             .log("CONTINUE [restoring \(restoringSegments) segments, turn=\(state.inTurn ? 1 : 0)] via=\(cause)"),
             .stopSpeaking,
         ]
-        effects += denyAll(&state, reason: "continuation", note: "interrupted")
+        effects += denyAll(&state, reason: "continuation", note: "interrupted", now: now)
         if state.inTurn {
             effects.append(.harnessInterrupt)
             state.pendingInterruptAcks += 1
         }
         state.inTurn = false
+        if let exchangeID = state.currentExchangeID {
+            // Withdrawn, not done: §D.2 has no outcome for it, because the text
+            // comes back in the next utterance and the pair never completed.
+            effects.append(.emit(.exchangeWithdrawn(exchangeID, reason: .continuation)))
+        }
+        state.currentExchangeID = nil
         state.withdrawExchange()
+        effects.append(.emit(.stateCore(state.stateCore())))
         effects.append(.status(.listening))
         return effects
     }
@@ -340,10 +534,19 @@ public enum ConversationReducer {
     /// both interrupting paths; `ChatEngine.stopInternal` keeps its own call with
     /// the teardown wording.
     private static func denyAll(
-        _ state: inout ConversationState, reason: String, note: String?
+        _ state: inout ConversationState, reason: String, note: String?, now: Date
     ) -> [ConversationEffect] {
-        state.approvals
+        let refused = state.approvals.pending
+        var effects = state.approvals
             .denyAll(reason: reason, message: "Interrupted by the user.", note: note)
-            .map { .approval($0) } + [.rearmApprovalHold]
+            .map { ConversationEffect.approval($0) }
+        // One `approvalResolved` per refused ask, `via: .interrupt` — a
+        // resolution nobody gave, which is why it is not a `DecisionSource`.
+        for ask in refused {
+            effects.append(.emit(.approvalResolved(NatterProtocol.ApprovalResolved(
+                id: ApprovalID(rawValue: ask.requestID), decision: .deny,
+                via: .interrupt, byClient: nil, at: now))))
+        }
+        return effects + [.rearmApprovalHold]
     }
 }

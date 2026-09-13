@@ -60,6 +60,16 @@ public struct SpeechFacts: Sendable, Equatable {
 /// - `speaking`, `partialText`, the utterance assembler, the mic gate, the cue
 ///   schedulers and the `Epoch` itself: client, all of them (§1.4).
 public struct ConversationState: Sendable {
+    // MARK: identity (server)
+
+    /// This conversation's id. One conversation exists today, so nothing routes
+    /// by it yet — but the wire messages PR 5.4 emits carry it
+    /// (`ApprovalRequest.conversationID`), and a conversation that had no
+    /// identity until it became plural would be the wrong shape to become plural
+    /// from. `SessionServer` makes it a dictionary key in 6.1. Injectable so a
+    /// golden fixture is not a fresh UUID every run.
+    public let id: ConversationID
+
     // MARK: the transcript (server)
 
     /// The conversation as the user sees it. Server-owned: §1.3 has the client
@@ -110,6 +120,18 @@ public struct ConversationState: Sendable {
     /// actually produces something.
     public var currentAssistantTurnID: UUID?
 
+    /// The exchange in flight — §D.2's input→output pair, client-generated and
+    /// carried by every wire message about this turn (PR 5.4). nil between turns.
+    /// It does not replace `currentUserTurnID`/`currentAssistantTurnID` yet: those
+    /// are the transcript's own row ids, and collapsing all three into one
+    /// `ExchangeID`-keyed `TranscriptEntry` is §1.4's change, not this one's.
+    public var currentExchangeID: ExchangeID?
+
+    /// Which content block the reply is on: 0 until the first `blockDone`, then
+    /// 1, and so on. Only the wire reads it (`ReplyDelta.blockIndex`,
+    /// `replyBlockDone`) — the client's chunker works on the text alone.
+    public var replyBlockIndex = 0
+
     /// Interrupt acks still expected from the agent — every `interrupt()` we
     /// issue comes back as a `turnDone err=true`. A late ack must not be
     /// misattributed to the NEXT turn: a field trace showed one arriving
@@ -151,9 +173,36 @@ public struct ConversationState: Sendable {
     /// id (and hence which generation is running) can be learned.
     public var activeModel: String?
 
-    public init(restoredTranscript: [ChatTurn] = [], alwaysAllowedTools: Set<String> = []) {
+    public init(
+        id: ConversationID = ConversationID(),
+        restoredTranscript: [ChatTurn] = [],
+        alwaysAllowedTools: Set<String> = []
+    ) {
+        self.id = id
         transcript = TranscriptLog(restored: restoredTranscript)
         approvals = ApprovalQueue(alwaysAllowed: alwaysAllowedTools)
+    }
+
+    // MARK: - what a client is told about the whole conversation
+
+    /// `StateCore` as of now (PR 5.4). Derived, never stored: a second copy of
+    /// `inTurn` and `approvals.pending.count` is a second thing that can be
+    /// wrong.
+    ///
+    /// `phase` is the SERVER's half of today's `ChatStatus` — `.launching` is the
+    /// engine's `.starting` (nothing in the reducer can observe it yet) and
+    /// `.failed` is emitted explicitly by the harness-death path, so the three
+    /// reachable from here are the three below.
+    public func stateCore(phase: ConversationPhase? = nil) -> StateCore {
+        StateCore(
+            phase: phase ?? (approvals.pending.isEmpty ? (inTurn ? .working : .idle)
+                                                       : .awaitingApproval),
+            // Queue v1 is 6.1: one exchange is active and nothing waits behind it.
+            queueDepth: inTurn ? 1 : 0,
+            pendingApprovals: approvals.pending.count,
+            harness: claudeSessionID == nil && activeModel == nil
+                ? nil
+                : HarnessInfo(sessionID: claudeSessionID, resolvedModel: activeModel))
     }
 
     // MARK: - transcript operations
