@@ -8,20 +8,25 @@ import Testing
 /// reads the process environment on its own — every rule is a function of a
 /// dictionary, which is what lets a test assert it without `setenv`.
 struct AppSupportLocatorTests {
-    private static let directory = URL(fileURLWithPath: "/tmp/app-support-locator", isDirectory: true)
+    /// The Application Support directory's stand-in: the locator takes the BASE
+    /// and appends its own folder name, so the name under test is the type's and
+    /// not the test's (PR 8.3 — before it, the test handed in the folder itself
+    /// and could not have noticed a wrong folder name at all).
+    private static let base = URL(fileURLWithPath: "/tmp/app-support-locator", isDirectory: true)
+    private static let directory = base.appendingPathComponent("Natter", isDirectory: true)
 
     private static func locator(_ environment: [String: String] = [:]) -> AppSupportLocator {
-        AppSupportLocator(directory: directory, overrides: environment)
+        AppSupportLocator(base: base, overrides: environment)
     }
 
     @Test("with no overrides, every file sits in the one directory under its own name")
     func defaultNames() {
         let locator = Self.locator()
-        #expect(locator.conversationsFile.path == "/tmp/app-support-locator/conversations.json")
-        #expect(locator.preferencesFile.path == "/tmp/app-support-locator/preferences.json")
-        #expect(locator.permissionRulesFile.path == "/tmp/app-support-locator/tool-permissions.json")
-        #expect(locator.legacyTraceLogFile.path == "/tmp/app-support-locator/engine-debug.log")
-        #expect(locator.venvDirectory.path == "/tmp/app-support-locator/venv")
+        #expect(locator.conversationsFile.path == "/tmp/app-support-locator/Natter/conversations.json")
+        #expect(locator.preferencesFile.path == "/tmp/app-support-locator/Natter/preferences.json")
+        #expect(locator.permissionRulesFile.path == "/tmp/app-support-locator/Natter/tool-permissions.json")
+        #expect(locator.legacyTraceLogFile.path == "/tmp/app-support-locator/Natter/engine-debug.log")
+        #expect(locator.venvDirectory.path == "/tmp/app-support-locator/Natter/venv")
     }
 
     @Test("each of the three keys redirects its own file and nothing else", arguments: [
@@ -34,7 +39,7 @@ struct AppSupportLocatorTests {
         let paths = [locator.conversationsFile, locator.preferencesFile, locator.permissionRulesFile]
             .map(\.path)
         #expect(paths.filter { $0 == "/elsewhere/redirected.json" }.count == 1)
-        #expect(!paths.contains("/tmp/app-support-locator/" + defaultName))
+        #expect(!paths.contains("/tmp/app-support-locator/Natter/" + defaultName))
     }
 
     /// The rule each store carried separately before PR 7.4: an empty override
@@ -46,9 +51,9 @@ struct AppSupportLocatorTests {
             AppSupportLocator.preferencesFileKey: "",
             AppSupportLocator.permissionRulesFileKey: "",
         ])
-        #expect(locator.conversationsFile.path == "/tmp/app-support-locator/conversations.json")
-        #expect(locator.preferencesFile.path == "/tmp/app-support-locator/preferences.json")
-        #expect(locator.permissionRulesFile.path == "/tmp/app-support-locator/tool-permissions.json")
+        #expect(locator.conversationsFile.path == "/tmp/app-support-locator/Natter/conversations.json")
+        #expect(locator.preferencesFile.path == "/tmp/app-support-locator/Natter/preferences.json")
+        #expect(locator.permissionRulesFile.path == "/tmp/app-support-locator/Natter/tool-permissions.json")
     }
 
     /// The venv and the trace log are paths, not overridable files, here: the
@@ -63,19 +68,22 @@ struct AppSupportLocatorTests {
             AppSupportLocator.permissionRulesFileKey: "/elsewhere/c.json",
             "NATTER_DEBUG_LOG": "/elsewhere/d.log",
         ])
-        #expect(locator.legacyTraceLogFile.path == "/tmp/app-support-locator/engine-debug.log")
-        #expect(locator.venvDirectory.path == "/tmp/app-support-locator/venv")
+        #expect(locator.legacyTraceLogFile.path == "/tmp/app-support-locator/Natter/engine-debug.log")
+        #expect(locator.venvDirectory.path == "/tmp/app-support-locator/Natter/venv")
     }
 
-    /// PR 8.3 renames this folder, and the point of one owner is that it is one
-    /// edit. Pinned so a second spelling cannot reappear quietly.
-    @Test("the folder name is SpeechChat and lives in exactly one place")
+    /// PR 8.3 renamed this folder, and the point of one owner is that it was one
+    /// edit. Pinned so a second spelling cannot reappear quietly — and so can the
+    /// OLD name, which the migration still has to find for one release.
+    @Test("the folder name is Natter and lives in exactly one place")
     func folderName() {
-        #expect(AppSupportLocator.folderName == "SpeechChat")
-        #expect(AppSupportLocator.userDomainDirectory.lastPathComponent == "SpeechChat")
+        #expect(AppSupportLocator.folderName == "Natter")
+        #expect(AppSupportLocator.legacyFolderName == "SpeechChat")
+        #expect(AppSupportLocator.userDomainDirectory.lastPathComponent == "Natter")
+        #expect(AppSupportLocator.userDomainBase.path.hasSuffix("Application Support"))
         #expect(
-            AppSupportLocator.userDomainDirectory.deletingLastPathComponent().path
-                .hasSuffix("Application Support"))
+            AppSupportLocator.userDomainDirectory.deletingLastPathComponent()
+                == AppSupportLocator.userDomainBase)
     }
 
     /// `TraceConfig.defaultLegacyLogURL` is the locator's `legacyTraceLogFile`
@@ -85,7 +93,7 @@ struct AppSupportLocatorTests {
     func traceConfigAgrees() {
         #expect(
             TraceConfig.defaultLegacyLogURL
-                == AppSupportLocator(directory: AppSupportLocator.userDomainDirectory)
+                == AppSupportLocator(base: AppSupportLocator.userDomainBase)
                     .legacyTraceLogFile)
         #expect(TraceConfig.fromEnvironment([:]).legacyLogURL == TraceConfig.defaultLegacyLogURL)
     }

@@ -39,7 +39,7 @@ Three things extend that search, all for the venv only:
   worktree — its `.git` is a *file* reading `gitdir: <main>/.git/worktrees/<name>`
   — the main clone it names is searched last, after the worktree itself.
   A worktree-local `.venv` still wins if you make one.
-- **The app-managed venv** at `~/Library/Application Support/SpeechChat/venv`,
+- **The app-managed venv** at `~/Library/Application Support/Natter/venv`,
   searched last. This is the one a delivered bundle uses, and the only one
   the app ever writes to — see [Provisioning the venv](#provisioning-the-venv).
 - **`NATTER_VENV`** (`SPEECHCHAT_VENV` for one release). Set it to a venv directory (the one containing

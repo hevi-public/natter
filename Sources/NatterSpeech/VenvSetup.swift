@@ -45,10 +45,16 @@ public enum VenvSetup {
 
     /// The venv this app owns, and the only one it ever writes to. The path is
     /// `NatterSupport.AppSupportLocator`'s since PR 7.4 — one owner of the
-    /// Application Support folder, so PR 8.3's move (which has to relocate this
-    /// venv and verify it still runs `tts_worker.py`) is a change to one file.
+    /// Application Support folder, which is what made PR 8.3's move of this venv
+    /// a change to one file.
+    ///
+    /// `fromProcessEnvironment()` since PR 8.3, not `AppSupportLocator(base:)`:
+    /// that factory is what runs the 8.3 migration, and this accessor is the one
+    /// that MUST see the result of it. Asking for `…/Natter/venv` before the
+    /// ~1 GB directory has been moved out of `…/SpeechChat/` would report it
+    /// missing and send `VenvSetup` off to provision a second copy.
     public static var managedVenv: URL {
-        AppSupportLocator(directory: AppSupportLocator.userDomainDirectory).venvDirectory
+        AppSupportLocator.fromProcessEnvironment().venvDirectory
     }
 
     public static func python(of venv: URL) -> String {

@@ -150,7 +150,7 @@ struct JSONFileStoreAtomicWriteTests {
         try withTemporaryDirectory { root in
             // Two levels that do not exist yet: a first launch has neither.
             let url = root
-                .appendingPathComponent("SpeechChat", isDirectory: true)
+                .appendingPathComponent("Natter", isDirectory: true)
                 .appendingPathComponent("state.json")
             let store = JSONFileStore<Fixture>(fileURL: url, label: "TestStore")
             store.saveNow(makeFixture())

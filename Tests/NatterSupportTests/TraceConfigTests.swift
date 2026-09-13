@@ -9,7 +9,7 @@ struct TraceConfigTests {
         let config = TraceConfig.fromEnvironment([:])
         #expect(config.legacyLogURL == TraceConfig.defaultLegacyLogURL)
         #expect(config.legacyLogURL?.lastPathComponent == "engine-debug.log")
-        #expect(config.legacyLogURL?.deletingLastPathComponent().lastPathComponent == "SpeechChat")
+        #expect(config.legacyLogURL?.deletingLastPathComponent().lastPathComponent == "Natter")
         #expect(config.jsonlURL == nil)
     }
 

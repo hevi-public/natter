@@ -14,8 +14,11 @@
 /// BOTH sides of the client/server seam need, which may therefore live only in a
 /// shared leaf (plan §1.2; ADR 0010's amendment of 2026-09-13). The mapping onto
 /// `PermissionDecision` stays in NatterProtocol.
-/// Still to move in (plan §1.1): `Paths`/`AppSupportLocator` (single owner
-/// of the Application Support folder name and all env overrides).
+/// Since PR 7.4 also `AppSupportLocator` — plan §1.1's `Paths`, the single
+/// owner of the Application Support folder name and of all three file
+/// overrides — which PR 8.3 then made the owner of the one-time move of that
+/// folder from `…/SpeechChat` to `…/Natter` as well
+/// (`migrateFromLegacyFolderIfNeeded`).
 public enum NatterSupportModule {
     public static let version = 1
 }

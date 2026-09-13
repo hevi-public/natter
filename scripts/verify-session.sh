@@ -3,7 +3,7 @@
 #
 # Runs `natter chat` for a fixed duration, then reports ONLY the flight-recorder
 # lines this run produced. The recorder at
-#   ~/Library/Application Support/SpeechChat/engine-debug.log
+#   ~/Library/Application Support/Natter/engine-debug.log
 # is shared with the user's bundled app, so the run is isolated by byte offset:
 # everything appended while we held the process is ours.
 #

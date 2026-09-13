@@ -11,6 +11,15 @@ The app, the CLI, the bundle id and the environment variables were all called
 environment-variable names still work for one release, and `scripts/speechtest`
 is a shim onto `.build/debug/natter`; nothing else of the old names remains.
 
+State lives in `~/Library/Application Support/Natter/` since PR 8.3. The first
+launch copies `conversations.json`, `preferences.json`, `tool-permissions.json`,
+`engine-debug.log` and `traces/` out of the old `…/SpeechChat/` folder, MOVES the
+~1 GB `venv/` (regenerable, so a second copy would only cost a gigabyte), writes
+`migrated-from.json`, and leaves the old folder in place for one release —
+nothing is ever deleted. `NATTER_NO_MIGRATE=1` switches the whole thing off.
+Because the bundle id changed with the name, the microphone and Files & Folders
+prompts come back once; see [docs/BUNDLING.md](docs/BUNDLING.md).
+
 Requires macOS 26 (Tahoe) and Xcode 26.
 
 ## Build
@@ -282,7 +291,7 @@ so the request comes back to the app and its turn **parks** until answered:
 - **Deny is a normal outcome**: Claude is told the tool was refused and carries
   on; nothing wedges.
 - **Always allow** is remembered globally per tool name in
-  `~/Library/Application Support/SpeechChat/tool-permissions.json`, and is
+  `~/Library/Application Support/Natter/tool-permissions.json`, and is
   listed (and revocable) under Settings → Tool permissions. Rules are never
   written into your project's `.claude/` settings.
 

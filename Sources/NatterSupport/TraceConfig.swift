@@ -8,7 +8,7 @@ import Foundation
 /// Rules mirror what `ChatEngine.openDebugLog` did before PR 0.3 (verified
 /// against ChatEngine.swift:696–724 at commit 856405a, 2026-09-12):
 ///   - the prose log is always on: `NATTER_DEBUG_LOG` when set and
-///     non-empty, else `~/Library/Application Support/SpeechChat/engine-debug.log`;
+///     non-empty, else `~/Library/Application Support/Natter/engine-debug.log`;
 ///   - the JSONL event log is on only when `NATTER_EVENT_LOG` names a path.
 /// Both keys were `SPEECHCHAT_*` until PR 8.2 and are still honoured under that
 /// spelling for one release, through `ProcessEnvironment.renamed(_:in:)`.
@@ -32,10 +32,17 @@ public struct TraceConfig: Sendable, Equatable {
     /// which is why the verify scripts override it (ADR 0006).
     ///
     /// The PATH is `AppSupportLocator`'s since PR 7.4 (one owner of the folder,
-    /// so PR 8.3's move to `…/Natter/` is a change to one file); the OVERRIDE
-    /// rule below stays here with the rest of the tracing rules.
+    /// which is what made PR 8.3's move to `…/Natter/` a change to one file); the
+    /// OVERRIDE rule below stays here with the rest of the tracing rules.
+    ///
+    /// Deliberately `AppSupportLocator(base:)` and NOT `fromProcessEnvironment()`:
+    /// the latter runs the 8.3 migration, and this is reached from
+    /// `fromEnvironment(_:)`, which is documented pure and is called by tests
+    /// with a dictionary. The migration does not need this call site anyway — it
+    /// keys on its marker file, not on whether `…/Natter` exists, precisely so
+    /// that the recorder creating `engine-debug.log` first cannot cancel it.
     public static var defaultLegacyLogURL: URL {
-        AppSupportLocator(directory: AppSupportLocator.userDomainDirectory).legacyTraceLogFile
+        AppSupportLocator(base: AppSupportLocator.userDomainBase).legacyTraceLogFile
     }
 
     /// Pure: takes the environment as a dictionary so tests need no process state.
