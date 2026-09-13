@@ -3,10 +3,11 @@
 /// single-waiter slot is PR 4.3) + `AppleSynthesizer` + `NullSynthesizer`;
 /// `SpeechType`/voice selection (`SpeechType.voice(engine:conversationVoice:)`,
 /// `SpeechRequest`); `SentenceChunker` (`extractSentences`, `cleanForSpeech`);
-/// `LocalTTS`, `VenvSetup`. Still to come: the `TTSEngine` enum replacing
-/// `"kokoro"|"qwen"|"apple"` (PR 4.4), `SpeechPipeline` (synth + playback
-/// stages with the double epoch check, PR 4.2), `LocalVoiceProvisioner`
-/// (venv provisioning as an `AsyncThrowingStream`, PR 4.5).
+/// `LocalTTS`, `VenvSetup`; `SpeechPipeline` (the synth + playback stages
+/// with the double epoch check, parameterised so it needs no `NatterAudio`
+/// import — PR 4.2). Still to come: the `TTSEngine` enum replacing
+/// `"kokoro"|"qwen"|"apple"` (PR 4.4), `LocalVoiceProvisioner` (venv
+/// provisioning as an `AsyncThrowingStream`, PR 4.5).
 ///
 /// Holds since PR 0.6: the `SpeechSource` and `Synthesizer` protocols with
 /// `NullSpeechSource` and `NullSynthesizer` (headless runs). The live

@@ -375,7 +375,12 @@ public actor ChatEngine {
     private nonisolated let drainWaiters =
         LockedBox<[UInt64: CheckedContinuation<Void, Never>]>([:])
     private nonisolated let drainCounter = LockedBox<UInt64>(0)
-    private var sentenceBuilder: AsyncStream<SpeechRequest>.Continuation?
+    /// The two-stage TTS pipeline (`NatterSpeech.SpeechPipeline`), built in
+    /// `startPipeline` and torn down in `stopInternal`. Moved from a bare
+    /// `sentenceBuilder` continuation in PR 4.2 (plan §3 Phase 4); `speak()`
+    /// still does its own `turnSentenceCount` accounting and just calls
+    /// `enqueue(_:)`.
+    private var speechPipeline: SpeechPipeline?
     private var tasks: [Task<Void, Never>] = []
     /// Interruption epoch: bumping it invalidates every queued/playing sentence.
     private let epoch = Epoch()
@@ -913,46 +918,22 @@ public actor ChatEngine {
 
         // TTS pipeline: sentences → (generate wav) → wavs → (play). Two stages
         // so the next sentence is synthesized while the current one plays.
-        let (sentences, sentenceBuilder) = AsyncStream<SpeechRequest>.makeStream()
-        let (wavs, wavBuilder) = AsyncStream<(URL, Int, SpeechType)>.makeStream()
-        self.sentenceBuilder = sentenceBuilder
-
-        let epoch = self.epoch
-        tasks.append(Task.detached(priority: .userInitiated) {
-            for await request in sentences {
-                guard request.epoch == epoch.current() else { continue }
-                let generated = try? await synthesizer.generate(text: request.text, voice: request.voice)
-                guard let wav = generated else { continue }
-                if request.epoch == epoch.current() {
-                    wavBuilder.yield((wav, request.epoch, request.type))
-                } else {
-                    try? FileManager.default.removeItem(at: wav)
-                }
-            }
-            wavBuilder.finish()
-        })
-
-        let playbackFormat = audioBackend.playbackFormat
-        tasks.append(Task.detached(priority: .userInitiated) {
-            for await (wav, wavEpoch, type) in wavs {
-                defer { try? FileManager.default.removeItem(at: wav) }
-                guard wavEpoch == epoch.current() else { continue }
-                guard let buffer = convertWavToBuffer(at: wav, format: playbackFormat) else { continue }
-                // Re-check after the conversion (file read + resample took
-                // real time): a barge-in landing in that window has already
-                // stopped the player, and play() here would audibly restart
-                // the very sentence the user just cancelled (audited race).
-                guard wavEpoch == epoch.current() else { continue }
-                eventBuilder.yield(.spokenStart)
-                // Schedules, plays, and waits out the buffer's duration in
-                // 100 ms steps while the epoch holds (AVAudioBackend.play).
-                await audioBackend.play(buffer) { wavEpoch == epoch.current() }
-                // cancelled = the epoch bumped mid-sentence; the user did NOT
-                // hear this sentence to completion and it must not count as a
-                // heard reply (that wrongly disabled continuations, audited).
-                eventBuilder.yield(.spokenEnd(cancelled: wavEpoch != epoch.current(), type: type))
-            }
-        })
+        // Extracted to NatterSpeech.SpeechPipeline in PR 4.2 (plan §3 Phase
+        // 4); `convert`/`play` close over this scope's `audioBackend` since
+        // NatterSpeech does not depend on NatterAudio, and `onSpokenStart`/
+        // `onSpokenEnd` still just yield into this engine's own event stream,
+        // exactly as the inlined tasks used to.
+        let (pipeline, pipelineTasks) = SpeechPipeline.start(
+            synthesizer: synthesizer,
+            epoch: epoch,
+            playbackFormat: audioBackend.playbackFormat,
+            convert: { wav, format in convertWavToBuffer(at: wav, format: format) },
+            play: { buffer, isCurrent in await audioBackend.play(buffer, whileCurrent: isCurrent) },
+            onSpokenStart: { eventBuilder.yield(.spokenStart) },
+            onSpokenEnd: { cancelled, type in eventBuilder.yield(.spokenEnd(cancelled: cancelled, type: type)) }
+        )
+        self.speechPipeline = pipeline
+        tasks.append(contentsOf: pipelineTasks)
 
         tasks.append(Task.detached(priority: .userInitiated) {
             do {
@@ -1070,7 +1051,7 @@ public actor ChatEngine {
         // generation guard in run(), so the order is observably the same.
         audioBackend?.stop()
         speechSource?.stop()
-        sentenceBuilder?.finish()
+        speechPipeline?.finish()
         eventBox.get()?.finish()
         // Answer anything still parked BEFORE killing the process, so the
         // session transcript closes its tool_use cleanly and a later
@@ -1088,7 +1069,7 @@ public actor ChatEngine {
         cancelNarration()
         for task in tasks { task.cancel() }
         tasks.removeAll()
-        sentenceBuilder = nil
+        speechPipeline = nil
         eventBox.set(nil)
         harness = nil
         synthesizer = nil
@@ -1948,7 +1929,7 @@ public actor ChatEngine {
         if type != .reply {
             log("say \(type.rawValue) voice=\(voice ?? "engine default") \(String(text.prefix(40)))")
         }
-        sentenceBuilder?.yield(SpeechRequest(
+        speechPipeline?.enqueue(SpeechRequest(
             text: SentenceChunker.cleanForSpeech(text), type: type, voice: voice, epoch: queuedEpoch
         ))
         turnSentenceCount += 1
