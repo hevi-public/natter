@@ -20,7 +20,7 @@
 
     "NatterTestSupport": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterSpeech", "NatterCues"],
 
-    "SpeechChatCore": ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues", "NatterProtocol"],
+    "SpeechChatCore": ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues", "NatterProtocol", "NatterUtterance"],
     "speechtest": ["SpeechChatCore"],
     "SpeechChatApp": ["SpeechChatCore"],
     "LayoutLoopProbe": []

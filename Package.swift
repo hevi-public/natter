@@ -32,12 +32,15 @@ let package = Package(
         // `Earcons` directly. Since PR 2.1 also NatterProtocol directly: the
         // wire-level chat/permission/speech types moved there, and this
         // target re-exports each as a `public typealias`
-        // (ProtocolReexports.swift). Edges listed in architecture/modules.json.
+        // (ProtocolReexports.swift). Since PR 3.2 also NatterUtterance, for
+        // the `UtteranceAssembler` ChatEngine now holds instead of the dedup/
+        // backchannel/takeUtterance logic inline. Edges listed in
+        // architecture/modules.json.
         .target(
             name: "SpeechChatCore",
             dependencies: [
                 "NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues",
-                "NatterProtocol",
+                "NatterProtocol", "NatterUtterance",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
@@ -195,6 +198,18 @@ let package = Package(
         .testTarget(
             name: "NatterCuesTests",
             dependencies: ["NatterCues", "NatterTestSupport", "NatterSupport"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterUtterance (PR 3.2): the dedup/backchannel characterization
+        // tests moved here from NatterCharacterizationTests's DedupTests.swift
+        // (pinned against ChatEngine before the move; now pinned against
+        // `UtteranceAssembler` directly), plus accumulate/takeUtterance/
+        // continuation-restore coverage.
+        .testTarget(
+            name: "NatterUtteranceTests",
+            dependencies: ["NatterUtterance", "NatterTestSupport"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

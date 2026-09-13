@@ -7,6 +7,7 @@ import NatterProtocol
 import NatterSpeech
 import NatterSupport
 import NatterTrace
+import NatterUtterance
 import Speech
 
 // MARK: - public contract types (see docs/ChatEngineAPI.md)
@@ -205,7 +206,7 @@ public actor ChatEngine {
         self.traceSinks = traceSinks
         self.cues = cues
         self.startedAt = clock.now
-        self.lastActivity = clock.now
+        self.utteranceAssembler = UtteranceAssembler(now: clock.now)
         self.alwaysAllowed = config.alwaysAllowedTools
         self.bargeInMode = config.bargeIn
         self.transcriptLog = TranscriptLog(restored: Self.normalizeRestored(restoredTranscript))
@@ -214,8 +215,8 @@ public actor ChatEngine {
         self.snapshots = stream
         self.snapshotOut = continuation
         if let pending = Self.normalizePending(restoredPendingSpeech) {
-            finals = [pending]        // property observers do not fire in init;
-            partialText = pending     // the VM seed carries the same values.
+            utteranceAssembler.finals = [pending]  // property observers do not fire in init;
+            partialText = pending                  // the VM seed carries the same values.
         }
     }
 
@@ -386,15 +387,14 @@ public actor ChatEngine {
 
     // MARK: conversation state (mutated only from the event loop / actor)
 
-    private var finals: [String] = []
-    private var volatileText = ""
-    private var lastActivity: Date
+    /// Finals/volatile/lastActivity/lastSentUtterance/lastSentFinals — moved
+    /// to NatterUtterance as `UtteranceAssembler` in PR 3.2 (plan §3). See its
+    /// type doc for why `lastActivity` moved in alongside the text state.
+    private var utteranceAssembler: UtteranceAssembler
     private var speaking = false
     private var inTurn = false
     private var turnEpoch = 0
     private var replyBuffer = ""
-    private var lastSentUtterance = ""
-    private var lastSentFinals: [String] = []
     /// Reply audio sentences fully played since the last send — the "has the
     /// user actually heard an answer" signal that bounds continuations.
     private var turnAudioFinishedCount = 0
@@ -566,7 +566,7 @@ public actor ChatEngine {
         case .micLevel, .tick, .claudeDelta, .drainMarker:
             break
         case .transcript(let text, let isFinal):
-            log("stt \(isFinal ? "FINAL" : "vol  ") [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count)] \(String(text.prefix(70)))")
+            log("stt \(isFinal ? "FINAL" : "vol  ") [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(utteranceAssembler.finals.count)] \(String(text.prefix(70)))")
         case .forceSend:
             log("key  forceSend")
         case .manualInterrupt:
@@ -696,67 +696,10 @@ public actor ChatEngine {
         }
     }
 
-    /// Tears everything down; safe to call more than once.
-    /// Lowercased alphanumerics only, so "Hello.text," and "hello text" compare equal.
-    static func dedupNormalize(_ text: String) -> String {
-        String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
-    }
-
-    /// Pure hesitation fillers, stripped before prefix comparison — the
-    /// recognizer's re-recognition of the same audio freely inserts or drops
-    /// them ("Okay, now, uh, it seems" vs "Okay, now it seems"), and a single
-    /// insertion inside the first four words defeated the exact-match
-    /// re-emission detector, welding duplicate clauses into the utterance
-    /// (audited against a real trace).
-    private static let fillerWords: Set<String> = ["uh", "um", "uhm", "erm", "er", "eh", "ah"]
-
-    static func dedupWords(_ text: String) -> [String] {
-        text.lowercased()
-            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-            .map(String.init)
-            .filter { !fillerWords.contains($0) }
-    }
-
-    /// Appends a finalized segment, treating a re-emission of the previous
-    /// segment as a replacement rather than a duplicate. A new final whose
-    /// leading words substantially match the previous segment (4+ identical
-    /// words after filler-stripping, or the whole previous segment) is the
-    /// recognizer re-delivering that audio — extended or slightly re-worded —
-    /// so it replaces the segment.
-    private func appendFinalDeduped(_ text: String) {
-        finals = Self.dedupMerge(finals, appending: text)
-    }
-
-    /// The pure half of `appendFinalDeduped`: `finals` with `text` merged in
-    /// (replacing, dropping or appending). Static so it can be pinned by a
-    /// test without an engine.
-    static func dedupMerge(_ finals: [String], appending text: String) -> [String] {
-        var finals = finals
-        guard let last = finals.last else {
-            finals.append(text)
-            return finals
-        }
-        let lastWords = Self.dedupWords(last)
-        let newWords = Self.dedupWords(text)
-        var common = 0
-        while common < lastWords.count, common < newWords.count,
-              lastWords[common] == newWords[common] {
-            common += 1
-        }
-        // 4+ identical leading words (or the whole previous segment, when it
-        // is shorter than that) means re-emitted audio, not new speech —
-        // re-recognition can diverge later in the segment ("a qu text" vs
-        // "a context"), so no requirement on how much of the segment matches.
-        let substantial = common >= 4 || (common == lastWords.count && common >= 1)
-        if substantial, newWords.count >= lastWords.count {
-            finals[finals.count - 1] = text          // extended / re-worded re-emission
-        } else if substantial || Self.dedupNormalize(last).hasSuffix(Self.dedupNormalize(text)) {
-            // shorter re-emission of audio the previous segment already covers
-        } else {
-            finals.append(text)
-        }
-        return finals
-    }
+    // dedupNormalize/fillerWords/dedupWords/dedupMerge/appendFinalDeduped moved
+    // to NatterUtterance as `UtteranceAssembler` statics/methods in PR 3.2
+    // (plan §3); call sites below use `UtteranceAssembler.dedupNormalize` or
+    // `utteranceAssembler.appendFinalDeduped`.
 
     /// Tears everything down; safe to call more than once. Returns the
     /// authoritative state — engine swaps and the termination path MUST
@@ -837,12 +780,7 @@ public actor ChatEngine {
 
     /// Recognized-but-unsent speech (finalized segments plus the volatile
     /// tail) — what an engine swap would otherwise destroy. nil when empty.
-    public var pendingSpeechText: String? {
-        var pieces = finals
-        if !volatileText.isEmpty { pieces.append(volatileText) }
-        let joined = pieces.joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        return joined.isEmpty ? nil : joined
-    }
+    public var pendingSpeechText: String? { utteranceAssembler.pendingSpeechText }
 
     /// Answers a pending tool-permission prompt. Same shape as the other
     /// control funcs: yields into the event stream, so it is delivered even
@@ -1200,11 +1138,11 @@ public actor ChatEngine {
         announcementEcho = nil
         approvalHoldCue.reset()
         thinkingCue.reset()
-        finals.removeAll()
-        volatileText = ""
+        utteranceAssembler.finals.removeAll()
+        utteranceAssembler.volatileText = ""
         replyBuffer = ""
-        lastSentUtterance = ""
-        lastSentFinals.removeAll()
+        utteranceAssembler.lastSentUtterance = ""
+        utteranceAssembler.lastSentFinals.removeAll()
         partialText = ""
         recentLevels.removeAll()
         speechLevels.removeAll()
@@ -1317,8 +1255,8 @@ public actor ChatEngine {
                 }
                 if isFinal, !speaking, let answer = PermissionVoiceAnswer.parse(text) {
                     let ask = pendingApprovals[0]
-                    finals.removeAll()
-                    volatileText = ""
+                    utteranceAssembler.finals.removeAll()
+                    utteranceAssembler.volatileText = ""
                     partialText = ""
                     resolve(ask, decision: answer.decision, via: "voice")
                     return
@@ -1328,7 +1266,7 @@ public actor ChatEngine {
             // "yeah", "okay") are the user following along, not an
             // interruption and not content — a field trace showed "Mm-hmm."
             // killing playback and then getting sent as its own turn.
-            if Self.isBackchannel(text), speaking || inTurn || isContinuation() {
+            if UtteranceAssembler.isBackchannel(text), speaking || inTurn || isContinuation() {
                 log("backchannel ignored [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)]: \(String(text.prefix(30)))")
                 return
             }
@@ -1337,9 +1275,7 @@ public actor ChatEngine {
                 // send (the recognizer lags by seconds). These are the user's
                 // words, not new input: they must never barge into or cancel
                 // a reply as if freshly spoken, and they must not strand.
-                if isFinal, !lastSentUtterance.isEmpty,
-                   Self.dedupNormalize(text).count >= 10,
-                   Self.dedupNormalize(lastSentUtterance).contains(Self.dedupNormalize(text)) {
+                if isFinal, utteranceAssembler.isGatedTailDuplicate(text) {
                     // Re-recognition of audio the send already covered.
                     log("gated tail duplicate dropped: \(String(text.prefix(40)))")
                     return
@@ -1401,52 +1337,31 @@ public actor ChatEngine {
                 // itself is already over here.
                 continueUtterance(cause: "speech \"\(String(text.suffix(24)))\"")
             }
-            // Empty volatile updates (background noise the recognizer decides
-            // isn't words) must not reset the silence timer, or a noisy room
-            // keeps postponing the send forever.
-            // Only *changed* text counts as activity — compared normalized,
-            // because some recognizer states re-emit the same volatile with
-            // punctuation/whitespace wobble at up to ~70Hz (field trace),
-            // which must not keep postponing the send forever either.
-            if !text.isEmpty, isFinal || Self.dedupNormalize(text) != Self.dedupNormalize(volatileText) {
-                lastActivity = clock.now
+            // Finals/volatile/partial accumulation moved to NatterUtterance as
+            // `UtteranceAssembler.accumulate` in PR 3.2 (plan §3) — see its
+            // doc for the "only changed text counts as activity" reasoning.
+            // Speech-sample harvesting stays here (VoiceGate territory): it
+            // fires exactly when `accumulate` just bumped `lastActivity` off
+            // a non-final change, mirroring the original single `if`.
+            let accumulation = utteranceAssembler.accumulate(
+                text: text, isFinal: isFinal, inTurn: inTurn, now: clock.now)
+            if accumulation.activityBumped, !isFinal {
                 // Growing volatile text = the recognizer heard words in the
                 // last second or so (it lags the audio). Harvest that stretch
                 // of mic levels as speech samples for threshold calibration —
                 // backfilled from the ring, because the recognizer delivers
                 // volatiles in bursts with multi-second freezes mid-speech
                 // (field trace), so a forward-looking window starves.
-                if !isFinal {
-                    speechSampleUntil = clock.now.addingTimeInterval(0.5)
-                    let cutoff = max(speechSampleWatermark, clock.now.addingTimeInterval(-1.0))
-                    for entry in recentLevels where entry.at > cutoff {
-                        speechLevels.append(entry.level)
-                    }
-                    speechSampleWatermark = clock.now
-                    if speechLevels.count > 400 { speechLevels.removeFirst(speechLevels.count - 400) }
+                speechSampleUntil = clock.now.addingTimeInterval(0.5)
+                let cutoff = max(speechSampleWatermark, clock.now.addingTimeInterval(-1.0))
+                for entry in recentLevels where entry.at > cutoff {
+                    speechLevels.append(entry.level)
                 }
+                speechSampleWatermark = clock.now
+                if speechLevels.count > 400 { speechLevels.removeFirst(speechLevels.count - 400) }
             }
-            if isFinal {
-                if !text.isEmpty {
-                    // The recognizer sometimes re-emits finals covering audio
-                    // it already finalized (speech continuing through a short
-                    // pause) — with punctuation, capitalization, and even
-                    // small word differences from re-recognition. Word-level
-                    // fuzzy matching decides whether the new final replaces
-                    // the previous segment or genuinely extends the utterance.
-                    appendFinalDeduped(text)
-                }
-                volatileText = ""
-            } else {
-                volatileText = text
-            }
-            if !inTurn {
-                // Show everything accumulated so far (finalized segments plus
-                // the in-flight volatile tail), so a long multi-sentence
-                // utterance stays visible while it's being spoken.
-                var pieces = finals
-                if !volatileText.isEmpty { pieces.append(volatileText) }
-                partialText = pieces.joined(separator: " ")
+            if let partialPreview = accumulation.partialPreview {
+                partialText = partialPreview
             }
 
         case .micLevel(let level):
@@ -1533,7 +1448,7 @@ public actor ChatEngine {
             if tickCount % 40 == 0 {
                 let vIdleStamp = lastVoiceAt == Date.distantPast ? -1 : clock.now.timeIntervalSince(lastVoiceAt)
                 let sorted = recentLevels.map(\.level).sorted()
-                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1) tIdle=\(String(format: "%.1f", clock.now.timeIntervalSince(lastActivity))) vIdle=\(String(format: "%.1f", vIdleStamp)) floor=\(fmt4(noiseFloor)) lvl50=\(fmt4(Self.percentile(sorted, 0.5))) lvl95=\(fmt4(Self.percentile(sorted, 0.95))) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) trips=\(voiceTripCount) spN=\(speechLevels.count)]")
+                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(utteranceAssembler.finals.count) vol=\(utteranceAssembler.volatileText.isEmpty ? 0 : 1) tIdle=\(String(format: "%.1f", clock.now.timeIntervalSince(utteranceAssembler.lastActivity))) vIdle=\(String(format: "%.1f", vIdleStamp)) floor=\(fmt4(noiseFloor)) lvl50=\(fmt4(Self.percentile(sorted, 0.5))) lvl95=\(fmt4(Self.percentile(sorted, 0.95))) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) trips=\(voiceTripCount) spN=\(speechLevels.count)]")
                 voiceTripCount = 0
             }
             // "Still waiting on you." Sits ABOVE the guard below on purpose:
@@ -1572,7 +1487,7 @@ public actor ChatEngine {
                     // Already settled before the close: the last final predates
                     // the press, no voice was heard after it, and no volatile
                     // is pending — nothing is still buffered in the recognizer.
-                    let preSettled = lastFinalAt <= closeAt && volatileText.isEmpty
+                    let preSettled = lastFinalAt <= closeAt && utteranceAssembler.volatileText.isEmpty
                         && lastVoiceAt <= lastFinalAt && sinceClose > 0.6
                     // Recognizer went quiet without finalizing (its output can
                     // simply stop mid-utterance, field trace): don't hold the
@@ -1606,7 +1521,7 @@ public actor ChatEngine {
             // non-speech room noise and release the send rather than hold
             // accumulated finals hostage forever. Uninformative energy
             // (never tripped, or flagged by calibration) never vetoes.
-            let textIdle = clock.now.timeIntervalSince(lastActivity)
+            let textIdle = clock.now.timeIntervalSince(utteranceAssembler.lastActivity)
             let voiceIdle = lastVoiceAt == Date.distantPast
                 ? Double.infinity : clock.now.timeIntervalSince(lastVoiceAt)
             let voiceQuiet = voiceIdle > requiredPauseSeconds()
@@ -1617,35 +1532,29 @@ public actor ChatEngine {
                 // Something is accumulated but the endpoint is holding —
                 // log why (rate-limited) so "it didn't send" is diagnosable
                 // from the trace, not guesses.
-                if !finals.isEmpty || !volatileText.isEmpty,
+                if !utteranceAssembler.finals.isEmpty || !utteranceAssembler.volatileText.isEmpty,
                    clock.now.timeIntervalSince(lastHoldLogAt) > 2.0 {
                     lastHoldLogAt = clock.now
-                    log("endpoint hold [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) fin=\(finals.count) vol=\(volatileText.isEmpty ? 0 : 1)]")
+                    log("endpoint hold [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) fin=\(utteranceAssembler.finals.count) vol=\(utteranceAssembler.volatileText.isEmpty ? 0 : 1)]")
                 }
                 return
             }
-            guard !finals.isEmpty || !volatileText.isEmpty else { return }
+            guard !utteranceAssembler.finals.isEmpty || !utteranceAssembler.volatileText.isEmpty else { return }
             let via = !energyInformative ? "textonly" : (voiceQuiet ? "both" : "overrule")
             log("endpoint fire [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(fmt4(currentVoiceThreshold()))/\(thresholdMode()) via=\(via)]")
-            if !volatileText.isEmpty {
-                // Promote the hanging volatile through the dedup gate (a raw
-                // append here welded duplicates in, per the field trace).
-                log("PROMOTE volatile at endpoint: \(String(volatileText.prefix(60)))")
-                appendFinalDeduped(volatileText)
-                volatileText = ""
+            // Promote the hanging volatile through the dedup gate (a raw
+            // append here welded duplicates in, per the field trace).
+            guard let taken = utteranceAssembler.promoteAndTake() else { return }
+            if let promoted = taken.promotedVolatile {
+                log("PROMOTE volatile at endpoint: \(String(promoted.prefix(60)))")
             }
-            guard let taken = takeUtterance() else { return }
             sendUtterance(taken.utterance, segments: taken.segments)
 
         case .forceSend:
             guard !inTurn, !speaking else { return }
             // Explicit gesture: send everything now, volatile included —
             // through the dedup gate, without waiting for finalization.
-            if !volatileText.isEmpty {
-                appendFinalDeduped(volatileText)
-                volatileText = ""
-            }
-            guard let taken = takeUtterance() else { return }
+            guard let taken = utteranceAssembler.promoteAndTake() else { return }
             sendUtterance(taken.utterance, segments: taken.segments)
 
         case .manualInterrupt:
@@ -1695,9 +1604,9 @@ public actor ChatEngine {
                     bargeIn(cause: "typed")
                 }
             }
-            volatileText = ""
-            finals.append(trimmed)
-            if let taken = takeUtterance() {
+            utteranceAssembler.volatileText = ""
+            utteranceAssembler.finals.append(trimmed)
+            if let taken = utteranceAssembler.takeUtterance() {
                 sendUtterance(taken.utterance, segments: taken.segments)
             }
 
@@ -1800,7 +1709,7 @@ public actor ChatEngine {
             // reply audio may still be synthesizing/queued, and speech that
             // resumes before any of it is heard reclaims the utterance as a
             // continuation (isContinuation gates on turnAudioFinishedCount).
-            lastActivity = clock.now
+            utteranceAssembler.lastActivity = clock.now
             cueIfSpeechFinished()
             if running, !speaking { status = .listening }
 
@@ -1877,7 +1786,7 @@ public actor ChatEngine {
                 turnAudioFinishedCount += 1
                 cueIfSpeechFinished()
             }
-            lastActivity = clock.now
+            utteranceAssembler.lastActivity = clock.now
             // Echo is only possible if the mic was actually live during
             // playback — in gated modes with the gate shut there is nothing
             // to cool down (the cooldown was erasing gated-mode speech).
@@ -1936,7 +1845,7 @@ public actor ChatEngine {
         // the gate has to reflect both that and the arming done here.
         refreshMicGate()
         // Fresh utterance boundary for the silence bookkeeping.
-        lastActivity = clock.now
+        utteranceAssembler.lastActivity = clock.now
         if running, !speaking { status = .listening }
     }
 
@@ -1956,28 +1865,12 @@ public actor ChatEngine {
     private func flushGatedSend(reason: String) {
         micClosePendingAt = nil
         log("gated flush [\(reason)]")
-        if !volatileText.isEmpty {
-            appendFinalDeduped(volatileText)
-            volatileText = ""
-        }
-        guard let taken = takeUtterance() else { return }
+        guard let taken = utteranceAssembler.promoteAndTake() else { return }
         sendUtterance(taken.utterance, segments: taken.segments)
     }
 
-    /// Short conversational acknowledgments, matched on normalized text.
-    /// Heard while a reply is playing or pending they are the user following
-    /// along — never an interruption, never message content. "no" is absent
-    /// deliberately: disagreement is a legitimate barge-in.
-    private static let backchannels: Set<String> = [
-        "mmhmm", "mmhm", "mhm", "mhmm", "hmm", "hm", "mm", "mmm", "uhhuh",
-        "uhhum", "uhuh", "aha", "ah", "ahh", "oh", "ooh", "yeah", "yep",
-        "yes", "yup", "ya", "ok", "okay", "right", "sure", "isee", "gotit",
-        "cool", "nice", "alright", "exactly", "true", "interesting", "wow",
-    ]
-
-    static func isBackchannel(_ text: String) -> Bool {
-        backchannels.contains(dedupNormalize(text))
-    }
+    // backchannels/isBackchannel moved to NatterUtterance as
+    // `UtteranceAssembler.isBackchannel` in PR 3.2 (plan §3).
 
     // MARK: end-of-speech signal calibration
 
@@ -2085,8 +1978,8 @@ public actor ChatEngine {
             pendingInterruptAcks += 1
             inTurn = false
         }
-        lastSentUtterance = ""
-        lastSentFinals.removeAll()
+        utteranceAssembler.lastSentUtterance = ""
+        utteranceAssembler.lastSentFinals.removeAll()
         markAssistantTurnComplete()
         appendNotice("[interrupted]")
         if running { status = .listening }
@@ -2101,13 +1994,13 @@ public actor ChatEngine {
     /// costs nothing to cancel; audio the user already listened to means they
     /// were answered, so their speech is a new thought.
     private func isContinuation() -> Bool {
-        !lastSentUtterance.isEmpty
+        !utteranceAssembler.lastSentUtterance.isEmpty
             && turnAudioFinishedCount == 0
             && clock.now.timeIntervalSince(turnStartedAt) < config.newThoughtSeconds
     }
 
     private func continueUtterance(cause: String) {
-        log("CONTINUE [restoring \(lastSentFinals.count) segments, turn=\(inTurn ? 1 : 0)] via=\(cause)")
+        log("CONTINUE [restoring \(utteranceAssembler.lastSentFinals.count) segments, turn=\(inTurn ? 1 : 0)] via=\(cause)")
         interruptPlayback()
         denyPendingApprovals(
             reason: "continuation", message: "Interrupted by the user.", note: "interrupted"
@@ -2120,12 +2013,9 @@ public actor ChatEngine {
         // Restore the original finalized segments (not the joined string) so
         // the recognizer's extended re-emission of the last segment still
         // matches the dedup's prefix check instead of duplicating words.
-        finals = lastSentFinals.isEmpty ? [lastSentUtterance] : lastSentFinals
         // Put the reclaimed words straight back on the preview line — waiting
         // for the next transcript event leaves a visible flicker gap.
-        partialText = lastSentUtterance
-        lastSentUtterance = ""
-        lastSentFinals.removeAll()
+        partialText = utteranceAssembler.restoreForContinuation()
         // Invisible repair: since no reply audio was heard (isContinuation
         // guarantees it), both the cancelled send's bubble AND the partial
         // reply bubble come out — the merged re-send replaces them wholesale.
@@ -2149,7 +2039,7 @@ public actor ChatEngine {
 
     private func requiredPauseSeconds() -> Double {
         guard Self.smartPauseEnabled else { return config.pauseSeconds }
-        let text = finals.joined(separator: " ").trimmingCharacters(in: .whitespaces).lowercased()
+        let text = utteranceAssembler.finals.joined(separator: " ").trimmingCharacters(in: .whitespaces).lowercased()
         guard !text.isEmpty else { return config.pauseSeconds }
         if text.hasSuffix(",") { return min(config.pauseSeconds * 3, 2.5) }
         let stripped = text.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?…"))
@@ -2170,15 +2060,8 @@ public actor ChatEngine {
         return min(config.pauseSeconds * 2, 1.8)
     }
 
-    // Only finalized text is ever sent. Volatile text is display-only: the
-    // recognizer will re-deliver that same audio as a final shortly after,
-    // so sending it would duplicate the words when a continuation merges.
-    private func takeUtterance() -> (utterance: String, segments: [String])? {
-        let segments = finals
-        let utterance = segments.joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        finals.removeAll()
-        return utterance.isEmpty ? nil : (utterance, segments)
-    }
+    // takeUtterance moved to NatterUtterance as `UtteranceAssembler.takeUtterance`
+    // in PR 3.2 (plan §3); call sites use `utteranceAssembler.takeUtterance()`.
 
     private func sendUtterance(_ utterance: String, segments: [String]) {
         log("SEND \(String(utterance.prefix(80)))")
@@ -2186,8 +2069,8 @@ public actor ChatEngine {
         inTurn = true
         turnEpoch = epoch.current()
         replyBuffer = ""
-        lastSentUtterance = utterance
-        lastSentFinals = segments
+        utteranceAssembler.lastSentUtterance = utterance
+        utteranceAssembler.lastSentFinals = segments
         turnStartedAt = clock.now
         turnSentenceCount = 0
         turnAudioFinishedCount = 0
@@ -2320,7 +2203,7 @@ public actor ChatEngine {
         }
         let line = ask.spokenAnnouncement(object: object)
         log("perm narrate \(object == nil ? "template" : "model") \(line)")
-        announcementEcho = (Self.dedupNormalize(line), clock.now.addingTimeInterval(6))
+        announcementEcho = (UtteranceAssembler.dedupNormalize(line), clock.now.addingTimeInterval(6))
         // Current epoch, NOT turnEpoch: the ask can outlive the epoch its
         // turn started in, and a stale epoch would silently drop the audio.
         // Read HERE and not when the ask arrived — the narrator's head start
@@ -2336,7 +2219,7 @@ public actor ChatEngine {
 
     private func isOwnAnnouncementEcho(_ text: String) -> Bool {
         guard let echo = announcementEcho, clock.now < echo.until else { return false }
-        let candidate = Self.dedupNormalize(text)
+        let candidate = UtteranceAssembler.dedupNormalize(text)
         return !candidate.isEmpty && echo.normalized.contains(candidate)
     }
 
