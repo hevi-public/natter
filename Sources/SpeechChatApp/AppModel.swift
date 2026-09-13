@@ -33,7 +33,10 @@ final class AppModel: ObservableObject {
     private let store: ChatStore
     /// Standing "always allow" rules and the decision history behind the
     /// settings list. Global, per tool name — see ToolPermissionStore.
-    let permissions = ToolPermissionStore()
+    /// Injectable (PR 7.6) so a test can point it at a temp file instead of
+    /// the real Application Support one; every real caller gets today's
+    /// default by leaving the `init` parameter unset.
+    let permissions: ToolPermissionStore
     /// App-level preferences — which model "Default" maps to. Published so
     /// the model pickers re-render when it changes; `preferencesStore` owns
     /// the on-disk copy.
@@ -122,8 +125,13 @@ final class AppModel: ObservableObject {
         return conversations.first { $0.id == id }
     }
 
-    init(config: ChatConfig = ChatConfig()) {
+    init(config: ChatConfig = ChatConfig(), permissions: ToolPermissionStore? = nil) {
         self.config = config
+        // `permissions: ToolPermissionStore = ToolPermissionStore()` as the
+        // parameter's own default cannot be written here: default-argument
+        // expressions are evaluated outside this init's @MainActor isolation,
+        // and `ToolPermissionStore.init` is MainActor-isolated.
+        self.permissions = permissions ?? ToolPermissionStore()
         let store = ChatStore()
         self.store = store
         let preferencesStore = PreferencesStore()
@@ -361,7 +369,13 @@ final class AppModel: ObservableObject {
     /// A closure over the store rather than over `self`: it is called from the
     /// engine's actor, and capturing the store (a `@MainActor final class`, so
     /// Sendable) keeps the hop to one `Task` that touches nothing else here.
-    private func approvalRecorder() -> @Sendable (ApprovalResolved) -> Void {
+    ///
+    /// Not `private` (PR 7.6): `AppModelApprovalRecordingTests` calls it
+    /// directly through `@testable import`, the same way the engine-level
+    /// `AlwaysAllowPersistsTests` drives `onApprovalResolved` — exercising the
+    /// wiring without standing up a live pipeline. Still unreachable from
+    /// outside this module.
+    func approvalRecorder() -> @Sendable (ApprovalResolved) -> Void {
         let store = permissions
         return { resolved in
             Task { @MainActor in
