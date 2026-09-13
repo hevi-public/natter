@@ -1,5 +1,4 @@
 import SwiftUI
-import SpeechChatCore
 
 // StatusCapsule (plan §3 PR 7.3) — moved verbatim from ChatView.swift as an
 // extension: every member here reads only `viewModel`/`micMode`, so nothing

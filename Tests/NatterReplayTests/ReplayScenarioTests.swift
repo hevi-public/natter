@@ -4,7 +4,7 @@ import NatterCues
 import NatterProtocol
 import NatterTestSupport
 import Testing
-@testable import SpeechChatCore
+@testable import NatterComposition
 
 /// Hand-written replay scenarios, each pinned by a golden decision trace.
 ///

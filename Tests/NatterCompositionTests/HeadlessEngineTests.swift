@@ -6,9 +6,10 @@ import NatterSupport
 import NatterTestSupport
 import NatterTrace
 import Testing
-@testable import SpeechChatCore
+@testable import NatterComposition
+import NatterProtocol
 
-/// The whole `ChatEngine` over null audio/STT/TTS and a scripted harness: the
+/// The whole `VoiceSession` over null audio/STT/TTS and a scripted harness: the
 /// Swift twin of `scripts/verify-typed.sh --headless`. One typed turn, and
 /// the recorder must show the same stages the probe greps for, in order.
 struct HeadlessEngineTypedTurnTests {
@@ -50,7 +51,7 @@ struct HeadlessEngineTypedTurnTests {
         )
         var config = ChatConfig()
         config.auditoryCues = false        // no NSSound in a test process
-        let engine = ChatEngine(
+        let engine = VoiceSession(
             config: config, clock: clock, tickSource: ticks,
             backends: backends, traceSinks: [sink]
         )
@@ -127,7 +128,7 @@ struct HeadlessEngineTypedTurnTests {
         )
         var config = ChatConfig()
         config.auditoryCues = false
-        let engine = ChatEngine(
+        let engine = VoiceSession(
             config: config, clock: clock, tickSource: ManualTickSource(),
             backends: backends, traceSinks: [sink]
         )

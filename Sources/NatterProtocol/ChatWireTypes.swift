@@ -3,8 +3,9 @@ import Foundation
 // MARK: - wire-level chat types (plan §3 PR 2.1)
 //
 // Moved verbatim from ChatEngine.swift (top of file, at commit 20a26be),
-// doc comments included. `SpeechChatCore` re-exports each of these as a
-// `public typealias` so existing call sites compile unchanged.
+// doc comments included. `SpeechChatCore` re-exported each of these as a
+// `public typealias` until PR 8.1 deleted that target; every call site names this
+// module now.
 // `CapabilityLevel` and `ChatStatus` gained `Codable` here (they were not
 // Codable in SpeechChatCore) to match NatterProtocol's module-wide
 // invariant — every wire value type is `Codable & Sendable`; `ChatStatus`'s

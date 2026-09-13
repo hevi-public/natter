@@ -7,7 +7,7 @@ import Foundation
 /// generation ships. (The CLI has no way to enumerate models — no subcommand,
 /// nothing in --help, and an invalid --model errors without listing valid
 /// ones — so the tiers themselves have to live here.) What an alias resolved
-/// to is read back from the session's init event; see `UISnapshot.activeModel`.
+/// to is read back from the session's init event; see `ClientViewState.activeModel`.
 enum ModelCatalog {
     struct Choice: Identifiable, Hashable {
         /// Exactly what is handed to `claude --model`.

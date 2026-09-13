@@ -39,8 +39,9 @@ public enum ChatTitler {
 
     /// Names a conversation from its opening exchange, or returns nil — claude
     /// missing, non-zero exit, timeout, or an answer that isn't a usable name.
-    /// Signature unchanged by the PR 2.3 move; `AppModel.regenerateTitle` calls
-    /// it through the `SpeechChatCore.ChatTitler` typealias.
+    /// Signature unchanged by the PR 2.3 move; `AppModel.regenerateTitle` calls it
+    /// directly since PR 8.1 deleted the `SpeechChatCore.ChatTitler` typealias with
+    /// its target.
     public static func generateTitle(userText: String, assistantText: String) async -> String? {
         await generateTitle(userText: userText, assistantText: assistantText, using: claude)
     }

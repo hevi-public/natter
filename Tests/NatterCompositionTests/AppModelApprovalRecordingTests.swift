@@ -2,12 +2,14 @@ import Foundation
 import NatterAgent
 import Testing
 @testable import SpeechChatApp
-@testable import SpeechChatCore
+import NatterApprovals
+@testable import NatterComposition
+import NatterProtocol
 
 /// PR 7.6: verifies AppModel's half of the 5.2b seam end to end — that
 /// `AppModel.approvalRecorder()` (the closure handed to every engine as
 /// `onApprovalResolved`) writes every settled ask to the REAL
-/// `ToolPermissionStore` it was constructed with, whichever `DecisionSource`
+/// `PermissionRuleStore` it was constructed with, whichever `DecisionSource`
 /// answered it, and that `AppModel.decide(_:_:)` itself never touches the
 /// store directly (the bug PR 5.2b fixed: only the card's buttons used to
 /// reach `permissions.record`, so a spoken or typed "always allow" was
@@ -18,7 +20,7 @@ import Testing
 /// `onApprovalResolved` — is already covered end to end, over a real (headless)
 /// pipeline, by `AlwaysAllowPersistsTests` in this target. This suite is
 /// AppModel's own: it drives `AppModel` directly through `@testable import`,
-/// with `ToolPermissionStore` pointed at a temp file so it never touches the
+/// with `PermissionRuleStore` pointed at a temp file so it never touches the
 /// developer's real Application Support data, and it never starts the engine
 /// (constructing one over `PipelineBackends.live` touches no hardware or
 /// process until `start()` is called — see `InProcessComposition.make`), so
@@ -29,12 +31,12 @@ struct AppModelApprovalRecordingTests {
     /// `PermissionRuleStoreTests` (NatterApprovalsTests) uses.
     @MainActor
     private func withModel(
-        _ body: @MainActor (AppModel, ToolPermissionStore) async -> Void
+        _ body: @MainActor (AppModel, PermissionRuleStore) async -> Void
     ) async {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("natter-appmodel-rules-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
-        let store = ToolPermissionStore(fileURL: url)
+        let store = PermissionRuleStore(fileURL: url)
         let model = AppModel(permissions: store)
         await body(model, store)
     }
@@ -59,7 +61,7 @@ struct AppModelApprovalRecordingTests {
     func recordsVoiceAlwaysAllow() async {
         await withModel { model, store in
             let recorder = model.approvalRecorder()
-            recorder(ApprovalResolved(ask: ask("r1", tool: "Bash"), decision: .allowAlways, source: .voice))
+            recorder(NatterApprovals.ApprovalResolved(ask: ask("r1", tool: "Bash"), decision: .allowAlways, source: .voice))
             await settle()
             #expect(store.alwaysAllowed == ["Bash"])
             #expect(store.decisions.map(\.toolName) == ["Bash"])
@@ -71,7 +73,7 @@ struct AppModelApprovalRecordingTests {
     func recordsTypedAlwaysAllow() async {
         await withModel { model, store in
             let recorder = model.approvalRecorder()
-            recorder(ApprovalResolved(ask: ask("r2", tool: "Write"), decision: .allowAlways, source: .typed))
+            recorder(NatterApprovals.ApprovalResolved(ask: ask("r2", tool: "Write"), decision: .allowAlways, source: .typed))
             await settle()
             #expect(store.alwaysAllowed == ["Write"])
         }
@@ -81,7 +83,7 @@ struct AppModelApprovalRecordingTests {
     func recordsUIAlwaysAllow() async {
         await withModel { model, store in
             let recorder = model.approvalRecorder()
-            recorder(ApprovalResolved(ask: ask("r3", tool: "Read"), decision: .allowAlways, source: .ui))
+            recorder(NatterApprovals.ApprovalResolved(ask: ask("r3", tool: "Read"), decision: .allowAlways, source: .ui))
             await settle()
             #expect(store.alwaysAllowed == ["Read"])
         }
@@ -91,8 +93,8 @@ struct AppModelApprovalRecordingTests {
     func onceAndDenyCreateNoRule() async {
         await withModel { model, store in
             let recorder = model.approvalRecorder()
-            recorder(ApprovalResolved(ask: ask("r4", tool: "Bash"), decision: .allowOnce, source: .voice))
-            recorder(ApprovalResolved(ask: ask("r5", tool: "Edit"), decision: .deny, source: .ui))
+            recorder(NatterApprovals.ApprovalResolved(ask: ask("r4", tool: "Bash"), decision: .allowOnce, source: .voice))
+            recorder(NatterApprovals.ApprovalResolved(ask: ask("r5", tool: "Edit"), decision: .deny, source: .ui))
             await settle()
             #expect(store.alwaysAllowed.isEmpty)
             #expect(store.decisions.count == 2)
@@ -103,7 +105,7 @@ struct AppModelApprovalRecordingTests {
     func recordsExactlyOnce() async {
         await withModel { model, store in
             let recorder = model.approvalRecorder()
-            recorder(ApprovalResolved(ask: ask("r6", tool: "Bash"), decision: .allowAlways, source: .voice))
+            recorder(NatterApprovals.ApprovalResolved(ask: ask("r6", tool: "Bash"), decision: .allowAlways, source: .voice))
             await settle()
             #expect(store.decisions.count == 1)
         }

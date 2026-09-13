@@ -1,0 +1,112 @@
+import Foundation
+import NatterAgent
+import NatterAudio
+import NatterClient
+import NatterSpeech
+import NatterSupport
+
+// MARK: - the host's replaceable edges (plan §3 PR 0.6)
+
+/// The one agent backend there is. A `let` rather than a fresh value per
+/// launch because it is stateless; a second `HarnessKind` picks from a table here.
+private let claudeHarnessFactory = ClaudeCLIHarnessFactory()
+
+/// Factories for the four things `VoiceSession.startPipeline` builds that need
+/// a device, a model or a process: the audio graph, the recognizer, the
+/// synthesizer and the agent harness — plus the two startup prerequisites
+/// that only exist for a live machine (the microphone TCC prompt and the
+/// local-voice venv). `.live` is today's construction, byte-for-byte in what
+/// it logs; `.headless` runs the whole session on a Mac with no microphone and
+/// no speakers (`speechtest chat --headless`), against the real `claude`.
+///
+/// Three of the four moved to `NatterClient.ClientBackends` in PR 8.1 and are
+/// reached through `client` here: they are client-side factories, and §1.2 puts them
+/// beside the client. The agent factory could not follow — it spawns a
+/// `NatterAgent.AgentHarness`, which is a SERVER concern a client module may not
+/// import — so what is left on this type is that factory plus the composition of the
+/// two halves, which is exactly what this target is for.
+///
+/// `harness` takes the whole `ChatConfig` (the launch spec is built from the
+/// per-conversation half plus the seed `resumeSessionID`); the client factories take
+/// `ClientAudioConfig`, and the forwarding accessors below hand them that half.
+///
+/// Stored properties are internal on purpose: tests (`@testable`) assemble
+/// their own mix (null audio + `ScriptedHarness`), product code picks one of
+/// the two presets — an injectable harness is not something an app-level
+/// caller should be able to swap.
+public struct PipelineBackends: Sendable {
+    /// One live agent session (PR 2.2: `NatterAgent.AgentHarness`, whose events
+    /// are `HarnessEvent` — the vocabulary the host's pump maps one to one).
+    typealias Harness = any AgentHarness
+
+    /// The three device factories and the two live-machine prerequisites
+    /// (`NatterClient.ClientBackends`).
+    var client: ClientBackends
+    var harness: @Sendable (ChatConfig) throws -> Harness
+
+    init(client: ClientBackends, harness: @escaping @Sendable (ChatConfig) throws -> Harness) {
+        self.client = client
+        self.harness = harness
+    }
+
+    /// The flat seam a test assembles its own mix through (`@testable`): null audio
+    /// and a scripted recognizer beside a `ScriptedHarness`. Kept when PR 8.1 split
+    /// the struct in two, because the one caller that mixes a client fake and an
+    /// agent fake in a single breath should not have to spell the split — and
+    /// because a test target would otherwise need an edge to NatterClient purely to
+    /// name `ClientBackends`.
+    init(
+        microphoneAuthorization: @escaping @Sendable () async throws -> Void,
+        provisionsLocalVoices: Bool,
+        speechSource: @escaping @Sendable (ClientAudioConfig) async throws -> any SpeechSource,
+        audio: @escaping @Sendable () throws -> any AudioBackend,
+        harness: @escaping @Sendable (ChatConfig) throws -> Harness,
+        synthesizer: @escaping @Sendable (ClientAudioConfig) throws -> any Synthesizer
+    ) {
+        self.init(
+            client: ClientBackends(
+                microphoneAuthorization: microphoneAuthorization,
+                provisionsLocalVoices: provisionsLocalVoices,
+                speechSource: speechSource,
+                audio: audio,
+                synthesizer: synthesizer),
+            harness: harness)
+    }
+
+    // The five accessors `startPipeline` reads, so its call sites are unchanged by
+    // the split and the per-device half is selected in one place.
+    var microphoneAuthorization: @Sendable () async throws -> Void { client.microphoneAuthorization }
+    var provisionsLocalVoices: Bool { client.provisionsLocalVoices }
+    func speechSource(_ config: ChatConfig) async throws -> any SpeechSource {
+        try await client.speechSource(config.audio)
+    }
+    func audio() throws -> any AudioBackend { try client.audio() }
+    func synthesizer(_ config: ChatConfig) throws -> any Synthesizer {
+        try client.synthesizer(config.audio)
+    }
+
+    /// Today's construction, unchanged: the `ClaudeCLIHarness` launch spec beside
+    /// `ClientBackends.live`'s devices.
+    public static let live = PipelineBackends(
+        client: .live,
+        harness: { config in
+            // The system prompt is composed HERE, by the caller, exactly as
+            // `ClaudeStream.init` composed it before PR 2.2; a `PromptLibrary`
+            // takes the job over with #52/#53 (NatterAgent module comment).
+            try claudeHarnessFactory.launch(HarnessLaunchSpec(
+                model: config.model,
+                resumeSessionID: config.resumeSessionID,
+                workspaceDirectory: config.workspaceDirectory,
+                capability: config.capability,
+                privateFolders: config.privateFolders,
+                systemPrompt: config.capability == .fullAgent
+                    ? voiceSystemPrompt + voiceCodingAddendum
+                    : voiceSystemPrompt
+            ))
+        }
+    )
+
+    /// No microphone, no speakers, no local voices — and the real `claude`.
+    /// What `scripts/verify-typed.sh --headless` runs.
+    public static let headless = PipelineBackends(client: .headless, harness: live.harness)
+}

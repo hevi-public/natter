@@ -1,5 +1,5 @@
 import SwiftUI
-import SpeechChatCore
+import NatterProtocol
 import TranscriptViewKit
 
 // The transcript (plan §3 PR 7.3) — moved from ChatView.swift as an

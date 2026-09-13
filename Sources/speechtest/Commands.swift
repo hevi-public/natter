@@ -1,5 +1,6 @@
 import Foundation
-import SpeechChatCore
+import NatterApprovals
+import NatterSupport
 
 func runTranscribe(_ args: [String]) async throws {
     let opts = Options(args)

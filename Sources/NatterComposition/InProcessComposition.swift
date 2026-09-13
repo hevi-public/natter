@@ -11,11 +11,12 @@ import NatterTrace
 // (plan §3 PR 6.4, §1.1; ADR 0003).
 //
 // Since the pivot there is a server half and a client half, and §1.2 forbids either
-// one importing the other: the only targets allowed to see both are this library and
-// the executables. So the composition lives here, as a named function rather than as
-// a static on one of the halves — `ChatEngine.make` used to be that function, and a
-// factory hanging off the façade reads as "the engine makes the pair", which is
-// backwards now: the pair is made, and the façade is one of the things in it.
+// one importing the other: the only target allowed to see both is this library, which
+// is the whole reason it exists (ADR 0012). So the composition lives here, as a named
+// function rather than as a static on one of the halves — `ChatEngine.make` used to be
+// that function, and a factory hanging off the host reads as "the engine makes the
+// pair", which is backwards: the pair is made, and the host is one of the things in
+// it. The deprecated forwarder PR 6.4 left on the host went with PR 8.1.
 //
 // It does what it always did, in the order it always did it, because every step is
 // load-bearing:
@@ -38,8 +39,8 @@ import NatterTrace
 // above it changes, which is the point of naming it now.
 
 public enum InProcessComposition {
-    /// One `SessionServer` + one `VoiceClient` + one link + one recorder, behind the
-    /// façade, with a seeded view model attached to it.
+    /// One `SessionServer` + one `VoiceClient` + one link + one recorder, inside one
+    /// `VoiceSession`, with a seeded view model attached to it.
     ///
     /// The parameters are the engine's, unchanged: `restoredTranscript` pre-populates
     /// the transcript for display (it is not re-sent to the agent),
@@ -59,14 +60,14 @@ public enum InProcessComposition {
         backends: PipelineBackends = .live,
         traceSinks: [any TraceSink]? = nil,
         cues: any CuePlayer = SystemCuePlayer(),
-        onApprovalResolved: (@Sendable (ApprovalResolved) -> Void)? = nil
-    ) -> (engine: ChatEngine, viewModel: ConversationViewModel) {
-        let viewModel = ConversationViewModel(seed: ChatEngine.seedSnapshot(
+        onApprovalResolved: (@Sendable (NatterApprovals.ApprovalResolved) -> Void)? = nil
+    ) -> (engine: VoiceSession, viewModel: ConversationViewModel) {
+        let viewModel = ConversationViewModel(seed: VoiceSession.seedSnapshot(
             restoredTranscript: restoredTranscript,
             restoredPendingSpeech: restoredPendingSpeech,
             bargeIn: config.bargeIn
         ))
-        let engine = ChatEngine(
+        let engine = VoiceSession(
             config: config,
             restoredTranscript: restoredTranscript,
             restoredPendingSpeech: restoredPendingSpeech,

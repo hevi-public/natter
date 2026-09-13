@@ -1,5 +1,4 @@
 import SwiftUI
-import SpeechChatCore
 
 // ControlsBar + TalkButton (plan §3 PR 7.3) — moved verbatim from
 // ChatView.swift as an extension: reads `viewModel`/`model`/`engine`/

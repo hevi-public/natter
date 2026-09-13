@@ -20,68 +20,57 @@ let package = Package(
     name: "speechtest",
     platforms: [.macOS(.v26)],
     targets: [
-        // Shared voice-chat pipeline: STT, TTS engines, claude session, ChatEngine.
-        // Depends on the two shared Natter* leaves since PR 0.3: the flight
-        // recorder lives in NatterTrace and its path resolution in
-        // NatterSupport.TraceConfig (the only env reader). Since PR 0.6 it
-        // also imports the three backend-protocol modules (AudioBackend,
-        // SpeechSource/Synthesizer, the provisional AgentHarness) and their
-        // Null implementations for headless runs; the live implementations
-        // stay here until Phases 1.4 / 2.2 / 4. Since PR 1.2 also NatterCues,
-        // for the `CuePlayer` ChatEngine now takes instead of calling
-        // `Earcons` directly. Since PR 2.1 also NatterProtocol directly: the
-        // wire-level chat/permission/speech types moved there, and this
-        // target re-exports each as a `public typealias`
-        // (ProtocolReexports.swift). Since PR 3.2 also NatterUtterance, for
-        // the `UtteranceAssembler` ChatEngine now holds instead of the dedup/
-        // backchannel/takeUtterance logic inline. Since PR 3.3 also
-        // NatterVoiceGate, for the `VoiceGate` holding calibration and
-        // endpointing. Since PR 5.1 also NatterApprovals: the approval
-        // phrasing, the voice-answer parser, the narrator and the rule store
-        // moved there and this target re-exports each as a `public typealias`
-        // (ApprovalsReexports.swift). Since PR 5.3 also NatterConversation: the
-        // transcript log, the turn state machine and the approval hosting moved
-        // there as `ConversationState` + `ConversationReducer`, and the engine
-        // holds the state as a value and applies the effects. Since PR 6.1 also
-        // NatterServer: the conversation value, the agent harness, the audio
-        // lease, the replay ring and the subscriber table moved into
-        // `SessionServer`, which the engine builds in `init` and calls
-        // synchronously from `handle` (ADR 0003: both halves on one executor
-        // until the network transport arrives). Since PR 6.2 also NatterClient:
-        // `UISnapshot`/`EngineViewModel` became
-        // `ClientViewState`/`ConversationViewModel` there (re-exported as
-        // typealiases in ClientReexports.swift), the view-state publication became
-        // `ViewStatePublisher`, and the audio/gate/assembler/cue/chunker half became
-        // `VoiceClient`. This target is now the one place a server object and a
-        // client object coexist — which §1.2 permits only at the app layer, and is
-        // exactly what the façade is. Since PR 6.3 that is all it is: one
-        // `SessionServer`, one `VoiceClient`, one synchronous `InProcessLink` and one
-        // `FlightRecorder`, with the conversation's source of truth for the VIEW on
-        // the client side of the link.
+        // The composition layer, and the only place a server object and a client
+        // object coexist (plan §1.2: "app: NatterApp, natter — the only places a
+        // server and a client object coexist"; §1.1's NatterApp/natter rows).
+        //
+        // It replaced `SpeechChatCore` in PR 8.1, which is the same move in two
+        // steps: the façade's typealias files and `ChatConfig`'s flat accessors were
+        // all that target still had for a caller to import, and they are gone, so
+        // what is left is `actor VoiceSession` — the host of the single event loop —
+        // plus the three things only a host can be handed (`ChatConfig`,
+        // `PipelineBackends`' harness half, `InProcessComposition.make`).
+        //
+        // Why this is a target of its own and not part of NatterClient, which plan
+        // §1.6 nominates for the host actor: the host APPLIES
+        // `[ConversationEffect]` and `[ApprovalEffect]` as well as `[ClientEffect]`,
+        // so it names the server's effect vocabulary in three exhaustive switches.
+        // A client module may not import NatterConversation or NatterApprovals
+        // (§1.2), so the host is a both-halves module by construction — see ADR 0012.
+        // Only the executables and their test targets may depend on it.
+        //
+        // Swift 6 with warnings as errors, like every other `Natter*` target: the
+        // move off `.v5` is the Swift 6 ratchet reaching the last ~1,000 lines of
+        // the old monolith (ADR 0004).
         // Edges listed in architecture/modules.json.
         .target(
-            name: "SpeechChatCore",
+            name: "NatterComposition",
             dependencies: [
-                "NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues",
-                "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals",
-                "NatterConversation", "NatterServer", "NatterClient",
+                "NatterSupport", "NatterProtocol", "NatterTrace",
+                "NatterAgent", "NatterApprovals", "NatterConversation", "NatterServer",
+                "NatterClient", "NatterCues", "NatterSpeech",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v5)
+                .swiftLanguageMode(.v6),
+                .treatAllWarnings(as: .error),
             ]
         ),
         // Command-line interface (speechtest voices/speak/transcribe/listen/chat).
         // NatterSpeech added in PR 4.1 (plan §3 Phase 4): ModernSTT.swift,
         // ClassicSTT.swift and TTS.swift call `makeTranscriber`,
         // `ensureMicrophoneAuthorization`, `bestFemaleVoice`, `renderToFile`
-        // and `LocalTTS.speak` directly — all moved out of SpeechChatCore,
-        // which had no re-export mechanism for bare functions (only
-        // `public typealias` for types; see ProtocolReexports.swift/
-        // AgentReexports.swift) that would not also have meant duplicating
-        // each one as a forwarding shim.
+        // and `LocalTTS.speak` directly. Since PR 8.1 the rest of what this
+        // target used to reach through `SpeechChatCore`'s typealias files is
+        // imported from the module that declares it — NatterProtocol for the wire
+        // types, NatterApprovals for the rule store and the narration preview,
+        // NatterSupport for `CLIError`, NatterComposition for `VoiceSession` and
+        // `ChatConfig`.
         .executableTarget(
             name: "speechtest",
-            dependencies: ["SpeechChatCore", "NatterSpeech"],
+            dependencies: [
+                "NatterComposition", "NatterProtocol", "NatterApprovals", "NatterSupport",
+                "NatterSpeech",
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ],
@@ -135,10 +124,18 @@ let package = Package(
         // are wrappers over `JSONFileStore<T>`, and the persisted conversation
         // record itself (`Conversation`, `TitleSource`,
         // `ConversationConfigRecord`) lives there.
+        // Since PR 8.1 the façade's typealias files are gone, so each type is
+        // imported from the module that declares it: NatterProtocol (the wire
+        // types), NatterClient (`ClientViewState`, `ConversationViewModel`,
+        // `ClientAudioConfig`, `EngineLifecycleCoordinator`), NatterApprovals
+        // (`PermissionRuleStore`, `ApprovalResolved`), NatterAgent (`ChatTitler`)
+        // and NatterComposition (`VoiceSession`, `ChatConfig`, `EngineFinalState`,
+        // `InProcessComposition`).
         .executableTarget(
             name: "SpeechChatApp",
             dependencies: [
-                "SpeechChatCore", "NatterSpeech", "NatterPersistence", "TranscriptViewKit",
+                "NatterComposition", "NatterProtocol", "NatterClient", "NatterApprovals",
+                "NatterAgent", "NatterSpeech", "NatterPersistence", "TranscriptViewKit",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
@@ -419,8 +416,8 @@ let package = Package(
         .testTarget(
             name: "NatterReplayTests",
             dependencies: [
-                "SpeechChatCore", "NatterTestSupport", "NatterSupport", "NatterTrace",
-                "NatterProtocol", "NatterAgent", "NatterCues",
+                "NatterComposition", "NatterTestSupport", "NatterSupport", "NatterTrace",
+                "NatterProtocol", "NatterAgent", "NatterApprovals", "NatterCues",
             ],
             // Not resources: a golden is read (and, with NATTER_UPDATE_GOLDENS,
             // written) through `#filePath` in the source tree, so a copy in
@@ -431,17 +428,25 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
-        // Since PR 0.6 also the backend-protocol modules and the trace/support
-        // leaves, to build a whole ChatEngine over null backends + a
-        // ScriptedHarness and read its recorder (modules.json testExtra).
-        // `resources:` dropped in PR 5.1: narration-cases.json was the only
-        // fixture this target had, and it moved to NatterApprovalsTests with
+        // The composition layer's own tests, `NatterCharacterizationTests` until PR
+        // 8.1 renamed the target with the module it is about (plan 8.1: "kept as
+        // `NatterCompositionTests` importing `NatterComposition`"). What it holds is
+        // what a characterization target was always for and still is the only place
+        // to assert: a whole `VoiceSession` over null backends and a
+        // `ScriptedHarness`, read through its recorder — the three approval channels
+        // persisting a standing rule (5.2b), the spoken-answer authority rule (ADR
+        // 0010 §3), a headless turn end to end, and `AppModel`'s half of the same.
+        // `SpeechChatApp` is still a dependency for the last of those, and remains
+        // the one test target allowed to depend on an executable (modules.json
+        // testExtra). `resources:` dropped in PR 5.1: narration-cases.json was the
+        // only fixture this target had, and it moved to NatterApprovalsTests with
         // NarrationTests.swift.
         .testTarget(
-            name: "NatterCharacterizationTests",
+            name: "NatterCompositionTests",
             dependencies: [
-                "SpeechChatCore", "SpeechChatApp", "NatterTestSupport",
-                "NatterAudio", "NatterSpeech", "NatterAgent", "NatterTrace", "NatterSupport",
+                "NatterComposition", "SpeechChatApp", "NatterTestSupport",
+                "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals",
+                "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

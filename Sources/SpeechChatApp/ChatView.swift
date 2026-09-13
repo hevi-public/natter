@@ -1,6 +1,8 @@
 import AppKit
 import SwiftUI
-import SpeechChatCore
+import NatterClient
+import NatterComposition
+import NatterProtocol
 import UniformTypeIdentifiers
 
 /// The chat detail view: title header, transcript, pending-approval card,
@@ -20,8 +22,8 @@ struct ChatView: View {
     @EnvironmentObject var model: AppModel
     /// Observed render state. The engine itself is held un-observed below,
     /// only for its (synchronous, nonisolated-after-step-2) control calls.
-    @ObservedObject var viewModel: EngineViewModel
-    let engine: ChatEngine
+    @ObservedObject var viewModel: ConversationViewModel
+    let engine: VoiceSession
 
     @State var draftText = ""
     @State var showingSettings = false

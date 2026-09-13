@@ -7,14 +7,16 @@ import NatterTestSupport
 import NatterTrace
 import Synchronization
 import Testing
-@testable import SpeechChatCore
+import NatterApprovals
+@testable import NatterComposition
+import NatterProtocol
 
 /// The security test written deliberately RED in Phase 0.1 and parked with
 /// `.disabled`, now green (PR 5.2b).
 ///
-/// The bug it recorded: `ChatEngine.resolve` only grew the engine's in-memory
+/// The bug it recorded: `VoiceSession.resolve` only grew the engine's in-memory
 /// `alwaysAllowed` set. Persistence happened one layer up, in `AppModel.decide`
-/// → `ToolPermissionStore.record`, and ONLY the approval card's buttons went
+/// → `PermissionRuleStore.record`, and ONLY the approval card's buttons went
 /// through `decide`. So "always allow" said out loud, or typed, was forgotten at
 /// the next launch and the tool prompted again — and nothing in the trace said
 /// why, because the in-session set made it look like it had worked.
@@ -30,18 +32,18 @@ struct AlwaysAllowPersistsTests {
     /// here is "an allowAlways becomes a standing rule". The real store's own
     /// file round trip is `PermissionRuleStoreTests` in NatterApprovalsTests.
     private final class RecordingRuleStore: @unchecked Sendable {
-        private let state = Mutex<(resolved: [ApprovalResolved], rules: Set<String>)>(([], []))
+        private let state = Mutex<(resolved: [NatterApprovals.ApprovalResolved], rules: Set<String>)>(([], []))
 
         /// Exactly the shape `AppModel.approvalRecorder()` and the CLI's
-        /// `ChatEngine.make(onApprovalResolved:)` closure have.
-        func record(_ resolved: ApprovalResolved) {
+        /// `VoiceSession.make(onApprovalResolved:)` closure have.
+        func record(_ resolved: NatterApprovals.ApprovalResolved) {
             state.withLock {
                 $0.resolved.append(resolved)
                 if resolved.decision == .allowAlways { $0.rules.insert(resolved.ask.toolName) }
             }
         }
 
-        var resolved: [ApprovalResolved] { state.withLock { $0.resolved } }
+        var resolved: [NatterApprovals.ApprovalResolved] { state.withLock { $0.resolved } }
         var rules: Set<String> { state.withLock { $0.rules } }
     }
 
@@ -59,7 +61,7 @@ struct AlwaysAllowPersistsTests {
     /// `source` is what the answer arrives as; `answer` is how it is delivered.
     private func runAnswer(
         source: DecisionSource,
-        deliver: @escaping (ChatEngine, ScriptedSpeechSource) async -> Void
+        deliver: @escaping (VoiceSession, ScriptedSpeechSource) async -> Void
     ) async throws -> (store: RecordingRuleStore, harness: ScriptedHarness, lines: [String]) {
         let clock = ManualClock()
         let sink = InMemorySink()
@@ -81,7 +83,7 @@ struct AlwaysAllowPersistsTests {
         // arriving right after the announcement is not dropped by a cooldown the
         // ManualClock would never run out.
         config.echoCancellation = true
-        let engine = ChatEngine(
+        let engine = VoiceSession(
             config: config, clock: clock, tickSource: ManualTickSource(),
             backends: backends, traceSinks: [sink],
             onApprovalResolved: { [store] resolved in store.record(resolved) }
@@ -125,7 +127,7 @@ struct AlwaysAllowPersistsTests {
     }
 
     /// The typed path had exactly the same bug and for exactly the same reason:
-    /// `ChatEngine` resolved it with `via: "typed"` and nothing below
+    /// `VoiceSession` resolved it with `via: "typed"` and nothing below
     /// `AppModel.decide` wrote to the store. One seam fixes both.
     @Test("always-allow answered by typed text persists", .tags(.security))
     func alwaysAllowByTypedTextPersists() async throws {
@@ -171,7 +173,7 @@ struct AlwaysAllowPersistsTests {
         var config = ChatConfig()
         config.auditoryCues = false
         config.echoCancellation = true
-        let engine = ChatEngine(
+        let engine = VoiceSession(
             config: config, clock: clock, tickSource: ManualTickSource(),
             backends: backends, traceSinks: [sink],
             onApprovalResolved: { [store] resolved in store.record(resolved) }

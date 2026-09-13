@@ -1,6 +1,8 @@
 import NatterSpeech
 import SwiftUI
-import SpeechChatCore
+import NatterApprovals
+import NatterComposition
+import NatterProtocol
 
 /// A form over a local draft of `ChatConfig`. Nothing is applied to the
 /// running engine until the user taps Apply, which hands the draft back to
@@ -14,7 +16,7 @@ struct SettingsSheet: View {
     @State private var draftDefaultModel: String
     /// Tool-permission rules are NOT part of the ChatConfig draft: they are
     /// global and take effect immediately, with no Apply and no engine swap.
-    @ObservedObject var permissions: ToolPermissionStore
+    @ObservedObject var permissions: PermissionRuleStore
 
     /// What the selected chat's session reported it is actually running —
     /// read-only, and nil until that chat has started one.
@@ -27,7 +29,7 @@ struct SettingsSheet: View {
         config: ChatConfig,
         defaultModel: String,
         activeModel: String?,
-        permissions: ToolPermissionStore,
+        permissions: PermissionRuleStore,
         onRevoke: @escaping (String) -> Void,
         onApply: @escaping (ChatConfig, String) -> Void
     ) {

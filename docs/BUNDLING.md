@@ -52,7 +52,7 @@ no-ops inside the bundle.
 
 The setup deliberately does **not** live in `make-app.sh`: whoever receives
 the bundle never runs that script, so a build-time install would leave every
-copy but the developer's broken. `VenvSetup` (SpeechChatCore) does it at
+copy but the developer's broken. `VenvSetup` (NatterSpeech, since PR 4.1) does it at
 runtime instead, the first time a conversation starts on a local voice:
 
 1. `LocalTTS.findPython()` finds nothing → the engine reports

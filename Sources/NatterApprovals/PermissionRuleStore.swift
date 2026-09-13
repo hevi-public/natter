@@ -144,7 +144,7 @@ public final class PermissionRuleStore: ObservableObject {
     }
 }
 
-/// The name this type carried while it lived in `SpeechChatCore`, kept so
-/// `AppModel`, `SettingsSheet` and the CLI compile unchanged through the move.
-/// Dropped when `SpeechChatCore` goes (plan §3, 8.1).
-public typealias ToolPermissionStore = PermissionRuleStore
+// `public typealias ToolPermissionStore = PermissionRuleStore` — the name this type
+// carried while it lived in `SpeechChatCore` — was dropped with that target in PR
+// 8.1, as PR 5.1 said it would be. `AppModel`, `SettingsSheet` and the CLI name the
+// store directly now.

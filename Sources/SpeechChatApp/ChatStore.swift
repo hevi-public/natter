@@ -2,7 +2,9 @@ import Foundation
 import NatterPersistence
 import NatterSpeech
 import NatterSupport
-import SpeechChatCore
+import NatterClient
+import NatterComposition
+import NatterProtocol
 
 // `Conversation`, `TitleSource`, `ConversationConfigRecord` and the single-file
 // `ChatStore` itself moved into NatterPersistence in PR 7.4b (plan §1.4). They

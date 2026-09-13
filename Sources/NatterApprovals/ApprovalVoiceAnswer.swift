@@ -23,10 +23,10 @@ import NatterSupport
 // NatterProtocol, next to the type it produces.
 
 /// The name this type has carried in this module since PR 5.1, kept so every call
-/// site here, in `SpeechChatCore` and in the tests compiles unchanged.
+/// site here and in the tests compiles unchanged.
 /// Declaration: `NatterSupport/ApprovalVoiceAnswer.swift`.
 public typealias ApprovalVoiceAnswer = NatterSupport.ApprovalVoiceAnswer
 
-/// The name it carried while it lived in `SpeechChatCore`. Dropped when
-/// `SpeechChatCore` goes (plan §3, 8.1).
-public typealias PermissionVoiceAnswer = NatterSupport.ApprovalVoiceAnswer
+// `public typealias PermissionVoiceAnswer` — the name it carried while it lived in
+// `SpeechChatCore` — was dropped with that target in PR 8.1, as PR 5.1 said it would
+// be. Nothing outside this module had named it since 6.3.

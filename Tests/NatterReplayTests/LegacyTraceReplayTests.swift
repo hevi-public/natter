@@ -2,7 +2,6 @@ import Foundation
 import NatterTestSupport
 import NatterTrace
 import Testing
-@testable import SpeechChatCore
 
 /// The two committed field traces in `docs/traces/`, converted into replay
 /// scripts and run through today's engine (plan §3 PR 3.1; the plan's

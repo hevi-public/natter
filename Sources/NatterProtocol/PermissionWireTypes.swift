@@ -4,8 +4,8 @@ import NatterSupport
 // MARK: - wire-level permission types (plan §3 PR 2.1)
 //
 // Moved from SpeechChatCore/ToolPermission.swift at commit 20a26be, doc
-// comments included. `SpeechChatCore` re-exports both as `public typealias`es
-// (ProtocolReexports.swift).
+// comments included. `SpeechChatCore` re-exported both as `public typealias`es
+// until PR 8.1 deleted that target; every call site names this module now.
 
 /// What the user decided about a pending ask.
 public enum PermissionDecision: String, Sendable, Codable, Equatable {
@@ -54,10 +54,10 @@ extension ApprovalVoiceAnswer {
 ///
 /// The stored-property half only: the phrasing/risk/parse methods
 /// (`friendlyName`, `spokenAnnouncement`, `restrictionArguments`, and their
-/// private helpers) stay in SpeechChatCore as `extension PermissionAsk` —
-/// they move here in turn once NatterApprovals exists (PR 5.1). `Codable`
-/// added here to match NatterProtocol's module-wide invariant (it was not
-/// Codable in SpeechChatCore).
+/// private helpers) are an `extension PermissionAsk` in NatterApprovals since PR
+/// 5.1 — see `ApprovalPhrasing.swift` there for why they kept this spelling rather
+/// than moving onto a namespace. `Codable` added here to match NatterProtocol's
+/// module-wide invariant (it was not Codable in SpeechChatCore).
 public struct PermissionAsk: Identifiable, Sendable, Equatable, Codable {
     /// The control-request id the response must echo back.
     public let requestID: String

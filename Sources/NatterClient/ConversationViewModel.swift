@@ -11,7 +11,7 @@ import NatterSupport
 // What changed: the name, `UISnapshot` → `ClientViewState`, and four members
 // that were `internal` became `public` because the thing that drives them is now
 // in another module (`attach`, `apply`, `ApplySource`, `diagnostics`).
-// `SpeechChatCore` keeps `public typealias EngineViewModel =
+// `SpeechChatCore` kept `public typealias EngineViewModel =
 // ConversationViewModel`.
 //
 // What did NOT change, and must not: the assignment ORDER in `apply` (H4), the
@@ -105,7 +105,7 @@ public final class ConversationViewModel: ObservableObject {
         lastAppliedSeq = seed.seq
     }
 
-    /// Called once by ChatEngine.make(). Starts the MainActor pump. The pump
+    /// Called once by `InProcessComposition.make()`. Starts the MainActor pump. The pump
     /// holds the STREAM, not the engine and not the VM (weak). Two
     /// independent shutdown paths, BOTH required:
     /// (1) the engine's `deinit` calls `snapshotOut.finish()` — the runtime

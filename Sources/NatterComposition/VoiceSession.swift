@@ -15,168 +15,7 @@ import NatterUtterance
 import NatterVoiceGate
 import Speech
 
-// MARK: - public contract types (see docs/ChatEngineAPI.md)
-
-/// What one conversation runs with, as the CLI and the app still spell it.
-///
-/// ## A composition, since PR 7.4b (ADR 0011, plan §1.4 and §5)
-///
-/// It held the device and the conversation in one struct until PR 7.4b: TTS
-/// engine, voice, locale, pause and new-thought seconds, AEC, barge-in and mic
-/// mode describe the MACHINE; model, capability, workspace and private folders
-/// describe the CONVERSATION. Once there are several clients (ADR 0001) "which
-/// voice" is a property of the device holding audio and "which model in which
-/// workspace" is a property of the conversation every client is looking at, so
-/// the two are now separate types with separate homes and separate files on disk:
-///
-///  - `conversation` — `NatterProtocol.ConversationConfig`, on the wire,
-///    persisted with the conversation;
-///  - `audio` — `NatterClient.ClientAudioConfig`, never on the wire, persisted
-///    once per device in `preferences.json`.
-///
-/// What is left directly on this type is the two SEED-ONLY fields, which are
-/// config at neither level and leave entirely when the façade dies (plan 8.1):
-/// `resumeSessionID` becomes a server-held record on the conversation and
-/// `alwaysAllowedTools` becomes server policy in the rule store.
-///
-/// The flat accessors below forward to whichever half owns each field, so every
-/// call site that says `config.micMode` — CLI flag parsing, `AppModel`,
-/// `SettingsSheet`'s `$draft.micMode` bindings — compiles and behaves unchanged.
-/// They are computed rather than stored on purpose: a stored copy beside the two
-/// halves would be a third place a value can live, which is the `ChatConfig` /
-/// `ConversationConfigSnapshot` drift this PR exists to end.
-///
-/// `Equatable` since PR 7.4b, which is what let `AppModel.apply` stop comparing
-/// two throwaway `ConversationConfigSnapshot`s to decide whether the engine needs
-/// rebuilding.
-public struct ChatConfig: Sendable, Equatable {
-    /// The per-conversation half: model, capability, workspace, private folders,
-    /// prompt overrides.
-    public var conversation: ConversationConfig
-    /// The per-device half: engine, voice, locale, mic mode, timings, AEC,
-    /// barge-in, cues.
-    public var audio: ClientAudioConfig
-    /// Resume an existing agent session. Seed only, and not config: the
-    /// conversation's own `claudeSessionID` is the canonical source, and
-    /// `AppModel` fills this in from the authoritative final state at every
-    /// construction site.
-    public var resumeSessionID: String?
-    /// Tools the user has already chosen "always allow" for. Seed only — the
-    /// engine keeps its own copy and grows it during the session; the rule store
-    /// owns persistence (see `PermissionRuleStore`). Deliberately NOT persisted
-    /// with the conversation, so a stale record cannot resurrect a rule the user
-    /// has since revoked.
-    public var alwaysAllowedTools: Set<String>
-
-    public init(
-        conversation: ConversationConfig = ConversationConfig(),
-        audio: ClientAudioConfig = ClientAudioConfig(),
-        resumeSessionID: String? = nil,
-        alwaysAllowedTools: Set<String> = []
-    ) {
-        self.conversation = conversation
-        self.audio = audio
-        self.resumeSessionID = resumeSessionID
-        self.alwaysAllowedTools = alwaysAllowedTools
-    }
-
-    // MARK: - the flat surface the call sites use
-
-    /// Which synthesis backend speaks (PR 4.4: was a bare String).
-    public var ttsEngine: TTSEngine {
-        get { audio.ttsEngine }
-        set { audio.ttsEngine = newValue }
-    }
-    /// Engine-specific voice name.
-    public var ttsVoice: String? {
-        get { audio.ttsVoice }
-        set { audio.ttsVoice = newValue }
-    }
-    /// STT locale; nil = current.
-    public var localeID: String? {
-        get { audio.localeID }
-        set { audio.localeID = newValue }
-    }
-    /// Open mic / push-to-talk / toggle.
-    public var micMode: MicMode {
-        get { audio.micMode }
-        set { audio.micMode = newValue }
-    }
-    /// Silence that ends an utterance.
-    public var pauseSeconds: Double {
-        get { audio.pauseSeconds }
-        set { audio.pauseSeconds = newValue }
-    }
-    /// Continuation window after a send.
-    public var newThoughtSeconds: Double {
-        get { audio.newThoughtSeconds }
-        set { audio.newThoughtSeconds = newValue }
-    }
-    /// Voice processing on the input node.
-    public var echoCancellation: Bool {
-        get { audio.echoCancellation }
-        set { audio.echoCancellation = newValue }
-    }
-    /// May the MIC interrupt the assistant.
-    public var bargeIn: BargeInMode {
-        get { audio.bargeIn }
-        set { audio.bargeIn = newValue }
-    }
-    /// Soft sounds for the conversation states.
-    public var auditoryCues: Bool {
-        get { audio.auditoryCues }
-        set { audio.auditoryCues = newValue }
-    }
-    /// Model alias or exact id; nil = the caller's default (CLI: no `--model`
-    /// flag; app: the configured default).
-    public var model: String? {
-        get { conversation.model }
-        set { conversation.model = newValue }
-    }
-    /// Pins the agent subprocess cwd.
-    public var workspaceDirectory: String? {
-        get { conversation.workspaceDirectory }
-        set { conversation.workspaceDirectory = newValue }
-    }
-    /// How far the agent may reach.
-    public var capability: CapabilityLevel {
-        get { conversation.capability }
-        set { conversation.capability = newValue }
-    }
-    /// Folders the session may never read, at any capability level. Enforced via
-    /// permission deny rules (Read tool) and, for the full-agent level,
-    /// additionally via the OS sandbox's denyRead (shell commands).
-    public var privateFolders: [String] {
-        get { conversation.privateFolders }
-        set { conversation.privateFolders = newValue }
-    }
-    /// #52/#53 placeholder; always nil today.
-    public var promptOverrides: PromptOverrides? {
-        get { conversation.promptOverrides }
-        set { conversation.promptOverrides = newValue }
-    }
-
-    /// Declaration: `NatterProtocol.ConversationConfig.defaultPrivateFolders`.
-    /// Kept spelled on this type because `SettingsSheet`'s "Reset to defaults"
-    /// and the characterization tests name it here.
-    public static let defaultPrivateFolders = ConversationConfig.defaultPrivateFolders
-
-    /// "Has a setting the user can edit changed?" — the two halves, ignoring the
-    /// two seed-only fields. Exactly the scope `ConversationConfigSnapshot`
-    /// equality had when `AppModel.apply` used it to decide whether an Apply
-    /// needs an engine rebuild; a `resumeSessionID` differing between a draft and
-    /// the live config is not a settings change and must not restart a session.
-    public func sameSettings(as other: ChatConfig) -> Bool {
-        conversation == other.conversation && audio == other.audio
-    }
-}
-
-// `MicMode`, `BargeInMode`, `CapabilityLevel`, `ChatStatus` and `ChatTurn`
-// moved to NatterProtocol in PR 2.1 (plan §3); re-exported below as
-// `public typealias`es (ProtocolReexports.swift) so every call site in this
-// file, and in speechtest/SpeechChatApp, compiles unchanged.
-
-// MARK: - engine
+// MARK: - the host of the event loop
 
 /// The voice-conversation pipeline as one observable object:
 ///   mic → SpeechAnalyzer → claude (stream-json) → sentence-chunked TTS → speakers
@@ -189,9 +28,19 @@ public struct ChatConfig: Sendable, Equatable {
 ///
 /// All state changes flow through one event stream consumed by a single loop
 /// on this actor (cooperative pool); the MainActor only ever sees coalesced
-/// UISnapshot values — no shared mutable state across tasks.
+/// ClientViewState values — no shared mutable state across tasks.
 ///
-/// ## A façade, since PR 6.3 (plan §3 Phase 6.3, ADR 0003)
+/// ## The HOST, since PR 8.1 (plan §3 Phase 8.1, §1.6, ADR 0003, ADR 0012)
+///
+/// It was `ChatEngine` — the whole pipeline until 6.2, a façade over the two halves
+/// from 6.3 — and 8.1 deleted the façade: the typealias files that made
+/// `SpeechChatCore` something to import are gone, the target with them, and what is
+/// left is this, named for what it is. Plan §1.6 calls it `actor VoiceClient` and
+/// puts it in NatterClient; it is `actor VoiceSession` in NatterComposition instead,
+/// for the reason ADR 0012 records — the three effect appliers below switch over
+/// `ConversationEffect` and `ApprovalEffect`, which are two SERVER modules'
+/// vocabularies, so the host is a both-halves module by construction and
+/// `NatterClient.VoiceClient` stays the name of the client half it owns.
 ///
 /// Inside it there are four things and no conversation state of its own:
 ///
@@ -204,18 +53,18 @@ public struct ChatConfig: Sendable, Equatable {
 ///  - one `FlightRecorder` both halves write through (`.log` effects), so the trace
 ///    is one file with one epoch and monotone stamps.
 ///
-/// What is left in this type is what only a host can do: own the event loop, own
-/// the recorder, apply the effect lists in order, and run the one unstructured thing
-/// in the design (the approval narrator's 0.8 s race). Both halves are confined to
-/// this actor's executor — direct calls, no awaits — which is what keeps `handle`
-/// and `stop()` await-free (G2/G3) through the PR that is hardest to verify.
-/// Separate executors arrive with the network transport, and `stop()` becomes async
-/// then, as its own decision.
+/// What is in this type is what only a host can do: own the event loop, own the
+/// recorder, apply the effect lists in order, and run the one unstructured thing in
+/// the design (the approval narrator's 0.8 s race). Both halves are confined to this
+/// actor's executor — direct calls, no awaits — which is what keeps `handle` and
+/// `stop()` await-free (G2/G3). Separate executors arrive with the network transport,
+/// and `stop()` becomes async then, as its own decision (ADR 0012).
 ///
-/// The public surface is unchanged: `make`, `start`/`beginStart`/`stop`, the
-/// nonisolated control funcs, `snapshots`, `latestSnapshot`, `status`,
-/// `pendingSpeechText`, `setBargeIn`, `decidePermission`, `sendText`, `noteExternal`.
-public actor ChatEngine {
+/// The surface is what it was, minus the deprecated `make` 6.4 replaced with
+/// `InProcessComposition.make`: `start`/`beginStart`/`stop`, the nonisolated control
+/// funcs, `snapshots`, `latestSnapshot`, `status`, `pendingSpeechText`, `setBargeIn`,
+/// `decidePermission`, `sendText`, `noteExternal`.
+public actor VoiceSession {
     /// Composed, not stored, since PR 6.3: this client's own lifecycle phase plus
     /// whether it is speaking plus the conversation's phase off the wire. §1.3 ("`status`
     /// is composed client-side from `stateCore.phase` + local audio facts"); the table
@@ -248,7 +97,7 @@ public actor ChatEngine {
     /// stays here, because only the host knows an event has been fully handled.
     private let publisher: ViewStatePublisher
     /// The in-process link, both directions, synchronous (ADR 0003: "both sides are
-    /// confined to the façade's executor — direct calls, no awaits").
+    /// confined to the host's executor — direct calls, no awaits").
     ///
     /// Every envelope still passes through the JSON codec, which is the whole reason
     /// `InProcessLink` shipped before any socket: a type that is not wire-safe fails
@@ -293,9 +142,9 @@ public actor ChatEngine {
     /// `PermissionRuleStore.record`, so a rule said out loud lived for one
     /// session and the tool prompted again at the next launch.
     ///
-    /// A `nonisolated let` callback and NOT a field on `UISnapshot`: snapshots
+    /// A `nonisolated let` callback and NOT a field on `ClientViewState`: snapshots
     /// coalesce, and the view model's rescue drain deliberately applies only the
-    /// newest frame (H2/H8, `EngineViewModel.drainLatest`). Two decisions close
+    /// newest frame (H2/H8, `ConversationViewModel.drainLatest`). Two decisions close
     /// together — parallel tool calls, or a decision landing while the MainActor
     /// is in one of the freezes the whole rescue path exists for — would lose
     /// one, and the thing lost would be a persisted rule: silently, which is the
@@ -304,7 +153,7 @@ public actor ChatEngine {
     /// Called synchronously from inside `handle`, so it must not block and must
     /// not await; the app's implementation hops to the MainActor with a `Task`,
     /// exactly as `viewModel.diagnostics` does in the other direction.
-    private nonisolated let onApprovalResolved: (@Sendable (ApprovalResolved) -> Void)?
+    private nonisolated let onApprovalResolved: (@Sendable (NatterApprovals.ApprovalResolved) -> Void)?
     /// Paraphrases a tool argument into words the announcement can speak. On
     /// device, so a file path or a file's contents never leaves the machine
     /// to become a sentence.
@@ -326,8 +175,8 @@ public actor ChatEngine {
     // Both handles are copied out of the publisher at construction so they stay
     // `nonisolated let`s of Sendable values: `make()` hands them to the view model
     // from the MainActor, and the rescue box is read from the view's event monitor.
-    public nonisolated let snapshots: AsyncStream<UISnapshot>
-    nonisolated let latestSnapshot: LockedBox<UISnapshot?>
+    public nonisolated let snapshots: AsyncStream<ClientViewState>
+    nonisolated let latestSnapshot: LockedBox<ClientViewState?>
 
     private let config: ChatConfig
     private let clock: any EngineClock
@@ -365,7 +214,7 @@ public actor ChatEngine {
                 backends: PipelineBackends = .live,
                 traceSinks: [any TraceSink]? = nil,
                 cues: any CuePlayer = SystemCuePlayer(),
-                onApprovalResolved: (@Sendable (ApprovalResolved) -> Void)? = nil) {
+                onApprovalResolved: (@Sendable (NatterApprovals.ApprovalResolved) -> Void)? = nil) {
         self.onApprovalResolved = onApprovalResolved
         self.config = config
         self.clock = clock
@@ -435,9 +284,9 @@ public actor ChatEngine {
         restoredTranscript: [ChatTurn],
         restoredPendingSpeech: String?,
         bargeIn: BargeInMode = .full
-    ) -> UISnapshot {
+    ) -> ClientViewState {
         let pending = normalizePending(restoredPendingSpeech)
-        return UISnapshot(
+        return ClientViewState(
             status: .idle,
             transcript: normalizeRestored(restoredTranscript),
             transcriptRevision: 0,
@@ -451,40 +300,6 @@ public actor ChatEngine {
             pendingSpeechText: pending,
             seq: 0,                    // first real emission is 1 (see apply's seq guard)
             emittedAt: Date()
-        )
-    }
-
-    /// Deprecated forwarder to `InProcessComposition.make(...)`, which is where the
-    /// pair is built since PR 6.4 (plan §3 Phase 6).
-    ///
-    /// The façade is one of the things in the composition now, so a factory hanging
-    /// off it reads backwards — and the thing being composed is a server, a client and
-    /// a link, not "an engine". Kept one release, as the plan asks, so a caller is not
-    /// broken by the rename; it goes with `SpeechChatCore` at 8.1.
-    @available(*, deprecated, renamed: "InProcessComposition.make",
-               message: "Build the pair through InProcessComposition.make(...) — plan §3 PR 6.4.")
-    @MainActor
-    public static func make(
-        config: ChatConfig,
-        restoredTranscript: [ChatTurn] = [],
-        restoredPendingSpeech: String? = nil,
-        clock: any EngineClock = SystemClock(),
-        tickSource: any TickSource = ThreadTickSource(),
-        backends: PipelineBackends = .live,
-        traceSinks: [any TraceSink]? = nil,
-        cues: any CuePlayer = SystemCuePlayer(),
-        onApprovalResolved: (@Sendable (ApprovalResolved) -> Void)? = nil
-    ) -> (engine: ChatEngine, viewModel: EngineViewModel) {
-        InProcessComposition.make(
-            config: config,
-            restoredTranscript: restoredTranscript,
-            restoredPendingSpeech: restoredPendingSpeech,
-            clock: clock,
-            tickSource: tickSource,
-            backends: backends,
-            traceSinks: traceSinks,
-            cues: cues,
-            onApprovalResolved: onApprovalResolved
         )
     }
 
@@ -1282,8 +1097,8 @@ public actor ChatEngine {
     /// off the wire; `status` composes the conversation's phase with the audio ones.
     /// The server's `TranscriptLog` is still the authority on the SERVER side — what
     /// is gone is its second life as the view's source.
-    private func makeSnapshot(seq: UInt64) -> UISnapshot {
-        UISnapshot(
+    private func makeSnapshot(seq: UInt64) -> ClientViewState {
+        ClientViewState(
             status: status,
             transcript: client.transcript,
             transcriptRevision: client.transcriptRevision,
@@ -1452,8 +1267,8 @@ public actor ChatEngine {
     // endpoint and gated-flush decisions, `speak`, `voice(for:)`,
     // `interruptPlayback` and both cue schedulers' appliers all moved into
     // `NatterClient.VoiceClient` (plan §1.4). What is left here is the
-    // orchestration that needs BOTH halves, which is what 6.3 removes by making
-    // this type a façade.
+    // orchestration that needs BOTH halves — which is the whole of what a host
+    // does, and the reason this type is in the composition layer (ADR 0012).
 
     /// The "your turn" cue. `endOfSpeechCuePending` still lives in
     /// `ConversationState` (it is reset by the send, which is the conversation's),

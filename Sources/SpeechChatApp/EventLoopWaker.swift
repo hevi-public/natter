@@ -23,7 +23,7 @@ import Foundation
 /// ("app waker: posted=… received=… cgEscalations=…") via onStats.
 ///
 /// SECOND ROLE (round 12): these events are also the CARRIER for the UI
-/// rescue path. ChatView's monitor calls `EngineViewModel.drainLatest()` on
+/// rescue path. ChatView's monitor calls `ConversationViewModel.drainLatest()` on
 /// every one of them (see ChatView.installKeyMonitor), so the transcript
 /// mirror advances from runloop event dispatch while the VM's queued-job pump
 /// is starved. The waker is therefore load-bearing for display, not just an

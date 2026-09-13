@@ -107,7 +107,7 @@ scaled() { awk -v v="$1" -v s="$SCALE" 'BEGIN{printf "%.2f", v*s}'; }
 # escalation needs. Compressed by SCALE so it fits in a bearable run.
 echo "=== ladder: long think, timings scaled x$SCALE ==="
 export SPEECHCHAT_THINK_CUE_SCALE=$SCALE
-run 45 "Using the Read tool, read Sources/SpeechChatCore/Earcons.swift, then scripts/verify-session.sh, then Package.swift, then say done."
+run 45 "Using the Read tool, read Sources/NatterCues/Earcons.swift, then scripts/verify-session.sh, then Package.swift, then say done."
 unset SPEECHCHAT_THINK_CUE_SCALE
 
 echo

@@ -89,7 +89,7 @@ public protocol AudioBackend: AnyObject, Sendable {
 
 /// The push-to-talk gate is what the tap reads (ChatEngineAPI.md 8b). Declared
 /// here, in the module that owns `MicGateReading`, since PR 6.2: it used to be in
-/// SpeechChatCore next to the `installMicTap` call, and that call is
+/// `SpeechChatCore` next to the `installMicTap` call, and that call is
 /// `NatterClient.VoiceClient`'s now — a client module may not declare a
 /// conformance on another module's behalf.
 extension GateFlag: MicGateReading {}

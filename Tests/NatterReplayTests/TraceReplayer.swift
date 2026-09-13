@@ -7,9 +7,9 @@ import NatterSpeech
 import NatterSupport
 import NatterTestSupport
 import NatterTrace
-@testable import SpeechChatCore
+@testable import NatterComposition
 
-/// Runs a `ReplayScript` through a real `ChatEngine` and hands back the
+/// Runs a `ReplayScript` through a real `VoiceSession` and hands back the
 /// decisions it made (plan §3 PR 3.1).
 ///
 /// Everything outside the engine is a fake under the script's control: the
@@ -31,7 +31,7 @@ import NatterTrace
 ///    through detached forwarding pumps, so `emit` returning would otherwise
 ///    say nothing about when the event arrives. `UptakeChannel` makes `emit`
 ///    return only after the pump has forwarded it.
-/// 3. **`ChatEngine.drain()`**, after every input: one sentinel event through
+/// 3. **`VoiceSession.drain()`**, after every input: one sentinel event through
 ///    the same stream, awaited. When it returns, everything delivered before it
 ///    has been handled — so advancing the clock cannot race a pending decision.
 /// 4. **The synthesis gate.** The TTS pipeline's two stages are detached tasks,
@@ -72,7 +72,7 @@ final class TraceReplayer {
     /// synthesis, so `play start` cannot be stamped before the script says it may
     /// (PR 5.0 — see the type's `gated:` note).
     let synthesizer = ScriptedSynthesizer(gated: true)
-    let engine: ChatEngine
+    let engine: VoiceSession
     let config: ChatConfig
     private let origin: Date
     /// Working cues played by the time of the last `stopWorking()`, so the
@@ -125,7 +125,7 @@ final class TraceReplayer {
         let harness = self.harness
         let audio = self.audio
         let synthesizer = self.synthesizer
-        engine = ChatEngine(
+        engine = VoiceSession(
             config: config,
             clock: clock,
             tickSource: ticks,

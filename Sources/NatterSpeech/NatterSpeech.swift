@@ -21,9 +21,9 @@
 /// in from SpeechChatCore in PR 4.1, alongside `STT.swift`, `AppleTTS.swift`,
 /// `LocalTTS.swift`, `VenvSetup.swift`, `SentenceChunker.swift` and
 /// `SpeechType.swift` (the `voice(engine:conversationVoice:)` extension and
-/// `SpeechRequest`) — the pipeline's remaining audio-facing seam still in the
-/// legacy target is `PipelineBackends.live`/`.headless` themselves, which
-/// wire these into `ChatEngine.startPipeline`.
+/// `SpeechRequest`). What wires them into a session is
+/// `NatterClient.ClientBackends.live`/`.headless` since PR 8.1 — the client half of
+/// what used to be `SpeechChatCore.PipelineBackends`.
 public enum NatterSpeechModule {
     public static let version = 1
 }

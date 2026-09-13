@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import NatterSpeech
 import Speech
-import SpeechChatCore
+import NatterSupport
 
 // MARK: - SpeechAnalyzer / SpeechTranscriber (macOS 26+)
 //

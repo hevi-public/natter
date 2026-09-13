@@ -1,9 +1,13 @@
 import Foundation
 import Combine
 import NatterPersistence
-import SpeechChatCore
+import NatterAgent
+import NatterApprovals
+import NatterClient
+import NatterComposition
+import NatterProtocol
 
-/// Owns the conversation list and the single live `ChatEngine` for whichever
+/// Owns the conversation list and the single live `VoiceSession` for whichever
 /// conversation is currently selected. Switching selection stops the old
 /// engine and creates a new one, resuming the claude session (if any) and
 /// pre-populating the transcript from what was persisted.
@@ -11,11 +15,11 @@ import SpeechChatCore
 final class AppModel: ObservableObject {
     @Published private(set) var conversations: [Conversation] = []
     @Published private(set) var selectedConversationID: UUID?
-    @Published private(set) var engine: ChatEngine?
+    @Published private(set) var engine: VoiceSession?
     /// The engine's MainActor mirror — the only thing views observe. Always
     /// assigned in the same synchronous stretch as `engine`; the pair must
     /// never be updated independently. (G8)
-    @Published private(set) var viewModel: EngineViewModel?
+    @Published private(set) var viewModel: ConversationViewModel?
 
     /// True while a chat-name field holds focus (a sidebar row, or the
     /// in-chat title header). Purely a UI signal — the only such state on
@@ -34,16 +38,18 @@ final class AppModel: ObservableObject {
     /// half is always overridden from `preferences` by `effectiveConfig` and
     /// `engineConfig(for:base:)`, and survives as the seed of last resort for the
     /// first launch (`init`) and for a test that constructs an `AppModel` with a
-    /// config of its own. It goes with the rest of the façade at plan 8.1.
+    /// config of its own. PR 8.1 expected it to go with the façade and it did not:
+    /// `ChatConfig` is a real composition type (NatterComposition), not a re-export,
+    /// and this property is still what seeds the first engine of a launch.
     @Published private(set) var config: ChatConfig
 
     private let store: ChatStore
     /// Standing "always allow" rules and the decision history behind the
-    /// settings list. Global, per tool name — see ToolPermissionStore.
+    /// settings list. Global, per tool name — see PermissionRuleStore.
     /// Injectable (PR 7.6) so a test can point it at a temp file instead of
     /// the real Application Support one; every real caller gets today's
     /// default by leaving the `init` parameter unset.
-    let permissions: ToolPermissionStore
+    let permissions: PermissionRuleStore
     /// App-level preferences — which model "Default" maps to. Published so
     /// the model pickers re-render when it changes; `preferencesStore` owns
     /// the on-disk copy.
@@ -59,7 +65,7 @@ final class AppModel: ObservableObject {
     /// snapshot mirror on each waker event) — do NOT delete until the freeze
     /// family is cured at the OS level.
     private let waker = EventLoopWaker()
-    /// Mic mode of the config the live engine was built with (ChatEngine
+    /// Mic mode of the config the live engine was built with (VoiceSession
     /// doesn't expose its config).
     private(set) var currentMicMode: MicMode = .open
 
@@ -74,7 +80,7 @@ final class AppModel: ObservableObject {
     /// Extracted in PR 7.1 — everything below delegates to it and supplies the
     /// app-shaped halves (which record a final state settles into, how a
     /// replacement engine is built) as closures.
-    private let lifecycle = EngineLifecycleCoordinator<ChatEngine>()
+    private let lifecycle = EngineLifecycleCoordinator<VoiceSession>()
 
     /// Chats with a titler running right now. Published because the views
     /// show a "Naming…" placeholder while it is: without one, clearing a name
@@ -141,13 +147,13 @@ final class AppModel: ObservableObject {
         return conversations.first { $0.id == id }
     }
 
-    init(config: ChatConfig = ChatConfig(), permissions: ToolPermissionStore? = nil) {
+    init(config: ChatConfig = ChatConfig(), permissions: PermissionRuleStore? = nil) {
         self.config = config
-        // `permissions: ToolPermissionStore = ToolPermissionStore()` as the
+        // `permissions: PermissionRuleStore = PermissionRuleStore()` as the
         // parameter's own default cannot be written here: default-argument
         // expressions are evaluated outside this init's @MainActor isolation,
-        // and `ToolPermissionStore.init` is MainActor-isolated.
-        self.permissions = permissions ?? ToolPermissionStore()
+        // and `PermissionRuleStore.init` is MainActor-isolated.
+        self.permissions = permissions ?? PermissionRuleStore()
         let store = ChatStore.atDefaultLocation()
         self.store = store
         let preferencesStore = PreferencesStore()
@@ -444,7 +450,7 @@ final class AppModel: ObservableObject {
     /// `AlwaysAllowPersistsTests` drives `onApprovalResolved` — exercising the
     /// wiring without standing up a live pipeline. Still unreachable from
     /// outside this module.
-    func approvalRecorder() -> @Sendable (ApprovalResolved) -> Void {
+    func approvalRecorder() -> @Sendable (NatterApprovals.ApprovalResolved) -> Void {
         let store = permissions
         return { resolved in
             Task { @MainActor in

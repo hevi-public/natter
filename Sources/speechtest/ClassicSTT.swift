@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import NatterSpeech
 import Speech
-import SpeechChatCore
+import NatterSupport
 
 // MARK: - authorization
 // `ensureMicrophoneAuthorization` lives in NatterSpeech (moved from

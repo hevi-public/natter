@@ -30,9 +30,13 @@ mic ─ AVAudioEngine (voice processing / AEC, device-change recovery)
   claude sessions, Liquid Glass design, live partial line, quick controls
   (barge-in / mic mode / model / capability / workspace), settings sheet,
   auditory cues (session / turn / tool-approval families).
-- **`SpeechChatCore`** — shared engine library behind both, governed by
-  [ChatEngineAPI.md](ChatEngineAPI.md) (the contract that let parallel
-  workflow agents build against each other without drift).
+- **`NatterComposition`** — the composition layer behind both since PR 8.1, which
+  is what is left of `SpeechChatCore`: `actor VoiceSession` (the host of the event
+  loop), `ChatConfig`, the agent-backend factory and `InProcessComposition.make`.
+  Everything else it used to hold lives in the fourteen `Natter*` modules
+  (`architecture/modules.json` is the map). `ChatEngineAPI.md` was the contract that
+  let parallel workflow agents build against each other without drift; the public
+  surface it describes is `VoiceSession`'s now.
 
 ### Security model (all enforced below the model, all adversarially tested)
 

@@ -3,8 +3,8 @@ import Foundation
 /// Splits a streaming reply into speakable sentences, and strips the markup
 /// a TTS engine would otherwise read out loud. Moved from
 /// SpeechChatCore/Support.swift in PR 4.1 (plan §3 Phase 4), verbatim, as a
-/// namespace instead of two bare free functions — the shape `ChatEngine`
-/// (SpeechChatCore) now calls across the module boundary.
+/// namespace instead of two bare free functions — the shape the reply chunker in
+/// `NatterClient.VoiceClient` calls across the module boundary.
 public enum SentenceChunker {
     /// Removes complete sentences from the front of the buffer and returns them.
     /// A sentence ends at . ! ? followed by whitespace (so "3.5" survives), or at

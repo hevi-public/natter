@@ -1,7 +1,9 @@
 import Foundation
 import NatterPersistence
 import NatterSupport
-import SpeechChatCore
+import NatterApprovals
+import NatterClient
+import NatterComposition
 
 /// App-level preferences that belong to no single conversation.
 struct AppPreferences: Codable, Equatable, Sendable {

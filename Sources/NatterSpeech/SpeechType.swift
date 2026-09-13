@@ -2,9 +2,9 @@ import AVFoundation
 import Foundation
 import NatterProtocol
 
-// `SpeechType` (the bare enum) lives in NatterProtocol (PR 2.1, plan §3);
-// SpeechChatCore re-exports it as a `public typealias`
-// (ProtocolReexports.swift). `voice(engine:conversationVoice:)` moved here in
+// `SpeechType` (the bare enum) lives in NatterProtocol (PR 2.1, plan §3), and
+// `SpeechChatCore` re-exported it until PR 8.1 deleted that
+// target. `voice(engine:conversationVoice:)` moved here in
 // PR 4.1 (plan §3 Phase 4) — it was a cross-module extension in SpeechChatCore
 // because it imported `LocalTTS`, which NatterProtocol may not depend on;
 // now `LocalTTS` lives in this same module, so the reason for the split

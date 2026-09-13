@@ -15,7 +15,7 @@ import NatterSupport
 /// of torch/mlx already on disk is not downloaded a second time.
 ///
 /// Moved from SpeechChatCore/VenvSetup.swift in PR 4.1 (plan §3 Phase 4),
-/// verbatim; `ChatEngine.ensureLocalVoicesInstalled` (SpeechChatCore) is now
+/// verbatim; `VoiceSession.ensureLocalVoicesInstalled` (NatterComposition) is now
 /// this module's one cross-module caller (`findToolchain`/`Toolchain` made
 /// `public` for it — everything else here already was).
 public enum VenvSetup {

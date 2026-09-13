@@ -1,5 +1,17 @@
 # ChatEngine API contract
 
+> **Renamed out from under this document on 2026-09-13 (PR 8.1).** `ChatEngine` is
+> `NatterComposition.VoiceSession` and the `SpeechChatCore` target no longer exists;
+> `UISnapshot`/`EngineViewModel` are `NatterClient.ClientViewState`/
+> `ConversationViewModel`. The public surface described below is otherwise unchanged
+> apart from the deprecated `make` forwarder, which PR 6.4 replaced with
+> `InProcessComposition.make` and 8.1 deleted. Read every `ChatEngine` below as
+> `VoiceSession` and every `SpeechChatCore` as "whichever module declares it"
+> (`architecture/modules.json` is the map). Plan §3 PR 8.4 converts this document
+> into invariant cards and archives it; it is left as written until then rather than
+> half-rewritten, because a contract document half-way through a rename is worse than
+> one with a dated correction on top.
+
 `SpeechChatCore` exposes the voice-conversation pipeline as one actor, mirrored
 onto the MainActor for display, so the CLI and the SwiftUI app share identical
 behavior. This document is the agreed contract — both the core implementation

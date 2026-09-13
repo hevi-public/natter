@@ -3,7 +3,10 @@ import NatterPersistence
 import NatterSpeech
 import Testing
 @testable import SpeechChatApp
-@testable import SpeechChatCore
+import NatterApprovals
+import NatterClient
+@testable import NatterComposition
+import NatterProtocol
 
 /// Pins the app-side pure functions that touch persisted data: `ModelCatalog`,
 /// and the mapping between a persisted `ConversationConfigRecord` and a

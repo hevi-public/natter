@@ -7,7 +7,7 @@ import NatterProtocol
 // through the coalescing stream plus the `latestViewState` rescue box"; §B.7 is
 // the field-by-field mapping).
 //
-// Only the NAME changed. `SpeechChatCore` keeps `public typealias UISnapshot =
+// Only the NAME changed. `SpeechChatCore` kept `public typealias UISnapshot =
 // ClientViewState` (ClientReexports.swift) so `SpeechChatApp`, `speechtest` and
 // the characterization tests compile unchanged.
 //

@@ -1,10 +1,13 @@
 import Combine
 import Foundation
 import NatterSpeech
-import SpeechChatCore
+import NatterApprovals
+import NatterComposition
+import NatterProtocol
+import NatterSupport
 
 /// Interruptible voice conversation with a persistent, streaming Claude
-/// session. The whole pipeline lives in `SpeechChatCore.ChatEngine`; this
+/// session. The whole pipeline lives in `NatterComposition.VoiceSession`; this
 /// command is a thin terminal renderer over its published state, plus
 /// raw-mode key handling (Space = send now, Return/q = quit).
 func runChat(_ args: [String]) async throws {
@@ -80,7 +83,7 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
     var config = configIn
     // Same standing rules the app honors — a tool the user chose "always
     // allow" for does not re-prompt here either.
-    let permissions = ToolPermissionStore()
+    let permissions = PermissionRuleStore()
     config.alwaysAllowedTools = permissions.alwaysAllowed
     // Every settled ask is recorded here, whichever channel answered it — a
     // spoken "always allow", a typed one, or the y/a/n keys below. Before PR
@@ -267,7 +270,7 @@ private func approvalDecision(forKey key: String) -> PermissionDecision? {
 
 // MARK: - terminal renderer
 
-/// Diff-renders `ChatEngine.transcript` / `partialText` into the same output
+/// Diff-renders `VoiceSession.transcript` / `partialText` into the same output
 /// the pre-refactor CLI produced: a `you:` line and a streaming `claude:` line
 /// per turn, `[tool…]` markers inline, `[interrupted]`/`[continuing]` notices
 /// on their own lines, and a \r-rewritten partial line while listening.

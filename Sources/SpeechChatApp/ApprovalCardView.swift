@@ -1,5 +1,5 @@
 import SwiftUI
-import SpeechChatCore
+import NatterProtocol
 
 /// The pending tool-permission ask, pinned above the status row (plan §3 PR
 /// 7.3 — moved verbatim from `ChatView.approvalCard(_:queued:)`, now its own

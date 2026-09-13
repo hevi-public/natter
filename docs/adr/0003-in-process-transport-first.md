@@ -26,4 +26,5 @@ Define the transport as three protocols (`ClientTransport`, `ServerConnection`, 
 - `InProcessLink` is small (~80 lines) and is also the test transport with `drop/delay/disconnect` in `NatterTestSupport`, which is what makes replay-from-cursor and snapshot-fallback testable without sockets.
 - Protocol golden fixtures (one JSON file per message case) are committed from Phase 2, so any wire change is a visible diff in the PR.
 - A future `natterd` is `NatterServer` plus a listener; nothing is re-cut.
+- *Noted 2026-09-13, PR 8.1:* the façade is gone and the executor rule is unchanged — the host is `NatterComposition.VoiceSession`, both halves are still confined to its executor, and the link is still the synchronous hand-off 6.3 made it. ADR 0012 records why the host is in a composition target rather than in NatterClient, and what this ADR's "separate executors arrive with the network transport" will actually move.
 - Open risk carried forward (plan §6): approval announcement latency across `approvalRequested`/`approvalPhrased` must be confirmed identical in-process with the narrator on and off.

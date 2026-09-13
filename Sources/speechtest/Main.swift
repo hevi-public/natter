@@ -1,5 +1,4 @@
 import Foundation
-import SpeechChatCore
 
 @main
 struct SpeechTest {

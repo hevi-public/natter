@@ -7,7 +7,9 @@ import NatterTestSupport
 import NatterTrace
 import Synchronization
 import Testing
-@testable import SpeechChatCore
+import NatterApprovals
+@testable import NatterComposition
+import NatterProtocol
 
 /// ADR 0010 §3 through the whole engine: a spoken answer reaches the server as a
 /// decision that names its channel, and is REFUSED when this client does not hold the
@@ -27,9 +29,9 @@ import Testing
 /// flat (`natter-architecture.md`, 2026-08-31).
 struct SpokenAnswerAuthorityTests {
     private final class RecordingRuleStore: @unchecked Sendable {
-        private let state = Mutex<[ApprovalResolved]>([])
-        func record(_ resolved: ApprovalResolved) { state.withLock { $0.append(resolved) } }
-        var resolved: [ApprovalResolved] { state.withLock { $0 } }
+        private let state = Mutex<[NatterApprovals.ApprovalResolved]>([])
+        func record(_ resolved: NatterApprovals.ApprovalResolved) { state.withLock { $0.append(resolved) } }
+        var resolved: [NatterApprovals.ApprovalResolved] { state.withLock { $0 } }
     }
 
     private func lines(_ sink: InMemorySink) -> [String] {
@@ -44,7 +46,7 @@ struct SpokenAnswerAuthorityTests {
     }
 
     private struct Fixture {
-        let engine: ChatEngine
+        let engine: VoiceSession
         let speech: ScriptedSpeechSource
         let harness: ScriptedHarness
         let sink: InMemorySink
@@ -71,7 +73,7 @@ struct SpokenAnswerAuthorityTests {
         // arriving straight after the announcement is not dropped by a cooldown a
         // ManualClock would never run out of.
         config.echoCancellation = true
-        let engine = ChatEngine(
+        let engine = VoiceSession(
             config: config, clock: ManualClock(), tickSource: ManualTickSource(),
             backends: backends, traceSinks: [sink],
             onApprovalResolved: { [store] resolved in store.record(resolved) }

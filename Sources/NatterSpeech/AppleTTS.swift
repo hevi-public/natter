@@ -127,7 +127,7 @@ public func renderToFile(_ utterance: AVSpeechUtterance, url: URL) async throws 
 
 /// `appleGenerateWav` behind the `Synthesizer` protocol. Nothing to shut down:
 /// the system synthesizer is not a process of ours. `public` (and its `init`)
-/// since `PipelineBackends.live` (SpeechChatCore) constructs it by name.
+/// since `ClientBackends.live` (NatterClient, since PR 8.1) constructs it by name.
 public final class AppleSynthesizer: Synthesizer {
     public init() {}
 

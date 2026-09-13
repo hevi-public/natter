@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import NatterSpeech
-import SpeechChatCore
+import NatterSupport
 
 // MARK: - voices
 // `LocalTTS`, `bestFemaleVoice` and `renderToFile` live in NatterSpeech

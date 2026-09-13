@@ -8,8 +8,9 @@ import NatterProtocol
 //     race-free single call, both layers reported. It needs nothing but a
 //     `PermissionAsk`.
 //   - `run(toolName:inputJSON:)`, which turns a `can_use_tool` input object
-//     into that ask, stayed an `extension ApprovalNarrationPreview` in
-//     `SpeechChatCore` (ApprovalsReexports.swift): it reads Claude's wire
+//     into that ask, stayed an `extension ApprovalNarrationPreview` in the
+//     composition layer (`NatterComposition/ApprovalNarrationCLI.swift` since PR
+//     8.1, `SpeechChatCore/ApprovalsReexports.swift` before it): it reads Claude's wire
 //     format through `NatterAgent.ClaudePermissionRequest`, and NatterApprovals
 //     must not import NatterAgent (both are server modules; plan §1.2 allows
 //     each only the three shared leaves). `speechtest narrate` calls the same

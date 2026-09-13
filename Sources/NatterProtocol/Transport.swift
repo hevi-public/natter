@@ -79,7 +79,7 @@ public struct WireCodec: Sendable {
 public enum InProcessLink {
     /// A connected pair with no listener, for a host that wires both ends itself
     /// — which is what the in-process app is (ADR 0003: one `SessionServer`, one
-    /// `VoiceClient`, one link, all on the façade's executor).
+    /// `VoiceClient`, one link, all on the host's executor).
     public static func pair(
         codec: WireCodec = .json
     ) -> (client: InProcessClientTransport, server: InProcessServerConnection) {
@@ -136,7 +136,7 @@ public enum InProcessLink {
 ///
 /// Lock-protected rather than executor-trusting (`LockedBox`, the same choice as
 /// `ChatEngine.eventBox`): the server fans out through a `@Sendable` closure and a
-/// queue that assumed its caller was the façade's executor would be a comment
+/// queue that assumed its caller was the host's executor would be a comment
 /// instead of a guarantee.
 public final class SynchronousInProcessLink: Sendable {
     private let codec: WireCodec

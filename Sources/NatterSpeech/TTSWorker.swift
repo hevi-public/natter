@@ -10,7 +10,7 @@ import NatterSupport
 ///
 /// Moved from SpeechChatCore/TTSWorker.swift in PR 4.1 (plan §3 Phase 4),
 /// verbatim; `public` (and its `init`) since `PipelineBackends.live`
-/// (SpeechChatCore) constructs it by name. `CLIError` was the SpeechChatCore
+/// (`NatterClient.ClientBackends` since PR 8.1) constructs it by name. `CLIError` was the SpeechChatCore
 /// re-export of `NatterSupport.CLIError`; now the real thing.
 ///
 /// `@unchecked Sendable`: this is the budgeted NatterSpeech escape hatch (ADR

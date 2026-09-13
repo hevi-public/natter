@@ -26,7 +26,7 @@
 /// `LegacyTraceParser` (`docs/traces/*.log` → a script) and `GoldenFile`.
 /// `TraceReplayer` — the part that builds a `ChatEngine` — deliberately lives
 /// in `Tests/NatterReplayTests` instead: it needs `@testable import
-/// SpeechChatCore` for the internal `PipelineBackends` seam and the engine's
+/// NatterComposition` for the internal `PipelineBackends` seam and the host's
 /// `drain()`, and this library must not depend on the legacy monolith, or
 /// every Natter* test target would link it.
 public enum NatterTestSupportModule {

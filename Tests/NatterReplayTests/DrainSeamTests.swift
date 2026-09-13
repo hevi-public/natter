@@ -1,9 +1,10 @@
 import Foundation
 import NatterTestSupport
 import Testing
-@testable import SpeechChatCore
+import NatterApprovals
+@testable import NatterComposition
 
-/// `ChatEngine.drain()` — the one seam PR 3.1 added to the engine. Pinned
+/// `VoiceSession.drain()` — the one seam PR 3.1 added to the engine. Pinned
 /// directly, because every golden in this target rests on it: if it returned
 /// early, a scenario would still "pass" while pinning a trace with whatever
 /// ordering the scheduler happened to produce.

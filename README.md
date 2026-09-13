@@ -200,7 +200,7 @@ Eyes-free — phone in a pocket, walking around the flat — the sound set *is* 
 interface and the screen is the fallback. So silence has to mean exactly one
 thing: nothing is happening and it's your turn. Every state you can be blocked
 by has its own cue, and they are only ever designed relative to each other
-(`Sources/SpeechChatCore/Earcons.swift`). Turn the lot off with **Auditory
+(`Sources/NatterCues/Earcons.swift`). Turn the lot off with **Auditory
 cues** in settings.
 
 | | cue | sound | means |
