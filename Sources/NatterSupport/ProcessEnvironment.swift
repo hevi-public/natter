@@ -9,24 +9,47 @@ import Foundation
 /// inherits our environment, and the PATH it inherits decides which `node`
 /// and which `claude` it finds — see the install-shadowing incident recorded
 /// in `NatterAgent/ClaudeCLIHarness.swift` (moved there in PR 2.2).
+///
+/// Every rule about the shape of that environment is a pure function of a
+/// dictionary (`prepending(_:toPATHIn:)`, `searchPath(in:)`), with a live-read
+/// wrapper beside it — `TraceConfig.fromEnvironment(_:)` / `fromProcessEnvironment()`
+/// split the same way and for the same reason. The live read is not a testable
+/// input: this process's environment changes under its own tests (PR 5.0
+/// measured it, `TraceReplayer` sets `SPEECHCHAT_NO_NARRATOR` once per process),
+/// so a test that reads it twice and compares the two reads fails whenever the
+/// write lands in between — 1 run in 30, by measurement.
 public enum ProcessEnvironment {
     /// This process's environment, as handed to a child process.
     public static var inherited: [String: String] {
         ProcessInfo.processInfo.environment
     }
 
-    /// `inherited` with `directory` first on PATH, so a child that shells out
+    /// `environment` with `directory` first on PATH, so a child that shells out
     /// to a sibling tool finds the one next to the executable we chose rather
-    /// than whatever PATH happened to resolve first.
-    public static func inherited(prependingToPATH directory: String) -> [String: String] {
-        var environment = inherited
+    /// than whatever PATH happened to resolve first. Pure: the whole rule, with
+    /// no read of anything.
+    public static func prepending(
+        _ directory: String, toPATHIn environment: [String: String]
+    ) -> [String: String] {
+        var environment = environment
         environment["PATH"] = directory + ":" + (environment["PATH"] ?? "")
         return environment
     }
 
-    /// PATH split into directories in search order; empty when PATH is unset.
+    /// `inherited`, run through `prepending(_:toPATHIn:)`.
+    public static func inherited(prependingToPATH directory: String) -> [String: String] {
+        prepending(directory, toPATHIn: inherited)
+    }
+
+    /// `environment`'s PATH split into directories in search order; empty when
+    /// PATH is unset.
+    public static func searchPath(in environment: [String: String]) -> [String] {
+        (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+    }
+
+    /// The inherited PATH, in search order.
     public static var searchPath: [String] {
-        (inherited["PATH"] ?? "").split(separator: ":").map(String.init)
+        searchPath(in: inherited)
     }
 
     // MARK: - NatterApprovals seams (PR 5.1)

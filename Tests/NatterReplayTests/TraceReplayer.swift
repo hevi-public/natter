@@ -34,14 +34,21 @@ import NatterTrace
 /// 3. **`ChatEngine.drain()`**, after every input: one sentinel event through
 ///    the same stream, awaited. When it returns, everything delivered before it
 ///    has been handled — so advancing the clock cannot race a pending decision.
+/// 4. **The synthesis gate.** The TTS pipeline's two stages are detached tasks,
+///    so the three mechanisms above say nothing about when a sentence reaches
+///    `play`. `ScriptedSynthesizer(gated: true)` parks each sentence until the
+///    script's `.playbackStarted` releases it, which is what makes `play start`
+///    land at the stamp the script chose rather than at whichever earlier input
+///    the pumps happened to overtake (PR 5.0; that race was the larger half of
+///    the ~5% suite flake).
 ///
 /// The one effect none of those covers is `.spokenEnd`: the playback pump
 /// yields it AFTER `ScriptedAudioBackend.play` returns, where no fake can
-/// observe it. For that, and for `.spokenStart` (yielded just before `play`),
-/// the replayer waits on the recorder line the engine writes when it HANDLES
-/// the event — `play start` / `play end`. That wait spins on `Task.yield()`
-/// before it ever sleeps, and a timeout is a test failure naming what it was
-/// waiting for, never a silent pass.
+/// observe it. For that the replayer waits on the recorder line the engine
+/// writes when it HANDLES the event — `play end`, one per observed release, so
+/// the expectation can only name lines that are already on their way. That wait
+/// spins on `Task.yield()` before it ever sleeps, and a timeout is a test
+/// failure naming what it was waiting for, never a silent pass.
 final class TraceReplayer {
     /// Anything a script cannot be driven to do. Always a test failure: a
     /// replay that quietly skipped an input would pin the wrong behaviour.
@@ -61,7 +68,10 @@ final class TraceReplayer {
     let speech = ScriptedSpeechSource()
     let harness = ReplayHarness()
     let audio = ScriptedAudioBackend()
-    let synthesizer = ScriptedSynthesizer()
+    /// Gated: the script's `.playbackStarted` is what lets a sentence through
+    /// synthesis, so `play start` cannot be stamped before the script says it may
+    /// (PR 5.0 — see the type's `gated:` note).
+    let synthesizer = ScriptedSynthesizer(gated: true)
     let engine: ChatEngine
     let config: ChatConfig
     private let origin: Date
@@ -147,6 +157,11 @@ final class TraceReplayer {
             try await deliver(input)
         }
         let final = await engine.stop()
+        // After the stop, so the epoch has already moved and a sentence the
+        // script never played is dropped by the playback pump rather than
+        // reaching `play`: this only keeps a suspended synthesis task from
+        // outliving the run.
+        synthesizer.releaseAll()
         return final
     }
 
@@ -181,6 +196,10 @@ final class TraceReplayer {
                     context: "the ask's announcement (or auto-allow)")
             }
         case .playbackStarted:
+            // The permit and the wait are one input: synthesis is let through
+            // HERE, so the `.spokenStart` the engine handles is stamped with
+            // this input's clock.
+            synthesizer.release()
             try await waitForPlaybackStart()
         case .playbackFinished:
             if !audio.isPlaying { try await waitForPlaybackStart() }
@@ -224,22 +243,28 @@ final class TraceReplayer {
         }
     }
 
-    /// Waits for the next sentence to be both announced and in flight: the
-    /// engine has HANDLED its `.spokenStart` (the `play start` line proves it)
-    /// AND the playback pump has reached `play`, where a release can land.
+    /// Waits for a sentence to be both in flight and announced: the playback
+    /// pump has reached `play` (where a release can land) AND the engine has
+    /// HANDLED its `.spokenStart`.
     ///
-    /// Both halves are needed, and the second one cost a flake to learn:
-    /// `.spokenStart` is yielded just BEFORE `play` is called, so the line can
-    /// be in the trace while the backend is not yet parked — and a
-    /// `finishPlayback` (or a barge-in's `stopPlayback`) arriving in that window
-    /// has nothing to release.
+    /// One condition, not two, and an ABSOLUTE one. `.spokenStart` is yielded
+    /// from the pump's own task immediately BEFORE `play` is called, so parked
+    /// in `play` implies the yield happened; the engine's stream has one
+    /// consumer and is FIFO, so the sentinel `waitUntil`'s closing `drain()`
+    /// yields cannot overtake it — when that returns, `play start` is in the
+    /// trace. The line therefore needs no wait of its own.
+    ///
+    /// It used to wait for `lineCount("play start") + 1` lines, a baseline read
+    /// at call time, and that was the ~5% flake PR 5.0 removed: the pump is
+    /// detached, so it can (and under a parallel suite often does) reach the
+    /// sentence BEFORE the script's `.playbackStarted` input is delivered. The
+    /// baseline then already counted that sentence's line and the wait was for a
+    /// SECOND start no sentence would ever produce — 10 s of wall clock and a
+    /// timeout. Measured: "a typed turn" failed this way in 2 of 30 runs.
     private func waitForPlaybackStart() async throws {
-        try await waitForLines(
-            prefix: "play start", atLeast: lineCount(prefix: "play start") + 1,
-            context: "the playback pump reaching the next sentence")
         try await waitUntil(
             { [audio] in audio.isPlaying },
-            context: "the playback pump entering play() for the sentence it just announced")
+            context: "the playback pump entering play() for the next sentence")
     }
 
     /// Spins until the recorder holds `count` lines with `prefix`.
