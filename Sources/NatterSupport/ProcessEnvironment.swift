@@ -77,4 +77,19 @@ public enum ProcessEnvironment {
         }
         return value
     }
+
+    // MARK: - NatterClient seam (PR 6.2)
+
+    /// `SPEECHCHAT_THINK_CUE_SCALE` — one factor compressing every thinking-cue
+    /// duration so `scripts/verify-thinking.sh` can exercise a 45-second
+    /// escalation without waiting 45 seconds (see `VoiceClient.thinkingCueScale`
+    /// for why no probe can summon a real unbroken think). Raw, because the
+    /// parsing and the "must be > 0" rule belong with the cue timings they scale.
+    ///
+    /// Moved here from `ChatEngine` in PR 6.2 with the cue schedulers: the read was
+    /// the last `ProcessInfo.processInfo.environment` left in `SpeechChatCore`, and
+    /// rule 6 of the architecture check allows it only in this leaf.
+    public static var thinkingCueScale: String? {
+        inherited["SPEECHCHAT_THINK_CUE_SCALE"]
+    }
 }

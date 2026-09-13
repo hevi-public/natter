@@ -174,6 +174,10 @@ public final class SessionServer {
         }
     }
 
+    /// The highest `Seq` stamped so far; `Seq(0)` before the first event. A client
+    /// whose cursor has reached it has been told everything.
+    public var latestSeq: Seq { Seq(rawValue: conversations[primaryConversationID]!.nextSeq - 1) }
+
     /// The whole conversation at the current `Seq` (§B.5).
     public func snapshot(at now: Date) -> ConversationSnapshot {
         let hosted = conversations[primaryConversationID]!

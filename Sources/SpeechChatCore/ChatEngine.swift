@@ -3,6 +3,7 @@ import Foundation
 import NatterAgent
 import NatterApprovals
 import NatterAudio
+import NatterClient
 import NatterConversation
 import NatterCues
 import NatterProtocol
@@ -77,7 +78,31 @@ public struct ChatConfig: Sendable {
 /// on this actor (cooperative pool); the MainActor only ever sees coalesced
 /// UISnapshot values — no shared mutable state across tasks.
 public actor ChatEngine {
-    public private(set) var status: ChatStatus = .idle { didSet { uiDirty = true } }
+    public private(set) var status: ChatStatus = .idle { didSet { publisher.markDirty() } }
+    /// The client. It owns what plan §1.4 gives the client — the audio graph and
+    /// the recognizer behind their protocols, the TTS pipeline and the epoch, the
+    /// voice gate, the mic-gate policy, the utterance assembler, the cue player and
+    /// both schedulers, the watchdog and the reply chunker — since PR 6.2. This
+    /// actor's `handle` still orchestrates: it is the only serialization point
+    /// until 6.3 makes this type a façade over the two halves (ADR 0003).
+    private let client: VoiceClient
+    /// The coalescing view-state stream, the rescue box, the dirty flag and the
+    /// monotonic `seq`, in NatterClient since PR 6.2. The DECISION to flush stays
+    /// here (`flushSnapshotIfDirty`) because it reads the server's transcript
+    /// revision.
+    private let publisher: ViewStatePublisher
+    /// The wire-derived view of the transcript and the parked approvals, fed by the
+    /// `ServerMessage`s arriving over the transport, compared with the legacy state
+    /// on every published frame. Evidence for 6.3, not a source of truth — see
+    /// `ShadowProjection` and `checkShadowProjection()`.
+    private let shadow = ShadowProjection()
+    /// The in-process link. Server→client is live: the server's fan-out goes
+    /// through `link.server` and arrives back as `Event.server`, so every envelope
+    /// really passes through the JSON codec today (ADR 0003's whole reason for
+    /// shipping `InProcessLink` first). Client→server is still a direct call —
+    /// `resolve`, `sendUtterance` and the interrupts have to produce their effects
+    /// in a position the trace depends on, and 6.3 is where they become sends.
+    private let link: (client: InProcessClientTransport, server: InProcessServerConnection)
     /// The server. It owns the conversation (`ConversationState` + the reducer),
     /// the agent harness, the audio lease, the replay ring and the subscriber
     /// table — everything plan §1.1 gives `NatterServer` — since PR 6.1. Every
@@ -103,14 +128,12 @@ public actor ChatEngine {
     /// `TranscriptLog.revision`, and `SessionServer.stateVersion` for why it is a
     /// counter rather than a callback.
     private var lastPublishedStateVersion: UInt64 = 0
+    /// The client's equivalent (see `VoiceClient.viewVersion`).
+    private var lastPublishedViewVersion: UInt64 = 0
     /// Read-only view for the snapshot, `stop()` and the dirty check. Every
     /// mutation goes through the reducer or `ConversationState`'s own transcript
     /// operations, which is what keeps the revisions honest.
     private var transcriptLog: TranscriptLog { server.transcript }
-    private var partialText: String = "" { didSet { uiDirty = true } }
-    /// Whether the mic is currently live. Always true in `.open` mode; in
-    /// push-to-talk / toggle it tracks press state (drives the talk button).
-    private var micOpen = true { didSet { uiDirty = true } }
     /// The claude session id backing this conversation (set once the session's
     /// init event arrives — same id when resuming) and what the CLI resolved
     /// this session's model to. Both are the harness's own facts and both live
@@ -148,42 +171,12 @@ public actor ChatEngine {
     /// not await; the app's implementation hops to the MainActor with a `Task`,
     /// exactly as `viewModel.diagnostics` does in the other direction.
     private nonisolated let onApprovalResolved: (@Sendable (ApprovalResolved) -> Void)?
-    /// "Still waiting on you" and "still working", both pure state machines in
-    /// NatterCues since PR 1.3 (their state, their durations and the reasoning
-    /// for every number moved with them). The engine keeps the two seams that
-    /// are genuinely its own: it reads the facts off itself each tick, and it
-    /// applies the returned `CueAction`s — see `apply(_:)`.
-    private var approvalHoldCue = ApprovalHoldCueScheduler(timings: ChatEngine.cueTimings)
-    private var thinkingCue = ThinkingCueScheduler(timings: ChatEngine.cueTimings)
-    /// Probe seam, in the same spirit as `SPEECHCHAT_NO_NARRATOR`: one factor
-    /// scaling every thinking-cue duration in `CueTimings` (see `scaled(by:)`
-    /// there for which ones, and why the rest are left alone), so a script can
-    /// compress the whole ladder and still be testing its shape.
-    ///
-    /// It exists because the escalation is 45 seconds into an UNBROKEN think,
-    /// and no probe can summon that from a live model on demand. Measured while
-    /// building this: asking for `sleep 60` gets the command backgrounded and
-    /// the turn ENDED at 14.7s — correct behaviour, and useless as a fixture;
-    /// asking harder just reached for tools that needed approval, which
-    /// suppresses this cue by design. Waiting on real agent latency would make
-    /// the probe slow and flaky forever.
-    ///
-    /// 1.0 in every real session. Only the escalation ladder is run scaled —
-    /// the "an ordinary turn stays silent" contract is checked at true timings,
-    /// since that one is about the real numbers being right.
-    private static let thinkingCueScale: Double = {
-        guard let raw = ProcessInfo.processInfo.environment["SPEECHCHAT_THINK_CUE_SCALE"],
-              let value = Double(raw), value > 0 else { return 1.0 }
-        return value
-    }()
-    /// The scale applied once, at composition time, to the values that carry
-    /// their own reasoning in `CueTimings`. One multiplication here replaces the
-    /// twelve `N * thinkingCueScale` spellings this block used to hold.
-    private static let cueTimings = CueTimings.production.scaled(by: thinkingCueScale)
-    /// Lazily resolved announcement voice (see voice(for:)). Config is fixed
-    /// for an engine's lifetime, so one resolution per engine is enough.
-    private var announcementVoice: String?
-    private var announcementVoiceResolved = false
+    // The two cue schedulers, their `CueTimings`, the
+    // `SPEECHCHAT_THINK_CUE_SCALE` seam and the lazily-resolved announcement
+    // voice moved into `NatterClient.VoiceClient` in PR 6.2 (plan §1.4 puts both
+    // schedulers and the `CuePlayer` on the client). The env read went with them,
+    // through `NatterSupport.ProcessEnvironment.thinkingCueScale` — the
+    // architecture check allows it only in that leaf.
     /// Paraphrases a tool argument into words the announcement can speak. On
     /// device, so a file path or a file's contents never leaves the machine
     /// to become a sentence.
@@ -206,16 +199,15 @@ public actor ChatEngine {
     /// delay: a phrase that arrives in 300ms is spoken at 300ms.
     private static let narrationDeadline = 0.8
 
-    // MARK: snapshot stream (see UIBridge.swift)
+    // MARK: snapshot stream (NatterClient.ViewStatePublisher since PR 6.2)
+    //
+    // Both handles are copied out of the publisher at construction so they stay
+    // `nonisolated let`s of Sendable values, as they were: `make()` hands them to
+    // the view model from the MainActor, and the rescue box is read from the
+    // view's event monitor.
     public nonisolated let snapshots: AsyncStream<UISnapshot>
-    private nonisolated let snapshotOut: AsyncStream<UISnapshot>.Continuation
-    /// Newest emitted snapshot, for the MainActor rescue path (see
-    /// EngineViewModel.drainLatest). Written on every emission; internal so
-    /// make() can hand it to the VM. Cheap: one NSLock + a COW struct copy.
-    nonisolated let latestSnapshot = LockedBox<UISnapshot?>(nil)
-    private var uiDirty = false
+    nonisolated let latestSnapshot: LockedBox<UISnapshot?>
     private var lastPublishedRevision: UInt64 = 0
-    private var snapshotSeq: UInt64 = 0
 
     private let config: ChatConfig
     private let clock: any EngineClock
@@ -262,8 +254,24 @@ public actor ChatEngine {
         self.traceSinks = traceSinks
         self.cues = cues
         self.startedAt = clock.now
-        self.utteranceAssembler = UtteranceAssembler(now: clock.now)
-        self.bargeInMode = config.bargeIn
+        let publisher = ViewStatePublisher()
+        self.publisher = publisher
+        self.snapshots = publisher.viewStates
+        self.latestSnapshot = publisher.latest
+        self.client = VoiceClient(
+            config: VoiceClient.Config(
+                ttsEngine: config.ttsEngine,
+                ttsVoice: config.ttsVoice,
+                micMode: config.micMode,
+                pauseSeconds: config.pauseSeconds,
+                newThoughtSeconds: config.newThoughtSeconds,
+                echoCancellation: config.echoCancellation,
+                bargeIn: config.bargeIn,
+                auditoryCues: config.auditoryCues),
+            clock: clock,
+            cues: cues,
+            restoredPendingSpeech: Self.normalizePending(restoredPendingSpeech))
+        self.link = InProcessLink.pair()
         // The harness factory, not a harness: `startPipeline` asks the server to
         // launch one (and `stopInternal` to shut it down), so the server owns the
         // agent session for the whole of its life (§1.4).
@@ -274,24 +282,15 @@ public actor ChatEngine {
             ),
             harnessFactory: { try backends.harness(config) }
         )
-        let (stream, continuation) =
-            AsyncStream<UISnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        self.snapshots = stream
-        self.snapshotOut = continuation
-        if let pending = Self.normalizePending(restoredPendingSpeech) {
-            utteranceAssembler.finals = [pending]  // property observers do not fire in init;
-            partialText = pending                  // the VM seed carries the same values.
-        }
     }
 
-    deinit {
-        // The runtime does NOT finish an AsyncStream when its continuation
-        // is released — finish explicitly, or a consumer parked on
-        // `snapshots` after this engine dies waits forever, pinning the
-        // stream storage and its last buffered snapshot (a full transcript
-        // copy). Empirically verified on this toolchain. (H2)
-        snapshotOut.finish()
-    }
+    // H2 — "the snapshot stream is finished only in deinit" — is now
+    // `ViewStatePublisher`'s own `deinit`, which fires immediately after this
+    // type's because the publisher is owned by nothing else. The reason it must
+    // happen at all is unchanged and stated there: the runtime does NOT finish an
+    // `AsyncStream` when its continuation is released, so a consumer parked on
+    // `snapshots` after this engine dies would wait forever, pinning the stream
+    // storage and its last buffered frame (a full transcript copy).
 
     /// Shared with the VM seed: restored turns are forced complete.
     public nonisolated static func normalizeRestored(_ turns: [ChatTurn]) -> [ChatTurn] {
@@ -407,6 +406,12 @@ public actor ChatEngine {
         case spokenStart
         case spokenEnd(cancelled: Bool, type: SpeechType)
         case appNote(String)
+        /// One envelope off the transport, pumped into THIS stream rather than
+        /// handled on the pump's own task — plan §1.6's rule, and the reason 6.3
+        /// can move the client's half without a second serialization point:
+        /// "transport inbound is pumped into the same event stream so server
+        /// messages are handled on the same serial loop as mic events".
+        case server(ServerEnvelope)
         /// Quiescence sentinel for `drain()` — carries no state and is never
         /// logged (see the seam at the end of this file).
         case drainMarker(UInt64)
@@ -449,90 +454,35 @@ public actor ChatEngine {
     private nonisolated let drainWaiters =
         LockedBox<[UInt64: CheckedContinuation<Void, Never>]>([:])
     private nonisolated let drainCounter = LockedBox<UInt64>(0)
-    /// The two-stage TTS pipeline (`NatterSpeech.SpeechPipeline`), built in
-    /// `startPipeline` and torn down in `stopInternal`. Moved from a bare
-    /// `sentenceBuilder` continuation in PR 4.2 (plan §3 Phase 4); `speak()`
-    /// still does its own `turnSentenceCount` accounting and just calls
-    /// `enqueue(_:)`.
-    private var speechPipeline: SpeechPipeline?
     private var tasks: [Task<Void, Never>] = []
-    /// Interruption epoch: bumping it invalidates every queued/playing sentence.
-    private let epoch = Epoch()
-    private var aecActive = false
     /// The running tick stream (cancelled on stop).
     private var tickHandle: TickHandle?
-    private var tickCount = 0
     /// App Nap / timer-coalescing suppression for the engine's lifetime.
     private var activityToken: NSObjectProtocol?
 
-    // MARK: conversation state (mutated only from the event loop / actor)
-
-    /// Finals/volatile/lastActivity/lastSentUtterance/lastSentFinals — moved
-    /// to NatterUtterance as `UtteranceAssembler` in PR 3.2 (plan §3). See its
-    /// type doc for why `lastActivity` moved in alongside the text state.
-    private var utteranceAssembler: UtteranceAssembler
-    private var speaking = false
-    /// `inTurn`, `turnEpoch`, `turnStartedAt`, `turnSentenceCount`,
-    /// `turnAudioFinishedCount`, `endOfSpeechCuePending`, `turnsAppended`, the
-    /// two current turn ids and `pendingInterruptAcks` moved into
-    /// `ConversationState` in PR 5.3 (plan §3 Phase 5.3). The ~20 `inTurn` reads
-    /// below keep their spelling through this; the rest read `conversation.*`.
+    // MARK: client state — all of it in `NatterClient.VoiceClient` since PR 6.2
+    //
+    // The utterance assembler, `speaking`, the reply buffer and its chunker, the
+    // echo cooldown, the voice gate, the mic gate and its policy, the live
+    // barge-in mode, the gated-flush deadline, the recognizer-idle stamps and the
+    // watchdog's rate limiters all moved in together (plan §1.4 assigns every one
+    // of them to the client). `inTurn` still reads through to the server, because
+    // the turn is the conversation's.
     private var inTurn: Bool { server.inTurn }
-    /// The sentence buffer the chunker consumes. Deliberately NOT in
-    /// `ConversationState`: plan §1.4 puts `SentenceChunker` on the client
-    /// ("`replyBuffer`, sentence extraction → `SentenceChunker` on
-    /// `replyDelta`/`replyBlockDone` | C") and §1.2 forbids a server module
-    /// importing NatterSpeech, so the reducer emits `.replyText`/`.replyFlush`/
-    /// `.replyDiscard` and this is what they act on. 6.2 moves it to the client
-    /// with the chunker, where the wire's `replyDelta` already puts it.
-    private var replyBuffer = ""
-    // Without echo cancellation, transcripts of the bot's own voice keep
-    // arriving for a while after playback ends (recognition lags the audio).
-    // Stays here (not NatterVoiceGate): it gates a transcript event, paired
-    // with announcementEcho, and touches no mic-level/threshold math — see
-    // VoiceGate's type doc for the same call on `echoCooldownUntil`.
-    private var echoCooldownUntil = Date.distantPast
-    /// Noise floor / speech-sample calibration and the two-signal endpoint
-    /// arbiter — moved to NatterVoiceGate as `VoiceGate` in PR 3.3 (plan §3).
-    private var voiceGate = VoiceGate()
-
-    /// Mic gate for push-to-talk / toggle: when closed, the tap drops buffers
-    /// before STT and level metering (read on the audio thread, flipped on
-    /// the engine actor). Always open in `.open` mode.
-    ///
-    /// TWO independent reasons close it, combined in `refreshMicGate()`:
-    /// `micArmed` (the user's mic mode) and `speechMuted` (barge-in off, reply
-    /// audio playing). Never write the gate directly — the other reason would
-    /// be silently dropped. The audio-thread ground truth stays here (plan §3
-    /// PR 3.5); `micArmed`/`speechMuted`/`speechMuteUntil` moved to
-    /// NatterVoiceGate as `MicGatePolicy`, which only ChatEngine's
-    /// `refreshMicGate()`/`openMic()`/`closeMicAndSend()` call into.
-    private let micGate = GateFlag(open: true)
-    private var micGatePolicy = MicGatePolicy()
-    /// Live barge-in policy. Seeded from `config.bargeIn` and then owned here:
-    /// the app flips it mid-session through `setBargeIn`, without the engine
-    /// rebuild a config change would cost. (Same seed-only contract as
-    /// `alwaysAllowedTools`.) Named `bargeInMode` because `bargeIn(cause:)` is
-    /// a method on this type.
-    private var bargeInMode: BargeInMode { didSet { uiDirty = true } }
-    /// Set when a gated-mode close requested a send. The tick loop flushes it
-    /// once the recognizer's tail has settled (or a ceiling passes) — a
-    /// state-checked flush instead of the audited fire-and-forget 600ms timer
-    /// that couldn't be cancelled by a reopen and was silently dropped
-    /// whenever a turn happened to be in flight.
-    private var micClosePendingAt: Date?
-    private var lastTranscriptEventAt = Date.distantPast
-    private var lastFinalAt = Date.distantPast
-    /// Event-loop latency watchdog: ticks arrive every 250ms, so a large gap
-    /// between consecutive tick *handlings* means the MainActor was blocked
-    /// (observed in the field: a 13.5s stall queued every event, then burst).
-    private var lastTickAt = Date.distantPast
-    private var lastHoldLogAt = Date.distantPast
-    private var lastLagLogAt = Date.distantPast
-    /// Rate limit for "the mic said something and barge-in off dropped it" —
-    /// one line per couple of seconds is enough to diagnose "it stopped
-    /// hearing me" without burying the trace under a noisy room.
-    private var lastBargeOffLogAt = Date.distantPast
+    /// What the client needs to know about the turn the server owns, as of now.
+    /// Four of the six fields are marked CLIENT in `ConversationState` and move
+    /// into `VoiceClient` at 6.3; until then they travel with the call rather than
+    /// being mirrored where they could drift (`TurnFacts`, and `SpeechFacts` in the
+    /// other direction).
+    private var turnFacts: TurnFacts {
+        TurnFacts(
+            inTurn: server.inTurn,
+            sentenceCount: server.turnSentenceCount,
+            audioFinishedCount: server.turnAudioFinishedCount,
+            endOfSpeechCuePending: server.endOfSpeechCuePending,
+            startedAt: server.turnStartedAt,
+            pendingApprovalCount: server.pendingApprovals.count)
+    }
 
     // MARK: debug log
     //
@@ -569,7 +519,7 @@ public actor ChatEngine {
             capability: config.capability.rawValue,
             tts: config.ttsEngine.rawValue,
             aecRequested: config.echoCancellation,
-            thinkCueScale: Self.thinkingCueScale))
+            thinkCueScale: VoiceClient.thinkingCueScale))
     }
 
     /// A typed event; the legacy sink renders it as the line it replaced.
@@ -588,10 +538,15 @@ public actor ChatEngine {
     private func logEvent(_ event: Event) {
         guard recorder != nil else { return }
         switch event {
-        case .micLevel, .tick, .claudeDelta, .drainMarker:
+        case .micLevel, .tick, .claudeDelta, .drainMarker, .server:
+            // `.server` is deliberately silent: every envelope in it is the
+            // rendering of something this loop has ALREADY logged on its way
+            // through the reducer, and a second line per wire message would double
+            // the trace while saying nothing new. What the projection disagrees
+            // about is logged once, by `checkShadowProjection`.
             break
         case .transcript(let text, let isFinal):
-            log("stt \(isFinal ? "FINAL" : "vol  ") [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(utteranceAssembler.finals.count)] \(String(text.prefix(70)))")
+            log("stt \(isFinal ? "FINAL" : "vol  ") [spk=\(client.isSpeaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(client.finalsCount)] \(String(text.prefix(70)))")
         case .forceSend:
             log("key  forceSend")
         case .manualInterrupt:
@@ -689,10 +644,7 @@ public actor ChatEngine {
         log("darwin-bg clamp: before=\(clampBefore) after=\(getpriority(PRIO_DARWIN_PROCESS, 0))")
         // Push-to-talk / toggle sessions start with the mic gated shut — the
         // user opens it per utterance. Open mode listens from the start.
-        micGatePolicy.micArmed = !config.micMode.isGated
-        refreshMicGate()
-        if config.micMode.isGated { log("mic mode \(config.micMode.rawValue): starting gated") }
-        if bargeInMode != .full { log("barge-in \(bargeInMode.rawValue)") }
+        apply(client.armMicForStart())
         flushSnapshotIfDirty()   // .starting + micOpen reach the UI before the long startup
         return gen
     }
@@ -704,10 +656,7 @@ public actor ChatEngine {
             try await startPipeline(generation: gen)
             if running, generation == gen {
                 status = .listening
-                // Once per activation — the pipeline is up and the mic is
-                // live. Deliberately here and not in openMic(): a gated-mode
-                // unmute happens per utterance and must stay silent.
-                if config.auditoryCues { cues.play(.session(.ready)) }
+                client.playReadyCue()
             }
         } catch is StartAborted {
             // stop() ran while startPipeline() was suspended; stopInternal()
@@ -805,7 +754,7 @@ public actor ChatEngine {
 
     /// Recognized-but-unsent speech (finalized segments plus the volatile
     /// tail) — what an engine swap would otherwise destroy. nil when empty.
-    public var pendingSpeechText: String? { utteranceAssembler.pendingSpeechText }
+    public var pendingSpeechText: String? { client.pendingSpeechText }
 
     /// Answers a pending tool-permission prompt. Same shape as the other
     /// control funcs: yields into the event stream, so it is delivered even
@@ -894,7 +843,6 @@ public actor ChatEngine {
         // re-check covers what used to be three around the same awaits.
         let speechSource = try await backends.speechSource(config)
         try checkStillStarting(gen)
-        self.speechSource = speechSource
 
         // Preheat the analyzer (model load, ANE warmup) so the FIRST
         // utterance doesn't pay the cold-start penalty — Apple-recommended
@@ -903,33 +851,25 @@ public actor ChatEngine {
         try? await speechSource.preheat()
         try checkStillStarting(gen)
 
-        // The graph (engine, player, fixed 48 kHz mono playback connection)
-        // and the AEC attempt live in AVAudioBackend.configure; the report
-        // comes back here so the trace lines stay the engine's.
-        let audioBackend = try backends.audio()
-        let report = try audioBackend.configure(echoCancellation: config.echoCancellation)
-        self.audioBackend = audioBackend
-        if let failure = report.aecFailure {
-            log("AEC enable FAILED: \(failure)")
-        }
-        aecActive = report.aecActive
-        // The trace previously carried only aecRequested (the config), never
-        // whether voice processing actually engaged.
-        log("aec active=\(aecActive ? 1 : 0) requested=\(config.echoCancellation ? 1 : 0)")
-
         let (events, eventBuilder) = AsyncStream<Event>.makeStream()
         eventBox.set(eventBuilder)
 
-        try installMicTap()
+        // The graph (engine, player, fixed 48 kHz mono playback connection), the
+        // AEC attempt, the mic tap and the device-change observer are all the
+        // client's since PR 6.2; the two AEC trace lines come back as effects so
+        // the bytes and their position are unchanged. The tap's two callbacks, the
+        // observer and the pipeline's two close over this continuation, never over
+        // the actor (G1).
+        let hooks = VoiceClient.Hooks(
+            onLevel: { eventBuilder.yield(.micLevel($0)) },
+            onAudioConfigChanged: { eventBuilder.yield(.audioConfigChanged) },
+            onSpokenStart: { eventBuilder.yield(.spokenStart) },
+            onSpokenEnd: { cancelled, type in
+                eventBuilder.yield(.spokenEnd(cancelled: cancelled, type: type))
+            })
+        apply(try client.attach(audio: try backends.audio(), speech: speechSource, hooks: hooks))
 
-        // A default-device change stops the graph (why, and what it did to
-        // transcription in the field: AVAudioBackend.observeConfigurationChanges);
-        // it is handled on the engine's own loop like every other event.
-        audioBackend.observeConfigurationChanges {
-            eventBuilder.yield(.audioConfigChanged)
-        }
-
-        try audioBackend.start()
+        try client.startAudio()
         try await speechSource.start()
         // If stop() ran during the await above it already removed the tap,
         // stopped the audio engine, and finished the streams — abort before
@@ -951,7 +891,28 @@ public actor ChatEngine {
         // for `apple` — the choice is PipelineBackends.live's, as is the
         // harness launch spec above.
         let synthesizer = try backends.synthesizer(config)
-        self.synthesizer = synthesizer
+
+        // Subscribe the in-process client to the conversation and pump the
+        // envelopes through the link into THIS stream (plan §1.6: server messages
+        // are handled on the same serial loop as mic events). Two hops, one per
+        // direction of the codec, because that is what makes the JSON round trip
+        // real today rather than at the first socket (ADR 0003). The cursor is nil,
+        // so the first thing that arrives is a `snapshot`.
+        let subscription = server.subscribe(
+            Subscribe(conversationID: server.primaryConversationID, cursor: nil),
+            from: clientID, now: clock.now)
+        let connection = link.server
+        tasks.append(Task.detached(priority: .userInitiated) {
+            for await envelope in subscription.envelopes {
+                try? connection.sendNow(envelope)
+            }
+        })
+        let inbound = link.client.inbound
+        tasks.append(Task.detached(priority: .userInitiated) {
+            for await envelope in inbound {
+                eventBuilder.yield(.server(envelope))
+            }
+        })
 
         // Pipeline pumps run above default priority: under heavy CPU load
         // (TTS model loads) default-priority detached tasks starved for 10s+
@@ -972,24 +933,12 @@ public actor ChatEngine {
             }
         })
 
-        // TTS pipeline: sentences → (generate wav) → wavs → (play). Two stages
-        // so the next sentence is synthesized while the current one plays.
-        // Extracted to NatterSpeech.SpeechPipeline in PR 4.2 (plan §3 Phase
-        // 4); `convert`/`play` close over this scope's `audioBackend` since
-        // NatterSpeech does not depend on NatterAudio, and `onSpokenStart`/
-        // `onSpokenEnd` still just yield into this engine's own event stream,
-        // exactly as the inlined tasks used to.
-        let (pipeline, pipelineTasks) = SpeechPipeline.start(
-            synthesizer: synthesizer,
-            epoch: epoch,
-            playbackFormat: audioBackend.playbackFormat,
-            convert: { wav, format in convertWavToBuffer(at: wav, format: format) },
-            play: { buffer, isCurrent in await audioBackend.play(buffer, whileCurrent: isCurrent) },
-            onSpokenStart: { eventBuilder.yield(.spokenStart) },
-            onSpokenEnd: { cancelled, type in eventBuilder.yield(.spokenEnd(cancelled: cancelled, type: type)) }
-        )
-        self.speechPipeline = pipeline
-        tasks.append(contentsOf: pipelineTasks)
+        // TTS pipeline: sentences → (generate wav) → wavs → (play). Two stages so
+        // the next sentence is synthesized while the current one plays. The
+        // client's since PR 6.2 (plan §1.4); its tasks fold into the same
+        // cancellation sweep as every other pump, unchanged.
+        tasks.append(contentsOf: client.startSpeechPipeline(
+            synthesizer: synthesizer, hooks: hooks))
 
         tasks.append(Task.detached(priority: .userInitiated) {
             do {
@@ -1040,53 +989,13 @@ public actor ChatEngine {
         }
     }
 
-    /// Installs (or reinstalls) the mic tap for the input node's CURRENT
-    /// format — the tap itself is AVAudioBackend.installMicTap (moved
-    /// verbatim in PR 0.6); this wires its two outputs to the event stream
-    /// (levels) and the recognizer (converted buffers). Called at startup and
-    /// again after an audio configuration change, when the format may differ.
-    private func installMicTap() throws {
-        guard let audioBackend, let speechSource, let eventBuilder = eventBox.get() else {
-            throw CLIError("installMicTap called before pipeline setup")
-        }
-        try audioBackend.installMicTap(
-            gate: micGate,
-            analyzerFormat: speechSource.analyzerFormat,
-            onLevel: { eventBuilder.yield(.micLevel($0)) },
-            onBuffer: { speechSource.feed($0) }
-        )
-    }
-
-    /// The engine stopped itself because the audio device configuration
-    /// changed. The reinstall-tap-and-restart half is
-    /// `AudioBackend.restartAfterConfigChange` (moved there in PR 1.4); the
-    /// calibration reset and the `.session(.recovered)` cue are not audio
-    /// facts and stay here.
-    private func handleAudioConfigChange() {
-        guard running, let audioBackend else { return }
-        do {
-            let rate = try audioBackend.restartAfterConfigChange()
-            log("audio restarted after config change (rate=\(rate))")
-            // A different input device measures differently — the collected
-            // speech samples and threshold no longer describe this mic.
-            voiceGate.resetCalibration()
-            log("calibration reset (input device changed)")
-            if config.auditoryCues { cues.play(.session(.recovered)) }
-        } catch {
-            log("audio restart FAILED: \(error.localizedDescription)")
-            failAndStop("audio device changed and restart failed: \(error.localizedDescription)")
-        }
-    }
+    // `installMicTap` and the client half of `handleAudioConfigChange` moved into
+    // `VoiceClient` in PR 6.2 with the audio backend they drive.
 
     private func stopInternal() {
         // A stall whose ticks never resumed before stop would otherwise leave
         // no trace (the watchdog logs on the NEXT tick, which never came).
-        if lastTickAt != Date.distantPast {
-            let gap = clock.now.timeIntervalSince(lastTickAt)
-            if gap > 1.5 {
-                log("EVENT LOOP STALL \(String(format: "%.1f", gap))s at stop (ticks never resumed)")
-            }
-        }
+        apply(client.stallLineAtStop())
         record(.engineStop)
         tickHandle?.cancel()
         tickHandle = nil
@@ -1098,16 +1007,14 @@ public actor ChatEngine {
         recorder = nil
         running = false
         generation &+= 1
-        _ = epoch.bump()
-        audioBackend?.stopPlayback()
-        // Tap removal, the configuration-change observer and the graph stop
-        // (AVAudioBackend.stop). Before PR 0.6 the observer was removed a few
-        // synchronous statements earlier, before `running = false`; a
-        // notification landing in that window was and is dropped by the
-        // generation guard in run(), so the order is observably the same.
-        audioBackend?.stop()
-        speechSource?.stop()
-        speechPipeline?.finish()
+        // The epoch bump, the playback stop, the graph stop (tap removal and the
+        // configuration-change observer with it) and the pipeline's finish, in the
+        // order they have always been in — the client's since PR 6.2. Before PR 0.6
+        // the observer was removed a few synchronous statements earlier, before
+        // `running = false`; a notification landing in that window was and is
+        // dropped by the generation guard in run(), so the order is observably the
+        // same.
+        client.stopDevices()
         eventBox.get()?.finish()
         // Answer anything still parked BEFORE killing the process, so the
         // session transcript closes its tool_use cleanly and a later
@@ -1118,7 +1025,7 @@ public actor ChatEngine {
             note: nil
         )
         server.shutdownHarness()
-        synthesizer?.shutdown()
+        client.shutdownSynthesizer()
         // Unconditional, unlike the denyPendingApprovals call above: an ask
         // withdrawn mid-narration leaves nothing parked but the model call
         // still running, and it is not in `tasks` to be swept below. Goes
@@ -1128,47 +1035,21 @@ public actor ChatEngine {
         narration = nil
         for task in tasks { task.cancel() }
         tasks.removeAll()
-        speechPipeline = nil
         eventBox.set(nil)
-        synthesizer = nil
-        audioBackend = nil
-        speechSource = nil
         server.markAssistantTurnComplete()
-        speaking = false
         server.endTurn()
         // Pending asks were refused above, so this only drops the echo window
         // and the narration bookkeeping; `alwaysAllowed` deliberately survives
         // (it is the user's standing intent, and was never cleared here either).
         server.resetApprovals()
-        approvalHoldCue.reset()
-        thinkingCue.reset()
-        utteranceAssembler.finals.removeAll()
-        utteranceAssembler.volatileText = ""
-        replyBuffer = ""
-        utteranceAssembler.lastSentUtterance = ""
-        utteranceAssembler.lastSentFinals.removeAll()
-        partialText = ""
-        voiceGate.recentLevels.removeAll()
-        voiceGate.speechLevels.removeAll()
-        voiceGate.speechSampleUntil = .distantPast
-        voiceGate.speechSampleWatermark = .distantPast
-        voiceGate.calibratedThreshold = nil
-        voiceGate.energyInformative = true
-        voiceGate.voiceTripCount = 0
-        voiceGate.lastLoggedThreshold = -1
-        voiceGate.lastVoiceAt = .distantPast
-        micGate.set(true)
-        micGatePolicy.micArmed = true
-        micOpen = true
-        micGatePolicy.speechMuteUntil = .distantPast
-        micGatePolicy.speechMuted = false
+        // Every client field back to its starting value, in the order this list had
+        // them (`VoiceClient.reset`), including `speaking` and the mic gate.
+        client.reset()
         server.clearInterruptAcks()
-        micClosePendingAt = nil
-        lastTranscriptEventAt = .distantPast
-        lastFinalAt = .distantPast
-        lastTickAt = .distantPast
-        lastHoldLogAt = .distantPast
-        lastBargeOffLogAt = .distantPast
+        // The wire-derived shadow goes too: the next session's divergences are its
+        // own, and a projection carried across a restart would report the gap
+        // between two different conversations.
+        shadow.reset()
         // The event loop is gone, so no sentinel will ever be handled: resume
         // whoever is waiting rather than leave a replay hung on a stopped
         // engine. Ordering is still honest — the queue is finished.
@@ -1188,38 +1069,57 @@ public actor ChatEngine {
     /// self-verifying via the revision counter, so a forgotten didSet cannot
     /// silently stall transcript updates.
     private func flushSnapshotIfDirty() {
-        if transcriptLog.revision != lastPublishedRevision { uiDirty = true }
-        // The conversation's own dirty signal since PR 6.1: the state is the
-        // server's, so the `didSet` that used to mark it here is a counter compared
-        // here. One bump per mutation, which is one per `didSet` before it.
-        if server.stateVersion != lastPublishedStateVersion { uiDirty = true }
-        guard uiDirty else { return }
-        uiDirty = false
+        if transcriptLog.revision != lastPublishedRevision { publisher.markDirty() }
+        // The conversation's and the client's own dirty signals, since PR 6.1 and
+        // 6.2: both states live in another object now, so the `didSet`s that used
+        // to mark the flag here are counters compared here. One bump per mutation,
+        // which is one per `didSet` before it.
+        if server.stateVersion != lastPublishedStateVersion { publisher.markDirty() }
+        if client.viewVersion != lastPublishedViewVersion { publisher.markDirty() }
+        guard publisher.isDirty else { return }
         lastPublishedRevision = transcriptLog.revision
         lastPublishedStateVersion = server.stateVersion
-        snapshotSeq &+= 1
-        let snap = makeSnapshot()
-        // Two destinations for the same frame: the stream feeds the VM's
-        // queued-job pump (starves with the MainActor), the box feeds the
-        // synchronous rescue drain from ChatView's event monitor.
-        latestSnapshot.set(snap)
-        snapshotOut.yield(snap)
+        lastPublishedViewVersion = client.viewVersion
+        publisher.flushIfDirty { seq in self.makeSnapshot(seq: seq) }
+        checkShadowProjection()
     }
 
-    private func makeSnapshot() -> UISnapshot {
+    /// DEBUG only, and report-only: does the wire describe what the app is showing?
+    ///
+    /// After PR 6.2 the client half CAN derive the transcript and the parked asks
+    /// from the `ServerMessage`s the transport delivers, and it does — into
+    /// `shadow`, beside the legacy state rather than instead of it. Switching the
+    /// source of truth and moving the code in one PR would give a diff where "it
+    /// still works" proves nothing; this gives 6.3 a list of exactly where the two
+    /// disagree, measured on real sessions. Each distinct divergence is logged once.
+    private func checkShadowProjection() {
+        #if DEBUG
+        if let line = shadow.divergence(
+            transcript: transcriptLog.turns, pendingApprovals: pendingApprovals,
+            upTo: server.latestSeq) {
+            log(line)
+        }
+        #endif
+    }
+
+    /// One frame. The server half (transcript, session id, model, parked asks) and
+    /// the client half (`partialText`, `micOpen`, `bargeIn`, pending speech) meet
+    /// here for the last time: §B.7 has the client composing the whole of it from
+    /// `stateCore` plus its own audio facts, which is 6.3's cutover.
+    private func makeSnapshot(seq: UInt64) -> UISnapshot {
         UISnapshot(
             status: status,
             transcript: transcriptLog.turns,
             transcriptRevision: transcriptLog.revision,
             structureRevision: transcriptLog.structureRevision,
-            partialText: partialText,
-            micOpen: micOpen,
-            bargeIn: bargeInMode,
+            partialText: client.partialText,
+            micOpen: client.micOpen,
+            bargeIn: client.bargeInMode,
             claudeSessionID: claudeSessionID,
             activeModel: activeModel,
             pendingApprovals: pendingApprovals,
             pendingSpeechText: pendingSpeechText,
-            seq: snapshotSeq,
+            seq: seq,
             emittedAt: clock.now
         )
     }
@@ -1234,9 +1134,8 @@ public actor ChatEngine {
         logEvent(event)
         switch event {
         case .transcript(let text, let isFinal):
-            lastTranscriptEventAt = clock.now
-            if isFinal { lastFinalAt = clock.now }
-            if !aecActive, clock.now < echoCooldownUntil {
+            client.noteTranscriptArrived(isFinal: isFinal)
+            if client.isEchoCooldown() {
                 // Likely echo of the bot's own voice trailing the reply: drop
                 // the EVENT only. (The old code wiped finals wholesale here,
                 // erasing accumulated user speech — audited data loss.)
@@ -1255,7 +1154,7 @@ public actor ChatEngine {
             // `DecisionInput` for `resolve` to carry out (natter#81; see its doc
             // for the other half of that rule).
             switch server.voiceAnswer(
-                text: text, isFinal: isFinal, now: clock.now, speaking: speaking
+                text: text, isFinal: isFinal, now: clock.now, speaking: client.isSpeaking
             ) {
             case .noPendingAsk, .notAnAnswer:
                 break
@@ -1263,9 +1162,7 @@ public actor ChatEngine {
                 if let line { log(line) }
                 return
             case .answer(let input):
-                utteranceAssembler.finals.removeAll()
-                utteranceAssembler.volatileText = ""
-                partialText = ""
+                client.clearAccumulatedSpeech()
                 resolve(input)
                 return
             }
@@ -1273,22 +1170,22 @@ public actor ChatEngine {
             // "yeah", "okay") are the user following along, not an
             // interruption and not content — a field trace showed "Mm-hmm."
             // killing playback and then getting sent as its own turn.
-            if UtteranceAssembler.isBackchannel(text), speaking || inTurn || isContinuation() {
-                log("backchannel ignored [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)]: \(String(text.prefix(30)))")
+            if client.isBackchannel(text), client.isSpeaking || inTurn || isContinuation() {
+                log("backchannel ignored [spk=\(client.isSpeaking ? 1 : 0) turn=\(inTurn ? 1 : 0)]: \(String(text.prefix(30)))")
                 return
             }
-            if config.micMode.isGated, !micGatePolicy.micArmed {
+            if client.isGatedAndClosed {
                 // Tail results for PRE-close audio, arriving after the gated
                 // send (the recognizer lags by seconds). These are the user's
                 // words, not new input: they must never barge into or cancel
                 // a reply as if freshly spoken, and they must not strand.
-                if isFinal, utteranceAssembler.isGatedTailDuplicate(text) {
+                if isFinal, client.isGatedTailDuplicate(text) {
                     // Re-recognition of audio the send already covered.
                     log("gated tail duplicate dropped: \(String(text.prefix(40)))")
                     return
                 }
                 if isContinuation(), isFinal || text.count >= 4,
-                   bargeInMode.allowsSpeechInterrupt {
+                   client.bargeInMode.allowsSpeechInterrupt {
                     // Nothing of the reply has been heard yet — reclaim the
                     // sent fragment, merge the tail in, and let the
                     // close-flush re-send the whole thought. With barge-in
@@ -1296,14 +1193,14 @@ public actor ChatEngine {
                     // tail falls through to the follow-up leg below instead:
                     // the words still land, just after the turn ends.
                     continueUtterance(cause: "gated tail")
-                    micClosePendingAt = clock.now
+                    client.armGatedFlush(reset: true)
                 } else if isFinal, !text.isEmpty {
                     // Reply already heard (or long past): the tail becomes a
                     // follow-up send once the turn is idle.
-                    micClosePendingAt = micClosePendingAt ?? clock.now
+                    client.armGatedFlush(reset: false)
                 }
                 // Fall through to the shared accumulation below.
-            } else if speaking || inTurn {
+            } else if client.isSpeaking || inTurn {
                 // Barge-in off: while the assistant has the floor the mic
                 // cannot interrupt it, reclaim it, OR accumulate — the whole
                 // point of the switch is that a noisy room cannot reach the
@@ -1312,29 +1209,28 @@ public actor ChatEngine {
                 // reply out; explicit gestures (Interrupt, talk key, typing)
                 // still cut in, and a parked permission ask still owns the
                 // next "yes"/"no" (handled above this branch).
-                guard bargeInMode.allowsSpeechInterrupt else {
-                    if clock.now.timeIntervalSince(lastBargeOffLogAt) > 2.0 {
-                        lastBargeOffLogAt = clock.now
-                        log("barge-in off: mic ignored [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)] \(String(text.prefix(40)))")
+                guard client.bargeInMode.allowsSpeechInterrupt else {
+                    if let line = client.bargeInOffLine(text: text, facts: turnFacts) {
+                        apply([line])
                     }
                     return
                 }
                 // Without echo cancellation the bot hears its own voice while
                 // audio plays — ignore the mic in that mode. Short fragments
                 // are ignored as echo/noise everywhere.
-                if speaking, !aecActive { return }
+                if client.isSpeaking, !client.aecActive { return }
                 guard text.count >= 4 else { return }
                 // While Claude is silently working (tools running, nothing
                 // playing), demand a longer utterance before cancelling — a
                 // cough or side remark shouldn't kill a coding task mid-run.
-                if inTurn, !speaking, !isContinuation(), text.count < 12 { return }
+                if inTurn, !client.isSpeaking, !isContinuation(), text.count < 12 { return }
                 if isContinuation() {
                     continueUtterance(cause: "speech \"\(String(text.suffix(24)))\"")
                 } else {
                     bargeIn(cause: "speech \"\(String(text.suffix(24)))\"")
                 }
             } else if isContinuation(), text.count >= 4,
-                      bargeInMode.allowsSpeechInterrupt {
+                      client.bargeInMode.allowsSpeechInterrupt {
                 // Turn already completed but its audio hasn't reached the
                 // user yet (still synthesizing / queued): resuming speech
                 // reclaims the utterance the same way — the reply is
@@ -1344,199 +1240,45 @@ public actor ChatEngine {
                 // itself is already over here.
                 continueUtterance(cause: "speech \"\(String(text.suffix(24)))\"")
             }
-            // Finals/volatile/partial accumulation moved to NatterUtterance as
-            // `UtteranceAssembler.accumulate` in PR 3.2 (plan §3) — see its
-            // doc for the "only changed text counts as activity" reasoning.
-            // Speech-sample harvesting stays here (VoiceGate territory): it
-            // fires exactly when `accumulate` just bumped `lastActivity` off
-            // a non-final change, mirroring the original single `if`.
-            let accumulation = utteranceAssembler.accumulate(
-                text: text, isFinal: isFinal, inTurn: inTurn, now: clock.now)
-            if accumulation.activityBumped, !isFinal {
-                // Speech-sample harvesting moved to NatterVoiceGate as
-                // `VoiceGate.harvestSpeechSample` in PR 3.3 (plan §3).
-                voiceGate.harvestSpeechSample(now: clock.now)
-            }
-            if let partialPreview = accumulation.partialPreview {
-                partialText = partialPreview
-            }
+            // Finals/volatile/partial accumulation and the speech-sample
+            // harvesting that rides on it (`VoiceClient.accumulate`, PR 6.2 over
+            // NatterUtterance's `accumulate` from 3.2 and NatterVoiceGate's
+            // `harvestSpeechSample` from 3.3).
+            client.accumulate(text: text, isFinal: isFinal, facts: turnFacts)
 
         case .micLevel(let level):
-            // The `.micLevel` handler and the energy barge-in decision moved
-            // to NatterVoiceGate as `VoiceGate.ingest` in PR 3.3 (plan §3);
-            // the decision itself (barge-in vs continuation) needs
-            // `isContinuation()`, which reads utterance/turn state VoiceGate
-            // does not own, so it stays here.
-            let outcome = voiceGate.ingest(
-                level: level, now: clock.now, speaking: speaking,
-                energyInterruptAllowed: bargeInMode.allowsEnergyInterrupt && aecActive)
-            if case .energyTrip(let level, let floor) = outcome {
-                if isContinuation() {
-                    continueUtterance(cause: "energy lvl=\(VoiceGate.fmt4(level)) floor=\(VoiceGate.fmt4(floor))")
-                } else {
-                    bargeIn(cause: "energy lvl=\(VoiceGate.fmt4(level)) floor=\(VoiceGate.fmt4(floor))")
-                }
-            }
+            // The energy path, client-side since PR 6.2 over `VoiceGate.ingest`
+            // (3.3); the barge-in-vs-continuation decision goes with it, because
+            // `isContinuation()` is the client's judgement about what the user has
+            // heard.
+            apply(client.micLevel(level, facts: turnFacts))
 
         case .tick(let produced):
-            tickCount += 1
-            // Event-loop latency watchdog: ticks are produced every 250ms, so
-            // a big gap between handled ticks = the MainActor was blocked and
-            // everything (transcripts, play ends, sends) queued behind it.
-            // The produced timestamp separates the failure modes exactly:
-            // consumer lag = ticks were made but sat unconsumed.
-            // Rate-limited: a stall drains its whole tick backlog in one
-            // burst, and the first drained tick carries the largest lag —
-            // one line per burst says everything 19 lines said.
-            let consumerLag = clock.now.timeIntervalSince(produced)
-            if consumerLag > 1.0, clock.now.timeIntervalSince(lastLagLogAt) > 2.0 {
-                lastLagLogAt = clock.now
-                log("tick consumer lag \(String(format: "%.1f", consumerLag))s (produced but not handled)")
-            }
-            if lastTickAt != Date.distantPast {
-                let gap = clock.now.timeIntervalSince(lastTickAt)
-                if gap > 1.5 {
-                    log("EVENT LOOP STALL \(String(format: "%.1f", gap))s (tick period is 0.25s)")
-                }
-            }
-            lastTickAt = clock.now
-            // The only thing that expires the post-playback mute tail: the
-            // last spokenEnd set a deadline, and nothing else is guaranteed
-            // to fire after it. Cheap and self-limiting — once the mute
-            // clears, this stops doing anything.
-            if micGatePolicy.speechMuted { refreshMicGate() }
-            if let calibrateLine = voiceGate.recalibrateVoiceThreshold() { log(calibrateLine) }
-            // Heartbeat (~10s): proves in traces that the event loop is alive,
-            // and carries the mic-level stats calibration runs on (percentiles
-            // of recent levels, threshold and its mode, trips since the last
-            // heartbeat, speech samples collected).
-            if tickCount % 40 == 0 {
-                let vIdleStamp = voiceGate.lastVoiceAt == Date.distantPast ? -1 : clock.now.timeIntervalSince(voiceGate.lastVoiceAt)
-                let stats = voiceGate.heartbeatStats()
-                log("tick alive [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0) fin=\(utteranceAssembler.finals.count) vol=\(utteranceAssembler.volatileText.isEmpty ? 0 : 1) tIdle=\(String(format: "%.1f", clock.now.timeIntervalSince(utteranceAssembler.lastActivity))) vIdle=\(String(format: "%.1f", vIdleStamp)) floor=\(VoiceGate.fmt4(stats.floor)) lvl50=\(VoiceGate.fmt4(stats.lvl50)) lvl95=\(VoiceGate.fmt4(stats.lvl95)) thr=\(VoiceGate.fmt4(stats.threshold))/\(stats.mode) trips=\(stats.trips) spN=\(stats.speechSampleCount)]")
-            }
-            // "Still waiting on you." Sits ABOVE the guard below on purpose:
-            // a parked ask holds the turn open, so `inTurn` is true the whole
-            // time the user is being waited on and nothing past that guard
-            // would ever run. Rides the tick rather than its own timer —
-            // every other hosting of a periodic job in this app froze in the
-            // field (see the ticker-thread comment in start()).
-            apply(approvalHoldCue.tick(now: clock.now, inputs: ApprovalHoldInputs(
-                hasPendingApprovals: !pendingApprovals.isEmpty,
-                auditoryCues: config.auditoryCues,
-                speaking: speaking)))
-            // "Still working." Sits above the guard below for the same reason
-            // the approval cue does: `inTurn` is true for the whole of it.
-            apply(thinkingCue.tick(now: clock.now, inputs: ThinkingInputs(
-                running: running,
-                inTurn: inTurn,
-                speaking: speaking,
-                hasPendingApprovals: !pendingApprovals.isEmpty,
-                turnAudioFinishedCount: server.turnAudioFinishedCount,
-                turnSentenceCount: server.turnSentenceCount,
-                lastVoiceAt: voiceGate.lastVoiceAt,
-                auditoryCues: config.auditoryCues)))
-            guard !speaking, !inTurn else { return }
-            // Which modes let silence decide the send, and when, lives on
-            // MicMode itself (see endpoints(micArmed:)).
-            guard config.micMode.endpoints(micArmed: micGatePolicy.micArmed) else {
-                // Gated close-flush: send once the recognizer has delivered
-                // the tail of the pre-close audio, or when it has clearly
-                // gone quiet, or at a hard ceiling.
-                // Gated close-flush decision moved to NatterVoiceGate as
-                // `VoiceGate.gatedFlushDecision` in PR 3.3 (plan §3); the
-                // reason strings (with their timings) are still built here.
-                if let closeAt = micClosePendingAt,
-                   let decision = voiceGate.gatedFlushDecision(
-                       now: clock.now, closeAt: closeAt, lastTranscriptEventAt: lastTranscriptEventAt,
-                       lastFinalAt: lastFinalAt, volatileTextEmpty: utteranceAssembler.volatileText.isEmpty) {
-                    switch decision {
-                    case .tailSettled(let sinceClose):
-                        flushGatedSend(reason: "tail settled \(String(format: "%.2f", sinceClose))s after close")
-                    case .preSettled:
-                        flushGatedSend(reason: "pre-settled before close")
-                    case .tailQuiet(let sinceClose):
-                        flushGatedSend(reason: "recognizer quiet \(String(format: "%.2f", sinceClose))s after close")
-                    case .ceiling(let sinceClose):
-                        flushGatedSend(reason: "ceiling (\(String(format: "%.2f", sinceClose))s after close)")
-                    }
-                }
-                return
-            }
-            // End-of-speech = BOTH silence signals agreeing, not either one.
-            // max() let whichever signal was stuck-idle fire the send: on a
-            // quiet mic the energy threshold never trips, voiceIdle grows
-            // straight through the utterance, and sends fired 60ms after a
-            // final (field trace). Requiring agreement makes a stuck-idle
-            // signal harmless — it simply defers to the other.
-            // Endpoint decision (both-signals-agree, energy's trust horizon)
-            // moved to NatterVoiceGate as `VoiceGate.endpointDecision` in PR
-            // 3.3 (plan §3) — see its doc for the full reasoning.
-            let textIdle = clock.now.timeIntervalSince(utteranceAssembler.lastActivity)
-            let requiredPause = VoiceGate.requiredPauseSeconds(
-                finals: utteranceAssembler.finals, pauseSeconds: config.pauseSeconds)
-            let decision = voiceGate.endpointDecision(
-                now: clock.now, textIdle: textIdle, requiredPauseSeconds: requiredPause)
-            switch decision {
-            case .hold(let voiceIdle):
-                // Something is accumulated but the endpoint is holding —
-                // log why (rate-limited) so "it didn't send" is diagnosable
-                // from the trace, not guesses.
-                if !utteranceAssembler.finals.isEmpty || !utteranceAssembler.volatileText.isEmpty,
-                   clock.now.timeIntervalSince(lastHoldLogAt) > 2.0 {
-                    lastHoldLogAt = clock.now
-                    let vStr = voiceIdle == .infinity ? "inf" : String(format: "%.2f", voiceIdle)
-                    log("endpoint hold [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(VoiceGate.fmt4(voiceGate.currentVoiceThreshold()))/\(voiceGate.thresholdMode()) fin=\(utteranceAssembler.finals.count) vol=\(utteranceAssembler.volatileText.isEmpty ? 0 : 1)]")
-                }
-                return
-            case .fire(let via, let voiceIdle):
-                guard !utteranceAssembler.finals.isEmpty || !utteranceAssembler.volatileText.isEmpty else { return }
-                let vStr = voiceIdle == .infinity ? "inf" : String(format: "%.2f", voiceIdle)
-                log("endpoint fire [tIdle=\(String(format: "%.2f", textIdle)) vIdle=\(vStr) thr=\(VoiceGate.fmt4(voiceGate.currentVoiceThreshold()))/\(voiceGate.thresholdMode()) via=\(via)]")
-                // Promote the hanging volatile through the dedup gate (a raw
-                // append here welded duplicates in, per the field trace).
-                guard let taken = utteranceAssembler.promoteAndTake() else { return }
-                if let promoted = taken.promotedVolatile {
-                    log("PROMOTE volatile at endpoint: \(String(promoted.prefix(60)))")
-                }
-                sendUtterance(taken.utterance, segments: taken.segments)
-            }
+            // Watchdog → mute-tail expiry → calibration → heartbeat → the two cue
+            // ladders → endpointing / gated flush, in that order, all in
+            // `VoiceClient.tick` since PR 6.2 (plan §1.4's own list). The sends it
+            // decides on come back as `.send` effects, because only the
+            // conversation can accept one.
+            apply(client.tick(produced: produced, running: running, facts: turnFacts))
 
         case .forceSend:
-            guard !inTurn, !speaking else { return }
-            // Explicit gesture: send everything now, volatile included —
-            // through the dedup gate, without waiting for finalization.
-            guard let taken = utteranceAssembler.promoteAndTake() else { return }
-            sendUtterance(taken.utterance, segments: taken.segments)
+            apply(client.forceSend(facts: turnFacts))
 
         case .manualInterrupt:
-            guard speaking || inTurn else { return }
+            guard client.isSpeaking || inTurn else { return }
             bargeIn(cause: "manual")
 
         case .setBargeIn(let mode):
-            guard mode != bargeInMode else { return }
-            log("barge-in \(bargeInMode.rawValue) -> \(mode.rawValue)")
-            bargeInMode = mode
-            // Takes effect on the reply already playing: switching to .off
-            // shuts the mic now, switching away reopens it now.
-            refreshMicGate()
+            apply(client.setBargeIn(mode))
 
         case .micPress:
-            switch config.micMode {
-            case .open:
-                break
-            case .pushToTalk:
-                openMic()
-            case .toggle:
-                micGatePolicy.micArmed ? closeMicAndSend() : openMic()
-            }
+            apply(client.micPress(facts: turnFacts))
 
         case .micRelease:
-            if config.micMode.isHoldToTalk, micGatePolicy.micArmed { closeMicAndSend() }
+            apply(client.micRelease())
 
         case .micToggle:
-            guard config.micMode.isGated else { return }
-            micGatePolicy.micArmed ? closeMicAndSend() : openMic()
+            apply(client.micToggle(facts: turnFacts))
 
         case .userText(let text):
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1549,18 +1291,14 @@ public actor ChatEngine {
             // Typed text feeds the same send path as finalized speech: it
             // merges with any pending finals, and repairs an eager send the
             // same way resumed speech would.
-            if speaking || inTurn {
+            if client.isSpeaking || inTurn {
                 if isContinuation() {
                     continueUtterance(cause: "typed")
                 } else {
                     bargeIn(cause: "typed")
                 }
             }
-            utteranceAssembler.volatileText = ""
-            utteranceAssembler.finals.append(trimmed)
-            if let taken = utteranceAssembler.takeUtterance() {
-                sendUtterance(taken.utterance, segments: taken.segments)
-            }
+            apply(client.appendTyped(trimmed))
 
         // Everything the agent says is one `ConversationEvent.harness` since PR
         // 5.3: the reducer owns the turn state machine, the transcript and the
@@ -1609,72 +1347,47 @@ public actor ChatEngine {
             failAndStop("transcriber error: \(message)")
 
         case .audioConfigChanged:
-            handleAudioConfigChange()
+            guard running else { return }
+            apply(client.handleAudioConfigChange())
 
         case .spokenStart:
-            speaking = true
-            // Cut any working cue still sounding. It is 1.4s long and was
-            // fired before this sentence existed, so without this it plays
-            // underneath the reply's opening words (measured). Traced only
-            // when something was really cut, so the slice shows the overlap
-            // being handled rather than merely asserting that it is.
-            apply(thinkingCue.spokenStart(at: clock.now))
-            // Barge-in off: the mic goes deaf for the duration, so the
-            // assistant's own voice never reaches the recognizer at all.
-            refreshMicGate()
-            if running { status = .speaking }
+            // `speaking`, cutting a working cue that is still sounding under the
+            // reply's opening words, and the barge-in-off mute are all the client's
+            // (`VoiceClient.spokenStart`, PR 6.2).
+            apply(client.spokenStart())
 
         case .spokenEnd(let cancelled, let type):
-            speaking = false
-            // An approval announcement is the ONE utterance the user is meant
-            // to answer the instant it stops, so it does not get the tail.
-            // The tail keeps the mic off a REPLY: `speaking` flaps per
-            // sentence, and unmuting in every inter-sentence gap would let
-            // exactly the echo the mute exists to prevent back in. A parked
-            // ask ends the turn's speech, so the announcement is always the
-            // last thing queued and there is no next sentence to protect —
-            // while 0.4s of tail plus up to a tick of granularity swallowed
-            // the whole of an immediate "yes". Not quietly, either: the tap
-            // feeds the recognizer SILENCE while gated (installMicTap), so
-            // the answer did not arrive faint, it never existed. Same
-            // reasoning and the same line as interruptPlayback() — the user
-            // is talking NOW, not 0.4s from now.
+            // An approval announcement is the ONE utterance the user is meant to
+            // answer the instant it stops, so it does not get the mute tail. The
+            // tail keeps the mic off a REPLY: `speaking` flaps per sentence, and
+            // unmuting in every inter-sentence gap would let exactly the echo the
+            // mute exists to prevent back in. A parked ask ends the turn's speech,
+            // so the announcement is always the last thing queued and there is no
+            // next sentence to protect — while 0.4s of tail plus up to a tick of
+            // granularity swallowed the whole of an immediate "yes". Not quietly,
+            // either: the tap feeds the recognizer SILENCE while gated, so the
+            // answer did not arrive faint, it never existed. Same reasoning and the
+            // same line as interruptPlayback() — the user is talking NOW, not 0.4s
+            // from now. Whether an ask is parked is the SERVER's fact, which is why
+            // it is read here and handed in.
             let answerExpected = type == .announcement && !pendingApprovals.isEmpty
-            // The `.spokenEnd` mute-tail logic moved to NatterVoiceGate as
-            // `MicGatePolicy.noteSpokenEnd` in PR 3.5 (plan §3) — see its doc
-            // for why a cancelled sentence must not re-arm the tail.
-            micGatePolicy.noteSpokenEnd(cancelled: cancelled, answerExpected: answerExpected, now: clock.now)
-            refreshMicGate()
-            // Restart the hold cue's lead-in after anything spoken — the
-            // announcement included, deliberately (see approvalHoldCueLeadIn:
-            // the question's own ending is the turn signal now, and this ping
-            // is not AEC-cancelled, so at the re-arm it would sound straight
-            // into the answer).
-            // `speaking` flaps per SENTENCE, so the tick loop's `!speaking`
-            // check alone would let a tick land in an inter-sentence gap — on
-            // top of the announcement asking the question it is meant to be
-            // waiting on. Sentences within an utterance are queued back to
-            // back (~10ms apart), so the lead-in clears them comfortably.
-            if !pendingApprovals.isEmpty {
-                approvalHoldCue.restartLeadIn(at: clock.now)
-            }
+            apply(client.spokenEnd(
+                cancelled: cancelled, answerExpected: answerExpected,
+                hasPendingApprovals: !pendingApprovals.isEmpty, facts: turnFacts))
             // A cancelled sentence was not heard — crediting it disabled
             // legitimate continuations (audited).
             if !cancelled {
                 server.noteReplyAudioFinished()
                 cueIfSpeechFinished()
             }
-            utteranceAssembler.lastActivity = clock.now
-            // Echo is only possible if the mic was actually live during
-            // playback — in gated modes with the gate shut there is nothing
-            // to cool down (the cooldown was erasing gated-mode speech).
-            if !aecActive, micGatePolicy.micArmed {
-                echoCooldownUntil = clock.now.addingTimeInterval(2.0)
-            }
-            if running { status = inTurn ? .thinking : .listening }
 
         case .appNote(let line):
             log("app  \(line)")
+
+        case .server(let envelope):
+            // Folded into the wire-derived shadow and nothing else: the legacy
+            // state is still the source of truth (see `checkShadowProjection`).
+            shadow.apply(envelope)
 
         case .drainMarker(let id):
             // Everything yielded before this marker has been handled (one
@@ -1683,122 +1396,28 @@ public actor ChatEngine {
         }
     }
 
-    // MARK: mic gate (push-to-talk / toggle, barge-in mute)
+    // MARK: the client's halves, ported through `VoiceClient` (PR 6.2)
+    //
+    // `refreshMicGate`, `openMic`, `closeMicAndSend`, `flushGatedSend`, the
+    // endpoint and gated-flush decisions, `speak`, `voice(for:)`,
+    // `interruptPlayback` and both cue schedulers' appliers all moved into
+    // `NatterClient.VoiceClient` (plan §1.4). What is left here is the
+    // orchestration that needs BOTH halves, which is what 6.3 removes by making
+    // this type a façade.
 
-    /// The ONLY writer of the mic gate. Two independent reasons can hold it
-    /// shut and both have to be honored at once: `micArmed` (the user's mic
-    /// mode) and the barge-in-off mute (reply audio is playing, so the mic
-    /// must not hear the assistant's own voice). Writing `micGate` directly
-    /// anywhere else silently drops whichever reason the writer forgot.
-    /// The state and the log line moved to NatterVoiceGate as
-    /// `MicGatePolicy.refresh` in PR 3.5 (plan §3); this wrapper is the only
-    /// caller and the only place that applies the returned actions to the
-    /// audio-thread `GateFlag`.
-    private func refreshMicGate() {
-        for action in micGatePolicy.refresh(
-            pausesMicWhileSpeaking: bargeInMode.pausesMicWhileSpeaking, speaking: speaking, now: clock.now) {
-            switch action {
-            case .setGate(let open):
-                micGate.set(open)
-                micOpen = open
-            case .log(let line):
-                log(line)
-            }
-        }
-    }
-
-    /// Arming moved to NatterVoiceGate as `MicGatePolicy.openMic` in PR 3.5
-    /// (plan §3); the barge-in/continuation orchestration below needs
-    /// `isContinuation()`/`inTurn`/the harness, which that type has no
-    /// business owning, so it stays here.
-    private func openMic() {
-        guard let actions = micGatePolicy.openMic(micModeLabel: config.micMode.rawValue) else { return }
-        // Reopening cancels a pending close-flush — the user is talking
-        // again, so their words merge into one utterance instead of racing a
-        // timer (the audited un-cancellable 600ms fuse).
-        micClosePendingAt = nil
-        for case .log(let line) in actions { log(line) }
-        // Pressing to talk over a playing/pending reply is an interrupt — or
-        // a continuation when nothing of the reply has been heard yet.
-        if speaking || inTurn || isContinuation() {
-            if isContinuation() {
-                continueUtterance(cause: "mic press")
-            } else {
-                bargeIn(cause: "mic press")
-            }
-        }
-        // AFTER the interrupt above: a barge-in clears the playback mute, and
-        // the gate has to reflect both that and the arming done here.
-        refreshMicGate()
-        // Fresh utterance boundary for the silence bookkeeping.
-        utteranceAssembler.lastActivity = clock.now
-        if running, !speaking { status = .listening }
-    }
-
-    /// Disarming moved to NatterVoiceGate as `MicGatePolicy.closeMic` in PR
-    /// 3.5 (plan §3). `refreshMicGate()` runs BEFORE this method's own log
-    /// line, exactly as before: a "mic MUTED/unmuted" line (if any) precedes
-    /// "mic CLOSED" in the trace.
-    private func closeMicAndSend() {
-        guard let actions = micGatePolicy.closeMic() else { return }
-        refreshMicGate()
-        for case .log(let line) in actions { log(line) }
-        // The recognizer lags the audio by seconds; the gate now feeds it
-        // silence so it can flush what it already heard. The tick loop sends
-        // once a post-close final has settled, or at the ceiling.
-        micClosePendingAt = clock.now
-    }
-
-    /// Sends everything accumulated for a gated-mode close. Runs from the
-    /// tick loop only when no turn is in flight, so the send can't be lost.
-    /// Named in PR 3.5's move list but nothing here moved: its only state,
-    /// `micClosePendingAt`, is gated-flush bookkeeping PR 3.3 left on
-    /// `ChatEngine` (read by `VoiceGate.gatedFlushDecision` as a parameter),
-    /// not owned by `MicGatePolicy` either.
-    private func flushGatedSend(reason: String) {
-        micClosePendingAt = nil
-        log("gated flush [\(reason)]")
-        guard let taken = utteranceAssembler.promoteAndTake() else { return }
-        sendUtterance(taken.utterance, segments: taken.segments)
-    }
-
-    // backchannels/isBackchannel moved to NatterUtterance as
-    // `UtteranceAssembler.isBackchannel` in PR 3.2 (plan §3).
-
-    // End-of-speech signal calibration (voiceTrustSeconds,
-    // currentVoiceThreshold, thresholdMode, recalibrateVoiceThreshold,
-    // percentile, fmt4) moved to NatterVoiceGate as `VoiceGate` in PR 3.3
-    // (plan §3); call sites use `voiceGate.*`/`VoiceGate.*`.
-
-    // MARK: conversation helpers (ported from the CLI event loop)
-
-    /// The "your turn" cue: the reply is over as a whole, not just this
-    /// sentence. Requires claude to have stopped producing (!inTurn), every
-    /// sentence it produced to have played out, and at least one to have
-    /// actually been heard (a silent turn signals nothing). Called from both
-    /// ends of the race — the last spokenEnd and claudeTurnDone — since either
-    /// can land second; `endOfSpeechCuePending` makes it fire exactly once.
-    /// A barge-in disarms that flag in interruptPlayback, so an interrupted
-    /// reply is silent.
+    /// The "your turn" cue. `endOfSpeechCuePending` still lives in
+    /// `ConversationState` (it is reset by the send, which is the conversation's),
+    /// so the client decides whether the cue fires and this clears the flag.
     private func cueIfSpeechFinished() {
-        guard server.endOfSpeechCuePending, !inTurn, !speaking,
-              server.turnAudioFinishedCount > 0,
-              server.turnAudioFinishedCount >= server.turnSentenceCount else { return }
-        server.clearEndOfSpeechCue()
-        if config.auditoryCues { cues.play(.turn(.replyDone)) }
+        if client.endOfSpeechCue(facts: turnFacts) { server.clearEndOfSpeechCue() }
     }
 
+    /// Stops playback and invalidates queued speech. `endOfSpeechCuePending` is
+    /// cleared right after rather than in the middle of the client's own sequence:
+    /// nothing between the two writes a trace line, so the order is unobservable.
     private func interruptPlayback() {
-        _ = epoch.bump()
-        audioBackend?.stopPlayback()
-        speaking = false
+        apply(client.interruptPlayback())
         server.clearEndOfSpeechCue()
-        replyBuffer = ""
-        // The reply is over as far as the mic is concerned: drop the tail so
-        // the user is heard immediately, not 0.4s from now. (Every caller
-        // here is an explicit gesture or a barge-in — the user is talking.)
-        micGatePolicy.speechMuteUntil = .distantPast
-        refreshMicGate()
     }
 
     /// The user cut the assistant off. The server half — the `BARGE-IN` line,
@@ -1807,28 +1426,18 @@ public actor ChatEngine {
     /// subprocess survives this pair and the next turn works), the ack
     /// accounting, closing the assistant turn and the `[interrupted]` notice —
     /// is `ConversationReducer` since PR 5.3, which is where that ordering is
-    /// now tested. What stays here is the client's: stopping playback (ordered
+    /// now tested. What stays on the client side is stopping playback (ordered
     /// by the reducer's `.stopSpeaking`, so its position in the trace is
     /// unchanged) and forgetting what was last sent, which is the assembler's.
     private func bargeIn(cause: String) {
         conversationEvent(.bargeIn(cause: cause, speech: speechFacts))
-        utteranceAssembler.lastSentUtterance = ""
-        utteranceAssembler.lastSentFinals.removeAll()
+        client.forgetLastSent()
     }
 
-    /// The user resumed talking right after an eager send, before the reply
-    /// got anywhere — they weren't done. Cancel the reply and put the sent
-    /// fragment back so their continuing speech extends it into one utterance.
-    /// A resumed thought counts as a continuation of the just-sent utterance
-    /// while (a) the send is recent and (b) the user hasn't HEARD a full reply
-    /// sentence yet. What claude has silently generated is irrelevant — text
-    /// costs nothing to cancel; audio the user already listened to means they
-    /// were answered, so their speech is a new thought.
-    private func isContinuation() -> Bool {
-        !utteranceAssembler.lastSentUtterance.isEmpty
-            && server.turnAudioFinishedCount == 0
-            && clock.now.timeIntervalSince(server.turnStartedAt) < config.newThoughtSeconds
-    }
+    /// The user resumed talking right after an eager send, before the reply got
+    /// anywhere — they weren't done. `VoiceClient.isContinuation` is the whole of
+    /// the judgement; the turn facts it needs are the server's for now.
+    private func isContinuation() -> Bool { client.isContinuation(facts: turnFacts) }
 
     private func continueUtterance(cause: String) {
         // The server half — the `CONTINUE` line, deny-all, the interrupt, the
@@ -1836,73 +1445,31 @@ public actor ChatEngine {
         // is `ConversationReducer.continuation` since PR 5.3. Playback is
         // stopped by its `.stopSpeaking` effect, in the same position.
         conversationEvent(.continuation(
-            cause: cause, restoringSegments: utteranceAssembler.lastSentFinals.count))
-        // Restore the original finalized segments (not the joined string) so
-        // the recognizer's extended re-emission of the last segment still
-        // matches the dedup's prefix check instead of duplicating words.
-        // Put the reclaimed words straight back on the preview line — waiting
-        // for the next transcript event leaves a visible flicker gap.
-        partialText = utteranceAssembler.restoreForContinuation()
+            cause: cause, restoringSegments: client.restorableSegmentCount))
+        client.restoreForContinuation()
     }
 
-    // requiredPauseSeconds (incl. the disabled smart-pause table) moved to
-    // NatterVoiceGate as `VoiceGate.requiredPauseSeconds` in PR 3.3 (plan §3);
-    // the one call site passes utteranceAssembler.finals/config.pauseSeconds.
-
-    // takeUtterance moved to NatterUtterance as `UtteranceAssembler.takeUtterance`
-    // in PR 3.2 (plan §3); call sites use `utteranceAssembler.takeUtterance()`.
-
-    /// One user turn leaves. The client half is here — the `.sent` cue, the
-    /// assembler's record of what was sent (which is what a continuation
-    /// restores) and clearing the preview line; the server half (the `SEND`
-    /// line, the turn state, the user's transcript bubble, `.thinking`, and the
-    /// harness write) is `ConversationReducer.send` since PR 5.3.
-    ///
-    /// `appendTurnsIfNeeded` and `markAssistantTurnComplete` went with it, as
-    /// `ConversationState.openTurns()` / `.markAssistantTurnComplete()`.
+    /// One user turn leaves. The client half is `VoiceClient.noteSent` — the
+    /// `.sent` cue, the assembler's record of what was sent (which is what a
+    /// continuation restores) and clearing the preview line; the server half (the
+    /// `SEND` line, the turn state, the user's transcript bubble, `.thinking`, and
+    /// the harness write) is `ConversationReducer.send` since PR 5.3.
     private func sendUtterance(_ utterance: String, segments: [String]) {
-        if config.auditoryCues { cues.play(.turn(.sent)) }
-        utteranceAssembler.lastSentUtterance = utterance
-        utteranceAssembler.lastSentFinals = segments
-        partialText = ""
+        client.noteSent(utterance: utterance, segments: segments)
         // The exchange id is the client's (plan §1.3), and this is the client
         // half: one per send, naming the input→output pair the wire messages
-        // carry. 6.2's `VoiceClient` generates it where the utterance is
-        // assembled and sends it in the `utterance` command.
+        // carry. 6.3's `VoiceClient` sends it in the `utterance` command.
         conversationEvent(.send(
             utterance: utterance, exchangeID: ExchangeID(), speech: speechFacts))
     }
 
-    /// Queues one utterance for synthesis. The single place `turnSentenceCount`
-    /// is incremented, so the end-of-speech cue's accounting
-    /// (`turnAudioFinishedCount >= turnSentenceCount`) cannot drift from what
-    /// was actually queued — including the approval announcement, which plays
-    /// through the same pipeline.
+    /// Queues one utterance for synthesis. `turnSentenceCount` is incremented
+    /// exactly here — the single place — so the end-of-speech cue's accounting
+    /// cannot drift from what was actually queued, the approval announcement
+    /// included.
     private func speak(_ text: String, as type: SpeechType, epoch queuedEpoch: Int) {
-        let voice = self.voice(for: type)
-        // Replies are ~100 sentences a session and would drown the trace;
-        // an announcement is rare and its voice is the thing worth proving.
-        if type != .reply {
-            log("say \(type.rawValue) voice=\(voice ?? "engine default") \(String(text.prefix(40)))")
-        }
-        speechPipeline?.enqueue(SpeechRequest(
-            text: SentenceChunker.cleanForSpeech(text), type: type, voice: voice, epoch: queuedEpoch
-        ))
+        apply(client.speak(text, as: type, epoch: queuedEpoch))
         server.noteSentenceQueued()
-    }
-
-    /// The voice for a speech type. `.announcement` is resolved once and
-    /// cached: on the Apple engine it scans the installed system voices, and
-    /// this runs on the latency-critical actor.
-    private func voice(for type: SpeechType) -> String? {
-        guard type != .reply else { return config.ttsVoice }
-        if !announcementVoiceResolved {
-            announcementVoiceResolved = true
-            announcementVoice = type.voice(
-                engine: config.ttsEngine, conversationVoice: config.ttsVoice
-            )
-        }
-        return announcementVoice
     }
 
     /// Still spelled this way at its remaining call sites (the local-voice
@@ -1912,6 +1479,36 @@ public actor ChatEngine {
         server.appendNotice(text)
     }
 
+    /// Carries out one `ClientEffect` list, in order (PR 6.2). The order IS the
+    /// behaviour, the same way it is for the two appliers below: a `gated flush`
+    /// line precedes the send it explains, and `openMic`'s gate refresh has to see
+    /// the state the interrupt it asked for left behind (`.finishOpeningMic`).
+    ///
+    /// Synchronous throughout, because every caller is inside `handle` and that
+    /// must never gain an `await` (hazard G2).
+    private func apply(_ effects: [ClientEffect]) {
+        for effect in effects {
+            switch effect {
+            case .log(let line):
+                log(line)
+            case .send(let utterance, let segments):
+                sendUtterance(utterance, segments: segments)
+            case .bargeIn(let cause):
+                bargeIn(cause: cause)
+            case .continuation(let cause):
+                continueUtterance(cause: cause)
+            case .status(let next):
+                // The `running` guard stays here: a status written after teardown
+                // would contradict what `stop()` returned (H1).
+                if running { status = next }
+            case .fail(let message):
+                failAndStop(message)
+            case .finishOpeningMic:
+                apply(client.finishOpeningMic())
+            }
+        }
+    }
+
     // MARK: - conversation (NatterConversation, PR 5.3)
 
     /// What the reducer needs to know about the client's audio right now. Both
@@ -1919,7 +1516,7 @@ public actor ChatEngine {
     /// into the reducer, so they travel with the event instead of being mirrored
     /// where they could drift (see `SpeechFacts`).
     private var speechFacts: SpeechFacts {
-        SpeechFacts(epoch: epoch.current(), speaking: speaking)
+        SpeechFacts(epoch: client.speechEpoch, speaking: client.isSpeaking)
     }
 
     /// Hands one event to the server and carries out what comes back. The only way
@@ -1959,21 +1556,16 @@ public actor ChatEngine {
             case .replyText(let text):
                 // The chunker is client-side (plan §1.4) and so is the buffer it
                 // consumes: the reducer has already decided this text belongs to
-                // a turn the user is still listening to.
-                replyBuffer += text
-                for sentence in SentenceChunker.extractSentences(from: &replyBuffer) {
-                    speak(sentence, as: .reply, epoch: server.turnEpoch)
-                }
+                // a turn the user is still listening to. The count comes back so
+                // `turnSentenceCount` is still incremented exactly once per queued
+                // sentence, here, where it always was.
+                queue(client.replyText(text, epoch: server.turnEpoch))
 
             case .replyFlush:
-                let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-                replyBuffer = ""
-                if !rest.isEmpty {
-                    speak(rest, as: .reply, epoch: server.turnEpoch)
-                }
+                queue(client.replyFlush(epoch: server.turnEpoch))
 
             case .replyDiscard:
-                replyBuffer = ""
+                client.replyDiscard()
 
             case .stopSpeaking:
                 interruptPlayback()
@@ -1983,7 +1575,7 @@ public actor ChatEngine {
                 // reply audio may still be synthesizing/queued, and speech that
                 // resumes before any of it is heard reclaims the utterance as a
                 // continuation (isContinuation gates on turnAudioFinishedCount).
-                utteranceAssembler.lastActivity = clock.now
+                client.noteTurnEnded()
                 cueIfSpeechFinished()
 
             case .status(let next):
@@ -2041,10 +1633,9 @@ public actor ChatEngine {
                 // audio. Read HERE and not when the ask arrived — the narrator's
                 // head start is long enough for an interruption to bump it in
                 // between.
-                speak(line, as: type, epoch: epoch.current())
+                speak(line, as: type, epoch: client.speechEpoch)
             case .cue(let cue):
-                guard config.auditoryCues else { continue }
-                cues.play(.approval(Self.earcon(for: cue)))
+                client.playApprovalCue(Self.earcon(for: cue))
             case .openTurn:
                 server.openTurns()
             case .notice(let text):
@@ -2165,7 +1756,7 @@ public actor ChatEngine {
                     decision: input.decision,
                     via: Self.via(input.source),
                     heardAt: input.source == .voice ? clock.now : nil,
-                    capturedWhileSpeaking: input.source == .voice && speaking))),
+                    capturedWhileSpeaking: input.source == .voice && client.isSpeaking))),
             speech: speechFacts, now: clock.now
         ).effects)
     }
@@ -2199,47 +1790,25 @@ public actor ChatEngine {
     }
 
 
-    /// Carries out what a cue scheduler decided, in order (PR 1.3).
-    ///
-    /// Synchronous throughout, because every caller is inside `handle` and that
-    /// must never gain an `await` (hazard G2): `cues` is a `CuePlayer` whose
-    /// `play` is fire-and-forget off-main (L2 — the `.sent` cue has to keep
-    /// sounding while the MainActor is frozen), and `log` is actor-local.
-    ///
-    /// `.stopWorking` is the one action the engine decides anything about: only
-    /// the player can see whether a cue was still sounding, so the three
-    /// outcomes are traced here rather than guessed in the scheduler.
-    private func apply(_ actions: [CueAction]) {
-        for action in actions {
-            switch action {
-            case .play(let cue):
-                cues.play(cue)
-            case .stopWorking:
-                switch cues.stopWorking() {
-                case .cut: log("think cue cut (reply starting)")
-                case .alreadyFinished: log("think cue clear (ended before the reply)")
-                case .none: break
-                }
-            case .log(let line):
-                log(line)
-            }
-        }
+    /// Applies both halves of `VoiceClient.replyText`/`replyFlush`: the effects in
+    /// order, then one `turnSentenceCount` increment per sentence the chunker
+    /// queued. The count is the server's for now (the send resets it), which is why
+    /// it is not simply `speak`'s own business.
+    private func queue(_ result: (effects: [ClientEffect], queued: Int)) {
+        apply(result.effects)
+        for _ in 0..<result.queued { server.noteSentenceQueued() }
     }
 
-    /// Single writer for the hold-cue schedule, following `refreshMicGate`'s
-    /// rule: every change to `pendingApprovals` comes through here, so the
-    /// cue cannot outlive the ask it belongs to. Each newly-parked ask gets
-    /// its own budget — it is its own unanswered question.
+    /// Single writer for the hold-cue schedule, following the mic gate's rule:
+    /// every change to `pendingApprovals` comes through here, so the cue cannot
+    /// outlive the ask it belongs to. The schedule is the client's
+    /// (`VoiceClient.rearmApprovalHold`); which asks are parked is the server's.
     private func rearmApprovalHoldCue() {
-        guard !pendingApprovals.isEmpty else {
-            approvalHoldCue.reset()
-            return
-        }
-        approvalHoldCue.rearm(now: clock.now)
+        client.rearmApprovalHold(hasPendingApprovals: !pendingApprovals.isEmpty)
     }
 
     private func failAndStop(_ message: String) {
-        if config.auditoryCues { cues.play(.session(.failure)) }
+        client.playFailureCue()
         stopInternal()
         status = .failed(message)
     }

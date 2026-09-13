@@ -95,5 +95,8 @@ public struct PipelineBackends: Sendable {
 // of the pipeline's live backend conformers to leave this file; `.live` above
 // now names them across the module boundary, same construction, unchanged.
 
-/// The push-to-talk gate is what the tap reads (ChatEngineAPI.md 8b).
-extension GateFlag: MicGateReading {}
+// `extension GateFlag: MicGateReading` moved to NatterAudio in PR 6.2, with the
+// mic tap's installation: the gate is `NatterSupport`'s and the protocol is
+// NatterAudio's, so the module that declares the protocol is where the
+// conformance belongs — and `VoiceClient`, which now passes the gate to
+// `installMicTap`, may not declare it on another module's behalf.

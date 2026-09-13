@@ -20,7 +20,7 @@
 
     "NatterTestSupport": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterSpeech", "NatterCues"],
 
-    "SpeechChatCore": ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues", "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals", "NatterConversation", "NatterServer"],
+    "SpeechChatCore": ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues", "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals", "NatterConversation", "NatterServer", "NatterClient"],
     "speechtest": ["SpeechChatCore", "NatterSpeech"],
     "SpeechChatApp": ["SpeechChatCore", "NatterSpeech"],
     "LayoutLoopProbe": []
@@ -34,6 +34,8 @@
     "NatterAgentTests": ["NatterProtocol"],
     "_comment_NatterApprovalsTests": "PR 5.1: NatterProtocol for PermissionAsk; NatterAgent for ClaudePermissionRequest, because the narration fixture rows are can_use_tool input objects and the test must build the ask exactly as `speechtest narrate` does. A test target reaching across to a sibling server module is allowed here and nowhere in the product: NatterApprovals itself does not import NatterAgent.",
     "NatterApprovalsTests": ["NatterProtocol", "NatterAgent"],
+    "_comment_NatterClientTests": "PR 6.2: NatterProtocol for the messages and the transport; NatterSupport for ManualClock/LockedBox; NatterCues for the RecordingCuePlayer a VoiceClient is built over. NatterClient imports all three itself.",
+    "NatterClientTests": ["NatterProtocol", "NatterSupport", "NatterCues"],
     "_comment_NatterServerTests": "PR 6.1: NatterProtocol for the envelopes, the lease values and Projection; NatterConversation for ConversationState/SpeechFacts; NatterAgent for the ScriptedHarness SessionServer launches; NatterApprovals for PermissionAsk/ApprovalEffect. SessionServer imports all four itself.",
     "NatterServerTests": ["NatterProtocol", "NatterConversation", "NatterAgent", "NatterApprovals"],
     "_comment_NatterConversationTests": "PR 5.3: NatterProtocol for ChatTurn/ChatStatus, NatterAgent for HarnessEvent, NatterApprovals for DecisionInput/ApprovalEffect — the reducer's event and effect vocabulary is built from all three, and NatterConversation imports all three itself.",

@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import NatterSupport
 
 /// What the mic tap reads, per buffer, on the audio render thread: is the mic
 /// open right now. The engine's `GateFlag` conforms; the gate stays ground
@@ -85,3 +86,10 @@ public protocol AudioBackend: AnyObject, Sendable {
     /// graph. Idempotent.
     func stop()
 }
+
+/// The push-to-talk gate is what the tap reads (ChatEngineAPI.md 8b). Declared
+/// here, in the module that owns `MicGateReading`, since PR 6.2: it used to be in
+/// SpeechChatCore next to the `installMicTap` call, and that call is
+/// `NatterClient.VoiceClient`'s now — a client module may not declare a
+/// conformance on another module's behalf.
+extension GateFlag: MicGateReading {}

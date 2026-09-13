@@ -47,14 +47,21 @@ let package = Package(
         // lease, the replay ring and the subscriber table moved into
         // `SessionServer`, which the engine builds in `init` and calls
         // synchronously from `handle` (ADR 0003: both halves on one executor
-        // until the network transport arrives).
+        // until the network transport arrives). Since PR 6.2 also NatterClient:
+        // `UISnapshot`/`EngineViewModel` became
+        // `ClientViewState`/`ConversationViewModel` there (re-exported as
+        // typealiases in ClientReexports.swift), the view-state publication became
+        // `ViewStatePublisher`, and the audio/gate/assembler/cue/chunker half became
+        // `VoiceClient`. This target is now the one place a server object and a
+        // client object coexist — which §1.2 permits only at the app layer, and is
+        // exactly what the façade is.
         // Edges listed in architecture/modules.json.
         .target(
             name: "SpeechChatCore",
             dependencies: [
                 "NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues",
                 "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals",
-                "NatterConversation", "NatterServer",
+                "NatterConversation", "NatterServer", "NatterClient",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
@@ -309,6 +316,25 @@ let package = Package(
             dependencies: [
                 "NatterServer", "NatterProtocol", "NatterConversation", "NatterAgent",
                 "NatterApprovals", "NatterTestSupport",
+            ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterClient (PR 6.2): `ConversationViewModel.apply`'s H4 order against a
+        // coalesced frame carrying assistant growth and a fresh partial, the
+        // `drainLatest` rescue and its `seq` guard, `ViewStatePublisher`'s
+        // emit-only-when-dirty and monotone `seq`, the `ShadowProjection`
+        // divergence report, and `InProcessLink` round-tripping every
+        // `ServerMessage`/`ClientMessage` sample through the codec. NatterProtocol
+        // for the messages and the transport; NatterSupport for `ManualClock` and
+        // `LockedBox`; NatterCues for the `RecordingCuePlayer` a `VoiceClient` is
+        // built over (modules.json testExtra).
+        .testTarget(
+            name: "NatterClientTests",
+            dependencies: [
+                "NatterClient", "NatterProtocol", "NatterSupport", "NatterCues",
+                "NatterTestSupport",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
