@@ -1,9 +1,12 @@
 import AVFoundation
 import Foundation
+import NatterSpeech
 import Speech
 import SpeechChatCore
 
 // MARK: - authorization
+// `ensureMicrophoneAuthorization` lives in NatterSpeech (moved from
+// SpeechChatCore in PR 4.1, plan §3 Phase 4).
 
 func ensureSpeechAuthorization() async throws {
     let status = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in

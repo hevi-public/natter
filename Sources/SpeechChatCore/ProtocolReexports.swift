@@ -16,5 +16,7 @@ public typealias CapabilityLevel = NatterProtocol.CapabilityLevel
 public typealias PermissionAsk = NatterProtocol.PermissionAsk
 public typealias PermissionDecision = NatterProtocol.PermissionDecision
 /// Declaration: NatterProtocol.SpeechType.swift. `voice(engine:conversationVoice:)`:
-/// `extension SpeechType` in SpeechType.swift.
+/// `extension SpeechType` in NatterSpeech/SpeechType.swift (moved there from
+/// this module's own SpeechType.swift in PR 4.1, plan §3 Phase 4, alongside
+/// `LocalTTS` which it needs).
 public typealias SpeechType = NatterProtocol.SpeechType

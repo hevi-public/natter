@@ -1,11 +1,13 @@
 import AVFoundation
 import Foundation
+import NatterSpeech
 import Speech
 import SpeechChatCore
 
 // MARK: - SpeechAnalyzer / SpeechTranscriber (macOS 26+)
 //
-// makeTranscriber and ensureMicrophoneAuthorization live in SpeechChatCore.
+// makeTranscriber and ensureMicrophoneAuthorization live in NatterSpeech
+// (moved from SpeechChatCore in PR 4.1, plan §3 Phase 4).
 
 // MARK: - file transcription
 

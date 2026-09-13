@@ -4,7 +4,8 @@ import Foundation
 /// caller deletes the file (plan §3 PR 0.6). Shaped by the synthesis stage of
 /// `ChatEngine.startPipeline`, which today picks between `TTSWorker.generate`
 /// and `appleGenerateWav`. The real conformers (`TTSWorker`, `AppleSynthesizer`)
-/// live in SpeechChatCore until Phase 4.
+/// live in this module (TTSWorker.swift, AppleTTS.swift) since PR 4.1 (plan
+/// §3 Phase 4).
 public protocol Synthesizer: AnyObject, Sendable {
     /// Synthesizes `text` in `voice` (nil = the engine's default) and returns
     /// the rendered file. Errors are swallowed by the pipeline: a sentence

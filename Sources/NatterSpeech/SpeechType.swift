@@ -2,10 +2,13 @@ import AVFoundation
 import Foundation
 import NatterProtocol
 
-// `SpeechType` (the bare enum) moved to NatterProtocol in PR 2.1 (plan §3);
-// re-exported below as a `public typealias` (ProtocolReexports.swift).
-// `voice(engine:conversationVoice:)` stays here as a cross-module extension
-// because it imports LocalTTS, which NatterProtocol may not depend on.
+// `SpeechType` (the bare enum) lives in NatterProtocol (PR 2.1, plan §3);
+// SpeechChatCore re-exports it as a `public typealias`
+// (ProtocolReexports.swift). `voice(engine:conversationVoice:)` moved here in
+// PR 4.1 (plan §3 Phase 4) — it was a cross-module extension in SpeechChatCore
+// because it imported `LocalTTS`, which NatterProtocol may not depend on;
+// now `LocalTTS` lives in this same module, so the reason for the split
+// stayed but the split itself did not.
 extension SpeechType {
     /// The voice id to synthesize with, or nil for "engine default".
     ///
@@ -58,12 +61,19 @@ extension SpeechType {
 
 /// One utterance queued for synthesis: what to say, why (which picks the
 /// voice), and the interruption epoch that invalidates it.
-struct SpeechRequest: Sendable {
-    let text: String
-    let type: SpeechType
+public struct SpeechRequest: Sendable {
+    public let text: String
+    public let type: SpeechType
     /// Already resolved on the actor (see ChatEngine.voice(for:)) — the Apple
     /// path walks the installed system voices, which is not worth repeating
     /// on the synthesis stage for every sentence of a reply.
-    let voice: String?
-    let epoch: Int
+    public let voice: String?
+    public let epoch: Int
+
+    public init(text: String, type: SpeechType, voice: String?, epoch: Int) {
+        self.text = text
+        self.type = type
+        self.voice = voice
+        self.epoch = epoch
+    }
 }

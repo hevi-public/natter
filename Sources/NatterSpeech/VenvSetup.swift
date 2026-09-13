@@ -13,6 +13,11 @@ import NatterSupport
 /// A checkout's `.venv` still wins when there is one (see
 /// `LocalTTS.findPython`), so the developer workflow is untouched: the 1.1 GB
 /// of torch/mlx already on disk is not downloaded a second time.
+///
+/// Moved from SpeechChatCore/VenvSetup.swift in PR 4.1 (plan §3 Phase 4),
+/// verbatim; `ChatEngine.ensureLocalVoicesInstalled` (SpeechChatCore) is now
+/// this module's one cross-module caller (`findToolchain`/`Toolchain` made
+/// `public` for it — everything else here already was).
 public enum VenvSetup {
     public static let packages = ["mlx-audio", "misaki[en]", "soundfile"]
 
@@ -151,12 +156,16 @@ public enum VenvSetup {
         }
     }
 
-    enum Toolchain {
+    // `public` since PR 4.1 (plan §3 Phase 4): moved from SpeechChatCore,
+    // where `ChatEngine.ensureLocalVoicesInstalled` called this in the same
+    // module; the call is now cross-module and needs the signature it always
+    // effectively had.
+    public enum Toolchain {
         case uv(String)
         case python(String)
     }
 
-    static func findToolchain() -> Toolchain? {
+    public static func findToolchain() -> Toolchain? {
         if let uv = findUV() { return .uv(uv) }
         if let python = findInterpreter() { return .python(python) }
         return nil
@@ -205,8 +214,12 @@ public enum VenvSetup {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(relative).path
     }
 
+    // `NatterSupport.ProcessEnvironment`, not the raw process environment,
+    // directly, since this file crossed into `Sources/Natter*` in PR 4.1 —
+    // `scripts/check-architecture.py` rule 6 allows the raw read only in
+    // NatterSupport (TraceConfig.swift, ProcessEnvironment.swift).
     private static var pathEntries: [String] {
-        (ProcessInfo.processInfo.environment["PATH"] ?? "")
+        (ProcessEnvironment.inherited["PATH"] ?? "")
             .split(separator: ":").map(String.init).filter { !$0.isEmpty }
     }
 
@@ -214,7 +227,7 @@ public enum VenvSetup {
     /// else, so uv would not find the tools it shells out to. Put the usual
     /// install prefixes back before handing the environment to a child.
     private static var childEnvironment: [String: String] {
-        var environment = ProcessInfo.processInfo.environment
+        var environment = ProcessEnvironment.inherited
         let prefixes = ["/opt/homebrew/bin", "/usr/local/bin", inHome(".local/bin"), inHome(".cargo/bin")]
         let existing = pathEntries
         environment["PATH"] = (prefixes.filter { !existing.contains($0) } + existing).joined(separator: ":")

@@ -1580,7 +1580,7 @@ public actor ChatEngine {
             if let id = currentAssistantTurnID { transcriptLog.appendText(text, to: id) }
             guard epoch.current() == turnEpoch else { return }
             replyBuffer += text
-            for sentence in extractSentences(from: &replyBuffer) {
+            for sentence in SentenceChunker.extractSentences(from: &replyBuffer) {
                 speak(sentence, as: .reply, epoch: turnEpoch)
             }
 
@@ -1949,7 +1949,7 @@ public actor ChatEngine {
             log("say \(type.rawValue) voice=\(voice ?? "engine default") \(String(text.prefix(40)))")
         }
         sentenceBuilder?.yield(SpeechRequest(
-            text: cleanForSpeech(text), type: type, voice: voice, epoch: queuedEpoch
+            text: SentenceChunker.cleanForSpeech(text), type: type, voice: voice, epoch: queuedEpoch
         ))
         turnSentenceCount += 1
     }

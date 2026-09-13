@@ -9,8 +9,8 @@ public typealias SpeechResult = (text: String, isFinal: Bool)
 /// A source is built already prepared — model downloaded, analyzer created,
 /// format negotiated — by its factory, so the engine's generation re-check
 /// runs once after the (long) preparation and the remaining calls are short.
-/// The real implementation, `SpeechAnalyzerSource`, lives in SpeechChatCore
-/// next to `makeTranscriber` until Phase 4 moves STT here.
+/// The real implementation, `SpeechAnalyzerSource`, lives in this module next
+/// to `makeTranscriber` (STT.swift) since PR 4.1 (plan §3 Phase 4).
 public protocol SpeechSource: AnyObject, Sendable {
     /// The audio format the recognizer wants to be fed; the mic tap resamples to it.
     var analyzerFormat: AVAudioFormat { get }

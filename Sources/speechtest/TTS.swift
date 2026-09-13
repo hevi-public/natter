@@ -1,8 +1,11 @@
 import AVFoundation
 import Foundation
+import NatterSpeech
 import SpeechChatCore
 
 // MARK: - voices
+// `LocalTTS`, `bestFemaleVoice` and `renderToFile` live in NatterSpeech
+// (moved from SpeechChatCore in PR 4.1, plan §3 Phase 4).
 
 func listVoices() {
     let args = Options(Array(CommandLine.arguments.dropFirst(2)))

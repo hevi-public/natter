@@ -17,6 +17,7 @@ Flipping the whole package to Swift 6 at once would surface hundreds of diagnost
 2. Legacy targets (`SpeechChatCore`, `SpeechChatApp`, `speechtest`, `LayoutLoopProbe`) stay in Swift 5 until their contents have migrated. `architecture/modules.json` lists them in a `legacyV5` allowlist that the check requires to shrink: a listed target that no longer exists fails the check, and so does any v5 target not on the list.
 3. New modules take `Natter*` names. The legacy product names, bundle id and Application Support folder are renamed in a final phase with a data migration (copy, not move; old folder kept one release), in its own PR so it reverts alone.
 4. Budget for escape hatches: one `@unchecked Sendable` in the agent (process session), one unsafe capture in audio (the tap), one `NSSound` box in cues. Anything beyond is a review finding, and none is silenced without a comment.
+   - *Extended 2026-09-13, PR 4.1:* one more in NatterSpeech (`TTSWorker`, another `Process`-owning class, moved from SpeechChatCore where the concession predated Swift 6 mode) — same shape as the agent's, and, like the agent's, pre-existing rather than new: the single-`NSLock`-guarded `waiter` it protects is the single-waiter bug PR 4.3 fixes. A second agent site (`ClaudeOneShot`'s `TerminableProcess`) was also added, in PR 2.3, and should have been noted here at the time; recorded now per "a change that invalidates a document corrects the document in the same change" (CONVENTIONS.md §1).
 
 ## Alternatives rejected
 

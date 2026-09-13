@@ -1,5 +1,10 @@
 import AVFoundation
 import Foundation
+import NatterSupport
+
+// Moved from SpeechChatCore/AppleTTS.swift in PR 4.1 (plan §3 Phase 4),
+// verbatim. `CLIError` was the SpeechChatCore re-export of
+// `NatterSupport.CLIError`; now the real thing, via `import NatterSupport`.
 
 // MARK: - AVSpeechSynthesizer helpers
 
@@ -116,4 +121,19 @@ public func renderToFile(_ utterance: AVSpeechUtterance, url: URL) async throws 
         throw CLIError("speak: wrote \(url.lastPathComponent) but it reads back as empty audio")
     }
     succeeded = true
+}
+
+// MARK: - Synthesizer conformer (moved from PipelineBackends.swift in PR 4.1)
+
+/// `appleGenerateWav` behind the `Synthesizer` protocol. Nothing to shut down:
+/// the system synthesizer is not a process of ours. `public` (and its `init`)
+/// since `PipelineBackends.live` (SpeechChatCore) constructs it by name.
+public final class AppleSynthesizer: Synthesizer {
+    public init() {}
+
+    public func generate(text: String, voice: String?) async throws -> URL {
+        try await appleGenerateWav(text: text, voiceID: voice)
+    }
+
+    public func shutdown() {}
 }

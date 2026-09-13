@@ -48,9 +48,17 @@ let package = Package(
             ]
         ),
         // Command-line interface (speechtest voices/speak/transcribe/listen/chat).
+        // NatterSpeech added in PR 4.1 (plan §3 Phase 4): ModernSTT.swift,
+        // ClassicSTT.swift and TTS.swift call `makeTranscriber`,
+        // `ensureMicrophoneAuthorization`, `bestFemaleVoice`, `renderToFile`
+        // and `LocalTTS.speak` directly — all moved out of SpeechChatCore,
+        // which had no re-export mechanism for bare functions (only
+        // `public typealias` for types; see ProtocolReexports.swift/
+        // AgentReexports.swift) that would not also have meant duplicating
+        // each one as a forwarding shim.
         .executableTarget(
             name: "speechtest",
-            dependencies: ["SpeechChatCore"],
+            dependencies: ["SpeechChatCore", "NatterSpeech"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ],

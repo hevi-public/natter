@@ -1,10 +1,8 @@
-import AVFoundation
 import Foundation
 import NatterAgent
 import NatterAudio
 import NatterSpeech
 import NatterSupport
-import Speech
 
 // MARK: - the engine's replaceable edges (plan §3 PR 0.6)
 
@@ -90,70 +88,12 @@ public struct PipelineBackends: Sendable {
     )
 }
 
-// MARK: - live conformers (stay in SpeechChatCore until Phase 4 / PR 2.2)
+// MARK: - live conformers
 
-/// The live `SpeechSource`: `makeTranscriber` + `SpeechAnalyzer` +
-/// `bestAvailableAudioFormat`, moved from `ChatEngine.startPipeline`
-/// (ChatEngine.swift:1123–1136, 1174–1176, 1194, 1287–1299 at 6936d0b). The
-/// async initialiser does the preparation so every stored property is a
-/// `let`; the engine re-checks its generation once, after construction,
-/// where it used to re-check between each of these awaits (the skipped
-/// intermediate checks guarded only local allocations, never engine state).
-final class SpeechAnalyzerSource: SpeechSource {
-    private let transcriber: SpeechTranscriber
-    private let analyzer: SpeechAnalyzer
-    let analyzerFormat: AVAudioFormat
-    private let inputSequence: AsyncStream<AnalyzerInput>
-    private let inputBuilder: AsyncStream<AnalyzerInput>.Continuation
-
-    init(localeID: String?) async throws {
-        let transcriber = try await makeTranscriber(localeID: localeID, volatileResults: true)
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        guard let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            throw CLIError("no compatible audio format for SpeechTranscriber")
-        }
-        self.transcriber = transcriber
-        self.analyzer = analyzer
-        self.analyzerFormat = analyzerFormat
-        (inputSequence, inputBuilder) = AsyncStream<AnalyzerInput>.makeStream()
-    }
-
-    func preheat() async throws {
-        try await analyzer.prepareToAnalyze(in: analyzerFormat)
-    }
-
-    func start() async throws {
-        try await analyzer.start(inputSequence: inputSequence)
-    }
-
-    func feed(_ buffer: AVAudioPCMBuffer) {
-        inputBuilder.yield(AnalyzerInput(buffer: buffer))
-    }
-
-    var results: any AsyncSequence<SpeechResult, any Error> {
-        transcriber.results.map { result in
-            (text: String(result.text.characters).trimmingCharacters(in: .whitespaces), isFinal: result.isFinal)
-        }
-    }
-
-    func stop() {
-        inputBuilder.finish()
-    }
-}
-
-/// `appleGenerateWav` behind the `Synthesizer` protocol. Nothing to shut down:
-/// the system synthesizer is not a process of ours.
-final class AppleSynthesizer: Synthesizer {
-    func generate(text: String, voice: String?) async throws -> URL {
-        try await appleGenerateWav(text: text, voiceID: voice)
-    }
-
-    func shutdown() {}
-}
-
-/// `TTSWorker.generate(text:voice:)` and `shutdown()` already have the
-/// protocol's exact shape.
-extension TTSWorker: Synthesizer {}
+// `SpeechAnalyzerSource`, `AppleSynthesizer` and `extension TTSWorker:
+// Synthesizer` moved to NatterSpeech in PR 4.1 (plan §3 Phase 4) — the last
+// of the pipeline's live backend conformers to leave this file; `.live` above
+// now names them across the module boundary, same construction, unchanged.
 
 /// The push-to-talk gate is what the tap reads (ChatEngineAPI.md 8b).
 extension GateFlag: MicGateReading {}

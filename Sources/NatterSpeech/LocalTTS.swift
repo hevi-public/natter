@@ -1,8 +1,13 @@
 import Foundation
+import NatterSupport
 
 /// Local neural TTS via MLX models (mlx-audio in the project venv).
 /// Heavier than AVSpeechSynthesizer (one-time model load + generation time)
 /// but much more natural sounding.
+///
+/// Moved from SpeechChatCore/LocalTTS.swift in PR 4.1 (plan §3 Phase 4),
+/// verbatim. `CLIError` was the SpeechChatCore re-export of
+/// `NatterSupport.CLIError`; now the real thing, via `import NatterSupport`.
 public enum LocalTTS {
     struct Engine {
         let model: String
@@ -78,7 +83,12 @@ public enum LocalTTS {
         // still be used — a shared one, or a checkout whose layout the walk
         // below does not anticipate (parity with SPEECHCHAT_PREFERENCES_FILE
         // / SPEECHCHAT_PERMISSIONS_FILE).
-        if let override = ProcessInfo.processInfo.environment["SPEECHCHAT_VENV"],
+        //
+        // `NatterSupport.ProcessEnvironment`, not the raw process environment,
+        // directly, since this file crossed into `Sources/Natter*` in PR 4.1 —
+        // `scripts/check-architecture.py` rule 6 allows the raw read only in
+        // NatterSupport (TraceConfig.swift, ProcessEnvironment.swift).
+        if let override = ProcessEnvironment.inherited["SPEECHCHAT_VENV"],
            !override.isEmpty {
             let python = URL(fileURLWithPath: override, isDirectory: true)
                 .appendingPathComponent("bin/python").path
