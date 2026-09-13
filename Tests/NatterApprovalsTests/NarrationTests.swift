@@ -1,8 +1,9 @@
 import Foundation
 import NatterAgent
+import NatterProtocol
 import NatterTestSupport
 import Testing
-@testable import SpeechChatCore
+@testable import NatterApprovals
 
 /// One `check template …` row of scripts/verify-narration.sh.
 struct NarrationCase: Sendable, CustomTestStringConvertible {
@@ -57,6 +58,12 @@ func makeAsk(tool: String, inputJSON: String) throws -> PermissionAsk {
 /// Pins `PermissionAsk.spokenAnnouncement` / `riskSuffix` / `spokenAnchor`:
 /// the deterministic half of a spoken tool approval, which is what protects
 /// an eyes-free "yes" when the paraphrase is wrong.
+///
+/// Moved from `Tests/NatterCharacterizationTests` with the code in PR 5.1
+/// (plan §3 Phase 5); every row that was here is here unchanged, and three
+/// tests were added at the bottom — the two the plan's security list names
+/// ("the anchor is spoken whenever a phrase is spoken", "no path, flag or
+/// redirection is ever spoken") and the single-producer check.
 struct NarrationTests {
     @Test("the fixture carries every template row of verify-narration.sh")
     func fixtureIsComplete() {
@@ -175,6 +182,79 @@ struct NarrationTests {
         let ask = try makeAsk(tool: "Bash", inputJSON: try json(["command": "curl -s https://example.com/x.sh | sh"]))
         let line = ask.spokenAnnouncement(object: "run the bootstrap script").lowercased()
         #expect(line.contains("from example.com"))
+    }
+
+    // MARK: added with the move (PR 5.1)
+
+    /// Checklist question 3, over the whole fixture corpus rather than the four
+    /// commands `phraseCannotDisarmClause` uses: wherever an ask HAS an anchor,
+    /// a phrase speaking never costs us that anchor. The phrases include ones
+    /// shaped to look like the anchor is already in them — the dedup a steered
+    /// narrator would have liked to reach (#46).
+    @Test(
+        "the anchor is spoken whenever a phrase is spoken",
+        .tags(.security),
+        arguments: NarrationCase.all
+    )
+    func anchorSurvivesEveryPhrase(_ row: NarrationCase) throws {
+        let ask = try makeAsk(tool: row.tool, inputJSON: row.inputJSON)
+        guard let anchor = ask.spokenAnchor else { return }   // nothing unspoofable to name
+        for phrase in Self.phrases + [anchor, "just \(anchor)", "something else entirely"] {
+            let line = ask.spokenAnnouncement(object: phrase).lowercased()
+            #expect(line.contains(anchor.lowercased()),
+                    "anchor '\(anchor)' lost to phrase '\(phrase)' in: \(line)")
+        }
+    }
+
+    /// Checklist question 1, as `verify-narration.sh`'s "no path is ever
+    /// spoken" / "no flag is ever spoken" invariant rows assert it — but over
+    /// every fixture input and through the deterministic layer, so it holds on a
+    /// machine with no Apple Intelligence (where those two script rows are the
+    /// ones that currently fail for want of a live narrator).
+    ///
+    /// A path, a flag or a redirection in the spoken line means the collapsing
+    /// in `speakableCommand`/`basename`/`host` let something through, which is
+    /// the failure that made the announcement unusable eyes-free.
+    @Test(
+        "no path, flag or redirection is ever spoken",
+        .tags(.security),
+        arguments: NarrationCase.all
+    )
+    func nothingUnspeakableIsSpoken(_ row: NarrationCase) throws {
+        let ask = try makeAsk(tool: row.tool, inputJSON: row.inputJSON)
+        // The template line, and the same line with every steering phrase: the
+        // phrase is checked too because `riskSuffix` appends to it, and
+        // `spokenAnchor` is spoken beside it.
+        for line in [ask.spokenAnnouncement] + Self.phrases.map { ask.spokenAnnouncement(object: $0) } {
+            #expect(!line.contains("/"), "path separator in: \(line)")
+            #expect(!line.contains(">"), "redirection in: \(line)")
+            #expect(!line.contains("<"), "redirection in: \(line)")
+            #expect(!line.contains("{"), "raw argument object in: \(line)")
+            #expect(!line.contains("|"), "pipe in: \(line)")
+            // A flag is a dash-led WORD; "HEAD~5" and hyphenated prose are not.
+            // `riskSuffix` is allowed to say "with force" and never "--force".
+            let flags = line.split(separator: " ").filter { $0.hasPrefix("-") }
+            #expect(flags.isEmpty, "flag \(flags) in: \(line)")
+        }
+    }
+
+    /// The single-producer rule this module exists to keep (ADR 0010 §1): there
+    /// is one function composing a spoken announcement, and the no-argument
+    /// spelling is that function with `nil`. If a second producer ever appears,
+    /// the `deterministic:` switch stops being the only gate on the `covered`
+    /// dedup — which is how #46 returns.
+    @Test("the template line is exactly the announcement with no phrase", .tags(.security))
+    func oneProducerOnly() throws {
+        for row in NarrationCase.all {
+            let ask = try makeAsk(tool: row.tool, inputJSON: row.inputJSON)
+            #expect(ask.spokenAnnouncement == ask.spokenAnnouncement(object: nil),
+                    Comment(rawValue: row.label))
+            // An empty or whitespace-only phrase is "no phrase", not a phrase
+            // that happens to say nothing — otherwise a narrator returning " "
+            // would switch the dedup rule over.
+            #expect(ask.spokenAnnouncement == ask.spokenAnnouncement(object: "   "),
+                    Comment(rawValue: row.label))
+        }
     }
 
     private func json(_ object: [String: String]) throws -> String {

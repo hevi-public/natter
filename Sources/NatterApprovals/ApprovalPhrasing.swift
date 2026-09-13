@@ -1,13 +1,37 @@
 import Foundation
 import NatterProtocol
 
-/// The phrasing/risk/parse methods on `PermissionAsk` — the stored-property
-/// half (`requestID`, `toolName`, …, the memberwise init and `id`) moved to
-/// NatterProtocol in PR 2.1 (plan §3); these stay here as a cross-module
-/// extension until NatterApprovals exists (PR 5.1), when they move there in
-/// turn. Everything below (including the `private` helpers) was already one
-/// contiguous block, so it becomes one `extension` with no access-level
-/// changes.
+// ApprovalPhrasing — the deterministic half of a spoken tool approval
+// (plan §1.1 row NatterApprovals, §D.4; ADR 0010).
+//
+// Moved here from `SpeechChatCore/ToolPermission.swift` in PR 5.1 (plan §3
+// Phase 5) with no edit to any phrasing, table entry or comment: the
+// `deterministic:` dedup rule in `riskSuffix` (natter#46) and the reasoning
+// recorded on it are the point of the file. The only changes the move needed
+// were `RiskClause: Sendable` (a `static let` of them must be Sendable in
+// Swift 6 language mode, which this module is; the type is three immutable
+// value fields) and moving `PermissionVoiceAnswer` to its own file as
+// `ApprovalVoiceAnswer`.
+//
+// Still an `extension PermissionAsk` rather than a free-standing
+// `ApprovalPhrasing` type: `PermissionAsk` lives in NatterProtocol (PR 2.1),
+// every call site spells `ask.spokenAnnouncement`, and re-homing the methods
+// onto a namespace would have been a rename of ~40 call sites on top of a
+// move — the shape §D.4 sketches arrives with the wire-carried
+// `ApprovalRequest`, not here. What matters now, and what the tests in
+// `Tests/NatterApprovalsTests` assert, is the single-producer rule:
+//
+//   `spokenAnnouncement(object:)` is the ONLY function that composes a spoken
+//   announcement. `spokenAnnouncement` (no argument) is a spelling of
+//   `spokenAnnouncement(object: nil)` and nothing else in the package builds
+//   an announcement string — so the `deterministic:` switch cannot be bypassed
+//   by a second producer, which is how #46 would recur.
+//
+/// The phrasing/risk methods on `PermissionAsk` — the stored-property half
+/// (`requestID`, `toolName`, …, the memberwise init and `id`) is in
+/// NatterProtocol. Everything below (including the `private` helpers) was one
+/// contiguous block before the move and stays one `extension` with no
+/// access-level changes.
 extension PermissionAsk {
     /// Human label for the tool, MCP plumbing stripped:
     /// "mcp__github__get_me" -> "GitHub get me", "Bash" -> "Bash".
@@ -129,7 +153,7 @@ extension PermissionAsk {
     /// count as having said it).
     /// A risk, the words that already convey it, and the argument tokens that
     /// raise it.
-    struct RiskClause {
+    struct RiskClause: Sendable {
         let spoken: String
         /// Token PREFIXES of the spoken object that already say this —
         /// "delet" covers "delete" and "deleting". Prefixes of tokens and not
@@ -442,61 +466,5 @@ extension PermissionAsk {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard flat.count > limit else { return flat }
         return String(flat.prefix(limit - 1)) + "…"
-    }
-}
-
-// `PermissionDecision` moved to NatterProtocol in PR 2.1 (plan §3);
-// re-exported below as a `public typealias` (ProtocolReexports.swift).
-
-/// Spoken (or typed) answers to a pending approval.
-///
-/// Deliberately narrow: only short, unambiguous utterances count as an
-/// answer. Anything else returns nil and travels to claude as ordinary
-/// speech, so a pending prompt never swallows a real sentence.
-public enum PermissionVoiceAnswer: Sendable, Equatable {
-    case yes
-    case always
-    case no
-
-    public var decision: PermissionDecision {
-        switch self {
-        case .yes: return .allowOnce
-        case .always: return .allowAlways
-        case .no: return .deny
-        }
-    }
-
-    private static let affirmatives: Set<String> = [
-        "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "allow", "allow it",
-        "approve", "approved", "go ahead", "do it", "please do", "fine",
-        "yes please", "allow once", "go for it", "permit it",
-    ]
-    private static let alwaysAnswers: Set<String> = [
-        "always", "always allow", "allow always", "yes always", "always yes",
-        "don't ask again", "dont ask again", "stop asking",
-    ]
-    private static let negatives: Set<String> = [
-        "no", "nope", "nah", "deny", "denied", "don't", "dont", "do not",
-        "no thanks", "no thank you", "cancel", "stop", "reject", "block it",
-        "don't allow", "dont allow", "no way",
-    ]
-
-    /// nil = not an answer; the utterance belongs to the conversation.
-    public static func parse(_ text: String) -> PermissionVoiceAnswer? {
-        let normalized = text
-            .lowercased()
-            .unicodeScalars
-            .map { CharacterSet.alphanumerics.contains($0) || $0 == " " ? Character($0) : " " }
-            .reduce(into: "") { $0.append($1) }
-            .split(separator: " ")
-            .joined(separator: " ")
-        guard !normalized.isEmpty else { return nil }
-        // A long sentence that merely contains "yes" is conversation, not an
-        // answer — only a short utterance can be one.
-        guard normalized.split(separator: " ").count <= 4 else { return nil }
-        if alwaysAnswers.contains(normalized) { return .always }
-        if affirmatives.contains(normalized) { return .yes }
-        if negatives.contains(normalized) { return .no }
-        return nil
     }
 }

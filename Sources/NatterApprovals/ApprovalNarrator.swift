@@ -1,6 +1,31 @@
 import Foundation
+import NatterProtocol
+import NatterSupport
+
+// Moved from `SpeechChatCore/ApprovalNarrator.swift` in PR 5.1 (plan §3 Phase
+// 5). Three changes the move needed, and nothing else:
+//
+//   1. `import FoundationModels` is behind `#if canImport`, as plan §1.1 asks.
+//      Every member that names a FoundationModels type is guarded the same
+//      way; without the framework `phrase(for:)` returns nil, which is the
+//      path every Mac with Apple Intelligence switched off already takes.
+//   2. `SPEECHCHAT_NO_NARRATOR` is read through
+//      `NatterSupport.ProcessEnvironment.narratorDisabled`: this module is a
+//      `Natter*` module now, and `scripts/check-architecture.py` rule 6 allows
+//      the process-environment read only in NatterSupport (the rule is a
+//      literal grep, so this comment must not spell it either). Still read
+//      exactly once, in `init`, for the reason recorded below.
+//   3. `actor` -> `public actor` plus `public` on `init`/`prewarm`/
+//      `phrase(for:)`: the engine is in another module now. It keeps the 0.8 s
+//      race itself (see `FirstAnswer.swift`).
+//
+// `ClaudePermissionRequest` (NatterAgent) is gone from this file: a server
+// module may not import another server module's adapter, and only the preview
+// used it — see `ApprovalNarrationPreview.swift`.
+
+#if canImport(FoundationModels)
 import FoundationModels
-import NatterAgent
+#endif
 
 /// Turns a tool-permission argument into a phrase a voice can read.
 ///
@@ -17,7 +42,7 @@ import NatterAgent
 ///
 /// `LanguageModelSession` is a non-Sendable class, so it lives behind this
 /// actor rather than on the engine.
-actor ApprovalNarrator {
+public actor ApprovalNarrator {
     /// Few-shot, because instructions alone did not work: told only to shorten
     /// the argument, the model echoed it back verbatim — path, flags and all.
     /// The examples are what taught it to actually rewrite.
@@ -51,6 +76,7 @@ actor ApprovalNarrator {
     paths, no flags, no punctuation.
     """
 
+    #if canImport(FoundationModels)
     /// Holds the model resident after `prewarm`. Never used for a request —
     /// see `makeSession` for why requests get their own.
     private var warmAnchor: LanguageModelSession?
@@ -65,32 +91,40 @@ actor ApprovalNarrator {
     /// appleIntelligenceNotEnabled reads as the former forever, which points
     /// the next person at the wrong cause.
     private var lastUnavailableLogged: String?
+    #endif
     private let log: @Sendable (String) -> Void
     /// Read once: `ProcessInfo.environment` materialises the whole environment
     /// on every access, and this is on the path the announcement deadline is
     /// guarding. Matches how the other SPEECHCHAT_* seams are read.
     private let disabledByEnvironment: Bool
 
-    init(log: @escaping @Sendable (String) -> Void = { _ in }) {
+    public init(log: @escaping @Sendable (String) -> Void = { _ in }) {
         self.log = log
-        self.disabledByEnvironment =
-            ProcessInfo.processInfo.environment["SPEECHCHAT_NO_NARRATOR"] != nil
+        self.disabledByEnvironment = ProcessEnvironment.narratorDisabled
     }
 
     /// Asks the system to load the model, so the first approval of a run does
     /// not pay the cold path while the user waits on the question.
-    func prewarm() {
+    public func prewarm() {
+        #if canImport(FoundationModels)
         guard available() else { return }
         let session = LanguageModelSession(instructions: Self.instructions)
         warmAnchor = session
         session.prewarm()
+        #endif
     }
 
     /// The spoken object for this ask, or nil to use the deterministic one.
     ///
     /// The caller bounds the wait; this never blocks the announcement by
     /// itself. Cancellation returns nil like any other failure.
-    func phrase(for ask: PermissionAsk) async -> String? {
+    public func phrase(for ask: PermissionAsk) async -> String? {
+        #if !canImport(FoundationModels)
+        // No on-device model on this platform at all: the deterministic line
+        // is the whole announcement, which is also what a Mac with Apple
+        // Intelligence switched off gets (see `available()`).
+        return nil
+        #else
         // An MCP tool's own name IS the action — "GitHub create pull request".
         // Paraphrasing its arguments replaces that action with a detail from
         // inside them ("use GitHub to fixes #37"), which is both less useful
@@ -120,6 +154,7 @@ actor ApprovalNarrator {
             log("narrate failed: \(error.localizedDescription)")
             return nil
         }
+        #endif
     }
 
     /// nil unless the phrase is actually an improvement on the template.
@@ -192,6 +227,7 @@ actor ApprovalNarrator {
             .joined(separator: " ")
     }
 
+    #if canImport(FoundationModels)
     /// A session per request, deliberately.
     ///
     /// `LanguageModelSession` is stateful multi-turn. One session reused across
@@ -244,80 +280,5 @@ actor ApprovalNarrator {
             return false
         }
     }
-}
-
-/// Debug surface behind `speechtest narrate`: runs one made-up ask through
-/// both layers and reports what each produced.
-///
-/// This repo verifies by script rather than unit test, and the phrasing is the
-/// part that needs the most eyeballing — being able to sweep a fixture list
-/// without driving a whole voice session is what makes it tunable.
-public enum ApprovalNarrationPreview {
-    public struct Result: Sendable {
-        /// What plays with no model: `PermissionAsk.spokenAnnouncement`.
-        public let template: String
-        /// What plays with the narrator's phrase, when it had a usable one.
-        public let narrated: String
-        /// The phrase itself, nil if the narrator declined or was unavailable.
-        public let phrase: String?
-        public let milliseconds: Int
-    }
-
-    /// `input` is the tool's raw input object as JSON, exactly as it arrives
-    /// in a `can_use_tool` request.
-    public static func run(toolName: String, inputJSON: String) async throws -> Result {
-        let data = Data(inputJSON.utf8)
-        guard let input = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw CLIError("input must be a JSON object, e.g. '{\"command\":\"ls\"}'")
-        }
-        let argument = ClaudePermissionRequest.rawArgument(input: input)
-        let ask = PermissionAsk(
-            requestID: "preview",
-            toolName: toolName,
-            displayName: toolName,
-            inputSummary: ClaudePermissionRequest.summarize(description: input["description"] as? String, input: input),
-            rawArgument: argument.text,
-            rawArgumentIsStructured: argument.isStructured
-        )
-        let narrator = ApprovalNarrator(log: { fputs("  [\($0)]\n", stderr) })
-        await narrator.prewarm()
-        let started = Date()
-        let phrase = await narrator.phrase(for: ask)
-        return Result(
-            template: ask.spokenAnnouncement,
-            narrated: ask.spokenAnnouncement(object: phrase),
-            phrase: phrase,
-            milliseconds: Int(Date().timeIntervalSince(started) * 1000)
-        )
-    }
-}
-
-/// Delivers whichever of two racers answers first, exactly once, so the loser
-/// can be abandoned rather than awaited.
-///
-/// `withTaskGroup` cannot do this: a group awaits every child before it
-/// returns, so a deadline built from one only bounds anything if the loser
-/// honours cancellation promptly. Verified with a standalone repro of that
-/// shape — a child ignoring cancellation turned a 0.8s deadline into a 4.0s
-/// wait, which is exactly the slow case the deadline exists for.
-actor FirstAnswer {
-    /// nil = still racing. .some(x) = settled on x, including .some(nil).
-    private var settled: String??
-    private var waiter: CheckedContinuation<String?, Never>?
-
-    /// First caller wins; later ones are dropped.
-    func offer(_ value: String?) {
-        guard settled == nil else { return }
-        settled = .some(value)
-        if let waiter {
-            self.waiter = nil
-            waiter.resume(returning: value)
-        }
-    }
-
-    /// Call once. Returns immediately if a racer already answered.
-    func value() async -> String? {
-        if let settled { return settled }
-        return await withCheckedContinuation { self.waiter = $0 }
-    }
+    #endif
 }

@@ -28,4 +28,30 @@ public enum ProcessEnvironment {
     public static var searchPath: [String] {
         (inherited["PATH"] ?? "").split(separator: ":").map(String.init)
     }
+
+    // MARK: - NatterApprovals seams (PR 5.1)
+
+    /// `SPEECHCHAT_NO_NARRATOR` — switches the on-device paraphraser off so the
+    /// deterministic announcement is the only thing speaking. The line every
+    /// Mac without Apple Intelligence gets, which is why it has to be
+    /// reachable on a Mac that has it (`scripts/verify-narration.sh` runs its
+    /// whole template half under this flag).
+    ///
+    /// Presence, not value: set-to-anything means off, exactly as the read in
+    /// `ApprovalNarrator.init` did before the move.
+    public static var narratorDisabled: Bool {
+        inherited["SPEECHCHAT_NO_NARRATOR"] != nil
+    }
+
+    /// `SPEECHCHAT_PERMISSIONS_FILE` — where `PermissionRuleStore` keeps the
+    /// always-allow rules, overridable so a probe can exercise the real
+    /// persistence path without rewriting the user's own rules
+    /// (`scripts/verify-permission.sh a`). nil when unset OR empty: an empty
+    /// override is not a path, and treating it as one wrote to "".
+    public static var permissionRulesFileOverride: String? {
+        guard let value = inherited["SPEECHCHAT_PERMISSIONS_FILE"], !value.isEmpty else {
+            return nil
+        }
+        return value
+    }
 }

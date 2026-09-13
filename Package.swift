@@ -36,12 +36,15 @@ let package = Package(
         // the `UtteranceAssembler` ChatEngine now holds instead of the dedup/
         // backchannel/takeUtterance logic inline. Since PR 3.3 also
         // NatterVoiceGate, for the `VoiceGate` holding calibration and
-        // endpointing. Edges listed in architecture/modules.json.
+        // endpointing. Since PR 5.1 also NatterApprovals: the approval
+        // phrasing, the voice-answer parser, the narrator and the rule store
+        // moved there and this target re-exports each as a `public typealias`
+        // (ApprovalsReexports.swift). Edges listed in architecture/modules.json.
         .target(
             name: "SpeechChatCore",
             dependencies: [
                 "NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues",
-                "NatterProtocol", "NatterUtterance", "NatterVoiceGate",
+                "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
@@ -239,6 +242,25 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        // NatterApprovals (PR 5.1): the narration-template table (all 18 rows
+        // of scripts/verify-narration.sh), the #46 risk-clause and anchor
+        // security tests and the voice-answer parser tests, all moved here with
+        // the code they pin; plus since PR 5.2 the `ApprovalQueue` state
+        // machine's #81 properties. NatterProtocol for `PermissionAsk` and
+        // NatterAgent for `ClaudePermissionRequest` — the fixture rows are
+        // `can_use_tool` input objects and the test builds the ask exactly as
+        // `speechtest narrate` does, so it reads them the same way (both listed
+        // in modules.json testExtra).
+        .testTarget(
+            name: "NatterApprovalsTests",
+            dependencies: [
+                "NatterApprovals", "NatterProtocol", "NatterAgent", "NatterTestSupport",
+            ],
+            resources: [.copy("Fixtures")],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         // Replay goldens (plan Phase 3.1): the endpointing / calibration /
         // dedup / continuation / gated-flush block's decisions, pinned to the
         // tick under a ManualClock before PRs 3.2/3.3/3.5 move the code. Holds
@@ -264,13 +286,15 @@ let package = Package(
         // Since PR 0.6 also the backend-protocol modules and the trace/support
         // leaves, to build a whole ChatEngine over null backends + a
         // ScriptedHarness and read its recorder (modules.json testExtra).
+        // `resources:` dropped in PR 5.1: narration-cases.json was the only
+        // fixture this target had, and it moved to NatterApprovalsTests with
+        // NarrationTests.swift.
         .testTarget(
             name: "NatterCharacterizationTests",
             dependencies: [
                 "SpeechChatCore", "SpeechChatApp", "NatterTestSupport",
                 "NatterAudio", "NatterSpeech", "NatterAgent", "NatterTrace", "NatterSupport",
             ],
-            resources: [.copy("Fixtures")],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

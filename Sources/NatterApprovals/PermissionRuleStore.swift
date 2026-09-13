@@ -1,5 +1,28 @@
 import Combine
 import Foundation
+import NatterProtocol
+import NatterSupport
+
+// Moved whole from `SpeechChatCore/ToolPermissionStore.swift` in PR 5.1 (plan
+// §3 Phase 5), renamed `ToolPermissionStore` -> `PermissionRuleStore`.
+//
+// Plan §1.1 puts only the ON-DISK half here and the rest in NatterPersistence
+// (PR 7.4, `JSONFileStore<T>` + `AppSupportLocator`). Moving the whole
+// `@MainActor` class now and splitting it there is the smaller diff by a wide
+// margin: the class is 116 lines of which the file format, the load/save pair
+// and the history cap are all "the on-disk half", and the `@Published`
+// projections are what SettingsSheet binds to. Splitting it twice costs a
+// second round of call-site churn for no property gained in between. THE SPLIT
+// IS STILL OWED: when `JSONFileStore<T>` lands in 7.4, `load`/`save`/`fileURL`
+// and `ToolPermissionFile` move behind it and this type keeps only the rules
+// and the @Published mirrors.
+//
+// The one behavioural seam the move needed: `SPEECHCHAT_PERMISSIONS_FILE` is
+// read through `NatterSupport.ProcessEnvironment.permissionRulesFileOverride`,
+// because `scripts/check-architecture.py` rule 6 allows the process-environment
+// read only inside NatterSupport (the rule greps for the literal spelling, so
+// this comment must not carry it either). Same key, same "set and non-empty"
+// test, same default path.
 
 /// One recorded answer to a tool-permission prompt, for the settings list.
 /// Seeds the future permissions panel — for now it just has to be inspectable.
@@ -35,13 +58,13 @@ private struct ToolPermissionFile: Codable {
 /// the workspace's `.claude/settings.local.json`: approving a tool here must
 /// not silently widen what the user's project grants everything else.
 ///
-/// Lives in the core, not the app: the CLI honors the same rules, which is
+/// Lives below the app, not in it: the CLI honors the same rules, which is
 /// also what makes the flow testable headlessly (scripts/verify-permission.sh).
 /// Mirrors the app's `ChatStore`: same directory, same
 /// tolerate-a-missing-or-corrupt-file policy (a broken file means "no rules",
 /// never a crash).
 @MainActor
-public final class ToolPermissionStore: ObservableObject {
+public final class PermissionRuleStore: ObservableObject {
     /// Tool names the user chose "always allow" for.
     @Published public private(set) var alwaysAllowed: Set<String> = []
     /// Newest first, capped — the inspectable record of what was decided.
@@ -54,8 +77,7 @@ public final class ToolPermissionStore: ObservableObject {
         // Overridable so a probe can exercise the real persistence path
         // without rewriting the user's actual rules
         // (scripts/verify-permission.sh a).
-        if let override = ProcessInfo.processInfo.environment["SPEECHCHAT_PERMISSIONS_FILE"],
-           !override.isEmpty {
+        if let override = ProcessEnvironment.permissionRulesFileOverride {
             self.fileURL = URL(fileURLWithPath: override)
         } else {
             let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -110,7 +132,12 @@ public final class ToolPermissionStore: ObservableObject {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(file).write(to: fileURL, options: .atomic)
         } catch {
-            print("ToolPermissionStore: failed to save: \(error)")
+            print("PermissionRuleStore: failed to save: \(error)")
         }
     }
 }
+
+/// The name this type carried while it lived in `SpeechChatCore`, kept so
+/// `AppModel`, `SettingsSheet` and the CLI compile unchanged through the move.
+/// Dropped when `SpeechChatCore` goes (plan §3, 8.1).
+public typealias ToolPermissionStore = PermissionRuleStore

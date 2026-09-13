@@ -20,7 +20,7 @@
 
     "NatterTestSupport": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterSpeech", "NatterCues"],
 
-    "SpeechChatCore": ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues", "NatterProtocol", "NatterUtterance", "NatterVoiceGate"],
+    "SpeechChatCore": ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues", "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals"],
     "speechtest": ["SpeechChatCore", "NatterSpeech"],
     "SpeechChatApp": ["SpeechChatCore", "NatterSpeech"],
     "LayoutLoopProbe": []
@@ -32,6 +32,8 @@
   "testExtra": {
     "NatterCharacterizationTests": ["SpeechChatCore", "SpeechChatApp", "NatterAudio", "NatterSpeech", "NatterAgent", "NatterTrace", "NatterSupport"],
     "NatterAgentTests": ["NatterProtocol"],
+    "_comment_NatterApprovalsTests": "PR 5.1: NatterProtocol for PermissionAsk; NatterAgent for ClaudePermissionRequest, because the narration fixture rows are can_use_tool input objects and the test must build the ask exactly as `speechtest narrate` does. A test target reaching across to a sibling server module is allowed here and nowhere in the product: NatterApprovals itself does not import NatterAgent.",
+    "NatterApprovalsTests": ["NatterProtocol", "NatterAgent"],
     "NatterTraceTests": ["NatterSupport"],
     "NatterCuesTests": ["NatterSupport"],
     "NatterReplayTests": ["SpeechChatCore", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterCues"]

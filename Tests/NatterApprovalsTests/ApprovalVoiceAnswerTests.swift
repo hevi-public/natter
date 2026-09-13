@@ -1,17 +1,23 @@
+import NatterProtocol
 import Testing
-@testable import SpeechChatCore
+@testable import NatterApprovals
 
-/// Pins `PermissionVoiceAnswer.parse` (ToolPermission.swift): which spoken
-/// utterances count as an answer to a parked approval, and — more
-/// important — which do not, so a pending prompt never swallows a sentence.
-struct PermissionVoiceAnswerTests {
+/// Pins `ApprovalVoiceAnswer.parse` (NatterApprovals/ApprovalVoiceAnswer.swift,
+/// was `PermissionVoiceAnswer` in SpeechChatCore/ToolPermission.swift until PR
+/// 5.1): which spoken utterances count as an answer to a parked approval, and
+/// — more important — which do not, so a pending prompt never swallows a
+/// sentence. Moved with the code; every row is unchanged, and the suite is
+/// tagged `.security` now that it sits next to the rule it protects (natter#81,
+/// checklist question 8: the word lists and the 4-word limit).
+@Suite(.tags(.security))
+struct ApprovalVoiceAnswerTests {
     @Test("affirmatives parse as .yes", arguments: [
         "yes", "Yes.", "yeah", "yep", "okay", "OK", "sure", "allow", "allow it",
         "approve", "go ahead", "do it", "yes please", "Go for it!", "permit it",
     ])
     func affirmatives(text: String) {
-        #expect(PermissionVoiceAnswer.parse(text) == .yes)
-        #expect(PermissionVoiceAnswer.parse(text)?.decision == .allowOnce)
+        #expect(ApprovalVoiceAnswer.parse(text) == .yes)
+        #expect(ApprovalVoiceAnswer.parse(text)?.decision == .allowOnce)
     }
 
     @Test("always-answers parse as .always", arguments: [
@@ -19,8 +25,8 @@ struct PermissionVoiceAnswerTests {
         "dont ask again", "stop asking",
     ])
     func always(text: String) {
-        #expect(PermissionVoiceAnswer.parse(text) == .always)
-        #expect(PermissionVoiceAnswer.parse(text)?.decision == .allowAlways)
+        #expect(ApprovalVoiceAnswer.parse(text) == .always)
+        #expect(ApprovalVoiceAnswer.parse(text)?.decision == .allowAlways)
     }
 
     @Test("negatives parse as .no", arguments: [
@@ -28,8 +34,8 @@ struct PermissionVoiceAnswerTests {
         "cancel", "stop", "reject", "block it", "dont allow", "No way!",
     ])
     func negatives(text: String) {
-        #expect(PermissionVoiceAnswer.parse(text) == .no)
-        #expect(PermissionVoiceAnswer.parse(text)?.decision == .deny)
+        #expect(ApprovalVoiceAnswer.parse(text) == .no)
+        #expect(ApprovalVoiceAnswer.parse(text)?.decision == .deny)
     }
 
     @Test("five or more words is conversation, never an answer", arguments: [
@@ -39,22 +45,22 @@ struct PermissionVoiceAnswerTests {
         "always allow this one please",   // 5 words
     ])
     func longUtterancesAreNotAnswers(text: String) {
-        #expect(PermissionVoiceAnswer.parse(text) == nil)
+        #expect(ApprovalVoiceAnswer.parse(text) == nil)
     }
 
     @Test("four words or fewer that are not in a table are not answers", arguments: [
         "yes but first check", "tell me more", "what does it do", "allow the tool",
     ])
     func shortUnknownPhrasesAreNotAnswers(text: String) {
-        #expect(PermissionVoiceAnswer.parse(text) == nil)
+        #expect(ApprovalVoiceAnswer.parse(text) == nil)
     }
 
     @Test("punctuation and case are stripped before matching")
     func punctuationStripped() {
-        #expect(PermissionVoiceAnswer.parse("Yes.") == .yes)
-        #expect(PermissionVoiceAnswer.parse("  YES!!  ") == .yes)
-        #expect(PermissionVoiceAnswer.parse("No...") == .no)
-        #expect(PermissionVoiceAnswer.parse("Go ahead,") == .yes)
+        #expect(ApprovalVoiceAnswer.parse("Yes.") == .yes)
+        #expect(ApprovalVoiceAnswer.parse("  YES!!  ") == .yes)
+        #expect(ApprovalVoiceAnswer.parse("No...") == .no)
+        #expect(ApprovalVoiceAnswer.parse("Go ahead,") == .yes)
     }
 
     @Test("\"allow it\" is affirmative although it ends every announcement")
@@ -62,12 +68,12 @@ struct PermissionVoiceAnswerTests {
         // Every spoken announcement ends in "Allow it?" — the own-announcement
         // echo window in the engine is what keeps our own voice from
         // answering; the parser itself must accept the phrase.
-        #expect(PermissionVoiceAnswer.parse("allow it") == .yes)
+        #expect(ApprovalVoiceAnswer.parse("allow it") == .yes)
     }
 
     @Test("empty and punctuation-only input is not an answer", arguments: ["", "   ", "...", "?!"])
     func emptyIsNil(text: String) {
-        #expect(PermissionVoiceAnswer.parse(text) == nil)
+        #expect(ApprovalVoiceAnswer.parse(text) == nil)
     }
 
     @Test("an apostrophe splits the word, so the contracted table entries never match")
@@ -79,13 +85,13 @@ struct PermissionVoiceAnswerTests {
         // the recognizer usually emits the apostrophe. Intended behaviour is
         // wrapped in withKnownIssue so this flips to a failure when fixed.
         withKnownIssue("contractions with an apostrophe are split by the normaliser") {
-            #expect(PermissionVoiceAnswer.parse("Don't ask again") == .always)
+            #expect(ApprovalVoiceAnswer.parse("Don't ask again") == .always)
         }
         withKnownIssue("contractions with an apostrophe are split by the normaliser") {
-            #expect(PermissionVoiceAnswer.parse("don't") == .no)
+            #expect(ApprovalVoiceAnswer.parse("don't") == .no)
         }
         withKnownIssue("contractions with an apostrophe are split by the normaliser") {
-            #expect(PermissionVoiceAnswer.parse("Don't allow") == .no)
+            #expect(ApprovalVoiceAnswer.parse("Don't allow") == .no)
         }
     }
 }
