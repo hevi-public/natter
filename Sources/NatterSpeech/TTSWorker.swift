@@ -14,19 +14,26 @@ import NatterSupport
 /// re-export of `NatterSupport.CLIError`; now the real thing.
 ///
 /// `@unchecked Sendable`: this is the budgeted NatterSpeech escape hatch (ADR
-/// 0004 §Decision 4, extended in this PR) — `Process`, `Pipe` and the
-/// readability-handler-mutated `buffer`/`waiter` are not `Sendable`, and the
-/// single `NSLock` around `waiter` is exactly the pre-existing single-waiter
-/// bug PR 4.3 fixes (a second concurrent `generate` overwrites the first's
-/// continuation and leaks it). Left as `@unchecked Sendable` here rather than
-/// converted to an actor now, so this PR stays a pure move; PR 4.3 is the
-/// behavioural fix.
+/// 0004 §Decision 4, extended in PR 4.1) — `Process` and `Pipe` are not
+/// `Sendable`, and both are touched from the readability/termination
+/// handlers (an arbitrary Dispatch thread) as well as from `generate`/
+/// `shutdown` (the caller's thread).
 public final class TTSWorker: @unchecked Sendable {
     private let process = Process()
     private let stdinPipe = Pipe()
     private let stdoutPipe = Pipe()
     private let lock = NSLock()
-    private var waiter: CheckedContinuation<URL, Error>?
+    /// FIFO of pending `generate` calls, oldest first. PR 4.3's fix (plan §3
+    /// Phase 4) for the single-waiter bug: a bare `var waiter` meant a second
+    /// concurrent `generate` overwrote the first caller's continuation before
+    /// its response line arrived, leaking it forever (the first call hung;
+    /// whichever response actually arrived resolved the second call instead,
+    /// mismatched). The worker answers one request at a time, in the order
+    /// received (see the type doc), so a FIFO queue — not a bigger structural
+    /// change — is the correct fix: `generate` appends, `handle(line:)` pops
+    /// the front, `fail(_:)` drains every pending waiter with the same error
+    /// rather than leaving the rest to hang when the process dies.
+    private var waiters: [CheckedContinuation<URL, Error>] = []
     private let defaultVoice: String
     /// The readability handler's line buffer, moved from a captured `var`
     /// (the pre-move shape, valid under SpeechChatCore's Swift 5 mode) to a
@@ -41,16 +48,29 @@ public final class TTSWorker: @unchecked Sendable {
     /// type.
     private let lineBuffer = LockedBox<Data>(Data())
 
-    public init(engineName: String) throws {
+    public convenience init(engineName: String) throws {
         guard let engine = LocalTTS.engines[engineName] else {
             throw CLIError("unknown TTS engine '\(engineName)'")
         }
-        defaultVoice = engine.defaultVoice
         let python = try LocalTTS.findPython()
         let script = try LocalTTS.findResource("tts_worker.py")
+        try self.init(
+            standIn: URL(fileURLWithPath: python),
+            arguments: ["-u", script, engine.model, engine.defaultVoice],
+            defaultVoice: engine.defaultVoice
+        )
+    }
 
-        process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = ["-u", script, engine.model, engine.defaultVoice]
+    /// Spawns an arbitrary executable under the same pipe plumbing. Internal:
+    /// exists so a test can drive the single-waiter fix (PR 4.3) against a
+    /// stand-in (`/bin/cat`, which echoes each request line straight back)
+    /// instead of the real Python worker — mirrors
+    /// `ClaudeCLIHarness.init(standIn:arguments:)`. No product code path can
+    /// reach it.
+    init(standIn executableURL: URL, arguments: [String] = [], defaultVoice: String) throws {
+        self.defaultVoice = defaultVoice
+        process.executableURL = executableURL
+        process.arguments = arguments
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = FileHandle.nullDevice
@@ -82,7 +102,7 @@ public final class TTSWorker: @unchecked Sendable {
         }
         return try await withCheckedThrowingContinuation { continuation in
             lock.lock()
-            waiter = continuation
+            waiters.append(continuation)
             lock.unlock()
             stdinPipe.fileHandleForWriting.write(data)
             stdinPipe.fileHandleForWriting.write(Data([0x0A]))
@@ -95,8 +115,7 @@ public final class TTSWorker: @unchecked Sendable {
         }
         if json["ready"] != nil { return }
         lock.lock()
-        let continuation = waiter
-        waiter = nil
+        let continuation = waiters.isEmpty ? nil : waiters.removeFirst()
         lock.unlock()
         guard let continuation else { return }
         if let path = json["path"] as? String {
@@ -108,10 +127,12 @@ public final class TTSWorker: @unchecked Sendable {
 
     private func fail(_ error: Error) {
         lock.lock()
-        let continuation = waiter
-        waiter = nil
+        let pending = waiters
+        waiters.removeAll()
         lock.unlock()
-        continuation?.resume(throwing: error)
+        for continuation in pending {
+            continuation.resume(throwing: error)
+        }
     }
 
     public func shutdown() {
