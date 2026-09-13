@@ -331,7 +331,8 @@ struct ApprovalQueueTests {
                 DecisionInput(requestID: ask.requestID, decision: .allowAlways, source: source)
             )
             #expect(queue.alwaysAllowed == ["Bash"], "set did not grow for \(source)")
-            #expect(effects.contains(.decided(ask: ask, decision: .allowAlways, source: source)),
+            #expect(effects.contains(.decided(
+                        ApprovalResolved(ask: ask, decision: .allowAlways, source: source))),
                     ".decided missing for \(source) — PR 5.2b's persistence hook")
             #expect(Self.logs(effects) == ["perm allowAlways Bash via=\(source.rawValue)"])
         }
@@ -346,7 +347,8 @@ struct ApprovalQueueTests {
             let effects = queue.decide(
                 DecisionInput(requestID: ask.requestID, decision: decision, source: .voice)
             )
-            #expect(effects.contains(.decided(ask: ask, decision: decision, source: .voice)))
+            #expect(effects.contains(.decided(
+                        ApprovalResolved(ask: ask, decision: decision, source: .voice))))
         }
     }
 

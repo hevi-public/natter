@@ -107,6 +107,24 @@ public actor ChatEngine {
     /// Reads through to the queue so the ~10 call sites below, the snapshot and
     /// the two cue schedulers keep their spelling.
     private var pendingApprovals: [PermissionAsk] { approvals.pending }
+    /// Every settled ask leaves the engine through here (PR 5.2b), which is what
+    /// lets the app and the CLI persist an "always allow" whichever channel
+    /// answered it. Before this, only the card's buttons reached
+    /// `PermissionRuleStore.record`, so a rule said out loud lived for one
+    /// session and the tool prompted again at the next launch.
+    ///
+    /// A `nonisolated let` callback and NOT a field on `UISnapshot`: snapshots
+    /// coalesce, and the view model's rescue drain deliberately applies only the
+    /// newest frame (H2/H8, `EngineViewModel.drainLatest`). Two decisions close
+    /// together — parallel tool calls, or a decision landing while the MainActor
+    /// is in one of the freezes the whole rescue path exists for — would lose
+    /// one, and the thing lost would be a persisted rule: silently, which is the
+    /// failure mode this commit is fixing. A callback cannot drop one.
+    ///
+    /// Called synchronously from inside `handle`, so it must not block and must
+    /// not await; the app's implementation hops to the MainActor with a `Task`,
+    /// exactly as `viewModel.diagnostics` does in the other direction.
+    private nonisolated let onApprovalResolved: (@Sendable (ApprovalResolved) -> Void)?
     /// "Still waiting on you" and "still working", both pure state machines in
     /// NatterCues since PR 1.3 (their state, their durations and the reasoning
     /// for every number moved with them). The engine keeps the two seams that
@@ -199,6 +217,11 @@ public actor ChatEngine {
     /// `cues` plays the soft session/turn/approval sounds (`config.auditoryCues`
     /// gates most call sites, as before); defaults to `SystemCuePlayer()`
     /// (NSSound), tests pass a `RecordingCuePlayer`.
+    /// `onApprovalResolved` is called once for every ask the user settles,
+    /// whatever answered it — a spoken "always allow", a typed one, or the card's
+    /// buttons — so the standing rule is persisted the same way in all three
+    /// cases (PR 5.2b; ADR 0010 §4). See the property for why it is a callback
+    /// rather than a field on the snapshot.
     public init(config: ChatConfig,
                 restoredTranscript: [ChatTurn] = [],
                 restoredPendingSpeech: String? = nil,
@@ -206,7 +229,9 @@ public actor ChatEngine {
                 tickSource: any TickSource = ThreadTickSource(),
                 backends: PipelineBackends = .live,
                 traceSinks: [any TraceSink]? = nil,
-                cues: any CuePlayer = SystemCuePlayer()) {
+                cues: any CuePlayer = SystemCuePlayer(),
+                onApprovalResolved: (@Sendable (ApprovalResolved) -> Void)? = nil) {
+        self.onApprovalResolved = onApprovalResolved
         self.config = config
         self.clock = clock
         self.tickSource = tickSource
@@ -295,7 +320,8 @@ public actor ChatEngine {
         tickSource: any TickSource = ThreadTickSource(),
         backends: PipelineBackends = .live,
         traceSinks: [any TraceSink]? = nil,
-        cues: any CuePlayer = SystemCuePlayer()
+        cues: any CuePlayer = SystemCuePlayer(),
+        onApprovalResolved: (@Sendable (ApprovalResolved) -> Void)? = nil
     ) -> (engine: ChatEngine, viewModel: EngineViewModel) {
         let viewModel = EngineViewModel(seed: seedSnapshot(
             restoredTranscript: restoredTranscript,
@@ -310,7 +336,8 @@ public actor ChatEngine {
             tickSource: tickSource,
             backends: backends,
             traceSinks: traceSinks,
-            cues: cues
+            cues: cues,
+            onApprovalResolved: onApprovalResolved
         )
         viewModel.attach(to: engine.snapshots, rescue: engine.latestSnapshot)
         // The VM's UI-lag instrumentation lands in the SAME flight recorder as
@@ -1969,14 +1996,11 @@ public actor ChatEngine {
             case .cancelNarration:
                 narration?.cancel()
                 narration = nil
-            case .decided:
-                // The hook PR 5.2b hangs persistence on. Nothing consumes it
-                // yet: an always-allow rule still only reaches
-                // `PermissionRuleStore` from `AppModel.decide` /
-                // `Chat.answerApproval`, i.e. the UI and key paths — which is
-                // the bug the disabled "always-allow answered by voice persists"
-                // test records.
-                break
+            case .decided(let resolved):
+                // Out of the engine, to whoever persists rules (PR 5.2b).
+                // Synchronous and nonisolated, like `cues.play` and for the same
+                // reason: `handle` must not gain an `await` (G2).
+                onApprovalResolved?(resolved)
             }
         }
     }

@@ -73,11 +73,22 @@ public final class PermissionRuleStore: ObservableObject {
     private static let historyLimit = 200
     private let fileURL: URL
 
-    public init() {
-        // Overridable so a probe can exercise the real persistence path
-        // without rewriting the user's actual rules
-        // (scripts/verify-permission.sh a).
-        if let override = ProcessEnvironment.permissionRulesFileOverride {
+    /// `fileURL` is for tests only: a temp file, so the real persistence path runs
+    /// against something disposable. It exists because the alternative — setting
+    /// `SPEECHCHAT_PERMISSIONS_FILE` from a test — means `setenv` in a process
+    /// whose other tests read the environment, and `setenv` racing `getenv` on
+    /// another thread is undefined behaviour, not merely untidy. Measured: doing
+    /// that made `NatterSupportTests`' `ProcessEnvironment` rows fail ~1 run in 20
+    /// and is the likeliest cause of a replay-harness timeout in the same runs
+    /// (PR 5.2b, 2026-09-13). Production passes nil and the env seam below is
+    /// unchanged, so `scripts/verify-permission.sh a` still works as it did.
+    public init(fileURL: URL? = nil) {
+        if let fileURL {
+            self.fileURL = fileURL
+        } else if let override = ProcessEnvironment.permissionRulesFileOverride {
+            // Overridable so a probe can exercise the real persistence path
+            // without rewriting the user's actual rules
+            // (scripts/verify-permission.sh a).
             self.fileURL = URL(fileURLWithPath: override)
         } else {
             let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

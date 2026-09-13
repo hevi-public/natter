@@ -71,6 +71,34 @@ public struct DecisionInput: Sendable, Equatable {
     }
 }
 
+/// One settled ask on its way out of the reducer: what was asked, what was
+/// decided, and how the answer arrived.
+///
+/// The payload of `.decided`, and the whole of what a persistence or audit
+/// consumer needs — which is the point (PR 5.2b). Before `.decided` existed, a
+/// decision only became visible to the app when the app itself had produced it,
+/// so an "always allow" said out loud or typed was never written to
+/// `PermissionRuleStore` and was forgotten at the next launch.
+///
+/// Plan §D.4's wire `ApprovalResolved` carries `id` rather than the whole ask,
+/// plus `byClient` and `at`. It carries the ask here because the rule store
+/// records `friendlyName` and `inputSummary` alongside the decision, and the
+/// wire version cannot exist until `ApprovalRequest` does; `byClient` waits for
+/// a `ClientID` to mean something.
+public struct ApprovalResolved: Sendable, Equatable {
+    public let ask: PermissionAsk
+    public let decision: PermissionDecision
+    /// How the answer arrived. `allowAlways` is persisted for every one of them
+    /// — the rule ADR 0010 §4 states and PR 5.2b finally carries out.
+    public let source: DecisionSource
+
+    public init(ask: PermissionAsk, decision: PermissionDecision, source: DecisionSource) {
+        self.ask = ask
+        self.decision = decision
+        self.source = source
+    }
+}
+
 // MARK: - effects
 
 /// The sound an approval makes. `Earcons.Cue.Approval` by another name, because
@@ -165,9 +193,10 @@ public enum ApprovalEffect: Sendable, Equatable {
     ///
     /// Emitted only by `decide(_:)`: a standing rule is already persisted (it is
     /// where the auto-allow came from) and a deny-all is not a decision anyone
-    /// made, so neither re-records. Preserves today's behaviour exactly, where
-    /// only `AppModel.decide`/`Chat.answerApproval` record.
-    case decided(ask: PermissionAsk, decision: PermissionDecision, source: DecisionSource)
+    /// made, so neither re-records. Keeps the rule store's history exactly what
+    /// it was before — answers people gave — rather than filling it with
+    /// machine-made entries.
+    case decided(ApprovalResolved)
 }
 
 /// What a transcript did to a parked ask.
@@ -294,7 +323,7 @@ public struct ApprovalQueue: Sendable {
                 requestID: ask.requestID, authority: .user(input.source, decision)
             )),
             .log("perm \(decision.rawValue) \(ask.toolName) via=\(input.source.rawValue)"),
-            .decided(ask: ask, decision: decision, source: input.source),
+            .decided(ApprovalResolved(ask: ask, decision: decision, source: input.source)),
             .openTurn,
             .notice("[\(ask.friendlyName) — \(decision.displayName.lowercased())]"),
         ]

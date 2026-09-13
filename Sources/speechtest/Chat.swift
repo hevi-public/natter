@@ -82,13 +82,25 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
     // allow" for does not re-prompt here either.
     let permissions = ToolPermissionStore()
     config.alwaysAllowedTools = permissions.alwaysAllowed
-    let (engine, viewModel) = ChatEngine.make(config: config, backends: headless ? .headless : .live)
-    /// Answers the oldest pending prompt and records it, exactly as the app's
-    /// AppModel.decide does. Returns false when nothing is pending.
+    // Every settled ask is recorded here, whichever channel answered it — a
+    // spoken "always allow", a typed one, or the y/a/n keys below. Before PR
+    // 5.2b only the keys recorded, so `verify-permission.sh voice` could not have
+    // found the rule in the file. Same shape as AppModel.approvalRecorder().
+    let (engine, viewModel) = ChatEngine.make(
+        config: config,
+        backends: headless ? .headless : .live,
+        onApprovalResolved: { resolved in
+            Task { @MainActor in
+                permissions.record(resolved.ask, decision: resolved.decision)
+            }
+        }
+    )
+    /// Answers the oldest pending prompt, exactly as the app's AppModel.decide
+    /// does. Returns false when nothing is pending. Recording is the engine's
+    /// report, not this function's (see above).
     @MainActor func answerApproval(_ decision: PermissionDecision) -> Bool {
         guard let ask = viewModel.pendingApprovals.first else { return false }
         engine.decidePermission(requestID: ask.requestID, decision)
-        permissions.record(ask, decision: decision)
         return true
     }
     // Cycled live by the `b` key / a bare `b` line — the headless way to

@@ -31,6 +31,12 @@ public typealias ApprovalNarrator = NatterApprovals.ApprovalNarrator
 public typealias FirstAnswer = NatterApprovals.FirstAnswer
 /// Declaration: NatterApprovals/ApprovalNarrationPreview.swift.
 public typealias ApprovalNarrationPreview = NatterApprovals.ApprovalNarrationPreview
+/// Declarations: NatterApprovals/ApprovalQueue.swift. Re-exported because the
+/// app and the CLI now receive a settled approval from the engine and persist it
+/// (PR 5.2b, `ChatEngine.init(onApprovalResolved:)`); `DecisionSource` travels
+/// with it so a consumer can tell a spoken answer from a typed one.
+public typealias ApprovalResolved = NatterApprovals.ApprovalResolved
+public typealias DecisionSource = NatterApprovals.DecisionSource
 
 extension ApprovalNarrationPreview {
     /// The `speechtest narrate <tool> <input-json>` entry point: builds the ask

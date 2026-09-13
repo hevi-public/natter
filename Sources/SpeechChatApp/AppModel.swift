@@ -179,7 +179,10 @@ final class AppModel: ObservableObject {
         let initial = loaded[0]
         selectedConversationID = initial.id
         let initialConfig = engineConfig(for: initial, base: config)
-        let (newEngine, newVM) = ChatEngine.make(config: initialConfig, restoredTranscript: initial.turns)
+        let (newEngine, newVM) = ChatEngine.make(
+            config: initialConfig, restoredTranscript: initial.turns,
+            onApprovalResolved: approvalRecorder()
+        )
         engine = newEngine
         viewModel = newVM
         currentMicMode = initialConfig.micMode
@@ -399,7 +402,8 @@ final class AppModel: ObservableObject {
             let (newEngine, newVM) = ChatEngine.make(
                 config: self.engineReadyConfig(cfg),
                 restoredTranscript: convo.turns,
-                restoredPendingSpeech: self.takeCarriedSpeech(for: id)
+                restoredPendingSpeech: self.takeCarriedSpeech(for: id),
+                onApprovalResolved: self.approvalRecorder()
             )
             self.engine = newEngine
             self.viewModel = newVM
@@ -420,12 +424,33 @@ final class AppModel: ObservableObject {
 
     // MARK: - Tool permissions
 
-    /// Answers a pending approval prompt: the engine unblocks the parked
-    /// claude turn, and the store records the decision (and the standing
-    /// rule, for "always allow") so the next session honors it.
+    /// Answers a pending approval prompt: the engine unblocks the parked claude
+    /// turn and reports the settled ask back through `approvalRecorder`, which
+    /// is what writes it to the store.
+    ///
+    /// It used to call `permissions.record` here. That was the bug: this function
+    /// is only reached by the approval card's buttons, so an "always allow" said
+    /// out loud or typed never reached the store and was forgotten at the next
+    /// launch (PR 5.2b; the Phase 0.1 red test). Recording from the engine's
+    /// `.decided` report instead makes all three channels identical — and means
+    /// a decision for an ask the engine has already dropped (a double click, a
+    /// card the CLI withdrew) is no longer recorded as though it had happened.
     func decide(_ ask: PermissionAsk, _ decision: PermissionDecision) {
         engine?.decidePermission(requestID: ask.requestID, decision)
-        permissions.record(ask, decision: decision)
+    }
+
+    /// The one recording path, handed to every engine this model builds.
+    ///
+    /// A closure over the store rather than over `self`: it is called from the
+    /// engine's actor, and capturing the store (a `@MainActor final class`, so
+    /// Sendable) keeps the hop to one `Task` that touches nothing else here.
+    private func approvalRecorder() -> @Sendable (ApprovalResolved) -> Void {
+        let store = permissions
+        return { resolved in
+            Task { @MainActor in
+                store.record(resolved.ask, decision: resolved.decision)
+            }
+        }
     }
 
     /// Drops a standing rule. Engines already running keep their in-session
@@ -606,7 +631,8 @@ final class AppModel: ObservableObject {
             let (newEngine, newVM) = ChatEngine.make(
                 config: engineConfig,
                 restoredTranscript: convo.turns,
-                restoredPendingSpeech: nil
+                restoredPendingSpeech: nil,
+                onApprovalResolved: self.approvalRecorder()
             )
             self.engine = newEngine
             self.viewModel = newVM
