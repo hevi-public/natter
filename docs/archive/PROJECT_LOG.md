@@ -1,5 +1,17 @@
 # Project log & roadmap
 
+> **Archived 2026-09-13 (PR 8.4): historical, superseded, retired.** Split
+> per the verification design §4.5: "Security model" and "Battle scars"
+> belong in `docs/invariants/` as cards where a property and a test exist
+> for them (see `docs/invariants/INDEX.md`); "Plan forward" belongs in
+> GitHub issues and the vault, which are the intent store now; "Session log"
+> is exactly what this archive is for. This file is retired going forward —
+> new entries of any of these three kinds go to their new home directly,
+> not here.
+>
+> Successors: `docs/invariants/`, GitHub issues / the vault,
+> `docs/design/2026-09-12-rearchitecture-plan.md`.
+
 A running record of what this project became and where it's headed.
 Started 2026-08-24 as "a test project for Apple speech APIs"; two days later it
 is a voice-driven Claude Code client with a sandboxed coding mode.

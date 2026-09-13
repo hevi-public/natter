@@ -1,5 +1,24 @@
 # Turn-taking debugging handoff (2026-08-25)
 
+> **Archived 2026-09-13 (PR 8.4): historical, superseded, not maintained
+> further.** This is an investigation diary — the reasoning and dead ends
+> matter more than any single "current status" line in it, which is exactly
+> why it belongs in the archive rather than being deleted (CONVENTIONS.md
+> §2). Round 5 (App Nap / priority clamp) and round 16 (TCC `EPERM`, the
+> 4-char barge-in gate) are named as candidate invariant cards in
+> `docs/invariants/INDEX.md` (`INV-APPNAP-clamp`, `INV-TCC-eperm`,
+> `INV-BARGE-4CHAR-gate`) but have not been written yet — this PR carded the
+> properties that already had enforcing code AND a test in their final
+> module home; these have not moved there yet. Rounds 13–14 (the rescue
+> path) are the source of the two committed field traces under
+> `docs/traces/` and their replay tests
+> (`Tests/NatterReplayTests/LegacyTraceReplayTests.swift`). The "Test
+> recipes (headless)" section is superseded by the `scripts/verify-*.sh`
+> headers themselves, which now state their own usage.
+>
+> Successors: `docs/invariants/`, `docs/traces/` + `Tests/NatterReplayTests/`,
+> `scripts/verify-*.sh` headers.
+
 > **STATUS 2026-08-26 (read this first): the freeze is FIXED and
 > field-confirmed, and the UI rescue works.** Jump to **Round 14** for the
 > confirming trace. Endpointing/calibration (the original subject of this doc,

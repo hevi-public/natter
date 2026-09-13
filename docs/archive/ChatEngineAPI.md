@@ -1,5 +1,24 @@
 # ChatEngine API contract
 
+> **Archived 2026-09-13 (PR 8.4): historical, superseded, not maintained
+> further.** Kept for its reasoning and the investigation detail its
+> successors intentionally do not carry (CONVENTIONS.md §2 — "comments in
+> code" is the weakest of the three sources, and an archived design doc sits
+> below even that). Behaviour claims below are dated to when the doc was
+> live and have not been re-verified; treat every "today" in this file as
+> "as of the date given", never as current.
+>
+> Successors: the target layout it described is
+> `architecture/modules.json` + each `Sources/Natter*/README.md`'s "public
+> surface" and "must never depend on" sections; the "Behavioral rules" this
+> doc numbered are, where a test now exists to prove them, invariant cards
+> under `docs/invariants/` (see `docs/invariants/INDEX.md` for which have
+> landed and which have not yet); the config defaults table is superseded in
+> spirit by `Tests/Fixtures/config-defaults.json`-style fixture assertions
+> where they exist, though the generated `docs/generated/constants.md` the
+> verification design proposes (§4.4) has not been built. The rename note
+> immediately below is original to this file (PR 8.1) and is left as it was.
+
 > **Renamed out from under this document on 2026-09-13 (PR 8.1).** `ChatEngine` is
 > `NatterComposition.VoiceSession` and the `SpeechChatCore` target no longer exists;
 > `UISnapshot`/`EngineViewModel` are `NatterClient.ClientViewState`/

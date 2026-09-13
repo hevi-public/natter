@@ -129,6 +129,7 @@ public final class ConversationViewModel: ObservableObject {
 
     deinit { pumpTask?.cancel() }
 
+    // INV-H4: see docs/invariants/INV-H4-apply-order.md
     /// ORDER IS LOAD-BEARING — DO NOT REORDER OR ALPHABETIZE. (H4)
     /// `transcript` must be assigned strictly BEFORE `partialText`: the CLI
     /// renderer appends to the current terminal line for transcript growth

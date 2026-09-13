@@ -70,10 +70,12 @@ jobs:
       - run: echo "runner label = ${{ vars.NATTER_RUNNER || env.RUNNER }}"
 
   # ------------------------------------------------------------------ architecture
-  # ~1 s, no build. Fails fast so a broken dependency graph never waits on a
-  # three-minute compile. Future additions per the verification design §6:
-  # scripts/check-invariant-refs.sh (when the first card exists),
-  # scripts/gen-views.sh --check and scripts/check-doc-drift.sh (when they exist).
+  # ~1 s, no build, so a broken dependency graph, a dangling invariant
+  # reference, or a stale generated module graph never wait on a
+  # three-minute compile. check-invariant-refs.sh and gen-views.sh --check
+  # joined here in PR 8.4, once the first invariant card existed
+  # (verification design §6). scripts/check-doc-drift.sh remains a future
+  # addition — it is a review-stage, report-only check per §4.3, not a gate.
   architecture:
     name: architecture
     needs: runner
@@ -88,6 +90,14 @@ jobs:
           xcode-select -p; swift --version
       - name: Dependency graph and language-mode check
         run: python3 scripts/check-architecture.py
+      - name: Invariant-card cross-reference check
+        # docs/invariants/README.md's own gate: every INV-* reference in
+        # Sources/ has a card, every card's enforced_in/verified_by exists.
+        run: ./scripts/check-invariant-refs.sh
+      - name: Generated module graph is up to date
+        # scripts/gen-views.sh --check regenerates docs/generated/ into a temp
+        # dir and diffs; PR 8.4 (verification design §5, §6).
+        run: ./scripts/gen-views.sh --check
 
   # ------------------------------------------------------------------------ build
   build:

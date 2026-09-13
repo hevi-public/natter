@@ -5,7 +5,7 @@ import Testing
 
 // EngineLifecycleCoordinator — the orderings the GUI cannot be made to reproduce on
 // demand (PR 7.1; hazard ledger G6/H10, R3, R4, R6, R7 in
-// `docs/actor-refactor-spec.md` Part C).
+// `docs/archive/actor-refactor-spec.md` Part C).
 //
 // The whole point of extracting the machine is that a fake engine can park inside
 // `stop()` for as long as a test likes, so "the old engine finished stopping before
@@ -595,7 +595,7 @@ struct EngineLifecycleTerminationTests {
 
 // MARK: - Accepted deltas (spec §E.2)
 
-/// The nine signed-off behaviour deltas in `docs/actor-refactor-spec.md` §E.2, one
+/// The nine signed-off behaviour deltas in `docs/archive/actor-refactor-spec.md` §E.2, one
 /// named case for each that this machine is responsible for. They are pinned so a
 /// later "fix" of one is a test failure that has to be argued for rather than a
 /// silent behaviour change.

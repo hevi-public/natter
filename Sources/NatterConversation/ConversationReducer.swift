@@ -494,6 +494,7 @@ public enum ConversationReducer {
             .log("BARGE-IN [spk=\(speaking ? 1 : 0) turn=\(state.inTurn ? 1 : 0)] via=\(cause)"),
             .stopSpeaking,
         ]
+        // INV-DENYALL-before-interrupt: see docs/invariants/INV-DENYALL-before-interrupt.md
         // Deny first, THEN interrupt: a parked ask holds the turn open, so the
         // interrupt alone would not end it.
         effects += denyAll(&state, reason: "barge-in", note: "interrupted", now: now)

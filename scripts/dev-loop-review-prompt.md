@@ -56,7 +56,8 @@ asks for.
 ## How to review
 
 1. Read the PR body and the issue below, then the diff. `README.md` for
-   context; `docs/ChatEngineAPI.md` if the change touches the engine.
+   context; the touched module's `Sources/<Module>/README.md` and any card
+   in `docs/invariants/INDEX.md` the diff names.
 2. **Verify claims rather than accept them.** `swift build` at minimum.
    `scripts/verify-narration.sh` if the change goes anywhere near narration,
    approvals or permissions. If the PR claims a behaviour or a reproduction,

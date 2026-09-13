@@ -962,6 +962,7 @@ public actor VoiceSession {
     // `installMicTap` and the client half of `handleAudioConfigChange` moved into
     // `VoiceClient` in PR 6.2 with the audio backend they drive.
 
+    // INV-G3: see docs/invariants/INV-G3-stop-await-free.md
     private func stopInternal() {
         // A stall whose ticks never resumed before stop would otherwise leave
         // no trace (the watchdog logs on the NEXT tick, which never came).
@@ -1117,6 +1118,7 @@ public actor VoiceSession {
 
     // MARK: event handling
 
+    // INV-G2: see docs/invariants/INV-G2-handle-await-free.md
     private func handle(_ event: Event) {
         // Emit at most one coalesced UI snapshot per event, on EVERY return
         // path — the switch below has ~18 early returns and a post-switch

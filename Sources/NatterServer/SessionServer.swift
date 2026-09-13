@@ -662,6 +662,7 @@ public final class SessionServer {
             exchangeID: exchangeID, state: .streaming, at: now)), now: now)
     }
 
+    // INV-TRANSCRIPT-one-producer-per-row: see docs/invariants/INV-TRANSCRIPT-one-producer-per-row.md
     /// One transcript line the host appends, told to every subscriber in the same
     /// breath (PR 6.3).
     ///

@@ -43,7 +43,7 @@ public enum HarnessEvent: Sendable {
 ///
 /// Every control method is synchronous and non-throwing on purpose: the
 /// engine's `handle(_:)` and `stopInternal()` have zero awaits (G2/G3,
-/// docs/actor-refactor-spec.md Part C), so writes are fire-and-forget and a
+/// docs/archive/actor-refactor-spec.md Part C), so writes are fire-and-forget and a
 /// failure comes back as `.died` or `.turnDone(isError: true)` instead.
 public protocol AgentHarness: AnyObject, Sendable {
     /// Everything the agent says, in order; finishes when the session ends.

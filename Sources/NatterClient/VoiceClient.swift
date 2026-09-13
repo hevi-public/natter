@@ -663,6 +663,7 @@ public final class VoiceClient {
 
     // MARK: - one transcript, one typed line (PR 6.3)
     //
+    // INV-INTERCEPT-order: see docs/invariants/INV-INTERCEPT-order.md
     // `ChatEngine.handle`'s `.transcript` and `.userText` cases, moved whole. The
     // interception ORDER is the behaviour and is unchanged: echo cooldown → our own
     // announcement → a spoken answer → backchannel → gated tail → barge-in-off

@@ -1,8 +1,15 @@
 # Natter as a .app bundle
 
+> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4).
+
 Why, how, and the sharp edges — including everything learned solving the
 freeze that forced this. No Xcode project and **no paid Apple developer
 licence** are involved at any step.
+
+**`make-app.sh` quits any running Natter first** (`osascript … quit`, then a
+`pkill` fallback — `make-app.sh:111-123`), so it force-closes a live
+dogfooding session, not just a stale process. Never run it on a machine
+where the app is being actively used (CONVENTIONS.md §4).
 
 Renamed by PR 8.2 (2026-09-13): the bundle is `dist/Natter.app`, its binary and
 `CFBundleExecutable` are `Natter`, the bundle id is `local.natter.app` and the

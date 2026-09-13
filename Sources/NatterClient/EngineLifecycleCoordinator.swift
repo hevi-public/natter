@@ -20,7 +20,7 @@ import Foundation
 // G6/H10 (two live mic taps / resurrection under rapid double-swap), R3 (chain ops
 // stay fast-bounded), R4 (restart intent is the last gesture, re-read at op time,
 // with a `.failed` veto), R6 (`carriedSpeech` must not outlive its selection),
-// R7 (quit racing a mid-flight swap) — `docs/actor-refactor-spec.md` Part C.
+// R7 (quit racing a mid-flight swap) — `docs/archive/actor-refactor-spec.md` Part C.
 //
 // The whole thing shrinks to `shutdownForTermination` once the client subscribes to
 // conversations instead of swapping engines (plan §1.4, §B.7).

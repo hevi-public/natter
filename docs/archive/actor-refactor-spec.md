@@ -1,5 +1,21 @@
 # ChatEngine actor refactor — complete implementation spec
 
+> **Archived 2026-09-13 (PR 8.4): historical, superseded, not maintained
+> further.** This was a completed plan by the time the client/server
+> re-architecture began (ADR 0001 references it as the prior state), and its
+> Part C hazard ledger (L1–L4, G1–G8, H1–H9, R1–R7, plus six `N*` rows) is
+> the seed set `docs/invariants/` cards are written from. `docs/invariants/INDEX.md`
+> tracks which rows are carded and which remain "to be carded" — do not read
+> "carded" as "true today only where a card exists"; the properties are all
+> still enforced, only some have not yet had a test named and a card written.
+> Parts A/B/D/E/F are the completed migration plan itself and are historical
+> narrative, kept for the reasoning.
+>
+> Successors: `docs/invariants/` (the hazard ledger), `docs/adr/` (the
+> decisions this spec's Part D and the vault discussions around it made —
+> ADR 0001–0012), and `docs/design/2026-09-12-rearchitecture-plan.md` (the
+> plan that superseded this one's remaining scope).
+
 Authoritative inputs: `docs/ACTOR-REFACTOR-PLAN.md`, the four recon reports in this scratchpad
 (`recon-callsites.md`, `recon-isolation.md`, `recon-reentrancy.md`, `recon-observation.md`), and the
 source at commit `e42dfc4` (branch `actor-refactor`). Where recon and source disagreed, source was

@@ -143,6 +143,7 @@ public struct ApprovalResponse: Sendable, Equatable {
     public let requestID: String
     public let authority: ApprovalAuthority
 
+    // INV-S81-no-decision-without-input: see docs/invariants/INV-S81-no-decision-without-input.md
     /// Derived, never stored: there is no initialiser that takes a bare `Bool`,
     /// so a `true` cannot be written without naming what allowed it.
     public var allow: Bool {

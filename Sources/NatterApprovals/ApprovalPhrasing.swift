@@ -47,6 +47,7 @@ extension PermissionAsk {
     ///
     /// `object` is the narrator's paraphrase of `rawArgument` when there is
     /// one. It is never allowed to supply the verb — a model that renders a
+    // INV-S46-anchor-unconditional: see docs/invariants/INV-S46-anchor-unconditional.md
     /// Write as "read the file" would turn the announcement into a lie — the
     /// deterministic anchor is spoken ahead of it, and anything it dropped
     /// that changes the risk is put back by `riskSuffix`.
@@ -180,6 +181,7 @@ extension PermissionAsk {
                    raisedBy: ["push"]),
     ]
 
+    // INV-S46-clause-undisarmable: see docs/invariants/INV-S46-clause-undisarmable.md
     /// nil-safe ", as root and deleting files" tail for a spoken object.
     ///
     /// `deterministic` is true when `spoken` is entirely this type's own —

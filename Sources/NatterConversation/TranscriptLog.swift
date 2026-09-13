@@ -20,6 +20,7 @@ import NatterProtocol
 /// `revision` bumps on any change; `structureRevision` bumps only when turns
 /// are added or removed.
 ///
+// INV-H7: see docs/invariants/INV-H7-no-observer.md
 /// NOTE deliberately NO `didSet` on `turns` and no property observer anywhere
 /// here: an observer on the array would force a full COW copy on every
 /// in-place `turns[i].text += delta` (~100x/s during a reply). (H7)

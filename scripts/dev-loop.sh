@@ -1355,6 +1355,12 @@ gate() {
         ( cd "$WT" && ./scripts/check-architecture.py ) > "$RUN_DIR/gate-architecture.log" 2>&1 || {
             echo "scripts/check-architecture.py failed" > "$RUN_DIR/gate-note.txt"; return 1; }
     fi
+    # Joins the gate once the first card exists (docs/invariants/README.md's
+    # own rule; PR 8.4 is when that first happened).
+    if [ -x "$WT/scripts/check-invariant-refs.sh" ]; then
+        ( cd "$WT" && ./scripts/check-invariant-refs.sh ) > "$RUN_DIR/gate-invariants.log" 2>&1 || {
+            echo "scripts/check-invariant-refs.sh failed" > "$RUN_DIR/gate-note.txt"; return 1; }
+    fi
     ( cd "$WT" && swift build ) > "$RUN_DIR/gate-build.log" 2>&1 || {
         echo "swift build failed" > "$RUN_DIR/gate-note.txt"; return 1; }
     ( cd "$WT" && swift test ) > "$RUN_DIR/gate-test.log" 2>&1 || {
@@ -1380,7 +1386,7 @@ run_gate() {
     return $rc
 }
 
-log "gate: check-architecture.py + swift build + swift test + verify-narration.sh"
+log "gate: check-architecture.py + check-invariant-refs.sh + swift build + swift test + verify-narration.sh"
 run_gate
 GATE_RC=$?
 
@@ -1393,7 +1399,7 @@ if [ "$GATE_RC" -ne 0 ] && [ "$AGENT_LEASH_FIRED" = "0" ] && [ "$REMAINING" -gt 
     {
         printf 'The verification gate failed: %s\n\n' "$GATE_NOTE"
         printf 'Fix it and commit. Output follows (last 100 lines).\n\n```\n'
-        tail -n 100 "$RUN_DIR/gate-architecture.log" "$RUN_DIR/gate-build.log" "$RUN_DIR/gate-test.log" "$RUN_DIR/gate-narration.log" 2>/dev/null
+        tail -n 100 "$RUN_DIR/gate-architecture.log" "$RUN_DIR/gate-invariants.log" "$RUN_DIR/gate-build.log" "$RUN_DIR/gate-test.log" "$RUN_DIR/gate-narration.log" 2>/dev/null
         printf '\n```\n'
     } > "$RUN_DIR/retry.md"
     run_leashed "$REMAINING" "$RUN_DIR/leash-fired" agent_resume

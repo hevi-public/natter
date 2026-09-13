@@ -69,6 +69,7 @@ public final class SpeechPipeline: Sendable {
                 defer { try? FileManager.default.removeItem(at: wav) }
                 guard wavEpoch == epoch.current() else { continue }
                 guard let buffer = convert(wav, playbackFormat) else { continue }
+                // INV-EPOCH-double-check: see docs/invariants/INV-EPOCH-double-check.md
                 // Re-check after the conversion (file read + resample took
                 // real time): a barge-in landing in that window has already
                 // stopped the player, and play() here would audibly restart

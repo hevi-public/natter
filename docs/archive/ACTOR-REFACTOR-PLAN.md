@@ -1,5 +1,16 @@
 # Plan: move ChatEngine off the MainActor
 
+> **Archived 2026-09-13 (PR 8.4): historical, superseded, not maintained
+> further.** A completed plan — the actor refactor it lays out shipped, and
+> the client/server re-architecture that followed it (ADR 0001) is a
+> separate, later decision. Its "Traps" section is folded into
+> `docs/invariants/` as cards (see `docs/actor-refactor-spec.md`'s archived
+> header for the ledger these came from) and into `docs/adr/` where a trap
+> was really a decision with alternatives rather than a property to test.
+>
+> Successors: `docs/invariants/`, `docs/adr/`,
+> `docs/design/2026-09-12-rearchitecture-plan.md`.
+
 Decision made 2026-08-26 after waker v5 failed. This plan is written to be
 executed by a fresh session without re-deriving anything.
 

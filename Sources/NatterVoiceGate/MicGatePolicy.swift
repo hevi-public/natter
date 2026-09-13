@@ -48,6 +48,7 @@ public struct MicGatePolicy: Sendable {
         case log(String)
     }
 
+    // INV-MICGATE-single-writer: see docs/invariants/INV-MICGATE-single-writer.md
     /// The single writer of "should the gate be open" — TWO independent
     /// reasons can hold it shut and BOTH have to be honored at once:
     /// `micArmed` and the barge-in-off mute. `pausesMicWhileSpeaking` and
