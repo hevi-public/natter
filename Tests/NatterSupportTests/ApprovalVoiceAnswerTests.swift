@@ -1,14 +1,16 @@
+import Foundation
 import NatterProtocol
 import Testing
-@testable import NatterApprovals
+@testable import NatterSupport
 
-/// Pins `ApprovalVoiceAnswer.parse` (NatterApprovals/ApprovalVoiceAnswer.swift,
-/// was `PermissionVoiceAnswer` in SpeechChatCore/ToolPermission.swift until PR
-/// 5.1): which spoken utterances count as an answer to a parked approval, and
-/// — more important — which do not, so a pending prompt never swallows a
-/// sentence. Moved with the code; every row is unchanged, and the suite is
-/// tagged `.security` now that it sits next to the rule it protects (natter#81,
-/// checklist question 8: the word lists and the 4-word limit).
+/// Pins `ApprovalVoiceAnswer.parse` (NatterSupport/ApprovalVoiceAnswer.swift,
+/// was `NatterApprovals.ApprovalVoiceAnswer` until PR 6.3 and
+/// `PermissionVoiceAnswer` in SpeechChatCore/ToolPermission.swift until PR 5.1):
+/// which spoken utterances count as an answer to a parked approval, and — more
+/// important — which do not, so a pending prompt never swallows a sentence. Moved
+/// with the code twice now; every row is unchanged, and the suite keeps its
+/// `.security` tag (natter#81, checklist question 8: the word lists and the 4-word
+/// limit).
 @Suite(.tags(.security))
 struct ApprovalVoiceAnswerTests {
     @Test("affirmatives parse as .yes", arguments: [
@@ -74,6 +76,38 @@ struct ApprovalVoiceAnswerTests {
     @Test("empty and punctuation-only input is not an answer", arguments: ["", "   ", "...", "?!"])
     func emptyIsNil(text: String) {
         #expect(ApprovalVoiceAnswer.parse(text) == nil)
+    }
+
+    /// The other half of the rule that moved with the parser: our own voice coming
+    /// back through the microphone is not an answer (natter#81, checklist question
+    /// 7). The window itself is `AnnouncementEcho`; both sides of the client/server
+    /// seam hold one, and this pins the one implementation they share.
+    @Test("a fragment of the line we just spoke is inside the echo window, a real answer is not")
+    func announcementEchoWindow() {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        var echo = AnnouncementEcho()
+        #expect(echo.isArmed == false)
+        echo.spoke("The agent wants to run git status. Allow it?", at: t0)
+        #expect(echo.isArmed)
+        // "allow it" is both an affirmative and the tail of every announcement.
+        #expect(ApprovalVoiceAnswer.parse("allow it") == .yes)
+        #expect(echo.contains("Allow it?", now: t0.addingTimeInterval(1)))
+        #expect(echo.contains("run git status", now: t0.addingTimeInterval(1)))
+        // A person's answer is not a fragment of the question.
+        #expect(echo.contains("always allow", now: t0.addingTimeInterval(1)) == false)
+        // The window closes.
+        #expect(echo.contains("Allow it?", now: t0.addingTimeInterval(AnnouncementEcho.window + 0.001)) == false)
+        echo.clear()
+        #expect(echo.contains("Allow it?", now: t0.addingTimeInterval(1)) == false)
+    }
+
+    @Test("an empty or whitespace transcript never matches the window")
+    func emptyNeverEchoes() {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        var echo = AnnouncementEcho()
+        echo.spoke("The agent wants to run ls. Allow it?", at: t0)
+        #expect(echo.contains("", now: t0) == false)
+        #expect(echo.contains("   ", now: t0) == false)
     }
 
     @Test("an apostrophe splits the word, so the contracted table entries never match")

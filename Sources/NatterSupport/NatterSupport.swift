@@ -8,6 +8,12 @@
 /// `CLIError`, `Epoch`, `GateFlag`, `LockedBox` (Primitives.swift, moved
 /// verbatim from SpeechChatCore/Support.swift, `@unchecked Sendable` kept —
 /// they are lock-protected).
+/// Since PR 5.2 also `SpokenText.normalizedForComparison`, and since PR 6.3
+/// `ApprovalVoiceAnswer.parse` with `AnnouncementEcho`
+/// (ApprovalVoiceAnswer.swift): the two pieces of the spoken-answer rule that
+/// BOTH sides of the client/server seam need, which may therefore live only in a
+/// shared leaf (plan §1.2; ADR 0010's amendment of 2026-09-13). The mapping onto
+/// `PermissionDecision` stays in NatterProtocol.
 /// Still to move in (plan §1.1): `Paths`/`AppSupportLocator` (single owner
 /// of the Application Support folder name and all env overrides).
 public enum NatterSupportModule {

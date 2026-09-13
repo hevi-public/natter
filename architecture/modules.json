@@ -2,7 +2,7 @@
   "_comment": "Single source of truth for the module dependency graph (plan §1.2). Read by scripts/check-architecture.py via `swift package dump-package`. An edge not listed here fails the gate; add it in the same PR and say why in the PR body.",
   "allowed": {
     "NatterSupport": [],
-    "NatterProtocol": [],
+    "NatterProtocol": ["NatterSupport"],
     "NatterTrace": ["NatterSupport", "NatterProtocol"],
 
     "NatterAgent": ["NatterSupport", "NatterProtocol", "NatterTrace"],
@@ -32,6 +32,8 @@
   "testExtra": {
     "NatterCharacterizationTests": ["SpeechChatCore", "SpeechChatApp", "NatterAudio", "NatterSpeech", "NatterAgent", "NatterTrace", "NatterSupport"],
     "NatterAgentTests": ["NatterProtocol"],
+    "_comment_NatterSupportTests": "PR 6.3: NatterProtocol for PermissionDecision — ApprovalVoiceAnswerTests moved here with the classifier and pins which decision each answer maps to. NatterProtocol imports NatterSupport itself.",
+    "NatterSupportTests": ["NatterProtocol"],
     "_comment_NatterApprovalsTests": "PR 5.1: NatterProtocol for PermissionAsk; NatterAgent for ClaudePermissionRequest, because the narration fixture rows are can_use_tool input objects and the test must build the ask exactly as `speechtest narrate` does. A test target reaching across to a sibling server module is allowed here and nowhere in the product: NatterApprovals itself does not import NatterAgent.",
     "NatterApprovalsTests": ["NatterProtocol", "NatterAgent"],
     "_comment_NatterClientTests": "PR 6.2: NatterProtocol for the messages and the transport; NatterSupport for ManualClock/LockedBox; NatterCues for the RecordingCuePlayer a VoiceClient is built over. NatterClient imports all three itself.",

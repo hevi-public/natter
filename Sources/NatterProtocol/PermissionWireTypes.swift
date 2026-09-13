@@ -1,4 +1,5 @@
 import Foundation
+import NatterSupport
 
 // MARK: - wire-level permission types (plan §3 PR 2.1)
 //
@@ -22,6 +23,24 @@ public enum PermissionDecision: String, Sendable, Codable, Equatable {
         case .allowOnce: return "Allowed once"
         case .allowAlways: return "Always allowed"
         case .deny: return "Denied"
+        }
+    }
+}
+
+/// What a classified spoken answer decides. PR 6.3.
+///
+/// Here rather than on the classifier itself, which is in NatterSupport: a
+/// decision is a wire fact and `NatterSupport` is the Foundation-only leaf that
+/// knows nothing about the wire. Both sides of the seam import both modules, so
+/// neither has to carry its own copy of this switch — the mapping the client uses
+/// to fill `ApprovalDecision.decision` is the one the server's `ApprovalQueue`
+/// uses to fill a `DecisionInput`.
+extension ApprovalVoiceAnswer {
+    public var decision: PermissionDecision {
+        switch self {
+        case .yes: return .allowOnce
+        case .always: return .allowAlways
+        case .no: return .deny
         }
     }
 }

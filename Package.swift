@@ -131,7 +131,15 @@ let package = Package(
         // ------------------------------------------------------------------
         // shared
         natterTarget("NatterSupport"),
-        natterTarget("NatterProtocol"),
+        // NatterProtocol → NatterSupport since PR 6.3: `ApprovalVoiceAnswer` (the
+        // ≤4-word classifier of spoken yes/no/always) moved into the
+        // Foundation-only leaf so the CLIENT can classify an utterance where it
+        // hears it, and the mapping onto `PermissionDecision` stayed here, next to
+        // the type it produces (PermissionWireTypes.swift). The alternative was the
+        // word lists existing twice, once per side of the seam — ADR 0010's
+        // amendment of 2026-09-13. The graph stays acyclic: NatterSupport has no
+        // dependencies.
+        natterTarget("NatterProtocol", dependencies: ["NatterSupport"]),
         natterTarget("NatterTrace", dependencies: ["NatterSupport", "NatterProtocol"]),
         // server
         natterTarget("NatterAgent", dependencies: shared),
@@ -162,9 +170,12 @@ let package = Package(
         // only test target allowed to depend on the legacy targets — see
         // "testExtra" in architecture/modules.json.
         // NatterSupport: TraceConfig path rules (PR 0.3); clock/tick seams (0.4).
+        // NatterProtocol added in PR 6.3: `ApprovalVoiceAnswerTests` moved here with
+        // the classifier and asserts the decision each answer maps to, which is
+        // NatterProtocol's `PermissionDecision` (modules.json testExtra).
         .testTarget(
             name: "NatterSupportTests",
-            dependencies: ["NatterSupport", "NatterTestSupport"],
+            dependencies: ["NatterSupport", "NatterProtocol", "NatterTestSupport"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

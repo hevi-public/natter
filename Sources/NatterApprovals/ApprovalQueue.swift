@@ -238,13 +238,12 @@ public struct ApprovalQueue: Sendable {
     /// `reset()` — it is the user's standing intent, not session state.
     public private(set) var alwaysAllowed: Set<String>
 
-    /// The approval announcement we just spoke, normalized, and how long its echo
-    /// may still be arriving. The announcement ends in "allow it?", and with AEC
-    /// residue the recognizer can hand that phrase straight back (the known
-    /// self-barge-in path) — approving on it would let the app approve itself. A
-    /// fragment of our own announcement is refused inside this window; a user's
-    /// "yes" is unaffected, being absent from it.
-    private var announcementEcho: (normalized: String, until: Date)?
+    /// The approval announcement we just spoke, for as long as its echo may still
+    /// be arriving. `NatterSupport.AnnouncementEcho` since PR 6.3 — the client
+    /// holds a window over the line it SPOKE and this one is over the line it
+    /// COMPOSED, and a rule the #81 guard depends on is not a thing to implement
+    /// twice (see that type).
+    private var announcementEcho = AnnouncementEcho()
 
     /// Which ask the in-flight narration belongs to, so a newly-announced ask
     /// does not leave the previous one's model call running behind it and a
@@ -252,12 +251,11 @@ public struct ApprovalQueue: Sendable {
     /// engine: it is not state, it is a running thing.
     public private(set) var narratingRequestID: String?
 
-    /// How long after an announcement its echo may still be arriving. Was a bare
-    /// `6` at ChatEngine.swift:2011. Sized by the observed lag of a FINAL for the
-    /// announcement's own audio ("a few seconds after it plays", headless probe),
-    /// with room for the recognizer to be slow; a user's answer never matches the
-    /// announcement text, so a generous window costs nothing.
-    public static let announcementEchoWindow: TimeInterval = 6
+    /// How long after an announcement its echo may still be arriving. The number
+    /// and its reasoning moved to `NatterSupport.AnnouncementEcho.window` with the
+    /// window itself in PR 6.3; the spelling stays because tests and readers use
+    /// it.
+    public static let announcementEchoWindow: TimeInterval = AnnouncementEcho.window
 
     public init(alwaysAllowed: Set<String> = []) {
         self.alwaysAllowed = alwaysAllowed
@@ -362,7 +360,7 @@ public struct ApprovalQueue: Sendable {
             if let note { effects.append(.notice("[\(ask.friendlyName) — denied (\(note))]")) }
         }
         pending.removeAll()
-        announcementEcho = nil
+        announcementEcho.clear()
         // Nothing is left to announce. `narrationResult` would refuse anyway (its
         // ask is gone), but a model call still running for a question no one will
         // be asked is pure waste.
@@ -389,7 +387,7 @@ public struct ApprovalQueue: Sendable {
         text: String, isFinal: Bool, now: Date, speaking: Bool
     ) -> VoiceAnswerOutcome {
         guard !pending.isEmpty else { return .noPendingAsk }
-        if isOwnAnnouncementEcho(text, now: now) {
+        if announcementEcho.contains(text, now: now) {
             return .ownAnnouncementEcho(
                 log: isFinal ? "perm own-announcement echo dropped: \(String(text.prefix(40)))" : nil
             )
@@ -413,12 +411,6 @@ public struct ApprovalQueue: Sendable {
             return nil
         }
         return DecisionInput(requestID: ask.requestID, decision: answer.decision, source: .typed)
-    }
-
-    private func isOwnAnnouncementEcho(_ text: String, now: Date) -> Bool {
-        guard let echo = announcementEcho, now < echo.until else { return false }
-        let candidate = SpokenText.normalizedForComparison(text)
-        return !candidate.isEmpty && echo.normalized.contains(candidate)
     }
 
     // MARK: announcing
@@ -462,10 +454,7 @@ public struct ApprovalQueue: Sendable {
     /// `narrationResult`; public so the window is a named, directly testable
     /// operation rather than a side effect of one.
     public mutating func announcementSpoken(line: String, now: Date) {
-        announcementEcho = (
-            SpokenText.normalizedForComparison(line),
-            now.addingTimeInterval(Self.announcementEchoWindow)
-        )
+        announcementEcho.spoke(line, at: now)
     }
 
     // MARK: teardown
@@ -478,7 +467,7 @@ public struct ApprovalQueue: Sendable {
     /// is the order `stopInternal` uses: answer the agent, then forget.
     public mutating func reset() {
         pending.removeAll()
-        announcementEcho = nil
+        announcementEcho.clear()
         narratingRequestID = nil
     }
 }

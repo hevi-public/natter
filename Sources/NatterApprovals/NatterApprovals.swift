@@ -7,8 +7,12 @@
 ///     `commandProgram`, the `RiskClause` table and
 ///     `riskSuffix(spoken:deterministic:)` — including the `deterministic:`
 ///     dedup rule natter#46 is about, moved byte-identical with its comment.
-///   - `ApprovalVoiceAnswer.swift` — the word lists, the normaliser and the
-///     4-word limit (was `PermissionVoiceAnswer`).
+///   - `ApprovalVoiceAnswer.swift` — since PR 6.3 only the two typealiases: the
+///     word lists, the normaliser, the 4-word limit and the own-announcement
+///     echo window moved to `NatterSupport` (`ApprovalVoiceAnswer`,
+///     `AnnouncementEcho`) so the client can classify an utterance where it
+///     hears it, while this module keeps the authority question. ADR 0010's
+///     amendment of 2026-09-13 records why.
 ///   - `ApprovalNarrator.swift` + `FirstAnswer.swift` +
 ///     `ApprovalNarrationPreview.swift` — the on-device paraphraser behind
 ///     `#if canImport(FoundationModels)`, its rejection rules, the single-shot
