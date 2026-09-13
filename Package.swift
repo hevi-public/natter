@@ -96,12 +96,33 @@ let package = Package(
                 ])
             ]
         ),
+        // The transcript scroll view's FOLLOW/UNPIN modifier stack (plan §3 PR
+        // 7.3), extracted so `LayoutLoopProbe` composes the SAME view instead of
+        // hand-maintaining a mirrored copy that can drift from it silently. A
+        // plain library target rather than a `Natter*` one: it is pure SwiftUI
+        // (no wire types, no ChatEngine), and it stays Swift 5/legacyV5 beside
+        // SpeechChatApp and LayoutLoopProbe rather than joining the Swift 6
+        // ratchet — an executable target cannot safely depend on ANOTHER
+        // executable target (the `@main` in each would collide at link time),
+        // which is why this is its own target instead of SpeechChatApp
+        // exporting the type to the probe directly.
+        .target(
+            name: "TranscriptViewKit",
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
         // Regression harness for issue #31 (runaway SwiftUI layout loop).
-        // A target rather than a loose script so it cannot silently rot: it
-        // mirrors ChatView's modifier stack, so it must keep compiling
-        // alongside it. Run via scripts/verify-layout-loop.sh.
+        // A target rather than a loose script so it cannot silently rot: since
+        // PR 7.3 it composes `TranscriptViewKit.TranscriptView` for its `fixed`
+        // mode — the same view ChatView uses — so the two cannot drift apart on
+        // the part of the modifier stack that matters; `PROBE_MODE=buggy` (the
+        // pre-#32 shape, kept as a control) stays a probe-local, clearly-marked
+        // copy, because the shared view has no reason ever to reproduce it. Run
+        // via scripts/verify-layout-loop.sh.
         .executableTarget(
             name: "LayoutLoopProbe",
+            dependencies: ["TranscriptViewKit"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
@@ -112,7 +133,7 @@ let package = Package(
         // the `TTSEngine` enum directly.
         .executableTarget(
             name: "SpeechChatApp",
-            dependencies: ["SpeechChatCore", "NatterSpeech"],
+            dependencies: ["SpeechChatCore", "NatterSpeech", "TranscriptViewKit"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ],

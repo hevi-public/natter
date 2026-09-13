@@ -1,5 +1,6 @@
 {
   "_comment": "Single source of truth for the module dependency graph (plan §1.2). Read by scripts/check-architecture.py via `swift package dump-package`. An edge not listed here fails the gate; add it in the same PR and say why in the PR body.",
+  "_comment_TranscriptViewKit": "PR 7.3: the transcript scroll view's FOLLOW/UNPIN modifier stack, pulled out of ChatView.swift so LayoutLoopProbe (issue #31's regression harness) composes the same view instead of hand-maintaining a mirrored copy. Pure SwiftUI, no product types — hence no edges of its own, and legacyV5 rather than Natter* (see Package.swift).",
   "allowed": {
     "NatterSupport": [],
     "NatterProtocol": ["NatterSupport"],
@@ -22,11 +23,12 @@
 
     "SpeechChatCore": ["NatterSupport", "NatterTrace", "NatterAgent", "NatterAudio", "NatterSpeech", "NatterCues", "NatterProtocol", "NatterUtterance", "NatterVoiceGate", "NatterApprovals", "NatterConversation", "NatterServer", "NatterClient"],
     "speechtest": ["SpeechChatCore", "NatterSpeech"],
-    "SpeechChatApp": ["SpeechChatCore", "NatterSpeech"],
-    "LayoutLoopProbe": []
+    "TranscriptViewKit": [],
+    "SpeechChatApp": ["SpeechChatCore", "NatterSpeech", "TranscriptViewKit"],
+    "LayoutLoopProbe": ["TranscriptViewKit"]
   },
   "swift6Required": "Natter*",
-  "legacyV5": ["SpeechChatCore", "speechtest", "SpeechChatApp", "LayoutLoopProbe"],
+  "legacyV5": ["SpeechChatCore", "speechtest", "SpeechChatApp", "LayoutLoopProbe", "TranscriptViewKit"],
   "testSupport": "NatterTestSupport",
   "unsafeFlagsAllowed": ["speechtest", "SpeechChatApp"],
   "testExtra": {

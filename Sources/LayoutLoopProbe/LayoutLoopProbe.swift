@@ -31,14 +31,16 @@
 // it belongs: it needs a window server, so it is a hand-run check and NOT part
 // of the dev-loop gate (see docs/DEV-LOOP.md).
 //
-// ⚠️ THIS DUPLICATES ChatView's MODIFIER STACK AND ITS VStack SIBLINGS. That is
-// the point — the bug is a property of the whole arrangement, not of any single
-// modifier — but it means this file can drift from ChatView and silently stop
-// testing the real thing. If you change the transcript's scroll rules, the
-// animations around them, or what sits next to the transcript in that VStack,
-// change this too. Two separate harnesses returned false all-clears during the
-// original investigation for exactly this reason: one had a fixed-height
-// container, one had no siblings.
+// ⚠️ THIS MIRRORS ChatView's VStack SIBLINGS (the approval card, the partial-text
+// slot) AROUND THE TRANSCRIPT, so it can still drift from ChatView on what sits
+// NEXT TO the transcript in that VStack — two separate harnesses returned false
+// all-clears during the original investigation for exactly this reason: one had
+// a fixed-height container, one had no siblings. The transcript's own scroll
+// rules (the FOLLOW/UNPIN modifier stack the bug actually lives in) do NOT
+// drift any more: since PR 7.3 they are `TranscriptViewKit.TranscriptView`,
+// the same view ChatView itself composes, not a copy of it — see the MARK
+// below. `PROBE_MODE=buggy` is the one shape that is still, deliberately, a
+// probe-local copy (the shared view has no reason to ever reproduce it).
 //
 // USAGE
 //
@@ -68,6 +70,7 @@
 
 import SwiftUI
 import AppKit
+import TranscriptViewKit
 
 let env = ProcessInfo.processInfo.environment
 /// `fixed` = the shape shipped in #32. `buggy` = the pre-#32 shape, kept so the
@@ -358,28 +361,21 @@ func postSyntheticScroll(to window: NSWindow) {
     window.sendEvent(ns)
 }
 
-// MARK: - Mirror of ChatView's transcript
-// Keep in step with Sources/SpeechChatApp/ChatView.swift.
-
-private struct TranscriptMetrics: Equatable {
-    var content: CGFloat
-    var container: CGFloat
-}
-
-private extension ScrollPhase {
-    var isUserDriven: Bool {
-        self == .tracking || self == .interacting || self == .decelerating
-    }
-}
-
-private extension ScrollGeometry {
-    var isAtBottom: Bool { visibleRect.maxY >= contentSize.height - 40 }
-}
+// MARK: - Transcript
+//
+// PR 7.3: the `fixed` shape below is no longer a hand-maintained mirror of
+// ChatView's modifier stack — it composes `TranscriptViewKit.TranscriptView`,
+// the exact view ChatView itself now uses, wired to `Probe.shared` through
+// that view's `TranscriptDiagnostics` hooks. The two cannot drift apart on
+// the part of the arrangement that reproduces #31, because it is the same
+// source. `PROBE_MODE=buggy` (the pre-#32 shape, kept as a control) is the
+// one thing that could NOT move: the shared view only ever writes state
+// through the deferred hop (that IS the fix), so the buggy shape — writing
+// synchronously inside the layout pass — stays a clearly-marked, probe-local
+// copy below.
 
 struct ChatProbeView: View {
     @ObservedObject var model: ProbeModel
-    @State private var scrollPosition = ScrollPosition(edge: .bottom)
-    @State private var isPinnedToBottom = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -410,80 +406,25 @@ struct ChatProbeView: View {
         .animation(.snappy(duration: 0.25), value: model.pendingApprovals.map(\.id))
     }
 
+    @ViewBuilder
     private var transcriptScrollView: some View {
-        GeometryReader { outer in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(model.transcript) { turn in
-                        row(turn, maxBubbleWidth: outer.size.width * 0.65)
-                            .id(turn.id)
-                            .transition(.asymmetric(
-                                insertion: .move(edge: .bottom).combined(with: .opacity),
-                                removal: .opacity
-                            ))
-                    }
-                }
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .scrollIndicators(.hidden)
-            .animation(.snappy(duration: 0.25), value: model.transcript.map(\.id))
-            .scrollPosition($scrollPosition)
-            // FOLLOW rule — crash path 1.
-            .onScrollGeometryChange(for: TranscriptMetrics.self) {
-                TranscriptMetrics(content: $0.contentSize.height,
-                                  container: $0.containerSize.height)
-            } action: { _, _ in
-                Probe.shared.noteFollow()
-                guard isPinnedToBottom else { return }
-                if probeMode == "buggy" {
-                    scrollPosition.scrollTo(edge: .bottom)      // pre-#32: writes mid-layout
-                } else {
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            guard isPinnedToBottom else { return }
-                            scrollPosition.scrollTo(edge: .bottom)
-                        }
-                    }
-                }
-            }
-            .onScrollPhaseChange { oldPhase, newPhase, context in
-                guard newPhase.isUserDriven || (newPhase == .idle && oldPhase.isUserDriven)
-                else { return }
-                isPinnedToBottom = context.geometry.isAtBottom
-            }
-            // UNPIN rule — crash path 2, armed only once isPositionedByUser latches.
-            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
-                Probe.shared.sample(new)
-                if scrollPosition.isPositionedByUser { Probe.shared.noteUserPositioned() }
-                guard scrollPosition.isPositionedByUser || forceUserPositioned,
-                      old.contentSize.height == new.contentSize.height,
-                      old.containerSize.height == new.containerSize.height else { return }
-                Probe.shared.noteUnpin()
-                if probeMode == "buggy" {
-                    isPinnedToBottom = new.isAtBottom            // pre-#32: writes mid-layout
-                } else {
-                    let atBottom = new.isAtBottom
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated { isPinnedToBottom = atBottom }
-                    }
-                }
-            }
-            // Render-leg confirmation in ChatView. Kept because it runs inside
-            // the same update transaction and so belongs to the arrangement
-            // under test, not because the probe needs the count.
-            .onChange(of: model.transcript) { _, _ in Probe.shared.noteRenderPass() }
-            .onAppear { scrollPosition.scrollTo(edge: .bottom) }
-            .overlay(alignment: .bottomTrailing) {
-                if !isPinnedToBottom && !model.transcript.isEmpty {
-                    Image(systemName: "arrow.down")
-                        .frame(width: 30, height: 30)
-                        .background(.thinMaterial, in: Circle())
-                        .padding(10)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                }
-            }
-            .animation(.easeOut(duration: 0.15), value: isPinnedToBottom)
+        if probeMode == "buggy" {
+            BuggyTranscriptScrollView(transcript: model.transcript, row: row)
+        } else {
+            TranscriptViewKit.TranscriptView(
+                transcript: model.transcript,
+                onRenderPass: { Probe.shared.noteRenderPass() },
+                diagnostics: TranscriptDiagnostics(
+                    onFollowGeometryChange: { Probe.shared.noteFollow() },
+                    onUnpinGeometryChange: { _, new, isPositionedByUser in
+                        Probe.shared.sample(new)
+                        if isPositionedByUser { Probe.shared.noteUserPositioned() }
+                    },
+                    onUnpinWillApply: { Probe.shared.noteUnpin() }
+                ),
+                forceUnpinGuard: forceUserPositioned,
+                rowContent: row
+            )
         }
     }
 
@@ -538,6 +479,98 @@ struct ChatProbeView: View {
                     .fill(user ? AnyShapeStyle(Color.accentColor.opacity(0.8))
                                : AnyShapeStyle(.regularMaterial))
             }
+    }
+}
+
+// MARK: - PROBE_MODE=buggy: the pre-#32 shape, probe-local only
+//
+// Kept so the harness can be shown to still detect the bug it exists to
+// catch (see the file header). This is NOT a mirror of a shared view — it is
+// the one shape `TranscriptViewKit.TranscriptView` must never produce, so it
+// has no business living there. Structurally identical to the `fixed` shape
+// above it replaces (same rows, same overlay, same animations); the two
+// differences are exactly the ones issue #32 fixed: the FOLLOW/UNPIN actions
+// write `scrollPosition`/`isPinnedToBottom` synchronously, from inside the
+// layout pass, instead of through the deferred hop.
+private struct TranscriptMetrics: Equatable {
+    var content: CGFloat
+    var container: CGFloat
+}
+
+private extension ScrollPhase {
+    var isUserDriven: Bool {
+        self == .tracking || self == .interacting || self == .decelerating
+    }
+}
+
+private extension ScrollGeometry {
+    var isAtBottom: Bool { visibleRect.maxY >= contentSize.height - 40 }
+}
+
+private struct BuggyTranscriptScrollView<RowContent: View>: View {
+    let transcript: [Turn]
+    let row: (Turn, CGFloat) -> RowContent
+
+    @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    @State private var isPinnedToBottom = true
+
+    var body: some View {
+        GeometryReader { outer in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(transcript) { turn in
+                        row(turn, outer.size.width * 0.65)
+                            .id(turn.id)
+                            .transition(.asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity),
+                                removal: .opacity
+                            ))
+                    }
+                }
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+            .animation(.snappy(duration: 0.25), value: transcript.map(\.id))
+            .scrollPosition($scrollPosition)
+            // FOLLOW rule — crash path 1. Pre-#32: writes mid-layout.
+            .onScrollGeometryChange(for: TranscriptMetrics.self) {
+                TranscriptMetrics(content: $0.contentSize.height,
+                                  container: $0.containerSize.height)
+            } action: { _, _ in
+                Probe.shared.noteFollow()
+                guard isPinnedToBottom else { return }
+                scrollPosition.scrollTo(edge: .bottom)
+            }
+            .onScrollPhaseChange { oldPhase, newPhase, context in
+                guard newPhase.isUserDriven || (newPhase == .idle && oldPhase.isUserDriven)
+                else { return }
+                isPinnedToBottom = context.geometry.isAtBottom
+            }
+            // UNPIN rule — crash path 2, armed only once isPositionedByUser
+            // latches. Pre-#32: writes mid-layout.
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
+                Probe.shared.sample(new)
+                if scrollPosition.isPositionedByUser { Probe.shared.noteUserPositioned() }
+                guard scrollPosition.isPositionedByUser || forceUserPositioned,
+                      old.contentSize.height == new.contentSize.height,
+                      old.containerSize.height == new.containerSize.height else { return }
+                Probe.shared.noteUnpin()
+                isPinnedToBottom = new.isAtBottom
+            }
+            .onChange(of: transcript) { _, _ in Probe.shared.noteRenderPass() }
+            .onAppear { scrollPosition.scrollTo(edge: .bottom) }
+            .overlay(alignment: .bottomTrailing) {
+                if !isPinnedToBottom && !transcript.isEmpty {
+                    Image(systemName: "arrow.down")
+                        .frame(width: 30, height: 30)
+                        .background(.thinMaterial, in: Circle())
+                        .padding(10)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: isPinnedToBottom)
+        }
     }
 }
 
