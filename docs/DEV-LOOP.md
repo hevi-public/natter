@@ -438,7 +438,13 @@ reviewer is forbidden to commit, and there is nothing in it to keep.
   gives every run its own private trace now, so that reason is gone —
   the `claude`-authentication one is why they stay hand-run.)
   `verify-narration.sh` needs no microphone, no subprocess and no app, which
-  is why it is the one that gates.
+  is why it is the one that gates. Two of its invariant rows also need a live
+  on-device narrator (Apple Intelligence); a capability probe at the script's
+  top detects when one is not available and reports those two SKIPPED rather
+  than failing the gate for an environmental reason — see the script's own
+  header comment, and `NarrationTests.phraseCannotDisarmClause` in
+  `Tests/NatterApprovalsTests`, which pins the same invariant deterministically
+  and always runs.
 - **`verify-layout-loop.sh` does not gate either, and this was established
   rather than assumed** (#113). It reproduces #31's runaway layout loop, so it
   needs a real AppKit window doing real layout: it opens windows on whatever
