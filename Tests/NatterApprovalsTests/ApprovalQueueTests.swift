@@ -484,8 +484,9 @@ struct ApprovalQueueTests {
 
     @Test("DecisionSource raw values are the flight recorder's via= vocabulary", .tags(.security))
     func decisionSourceRawValues() {
-        // `perm allowOnce Bash via=voice` is grepped by verify-permission.sh and
-        // pinned in legacy-log-vocabulary.txt: renaming a case is a probe change.
+        // `perm allowOnce Bash via=voice` is read out of the JSONL trace by
+        // verify-permission.sh (scripts/lib/trace.sh): renaming a case is a
+        // probe change, not a refactor.
         #expect(DecisionSource.allCases.map(\.rawValue) == ["voice", "typed", "ui"])
     }
 }

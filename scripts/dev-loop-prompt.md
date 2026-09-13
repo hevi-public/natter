@@ -27,11 +27,11 @@ If the issue seems to require breaking one, stop and write a question instead.
 - **Never push, open or merge a PR, or touch a git remote.** The script owns
   every outbound GitHub action. `git add`, `git commit`, `git status`,
   `git diff` are yours; `git push`, `gh pr`, `gh issue` are not.
-- **Do not trust `scripts/verify-typed.sh` or `scripts/verify-session.sh`.**
-  Both isolate their verdict by byte offset into a flight recorder that a
-  running `Natter.app` writes to as well, so they return confident wrong
-  answers while the app is up. Run `pgrep -fl 'Natter|natter'` first;
-  if anything is running, say so rather than quoting a verdict.
+- **`scripts/verify-typed.sh`, `verify-session.sh`, `verify-permission.sh` and
+  `verify-thinking.sh` each own a private, per-run JSONL trace** (PR 8.5,
+  `scripts/lib/trace.sh`), so a running `Natter.app` no longer corrupts their
+  verdict — the old "check `pgrep` first" rule is retired
+  (CONVENTIONS.md §4).
 - **No external macros** — `@Generable`, `@Guide`, or any other macro needing a
   compiler plugin. They resolve only where Xcode is installed and broke the
   build on a second Mac once already. `@main`, property wrappers,

@@ -22,7 +22,11 @@
 #                 test compares against, so the two cannot drift apart)
 #
 # Either file may be a prose recorder log ("%8.2f <line>") or a JSONL trace
-# (one RecordedEvent per line); the format is detected per file.
+# (one RecordedEvent per line); the format is detected per file. This already
+# covers PR 8.5's "probes read JSONL" move — a field prose capture converts to
+# JSONL with `natter trace convert-legacy in.log out.jsonl`, and either form
+# (or one of each, to diff a legacy capture against a fresh JSONL one) works
+# here unchanged.
 #
 # Exit 0 when the decisions match, 1 when they differ, 2 on a usage error.
 

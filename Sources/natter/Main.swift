@@ -23,6 +23,8 @@ struct SpeechTest {
                 try await runChat(args)
             case "narrate":
                 try await runNarrate(args)
+            case "trace":
+                try await runTrace(args)
             case "help", "-h", "--help":
                 printUsage()
             default:
@@ -30,6 +32,8 @@ struct SpeechTest {
                 printUsage()
                 exit(64)
             }
+        } catch let code as ExitCode {
+            exit(code.code)
         } catch {
             fputs("error: \(error.localizedDescription)\n", stderr)
             exit(1)
@@ -71,6 +75,10 @@ struct SpeechTest {
               Print the approval line a tool-permission ask would be announced
               with — the deterministic one, and the on-device narrator's, so
               phrasing can be swept without driving a voice session.
+
+          natter trace <validate|query|timeline|stats|kinds|convert-legacy>
+              Inspect a JSONL flight-recorder trace. `natter trace help` for
+              the subcommands.
 
         EXAMPLES:
           natter speak "Hello from Apple speech synthesis"

@@ -31,20 +31,20 @@ struct EngineLifecycleKindTests {
         #expect(FlightRecorder.legacyLine(for: event) == "   30.89 === engine stop\n")
     }
 
-    @Test("every probe vocabulary entry for the engine family is found in a rendered line")
-    func vocabularyCovered() throws {
-        let fixture = try Fixtures.string("legacy-log-vocabulary.txt", in: Bundle.module)
-        let entries = fixture.split(separator: "\n")
-            .map { String($0).trimmingCharacters(in: .whitespaces) }
-            .filter { $0.hasPrefix("=== engine") }
-        #expect(entries.count == 3, "expected '=== engine', '=== engine start', '=== engine stop'")
-        let rendered = [
-            EventKind.engineStart(capability: "read-only", tts: "kokoro", aecRequested: true, thinkCueScale: 1.0),
-            .engineStop,
-        ].map { FlightRecorder.legacyLine(for: RecordedEvent(t: 0, at: Date(), kind: $0)) }
-        for entry in entries {
-            #expect(rendered.contains { $0.contains(entry) }, "vocabulary entry not rendered: \(entry)")
-        }
+    // `vocabularyCovered` was retired in PR 8.5, with
+    // `scripts/check-log-vocabulary.sh` and its fixture: the byte-identical
+    // prose obligation it enforced is gone now that the probes read JSONL
+    // (CONVENTIONS.md §5). What it protected — that the engine-lifecycle
+    // family still renders something a human recognises — is now just these
+    // two literal-substring checks, with no fixture to keep in step.
+    @Test("both rendered lines still carry the '=== engine start'/'=== engine stop' prefix a human would recognise")
+    func renderedLinesCarryRecognisablePrefixes() {
+        let start = FlightRecorder.legacyLine(for: RecordedEvent(
+            t: 0, at: Date(), kind: .engineStart(
+                capability: "read-only", tts: "kokoro", aecRequested: true, thinkCueScale: 1.0)))
+        let stop = FlightRecorder.legacyLine(for: RecordedEvent(t: 0, at: Date(), kind: .engineStop))
+        #expect(start.contains("=== engine start"))
+        #expect(stop.contains("=== engine stop"))
     }
 
     @Test("both kinds round-trip through JSONL with their fields")

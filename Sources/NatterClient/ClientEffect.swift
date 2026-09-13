@@ -15,8 +15,9 @@ import NatterProtocol
 /// shared with the server and becomes one injected recorder at 6.3.
 public enum ClientEffect: Sendable, Equatable {
     /// One flight-recorder line, verbatim. The text is the probes' API
-    /// (`scripts/check-log-vocabulary.sh`), which is why it is built where the
-    /// numbers in it are known rather than reconstructed by the host.
+    /// (CONVENTIONS.md §5: typed events are the probes' API; `scripts/lib/trace.sh`
+    /// reads them since PR 8.5), which is why it is built where the numbers in it
+    /// are known rather than reconstructed by the host.
     case log(String)
 
     /// One user turn is ready to leave. The host names the `ExchangeID` and sends

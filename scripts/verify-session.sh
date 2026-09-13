@@ -1,11 +1,13 @@
 #!/bin/bash
 # Headless engine session probe.
 #
-# Runs `natter chat` for a fixed duration, then reports ONLY the flight-recorder
-# lines this run produced. The recorder at
-#   ~/Library/Application Support/Natter/engine-debug.log
-# is shared with the user's bundled app, so the run is isolated by byte offset:
-# everything appended while we held the process is ours.
+# Runs `natter chat` for a fixed duration, then reports on the typed JSONL
+# trace this run produced (scripts/lib/trace.sh, verification design §2.5).
+# `trace_begin` gives the run its own private JSONL and prose files, so
+# there is no shared, self-deleting recorder to isolate a slice from any
+# more — the whole trace already IS this run (PR 8.5 retired the
+# byte-identical prose obligation along with
+# scripts/check-log-vocabulary.sh; CONVENTIONS.md §4/§5).
 #
 # Usage: verify-session.sh [seconds] [extra natter args...]
 #   e.g. verify-session.sh 25 --mic toggle
@@ -16,11 +18,9 @@
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-# Own the recorder outright: the default one is shared with the running GUI
-# app and every other CLI session, and it DELETES itself past ~2MB — byte-offset
-# isolation silently returns a foreign or truncated slice when either happens.
-export NATTER_DEBUG_LOG=$(mktemp -t natter-enginelog).log
-LOG="$NATTER_DEBUG_LOG"
+# shellcheck source=lib/trace.sh
+source "$ROOT/scripts/lib/trace.sh"
+trace_begin
 SECS=${1:-25}
 shift || true
 OUT=$(mktemp -t natter-verify)
@@ -32,44 +32,28 @@ if [ ! -x .build/debug/natter ]; then
   exit 1
 fi
 
-# Byte offset before the run; everything after this is ours.
-BEFORE=0
-[ -f "$LOG" ] && BEFORE=$(wc -c < "$LOG" | tr -d ' ')
-
 echo "=== running: natter chat $* (${SECS}s) ==="
 ( { sleep "$SECS"; printf '\n'; } | ./.build/debug/natter chat "$@" > "$OUT" 2>&1 )
 RC=$?
 
 sleep 1
-AFTER=0
-[ -f "$LOG" ] && AFTER=$(wc -c < "$LOG" | tr -d ' ')
-# The recorder DELETES itself past ~2MB on engine start (see openDebugLog).
-# When that happens mid-run the byte offset points past the new, smaller file
-# and the slice comes back empty or truncated — which reads as a failed run.
-# A shrunken log means it rotated: take the whole thing instead.
-[ "$AFTER" -lt "$BEFORE" ] && BEFORE=0
-
-SLICE=$(mktemp -t natter-slice)
-if [ "$AFTER" -gt "$BEFORE" ]; then
-  tail -c +$((BEFORE + 1)) "$LOG" > "$SLICE"
-fi
 
 echo
 echo "=== stdout (natter chat, exit $RC) ==="
 cat "$OUT"
 
 echo
-echo "=== flight recorder, this run only ($(wc -l < "$SLICE" | tr -d ' ') lines) ==="
-cat "$SLICE"
+echo "=== flight recorder, this run only ==="
+trace_lines
 
 echo
 echo "=== verdict ==="
-STARTS=$(grep -c '=== engine start' "$SLICE")
-STOPS=$(grep -c '=== engine stop' "$SLICE")
-HEARTBEATS=$(grep -c 'tick alive' "$SLICE")
-STALLS=$(grep -c 'EVENT LOOP STALL' "$SLICE")
-LAG=$(grep -c 'tick consumer lag' "$SLICE")
-FAILED=$(grep -c 'FAILED' "$SLICE")
+STARTS=$(trace_count 'engine.start')
+STOPS=$(trace_count 'engine.stop')
+HEARTBEATS=$(trace_count 'tick alive')
+STALLS=$(trace_count 'EVENT LOOP STALL')
+LAG=$(trace_count 'tick consumer lag')
+FAILED=$(trace_count 'FAILED')
 
 echo "engine start/stop : $STARTS / $STOPS"
 echo "tick heartbeats   : $HEARTBEATS  (expect ~1 per 10s of session)"
@@ -86,5 +70,5 @@ VERDICT=0
 [ "$VERDICT" -eq 0 ] && echo "CLEAN"
 
 echo
-echo "(stdout: $OUT   slice: $SLICE)"
+echo "(stdout: $OUT   trace: $NATTER_EVENT_LOG   prose: $NATTER_DEBUG_LOG)"
 exit $VERDICT

@@ -5,14 +5,15 @@ import Testing
 
 /// The flight-recorder lines, byte for byte.
 ///
-/// These strings are an API, not prose: `scripts/verify-thinking.sh` greps
+/// These strings are an API, not prose: `scripts/verify-thinking.sh` reads
 /// `think cue [0-9]`, `think cue late`, `think cue deferred` and
-/// `think cue cut|think cue clear`, then does awk arithmetic on the timestamps
-/// in front of them, and `scripts/verify-permission.sh` reads `perm hold cue`.
-/// `scripts/check-log-vocabulary.sh` pins the literals the probes grep for;
-/// these goldens pin the lines the code actually emits, which is the other half
-/// of the same contract. A reworded line is a probe that silently stops seeing
-/// anything (ADR 0006).
+/// `think cue cut`/`think cue clear`, then does timing arithmetic on the `t`
+/// field in front of them, and `scripts/verify-permission.sh` reads
+/// `perm hold cue` — both off the JSONL trace via `scripts/lib/trace.sh`
+/// since PR 8.5, not off this prose (CONVENTIONS.md §5: an `EventKind`'s
+/// rendered text is still part of its contract, since `.raw` carries it
+/// verbatim). These goldens pin the lines the code actually emits. A
+/// reworded line is a probe that silently stops seeing anything (ADR 0006).
 ///
 /// Not covered here, and deliberately: `think cue cut (reply starting)` and
 /// `think cue clear (ended before the reply)` are emitted by the HOST, because

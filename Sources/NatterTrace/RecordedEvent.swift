@@ -42,6 +42,15 @@ public enum EventKind: Sendable, Hashable {
     }
 }
 
+extension EventKind {
+    /// Every discriminator `name` can produce today — `natter trace kinds`
+    /// (verification design §2.5) and the future coverage map (§5) read this
+    /// rather than enumerating the `switch` themselves. Kept in lockstep with
+    /// `name`'s cases by `KindNamesTests`; add to both in the same PR that adds
+    /// a case.
+    public static let allKindNames = ["raw", "engine.start", "engine.stop"]
+}
+
 // MARK: - Codable
 
 /// A string-keyed coding key for the per-kind `data` object.

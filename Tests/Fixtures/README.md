@@ -22,12 +22,12 @@ Today:
 - `Tests/NatterTraceTests/Fixtures/legacy-golden-lines.log` — lines copied
   verbatim from `docs/traces/*.log`; `LegacyLineFormatTests` rebuilds each as
   a `.raw` event and requires the rendered line to match byte for byte.
-- `Tests/NatterTraceTests/Fixtures/legacy-log-vocabulary.txt` — every literal
-  the recorder-reading `scripts/verify-*.sh` grep or awk for, one per line.
-  `scripts/check-log-vocabulary.sh` (dev-loop gate) fails when a probe uses a
-  literal missing here or the file lists one no probe uses; regenerate with
-  `scripts/check-log-vocabulary.sh --print`. Retired with the probes' move to
-  JSONL (plan Phase 8.5).
+- `Tests/NatterTraceTests/Fixtures/legacy-log-vocabulary.txt` and
+  `scripts/check-log-vocabulary.sh`, which pinned it, were **retired in PR
+  8.5**: `scripts/verify-*.sh` now read the typed JSONL trace
+  (`scripts/lib/trace.sh`) instead of grepping prose, so there is no longer a
+  byte-identical vocabulary to keep in step with a fixture — an `EventKind`
+  case is the probes' API now (CONVENTIONS.md §5).
 
 When a fixture is needed by more than one target (protocol goldens, replay
 captures), move it to a small `NatterFixtures` resource library rather than

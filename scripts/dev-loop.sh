@@ -1342,6 +1342,10 @@ log "agent exited $AGENT_RC after $(( $(date +%s) - STARTED ))s"
 # microphone, no subprocess, ~2s. verify-typed.sh and verify-session.sh are
 # deliberately absent — a running Natter.app corrupts the log slice they
 # judge by, so they fail confidently and wrongly.
+# scripts/check-log-vocabulary.sh's gate step was retired in PR 8.5: the
+# probes read typed JSONL now (`scripts/lib/trace.sh`), so there is no prose
+# vocabulary left to pin, and the byte-identical-prose obligation it enforced
+# is gone (CONVENTIONS.md §5).
 GATE_NOTE=""
 # run_leashed backgrounds what it is given, so gate() runs in a subshell and
 # anything it assigns dies there. The reason travels back by file instead —
@@ -1350,10 +1354,6 @@ gate() {
     if [ -x "$WT/scripts/check-architecture.py" ]; then
         ( cd "$WT" && ./scripts/check-architecture.py ) > "$RUN_DIR/gate-architecture.log" 2>&1 || {
             echo "scripts/check-architecture.py failed" > "$RUN_DIR/gate-note.txt"; return 1; }
-    fi
-    if [ -x "$WT/scripts/check-log-vocabulary.sh" ]; then
-        ( cd "$WT" && ./scripts/check-log-vocabulary.sh ) > "$RUN_DIR/gate-vocabulary.log" 2>&1 || {
-            echo "scripts/check-log-vocabulary.sh failed" > "$RUN_DIR/gate-note.txt"; return 1; }
     fi
     ( cd "$WT" && swift build ) > "$RUN_DIR/gate-build.log" 2>&1 || {
         echo "swift build failed" > "$RUN_DIR/gate-note.txt"; return 1; }

@@ -29,9 +29,9 @@ import NatterSupport
 /// `via: .voice` inside a type already named `DecisionInput`.
 ///
 /// The raw values ARE the flight-recorder vocabulary: `perm allowOnce Bash
-/// via=voice` is grepped by `scripts/verify-permission.sh` and pinned in
-/// `Tests/NatterTraceTests/Fixtures/legacy-log-vocabulary.txt`, so renaming a
-/// case is a probe change, not a refactor.
+/// via=voice` is what `scripts/verify-permission.sh` reads out of the trace
+/// (`.raw` text, via `scripts/lib/trace.sh` since PR 8.5), so renaming a case
+/// is a probe change, not a refactor — CONVENTIONS.md §5.
 ///
 /// Deliberately only the three channels that exist today. `DecisionVia`'s
 /// `policy`/`interrupt`/`teardown`/`timeout` cases from plan §D.4 are NOT here:
@@ -187,8 +187,9 @@ public enum ApprovalEffect: Sendable, Equatable {
     /// Append a visible notice line to the transcript.
     case notice(String)
     /// Write one flight-recorder line, verbatim. The text is the probes' API
-    /// (`scripts/check-log-vocabulary.sh`), which is why it is built here rather
-    /// than reconstructed by the caller.
+    /// (CONVENTIONS.md §5: typed events are the probes' API; `scripts/lib/trace.sh`
+    /// reads them since PR 8.5), which is why it is built here rather than
+    /// reconstructed by the caller.
     case startNarration(PermissionAsk)
     case cancelNarration
     case log(String)

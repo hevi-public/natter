@@ -40,11 +40,11 @@ asks for.
 - **Never push, comment, or touch a git remote or `gh`.** The script owns
   every outbound GitHub action. `git diff`, `git log`, `git checkout --detach`
   are yours; anything that writes to GitHub is not.
-- **Do not trust `scripts/verify-typed.sh` or `scripts/verify-session.sh`.**
-  Both judge by byte offset into a flight recorder that a running
-  `Natter.app` also writes to, so they return confident wrong answers
-  while the app is up. Run `pgrep -fl 'Natter|natter'` first; if
-  anything is running, say so in the comment rather than quoting a verdict.
+- **`scripts/verify-typed.sh`, `verify-session.sh`, `verify-permission.sh` and
+  `verify-thinking.sh` each own a private, per-run JSONL trace** (PR 8.5,
+  `scripts/lib/trace.sh`), so a running `Natter.app` no longer corrupts their
+  verdict — the old "check `pgrep` first" rule is retired
+  (CONVENTIONS.md §4).
 - **Read the diff yourself.** You may hand bulk lookups to subagents (see
   below), but never the diff under review — not reading it, not summarising
   it, not judging it. A reviewer that reviews summaries is not reviewing.

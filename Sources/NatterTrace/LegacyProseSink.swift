@@ -2,10 +2,13 @@ import Foundation
 import Synchronization
 
 /// Renders today's prose log, byte for byte: `"%8.2f <text>\n"` per event.
-/// `scripts/verify-*.sh` grep these lines and `verify-thinking.sh` does awk
-/// arithmetic on the stamp column, so this output is a contract until Phase 8
-/// moves the probes to JSONL (ADR 0006; the vocabulary is pinned by
-/// `scripts/check-log-vocabulary.sh`).
+/// Until PR 8.5 `scripts/verify-*.sh` grepped these lines directly (and
+/// `verify-thinking.sh` did awk arithmetic on the stamp column); the probes
+/// now read the JSONL trace instead (`scripts/lib/trace.sh`), and this sink
+/// stays on only because a human still opens the file — `natter trace
+/// timeline` renders any JSONL trace back through this exact formatter
+/// (`FlightRecorder.legacyLine`), so the two are never two implementations of
+/// the same idea (ADR 0006).
 ///
 /// Opening mirrors what `ChatEngine.openDebugLog` did before PR 0.3 (verified
 /// against ChatEngine.swift:696–724 at commit 856405a, 2026-09-12): create the

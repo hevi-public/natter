@@ -14,7 +14,11 @@ import Testing
 /// own assignments and compares them with `CueTimings.production`. The script
 /// now carries a header pointing here.
 ///
-/// It goes away with the script, in Phase 8, when the probes read JSONL.
+/// Phase 8 (plan §3, 8.5) moved the probe's VERDICT off prose and onto typed
+/// JSONL (`scripts/lib/trace.sh`), but the script itself stays: it is the one
+/// check that drives a live `claude` process end to end, which this suite's
+/// `ManualClock`-driven Swift twin (NatterCuesTests) cannot do. The
+/// constants therefore still need mirroring, and this suite still does it.
 @Suite("verify-thinking.sh mirror")
 struct VerifyThinkingMirrorTests {
     /// The repository's `scripts/verify-thinking.sh`, found relative to this

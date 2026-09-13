@@ -84,12 +84,16 @@ let package = Package(
         // imported from the module that declares it — NatterProtocol for the wire
         // types, NatterApprovals for the rule store and the narration preview,
         // NatterSupport for `CLIError`, NatterComposition for `VoiceSession` and
-        // `ChatConfig`.
+        // `ChatConfig`. NatterTrace added in PR 8.5 for `natter trace`
+        // (validate/query/timeline/stats/kinds/convert-legacy, verification
+        // design §2.5): that subcommand's own code (TraceCommand.swift) touches
+        // only NatterTrace + NatterSupport + NatterProtocol, deliberately not
+        // NatterComposition, so a probe can read a trace without the engine.
         .executableTarget(
             name: "natter",
             dependencies: [
                 "NatterComposition", "NatterProtocol", "NatterApprovals", "NatterSupport",
-                "NatterSpeech",
+                "NatterSpeech", "NatterTrace",
             ],
             // The one target still on `legacyV5` after PR 8.2, and the only one
             // whose rename did NOT come with the Swift 6 flip: under `.v6` this
@@ -288,8 +292,11 @@ let package = Package(
             ]
         ),
         // NatterTrace: the legacy-line formatter against real trace lines,
-        // JSONL round trip, sink behaviour. Fixtures carry the grep vocabulary
-        // of scripts/verify-*.sh (checked by scripts/check-log-vocabulary.sh).
+        // JSONL round trip, sink behaviour, `natter trace`'s own pure functions
+        // (TraceValidation/TraceStats/TraceQuery/LegacyConverter, PR 8.5).
+        // scripts/check-log-vocabulary.sh, retired in the same PR, used to pin
+        // the grep vocabulary of scripts/verify-*.sh against a fixture here;
+        // the probes read typed JSONL now (CONVENTIONS.md §5).
         .testTarget(
             name: "NatterTraceTests",
             // NatterSupport for ManualClock (exact recorder stamps); listed in

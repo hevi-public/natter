@@ -44,13 +44,15 @@ Mechanics: the review stage measures per-function size and complexity before and
 
 **Never run `make-app.sh` on a machine where the app is being dogfooded.** It force-quits any running app to replace the bundle (`osascript … quit` then `pkill`; verified in `make-app.sh` lines 80–92, 2026-09-12), and on the owner's machine the running app is a live session, not a stale process.
 
-**`verify-typed.sh` and `verify-session.sh` are untrustworthy while the GUI app is running.** Both judge by byte offset into a flight recorder the running app also writes to, so they return confident wrong answers. Check for a running `Natter`/`natter` process first (`SpeechChat`/`speechtest` before PR 8.2 renamed both, 2026-09-13); if one is up, say so rather than quoting a verdict. (This rule retires when the probes read per-session JSONL traces — see ADR 0006.)
+**`verify-typed.sh`, `verify-session.sh`, `verify-permission.sh` and `verify-thinking.sh` each own a private, per-run trace.** Since PR 8.5 (`scripts/lib/trace.sh`'s `trace_begin`), every probe run gets its own fresh `NATTER_EVENT_LOG`/`NATTER_DEBUG_LOG` paths and reads its verdict from the JSONL one — there is no longer a shared, self-deleting recorder to corrupt a byte-offset slice, and no running `Natter`/`natter` process to check for first. (This retires the pre-8.5 rule that these probes were untrustworthy while the GUI app was running — see ADR 0006.)
 
 **Swift 6 language mode for every new `Natter*` module, warnings as errors; legacy targets stay in Swift 5 until their contents have migrated** (ADR 0004). Expected Swift 6 errors when moving code are real concurrency findings; never silence one with `nonisolated(unsafe)` or `@unchecked` without a comment and an entry in the budgeted list.
 
 ## 5. Tracing
 
-**Typed events only.** The flight recorder records `NatterEvent` kinds, not prose. A `.note(String)` event is migration debt: the count is reported per PR and must only go down. Never grep a trace for a sentence; assert on a kind. Per-session files, never one shared self-deleting log (ADR 0006).
+**Typed events only.** The flight recorder records `RecordedEvent`/`EventKind` values, not prose. A `.raw(String)` event is migration debt: the count is reported per PR (`natter trace stats` prints it) and must only go down. Never grep a trace for a sentence; assert on a kind. Per-session files, never one shared self-deleting log (ADR 0006) — each probe's own trace under PR 8.5's `trace_begin` is the first instance of this outside the app.
+
+**Typed events are the probes' API, not an implementation detail.** Since PR 8.5, `scripts/verify-typed.sh`, `verify-session.sh`, `verify-permission.sh` and `verify-thinking.sh` compute their verdicts from `EventKind` names and fields via `scripts/lib/trace.sh` (`jq` over the JSONL trace), not from grepping prose — `scripts/check-log-vocabulary.sh` and its fixture, which pinned the old byte-identical prose obligation, are gone. This means changing an `EventKind` case's name or fields is now a probe-visible, breaking change in exactly the way changing a function signature is: grep the four `verify-*.sh` scripts (and `NatterReplayTests`/`NatterTraceTests`) before renaming or reshaping one, and update them in the same PR. The prose sink (`LegacyProseSink`) stays on — a human still reads it, and `natter trace timeline` renders any JSONL trace back through the same formatter — but no probe reads it any more.
 
 ## 6. Tests
 
