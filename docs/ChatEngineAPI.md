@@ -6,24 +6,42 @@ behavior. This document is the agreed contract — both the core implementation
 and the app UI are built against it. Do not change the public surface without
 updating this file.
 
+Split into two halves in PR 7.4b (ADR 0011; verified against `ChatEngine.swift`
+and `NatterProtocol/ConversationConfig.swift`, 2026-09-13). The flat accessors are
+computed forwards onto whichever half owns each field, so every call site below
+still reads `config.micMode`; what changed is where each field is PERSISTED — the
+conversation half with the conversation, the device half once per machine in
+`preferences.json`.
+
 ```swift
-public struct ChatConfig: Sendable {
-    public var ttsEngine: String = "kokoro"      // "kokoro" | "qwen" | "apple"
-    public var ttsVoice: String? = nil            // engine-specific voice name
-    public var localeID: String? = nil            // STT locale, nil = current
-    public var pauseSeconds: Double = 0.8         // silence that ends an utterance
-    public var newThoughtSeconds: Double = 4.0    // continuation window after a send
-    public var echoCancellation: Bool = true      // voice processing on the input node
-    public var bargeIn: BargeInMode = .full       // may the MIC interrupt the assistant
+public struct ChatConfig: Sendable, Equatable {
+    public var conversation: ConversationConfig   // NatterProtocol; on the wire
+    public var audio: ClientAudioConfig           // NatterClient; never on the wire
+    public var resumeSessionID: String? = nil     // seed only — resume an existing session
+    public var alwaysAllowedTools: Set<String>    // seed only (see the approval flow below)
+    public init(conversation:audio:resumeSessionID:alwaysAllowedTools:)  // all defaulted
+
+    // the flat surface, forwarded onto one half or the other
+    public var ttsEngine: TTSEngine               // .kokoro | .qwen | .apple
+    public var ttsVoice: String?                  // engine-specific voice name
+    public var localeID: String?                  // STT locale, nil = current
+    public var micMode: MicMode                   // who decides the user's turn is over
+    public var pauseSeconds: Double               // silence that ends an utterance (1.4)
+    public var newThoughtSeconds: Double          // continuation window after a send (4.0)
+    public var echoCancellation: Bool             // voice processing on the input node
+    public var bargeIn: BargeInMode               // may the MIC interrupt the assistant
                                                   // (seed only — the engine owns it live)
-    public var micMode: MicMode = .open           // who decides the user's turn is over
-    public var model: String? = nil               // claude model alias (opus|sonnet|haiku), nil = CLI default
-    public var resumeSessionID: String? = nil     // resume an existing claude session
-    public var workspaceDirectory: String? = nil  // pins the claude subprocess cwd
-    public var capability: CapabilityLevel = .readOnly
+    public var auditoryCues: Bool                 // soft sounds for the conversation states
+    public var model: String?                     // alias (opus|sonnet|haiku|fable) or exact id,
+                                                  // nil = the caller's default
+    public var workspaceDirectory: String?        // pins the claude subprocess cwd
+    public var capability: CapabilityLevel
     public var privateFolders: [String]           // never-readable paths (defaults provided)
-    public var alwaysAllowedTools: Set<String>    // seed for the approval flow (see below)
-    public init()
+    public var promptOverrides: PromptOverrides?  // #52/#53 placeholder; always nil today
+
+    /// "Has a setting the user can edit changed?" — the two halves, ignoring the
+    /// two seed-only fields. What decides whether an Apply rebuilds the engine.
+    public func sameSettings(as other: ChatConfig) -> Bool
 }
 
 public enum CapabilityLevel: String, Sendable, Codable, CaseIterable, Identifiable {

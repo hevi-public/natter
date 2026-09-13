@@ -120,15 +120,15 @@ extension ChatView {
         }
     }
 
+    /// Per-device since ADR 0011, so this picker now changes the mic mode for
+    /// every conversation rather than only this one. Same control, same place,
+    /// same engine rebuild — what changed is the scope, and the scope was already
+    /// what the user meant: "I am somewhere I can't talk freely" is a fact about
+    /// where they are sitting.
     private var micModeBinding: Binding<MicMode> {
         Binding(
             get: { model.effectiveConfig.micMode },
-            set: { newMode in
-                var cfg = model.effectiveConfig
-                guard cfg.micMode != newMode else { return }
-                cfg.micMode = newMode
-                model.applyToSelectedChat(cfg)
-            }
+            set: { model.setMicMode($0) }
         )
     }
 

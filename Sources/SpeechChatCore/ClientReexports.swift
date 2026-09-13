@@ -14,3 +14,10 @@ import NatterClient
 public typealias UISnapshot = NatterClient.ClientViewState
 /// Declaration: NatterClient/ConversationViewModel.swift.
 public typealias EngineViewModel = NatterClient.ConversationViewModel
+
+/// Declaration: NatterClient/ClientAudioConfig.swift. The per-device half of
+/// `ChatConfig` since PR 7.4b (ADR 0011). Re-exported because `SpeechChatApp`
+/// stores one in `AppPreferences` and maps a pre-7.4b conversation record onto
+/// one, and the app reaches NatterClient only through this façade (the edge PR
+/// 7.1 declined to add for one type).
+public typealias ClientAudioConfig = NatterClient.ClientAudioConfig

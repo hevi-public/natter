@@ -32,3 +32,25 @@ Once there are several clients (ADR 0001), "which voice" and "which mic mode" ar
 - Per-chat settings the owner currently changes in one sheet will live in two places; the UI split is the visible cost.
 - `ConversationConfig` being `Codable` on the wire is what deletes `ConversationConfigSnapshot` and its drift.
 - If vetoed, the affected items are PR 7.4 and the `ConversationConfig` shape in PR 2.1; nothing before Phase 2 depends on this.
+
+## Implemented reversibly on 2026-09-13 (PR 7.4b) — status still `proposed`
+
+The status is deliberately unchanged: this decision was the plan's, not the owner's, and nobody has approved it. What PR 7.4b did instead was implement it so that a veto is a revert and not a migration.
+
+**What landed.** `ConversationConfig` in NatterProtocol (`model`, `capability`, `workspaceDirectory`, `privateFolders`, `promptOverrides`); `ClientAudioConfig` in NatterClient (`ttsEngine`, `ttsVoice`, `localeID`, `micMode`, `pauseSeconds`, `newThoughtSeconds`, `echoCancellation`, `bargeIn`, `auditoryCues`); `ChatConfig` is the two of them plus the two seed-only fields (`resumeSessionID`, `alwaysAllowedTools`) and is `Equatable`. `ConversationConfigSnapshot` is gone — the persisted record is `NatterPersistence.ConversationConfigRecord`, built from the wire type, so there is nothing left to hand-mirror. Per-device settings are stored once, in `preferences.json`.
+
+**What makes it reversible.** Three things, each with a test:
+
+1. **The on-disk keys did not change.** `ConversationConfigRecord` keeps the pre-split FLAT key layout, and an existing `conversations.json` re-encodes byte for byte (`LegacyConversationsFileTests`). `ClientAudioConfig` deliberately uses the same key spellings in `preferences.json` that the per-conversation snapshot used, `energyBargeIn` included.
+2. **The audio keys are preserved, not deleted.** A record that has them keeps them through every save (`ConversationConfigRecord.audio`, `Conversation.store(conversation:)`). They are ignored after the one-time seed, but they are still there for a revert to read.
+3. **The seed is silent.** On the first launch with no `audio` block in `preferences.json`, the device adopts the audio settings of the most recently updated conversation, so the user sees no change on the launch that moves them.
+
+**One deviation, in the owner's favour.** The ADR expected the visible cost to be "per-chat settings … will live in two places; the UI split". It did not happen: `SettingsSheet` still edits one `ChatConfig` draft and one Apply button, and `AppModel.apply` routes each half to its own file. The controls, their order and their footers are unchanged. What did change is **scope**, in two places the owner should confirm:
+
+- **Mic mode** (the picker in the always-visible controls row, and the segmented control in the sheet) now applies to every conversation rather than only the selected one. It still costs an engine rebuild.
+- **TTS engine, voice, locale, pause, new-thought window, echo cancellation, auditory cues** likewise — set once per machine.
+- **Barge-in** is per-device too, which is what ⌘B always meant in practice ("the room just got loud" is a fact about the room). Still the one setting the engine takes live.
+
+Unchanged as per-conversation: **model, capability, workspace folder, private folders.**
+
+**Not implemented, and why.** `alwaysAllowedTools` was already out of the persisted record, and already re-read from `PermissionRuleStore` at every engine construction (`AppModel.engineReadyConfig`), so "leaves config and becomes server policy" needs nothing here beyond deleting the field, which waits for the façade (plan 8.1). `resumeSessionID` likewise: `Conversation.claudeSessionID` is already canonical. `harnessKind` is **absent** from `ConversationConfig` — `HarnessKind` is NatterAgent's and NatterProtocol may not import NatterAgent; it joins when there is a second harness to choose between, as a wire-safe spelling of its own. The server-held `VoiceProfile` is still future work.

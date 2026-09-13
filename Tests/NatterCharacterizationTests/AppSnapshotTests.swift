@@ -1,11 +1,19 @@
 import Foundation
+import NatterPersistence
 import NatterSpeech
 import Testing
 @testable import SpeechChatApp
 @testable import SpeechChatCore
 
-/// Pins the two app-side pure functions that touch persisted data:
-/// `ModelCatalog.normalized` and `ConversationConfigSnapshot`.
+/// Pins the app-side pure functions that touch persisted data: `ModelCatalog`,
+/// and the mapping between a persisted `ConversationConfigRecord` and a
+/// `ChatConfig`.
+///
+/// The record itself — its key layout, its tolerance, the byte-stable re-encode
+/// of a real `conversations.json` — moved to `NatterPersistenceTests` with the
+/// type in PR 7.4b. What is left here is what needs app types to state: the
+/// `ChatConfig` composition, the `TTSEngine` and `ModelCatalog` fallbacks, and the
+/// first-run seed of `AppPreferences` from a pre-ADR-0011 record.
 struct ModelCatalogTests {
     @Test("exact ids fold onto their tier alias, aliases pass through, unknowns are nil", arguments: [
         ("claude-opus-5", "opus"),
@@ -27,9 +35,14 @@ struct ModelCatalogTests {
     }
 }
 
-struct ConversationConfigSnapshotTests {
-    /// Every covered field set to a non-default value, so a dropped
-    /// assignment in either direction shows.
+/// The two halves of `ChatConfig` and the persisted record between them
+/// (ADR 0011, PR 7.4b). Replaces `ConversationConfigSnapshotTests`: the snapshot
+/// was a hand-copied mirror of `ChatConfig`, so its tests were about the copying.
+/// There is no copying now, so these are about the SPLIT — which field lands in
+/// which half, which half is persisted where, and what an old record still means.
+struct ConfigSplitTests {
+    /// Every field set to a non-default value, so a field that landed in the
+    /// wrong half, or stopped being forwarded, shows.
     static func fullyNonDefaultConfig() -> ChatConfig {
         var cfg = ChatConfig()
         cfg.ttsEngine = .apple
@@ -40,51 +53,113 @@ struct ConversationConfigSnapshotTests {
         cfg.newThoughtSeconds = 6.0
         cfg.echoCancellation = false
         cfg.bargeIn = .off
-        cfg.model = "haiku"
         cfg.auditoryCues = false
+        cfg.model = "haiku"
         cfg.workspaceDirectory = "/nowhere/workspace"
         cfg.capability = .fullAgent
         cfg.privateFolders = ["/nowhere/private"]
-        // Excluded from the snapshot on purpose; set so the exclusion shows.
+        // Seed-only, persisted at neither level; set so the exclusion shows.
         cfg.resumeSessionID = "session-123"
         cfg.alwaysAllowedTools = ["Bash"]
         return cfg
     }
 
-    @Test("snapshot → makeConfig round-trips every covered field")
-    func roundTrip() {
+    /// The flat accessors are computed forwards onto one half or the other. A
+    /// forwarder wired to the wrong field would read back correctly on its own, so
+    /// the assertion has to be on the HALF, not on the round trip.
+    @Test("every flat accessor writes through to the half that owns the field")
+    func flatAccessorsForwardToTheRightHalf() {
         let cfg = Self.fullyNonDefaultConfig()
-        let back = ConversationConfigSnapshot(cfg).makeConfig()
-        #expect(back.ttsEngine == cfg.ttsEngine)
-        #expect(back.ttsVoice == cfg.ttsVoice)
-        #expect(back.localeID == cfg.localeID)
-        #expect(back.micMode == cfg.micMode)
-        #expect(back.pauseSeconds == cfg.pauseSeconds)
-        #expect(back.newThoughtSeconds == cfg.newThoughtSeconds)
-        #expect(back.echoCancellation == cfg.echoCancellation)
-        #expect(back.bargeIn == cfg.bargeIn)
-        #expect(back.model == cfg.model)
-        #expect(back.auditoryCues == cfg.auditoryCues)
-        #expect(back.workspaceDirectory == cfg.workspaceDirectory)
-        #expect(back.capability == cfg.capability)
-        #expect(back.privateFolders == cfg.privateFolders)
-        // Deliberately not carried: the session id belongs to Conversation
-        // and always-allow rules to ToolPermissionStore.
+        #expect(cfg.audio == ClientAudioConfig(
+            ttsEngine: .apple, ttsVoice: "Samantha", localeID: "en-GB", micMode: .toggle,
+            pauseSeconds: 2.5, newThoughtSeconds: 6.0, echoCancellation: false,
+            bargeIn: .off, auditoryCues: false))
+        #expect(cfg.conversation == ConversationConfig(
+            model: "haiku", capability: .fullAgent, workspaceDirectory: "/nowhere/workspace",
+            privateFolders: ["/nowhere/private"]))
+        // And reading back through the flat surface agrees with the halves.
+        #expect(cfg.ttsEngine == cfg.audio.ttsEngine)
+        #expect(cfg.micMode == cfg.audio.micMode)
+        #expect(cfg.bargeIn == cfg.audio.bargeIn)
+        #expect(cfg.model == cfg.conversation.model)
+        #expect(cfg.capability == cfg.conversation.capability)
+        #expect(cfg.privateFolders == cfg.conversation.privateFolders)
+        #expect(cfg.promptOverrides == nil)
+    }
+
+    /// Drift guard, in the shape PR 7.4b gives it: `Mirror(ChatConfig())`'s labels
+    /// are the two halves plus the seed-only fields, and each half's labels are
+    /// named explicitly. A field added to either half fails the second or third
+    /// expectation until someone decides which half it belongs to — which is now
+    /// the same decision as "is it persisted with the conversation or with the
+    /// device", because the halves ARE the persisted shapes.
+    ///
+    /// Before 7.4b this guard asked "is every `ChatConfig` field copied into the
+    /// snapshot or explicitly excluded". That question has no answer to get wrong
+    /// any more; this one does.
+    @Test("every ChatConfig field belongs to one of the two halves or is seed-only")
+    func noFieldEscapesTheSplit() {
+        func labels(_ value: Any) -> Set<String> {
+            Set(Mirror(reflecting: value).children.compactMap(\.label))
+        }
+        let conversation = labels(ConversationConfig())
+        let audio = labels(ClientAudioConfig())
+        let seed: Set<String> = ["resumeSessionID", "alwaysAllowedTools"]
+
+        #expect(labels(ChatConfig()) == Set(["conversation", "audio"]).union(seed))
+        #expect(conversation == [
+            "model", "capability", "workspaceDirectory", "privateFolders", "promptOverrides",
+        ])
+        #expect(audio == [
+            "ttsEngine", "ttsVoice", "localeID", "micMode", "pauseSeconds",
+            "newThoughtSeconds", "echoCancellation", "bargeIn", "auditoryCues",
+        ])
+        #expect(conversation.isDisjoint(with: audio))
+        #expect(seed.isDisjoint(with: conversation.union(audio)))
+    }
+
+    @Test("a record carries the conversation half only; the audio half comes from the device")
+    func recordCarriesTheConversationHalfOnly() {
+        let cfg = Self.fullyNonDefaultConfig()
+        let record = ConversationConfigSnapshot(cfg)
+        let device = ClientAudioConfig(ttsEngine: .kokoro, micMode: .open)
+        let back = record.makeConfig(audio: device)
+        #expect(back.conversation == cfg.conversation)
+        #expect(back.audio == device)
+        // Deliberately not carried: the session id belongs to Conversation and
+        // always-allow rules to PermissionRuleStore.
         #expect(back.resumeSessionID == nil)
         #expect(back.alwaysAllowedTools.isEmpty)
     }
 
-    @Test("snapshot survives a JSON round trip unchanged")
-    func codableRoundTrip() throws {
-        let snapshot = ConversationConfigSnapshot(Self.fullyNonDefaultConfig())
-        let data = try JSONEncoder().encode(snapshot)
-        let decoded = try JSONDecoder().decode(ConversationConfigSnapshot.self, from: data)
-        #expect(decoded == snapshot)
-        // The legacy key is never written any more.
-        let keys = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any]).keys
-        #expect(!keys.contains("energyBargeIn"))
-    }
+    /// ChatConfig is Equatable since PR 7.4b, which is what let `AppModel.apply`
+    /// stop building two throwaway snapshots to compare them. `sameSettings` is
+    /// the narrower question Apply actually asks.
+    @Test("sameSettings ignores the seed-only fields and nothing else")
+    func sameSettingsScope() {
+        let cfg = Self.fullyNonDefaultConfig()
+        var otherSeed = cfg
+        otherSeed.resumeSessionID = "session-999"
+        otherSeed.alwaysAllowedTools = ["Read", "Write"]
+        #expect(otherSeed != cfg)
+        #expect(otherSeed.sameSettings(as: cfg))
 
+        var otherAudio = cfg
+        otherAudio.pauseSeconds += 0.1
+        #expect(!otherAudio.sameSettings(as: cfg))
+
+        var otherConversation = cfg
+        otherConversation.capability = .readOnly
+        #expect(!otherConversation.sameSettings(as: cfg))
+    }
+}
+
+/// What an existing `conversations.json` still MEANS — the effective config it
+/// produces, and the audio settings the first launch after the split seeds
+/// `AppPreferences` from. These were `ConversationConfigSnapshotTests`' legacy
+/// rows; the fallback table they exercise is `ClientAudioConfig`'s now, called
+/// from `ConversationConfigRecord.seedAudioConfig`.
+struct LegacyRecordMeaningTests {
     private static let legacyBase = """
         {"ttsEngine":"kokoro","pauseSeconds":1.4,"newThoughtSeconds":4,"echoCancellation":true
         """
@@ -94,127 +169,160 @@ struct ConversationConfigSnapshotTests {
         return try JSONDecoder().decode(ConversationConfigSnapshot.self, from: Data(json.utf8))
     }
 
-    @Test("a legacy snapshot with energyBargeIn:false and no bargeIn decodes to .speechOnly")
-    func legacyEnergyBargeInFalse() throws {
-        #expect(try decodeLegacy("\"energyBargeIn\":false").makeConfig().bargeIn == .speechOnly)
+    /// The seed: the audio settings this device adopts on the first launch after
+    /// the split, so nothing changes for the user.
+    private func seed(_ extra: String) throws -> ClientAudioConfig {
+        try #require(try decodeLegacy(extra).seedAudioConfig)
     }
 
-    @Test("a legacy snapshot with energyBargeIn:true decodes to .full")
+    @Test("a legacy record with energyBargeIn:false and no bargeIn seeds .speechOnly")
+    func legacyEnergyBargeInFalse() throws {
+        #expect(try seed("\"energyBargeIn\":false").bargeIn == .speechOnly)
+    }
+
+    @Test("a legacy record with energyBargeIn:true seeds .full")
     func legacyEnergyBargeInTrue() throws {
-        #expect(try decodeLegacy("\"energyBargeIn\":true").makeConfig().bargeIn == .full)
+        #expect(try seed("\"energyBargeIn\":true").bargeIn == .full)
     }
 
     @Test("a stored bargeIn mode always wins over the legacy flag")
     func storedModeWins() throws {
-        #expect(try decodeLegacy("\"energyBargeIn\":false,\"bargeIn\":\"off\"").makeConfig().bargeIn == .off)
-        #expect(try decodeLegacy("\"energyBargeIn\":true,\"bargeIn\":\"speech\"").makeConfig().bargeIn == .speechOnly)
+        #expect(try seed("\"energyBargeIn\":false,\"bargeIn\":\"off\"").bargeIn == .off)
+        #expect(try seed("\"energyBargeIn\":true,\"bargeIn\":\"speech\"").bargeIn == .speechOnly)
     }
 
-    @Test("a snapshot written before the optional fields existed takes the defaults")
-    func oldestSnapshotDefaults() throws {
-        let cfg = try decodeLegacy("").makeConfig()
-        #expect(cfg.bargeIn == .full)
-        #expect(cfg.capability == .readOnly)
-        #expect(cfg.privateFolders == ChatConfig.defaultPrivateFolders)
-        #expect(cfg.model == nil)
-        #expect(cfg.auditoryCues == true)
-        #expect(cfg.micMode == .open)
-        #expect(cfg.workspaceDirectory == nil)
+    @Test("a record written before the optional fields existed takes the defaults")
+    func oldestRecordDefaults() throws {
+        let record = try decodeLegacy("")
+        let audio = try #require(record.seedAudioConfig)
+        #expect(audio.bargeIn == .full)
+        #expect(audio.auditoryCues == true)
+        #expect(audio.micMode == .open)
+        let conversation = record.normalizedConversation
+        #expect(conversation.capability == .readOnly)
+        #expect(conversation.privateFolders == ChatConfig.defaultPrivateFolders)
+        #expect(conversation.model == nil)
+        #expect(conversation.workspaceDirectory == nil)
     }
 
     @Test("a pre-alias exact model id is folded onto its tier on the way out")
     func exactModelIDFolded() throws {
-        #expect(try decodeLegacy("\"model\":\"claude-opus-5\"").makeConfig().model == "opus")
-        #expect(try decodeLegacy("\"model\":\"no-such-model\"").makeConfig().model == nil)
+        #expect(try decodeLegacy("\"model\":\"claude-opus-5\"").normalizedConversation.model == "opus")
+        #expect(try decodeLegacy("\"model\":\"no-such-model\"").normalizedConversation.model == nil)
+        // …and the STORED value is untouched, so a build that understands it still can.
+        #expect(try decodeLegacy("\"model\":\"claude-opus-5\"").conversation.model == "claude-opus-5")
     }
 
     @Test("an unknown stored micMode or bargeIn string falls back rather than failing")
     func unknownRawValuesFallBack() throws {
-        let cfg = try decodeLegacy("\"micMode\":\"telepathy\",\"bargeIn\":\"sometimes\"").makeConfig()
-        #expect(cfg.micMode == .open)
+        let audio = try seed("\"micMode\":\"telepathy\",\"bargeIn\":\"sometimes\"")
+        #expect(audio.micMode == .open)
         // Unknown mode string → nil → legacy flag (absent → true) → .full.
-        #expect(cfg.bargeIn == .full)
+        #expect(audio.bargeIn == .full)
     }
 
-    /// PR 4.4 (plan §3 Phase 4): `ttsEngine` on disk stays a bare `String` so
-    /// a snapshot naming a future engine (or corrupted by hand) still
-    /// decodes; `makeConfig()` falls back to `.kokoro` rather than losing the
-    /// conversation. Constructed directly rather than via `decodeLegacy`,
-    /// which bakes `"ttsEngine":"kokoro"` into its base JSON.
+    /// PR 4.4 (plan §3 Phase 4): `ttsEngine` on disk is a bare `String` so a
+    /// record naming a future engine (or corrupted by hand) still decodes;
+    /// the fallback is `.kokoro` with a notice rather than losing the
+    /// conversation. The rule is `ClientAudioConfig.engine(fromRaw:)`'s now, and is
+    /// shared with `preferences.json`.
     @Test("an unrecognised stored ttsEngine falls back to kokoro rather than failing")
     func unknownTTSEngineFallsBack() throws {
         let json = #"{"ttsEngine":"eleven-labs","pauseSeconds":1.4,"newThoughtSeconds":4,"echoCancellation":true}"#
-        let snapshot = try JSONDecoder().decode(ConversationConfigSnapshot.self, from: Data(json.utf8))
-        #expect(snapshot.makeConfig().ttsEngine == .kokoro)
+        let record = try JSONDecoder().decode(ConversationConfigSnapshot.self, from: Data(json.utf8))
+        #expect(record.seedAudioConfig?.ttsEngine == .kokoro)
     }
 
-    /// Drift guard: a field added to ChatConfig must be either carried by the
-    /// snapshot or explicitly excluded here. `Mirror` sees every stored
-    /// property, so a new one fails this test until someone decides.
-    @Test("every ChatConfig field is either covered by the snapshot or explicitly excluded")
-    func snapshotCoversChatConfig() {
-        let covered: Set<String> = [
-            "ttsEngine", "ttsVoice", "localeID", "micMode", "pauseSeconds", "newThoughtSeconds",
-            "echoCancellation", "bargeIn", "model", "auditoryCues", "workspaceDirectory",
-            "capability", "privateFolders",
-        ]
-        let excluded: Set<String> = ["resumeSessionID", "alwaysAllowedTools"]
-        let actual = Set(Mirror(reflecting: ChatConfig()).children.compactMap(\.label))
-        #expect(actual == covered.union(excluded))
-        #expect(covered.isDisjoint(with: excluded))
+    /// A record written after the split has nothing to seed from — which is how
+    /// `AppModel.init` knows to look at the next conversation instead.
+    @Test("a record with no audio keys offers no seed")
+    func postSplitRecordOffersNoSeed() {
+        #expect(ConversationConfigSnapshot(ChatConfig()).seedAudioConfig == nil)
+    }
+
+    /// The whole point of the seed: the device ends up running exactly what the
+    /// conversation was running before the split.
+    @Test("the seed reproduces the audio half the record used to produce")
+    func seedReproducesTheOldAudioHalf() throws {
+        let original = ConfigSplitTests.fullyNonDefaultConfig()
+        // A record as the PRE-split code would have written it: every audio key.
+        let record = ConversationConfigSnapshot(
+            conversation: original.conversation,
+            audio: PersistedAudioKeys(
+                ttsEngine: original.ttsEngine.rawValue,
+                ttsVoice: original.ttsVoice,
+                localeID: original.localeID,
+                micMode: original.micMode.rawValue,
+                pauseSeconds: original.pauseSeconds,
+                newThoughtSeconds: original.newThoughtSeconds,
+                echoCancellation: original.echoCancellation,
+                bargeIn: original.bargeIn.rawValue,
+                auditoryCues: original.auditoryCues))
+        #expect(record.seedAudioConfig == original.audio)
     }
 }
 
-/// `Conversation` (this file's persisted record — `ChatStore` writes an
-/// array of these to `conversations.json`) carries `ChatTurn`, `MicMode` and
-/// `CapabilityLevel` inside `ConversationConfigSnapshot` — all three moved
-/// to NatterProtocol in PR 2.1. This pins that the move did not change what
-/// `ChatStore` actually persists: the exact JSON a real conversation with a
-/// full transcript encodes to, byte for byte, plus a decode-and-re-encode
-/// check so a future change to any of the moved types shows up here first.
-struct ConversationCodableTests {
-    static func sampleConversation() -> Conversation {
-        var config = ConversationConfigSnapshot(ConversationConfigSnapshotTests.fullyNonDefaultConfig())
-        config.bargeIn = BargeInMode.off.rawValue
-        return Conversation(
-            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
-            title: "Fix the flaky test",
-            titleSource: .generated,
-            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
-            updatedAt: Date(timeIntervalSince1970: 1_700_000_100),
-            claudeSessionID: "session-abc",
-            configSnapshot: config,
-            turns: [
-                ChatTurn(
-                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!,
-                    role: .user, text: "why is this test flaky", isComplete: true
-                ),
-                ChatTurn(
-                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000003")!,
-                    role: .assistant, text: "it depends on wall-clock timing", isComplete: true
-                ),
-                ChatTurn(
-                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000004")!,
-                    role: .notice, text: "the conversation ended before a reply", isComplete: true
-                ),
-            ]
-        )
+/// `AppPreferences` is where the per-device half lives from PR 7.4b on (ADR 0011).
+/// `audio == nil` is what marks a file written before the split, and is therefore
+/// the thing the seed keys off.
+struct AppPreferencesAudioTests {
+    private func roundTrip(_ prefs: AppPreferences) throws -> AppPreferences {
+        let data = try JSONEncoder().encode(prefs)
+        return try JSONDecoder().decode(AppPreferences.self, from: data)
     }
 
-    @Test("a Conversation with a full transcript round-trips through JSON unchanged")
-    func roundTrips() throws {
-        let conversation = Self.sampleConversation()
-        let data = try JSONEncoder().encode(conversation)
-        let decoded = try JSONDecoder().decode(Conversation.self, from: data)
-        #expect(decoded == conversation)
+    @Test("a preferences file written before the split decodes with audio nil")
+    func preSplitFileHasNoAudio() throws {
+        let prefs = try JSONDecoder().decode(
+            AppPreferences.self, from: Data(#"{"defaultModel":"opus"}"#.utf8))
+        #expect(prefs.defaultModel == "opus")
+        #expect(prefs.audio == nil)
+        // Read through `audioConfig` it is the defaults, never nil.
+        #expect(prefs.audioConfig == ClientAudioConfig())
     }
 
-    @Test("re-encoding a decoded Conversation yields byte-identical JSON")
-    func decodeReencodeIsStable() throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let original = try encoder.encode(Self.sampleConversation())
-        let roundTripped = try encoder.encode(JSONDecoder().decode(Conversation.self, from: original))
-        #expect(original == roundTripped)
+    @Test("the audio half round-trips through preferences.json")
+    func audioRoundTrips() throws {
+        let audio = ConfigSplitTests.fullyNonDefaultConfig().audio
+        let back = try roundTrip(AppPreferences(defaultModel: "fable", audio: audio))
+        #expect(back.defaultModel == "fable")
+        #expect(back.audio == audio)
+    }
+
+    @Test("the audio block uses the same key spellings the old record did")
+    func audioKeysMatchTheOldRecord() throws {
+        let data = try JSONEncoder().encode(
+            AppPreferences(audio: ConfigSplitTests.fullyNonDefaultConfig().audio))
+        let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let audio = try #require(root["audio"] as? [String: Any])
+        #expect(Set(audio.keys) == [
+            "ttsEngine", "ttsVoice", "localeID", "micMode", "pauseSeconds",
+            "newThoughtSeconds", "echoCancellation", "bargeIn", "auditoryCues",
+        ])
+        #expect(audio["ttsEngine"] as? String == "apple")
+        #expect(audio["bargeIn"] as? String == "off")
+        #expect(audio["micMode"] as? String == "toggle")
+    }
+
+    /// Field-by-field tolerance, not value-by-value: a corrupt audio block must
+    /// not cost the user their default model, and an unreadable default model must
+    /// not cost them their voice. A single `try?` around the whole decode — which
+    /// is what `JSONFileStore` would otherwise fall back to — does exactly that.
+    @Test("a corrupt audio block costs only the audio settings")
+    func corruptAudioBlockKeepsTheDefaultModel() throws {
+        let prefs = try JSONDecoder().decode(
+            AppPreferences.self,
+            from: Data(#"{"defaultModel":"opus","audio":"not an object"}"#.utf8))
+        #expect(prefs.defaultModel == "opus")
+        #expect(prefs.audio == nil)
+    }
+
+    @Test("an unknown ttsEngine in preferences.json costs that field, not the file")
+    func unknownEngineInPreferences() throws {
+        let json = #"{"defaultModel":"opus","audio":{"ttsEngine":"eleven-labs","micMode":"toggle"}}"#
+        let prefs = try JSONDecoder().decode(AppPreferences.self, from: Data(json.utf8))
+        #expect(prefs.defaultModel == "opus")
+        #expect(prefs.audioConfig.ttsEngine == .kokoro)
+        #expect(prefs.audioConfig.micMode == .toggle)
     }
 }

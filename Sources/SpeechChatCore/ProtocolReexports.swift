@@ -11,6 +11,11 @@ public typealias ChatStatus = NatterProtocol.ChatStatus
 public typealias MicMode = NatterProtocol.MicMode
 public typealias BargeInMode = NatterProtocol.BargeInMode
 public typealias CapabilityLevel = NatterProtocol.CapabilityLevel
+/// Declaration: NatterProtocol/ConversationConfig.swift. The per-conversation
+/// half of `ChatConfig` since PR 7.4b (ADR 0011) — on the wire, and the shape
+/// `conversations.json` persists.
+public typealias ConversationConfig = NatterProtocol.ConversationConfig
+public typealias PromptOverrides = NatterProtocol.PromptOverrides
 /// Declaration: NatterProtocol.PermissionWireTypes.swift. Phrasing/risk/parse
 /// methods: `extension PermissionAsk` in ToolPermission.swift.
 public typealias PermissionAsk = NatterProtocol.PermissionAsk

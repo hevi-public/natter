@@ -6,8 +6,9 @@
 /// `LocalTTS`, `VenvSetup`; `SpeechPipeline` (the synth + playback stages
 /// with the double epoch check, parameterised so it needs no `NatterAudio`
 /// import — PR 4.2); `TTSEngine` (the enum replacing
-/// `"kokoro"|"qwen"|"apple"`, PR 4.4 — `ConversationConfigSnapshot` on disk
-/// still stores the bare String, decoding an unrecognised one to `.kokoro`);
+/// `"kokoro"|"qwen"|"apple"`, PR 4.4 — on disk it is still a bare String,
+/// decoding an unrecognised one to `.kokoro`; the rule is
+/// `NatterClient.ClientAudioConfig.engine(fromRaw:)` since PR 7.4b);
 /// `LocalVoiceProvisioner` (the venv provisioning decision logic —
 /// resolve/toolchain-check/provision/verify — as an
 /// `AsyncThrowingStream<InstallProgress>`, PR 4.5; `ChatEngine` keeps the

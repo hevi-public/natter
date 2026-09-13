@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import NatterPersistence
 import SpeechChatCore
 
 /// Owns the conversation list and the single live `ChatEngine` for whichever
@@ -28,6 +29,12 @@ final class AppModel: ObservableObject {
     /// Base config used for brand-new conversations and as the settings
     /// sheet's starting point; conversations with their own `configSnapshot`
     /// override it when their engine is created.
+    ///
+    /// Only its `conversation` half is load-bearing since ADR 0011: the `audio`
+    /// half is always overridden from `preferences` by `effectiveConfig` and
+    /// `engineConfig(for:base:)`, and survives as the seed of last resort for the
+    /// first launch (`init`) and for a test that constructs an `AppModel` with a
+    /// config of its own. It goes with the rest of the façade at plan 8.1.
     @Published private(set) var config: ChatConfig
 
     private let store: ChatStore
@@ -108,15 +115,24 @@ final class AppModel: ObservableObject {
         conversations.sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    /// The config the settings sheet should present: the selected
-    /// conversation's own `configSnapshot` when it has one (i.e. what its
-    /// engine is actually running with), otherwise the base config. Using the
-    /// bare `config` here would show stale values after switching to a
-    /// conversation with per-chat settings — and Apply would then silently
-    /// overwrite them.
+    /// The config the settings sheet and the quick pickers should present: the
+    /// selected conversation's own per-conversation half when it has one (i.e.
+    /// what its engine is actually running with), plus this DEVICE's audio
+    /// settings. Using the bare `config` for the first half would show stale
+    /// values after switching to a conversation with its own settings — and Apply
+    /// would then silently overwrite them.
+    ///
+    /// The audio half always comes from preferences since ADR 0011, never from the
+    /// record: a record may still carry audio keys (they are preserved so a veto
+    /// is a small revert) and reading them would resurrect whatever that one
+    /// conversation was last saved with.
     var effectiveConfig: ChatConfig {
-        guard let snapshot = selectedConversation?.configSnapshot else { return config }
-        return snapshot.makeConfig()
+        var cfg = config
+        cfg.audio = preferences.audioConfig
+        if let record = selectedConversation?.configSnapshot {
+            cfg.conversation = record.normalizedConversation
+        }
+        return cfg
     }
 
     /// The selected conversation record, or nil when nothing is selected.
@@ -132,17 +148,34 @@ final class AppModel: ObservableObject {
         // expressions are evaluated outside this init's @MainActor isolation,
         // and `ToolPermissionStore.init` is MainActor-isolated.
         self.permissions = permissions ?? ToolPermissionStore()
-        let store = ChatStore()
+        let store = ChatStore.atDefaultLocation()
         self.store = store
         let preferencesStore = PreferencesStore()
         self.preferencesStore = preferencesStore
-        self.preferences = preferencesStore.load()
 
         var loaded = store.load()
         if loaded.isEmpty {
             loaded = [Conversation()]
         }
         self.conversations = loaded
+
+        // ADR 0011's one-time seed. A preferences file with no `audio` block
+        // predates the split, so the device adopts whatever the most recently
+        // used conversation was running with and the user sees no change at all
+        // on the launch that moves these settings out of the conversation. The old
+        // keys are left in the records they are in (they are ignored from here on),
+        // which is what keeps a veto of ADR 0011 a small revert.
+        var prefs = preferencesStore.load()
+        if prefs.audio == nil {
+            let newestFirst = loaded.sorted { $0.updatedAt > $1.updatedAt }
+            prefs.audio = newestFirst
+                .lazy
+                .compactMap { $0.configSnapshot?.seedAudioConfig }
+                .first
+                ?? config.audio
+            preferencesStore.save(prefs)
+        }
+        self.preferences = prefs
 
         let initial = loaded[0]
         selectedConversationID = initial.id
@@ -232,20 +265,35 @@ final class AppModel: ObservableObject {
 
     /// Settings sheet Apply: the chosen default model is recorded FIRST, so
     /// the engine rebuild triggered below already resolves "Default" to it;
-    /// then the new config becomes the global base (used by new
-    /// conversations) and is applied to the selected conversation.
+    /// then the per-device half lands in preferences (ADR 0011), the new config
+    /// becomes the global base (used by new conversations), and the
+    /// per-conversation half is applied to the selected conversation.
     func apply(config newConfig: ChatConfig, defaultModel: String) {
+        // Read BEFORE anything is written: `effectiveConfig`'s audio half comes
+        // from preferences, so saving the new audio settings first would make the
+        // comparison below compare the draft against itself and never rebuild.
+        let before = effectiveConfig
         if defaultModel != preferences.defaultModel, ModelCatalog.isKnown(defaultModel) {
             preferences.defaultModel = defaultModel
             preferencesStore.save(preferences)
         }
+        // ADR 0011: the audio half is this device's, so it goes to preferences
+        // rather than onto the conversation. Written here and not in
+        // `applyToSelectedChat`, because the barge-in-only path below returns
+        // before reaching it.
+        if newConfig.audio != before.audio {
+            preferences.audio = newConfig.audio
+            preferencesStore.save(preferences)
+        }
         // Barge-in is the one field the engine takes live, so a sheet whose
-        // ONLY change is barge-in must not restart the session. Compared via
-        // the snapshot because ChatConfig isn't Equatable — and the snapshot
-        // is exactly the set of fields the sheet can edit.
+        // ONLY change is barge-in must not restart the session. `sameSettings`
+        // rather than `==` because a `resumeSessionID` or an always-allow seed
+        // differing between a draft and the live config is not a settings change;
+        // before PR 7.4b this was a comparison of two throwaway
+        // `ConversationConfigSnapshot`s, for want of `ChatConfig: Equatable`.
         var withoutBargeIn = newConfig
-        withoutBargeIn.bargeIn = effectiveConfig.bargeIn
-        if ConversationConfigSnapshot(withoutBargeIn) == ConversationConfigSnapshot(effectiveConfig) {
+        withoutBargeIn.bargeIn = before.bargeIn
+        if withoutBargeIn.sameSettings(as: before) {
             config = newConfig
             setBargeIn(newConfig.bargeIn)
             return
@@ -279,12 +327,31 @@ final class AppModel: ObservableObject {
     func setBargeIn(_ mode: BargeInMode) {
         config.bargeIn = mode                     // the base new chats inherit
         engine?.setBargeIn(mode)
-        guard let id = selectedConversationID else { return }
-        updateConversation(id) { convo in
-            var cfg = convo.configSnapshot?.makeConfig() ?? config
-            cfg.bargeIn = mode
-            convo.configSnapshot = ConversationConfigSnapshot(cfg)
-        }
+        // Per-device since ADR 0011: it lands in preferences, not on the
+        // conversation. Which is also what ⌘B has always MEANT — "the room just
+        // got loud" is a fact about the room, not about this chat.
+        guard preferences.audioConfig.bargeIn != mode else { return }
+        preferences.audio = {
+            var audio = preferences.audioConfig
+            audio.bargeIn = mode
+            return audio
+        }()
+        preferencesStore.save(preferences)
+    }
+
+    /// The mic mode picker in the controls row. Per-device since ADR 0011, so it
+    /// now applies to every conversation rather than only this one — but it still
+    /// costs an engine rebuild, because the mode is wired into the audio graph and
+    /// the gate at construction.
+    func setMicMode(_ mode: MicMode) {
+        guard preferences.audioConfig.micMode != mode else { return }
+        preferences.audio = {
+            var audio = preferences.audioConfig
+            audio.micMode = mode
+            return audio
+        }()
+        preferencesStore.save(preferences)
+        applyToSelectedChat(effectiveConfig)
     }
 
     /// Stops the current engine and replaces it with a fresh one built from
@@ -305,9 +372,11 @@ final class AppModel: ObservableObject {
         stemControl.deactivate()
         let oldEngine = engine
         currentMicMode = newConfig.micMode
-        // Snapshot the config NOW so effectiveConfig (and the quick pickers
-        // bound to it) reflect the change without flicker.
-        updateConversation(id) { $0.configSnapshot = ConversationConfigSnapshot(newConfig) }
+        // Store the config NOW so effectiveConfig (and the quick pickers bound to
+        // it) reflect the change without flicker. Only the per-conversation half
+        // (ADR 0011); `store(conversation:)` keeps whatever pre-split audio keys
+        // the record already had, so a veto stays a small revert.
+        updateConversation(id) { $0.store(conversation: newConfig.conversation) }
         // ---- ASYNC PHASE (FIFO; old teardown strictly before new startup) ----
         // The epoch bump, the stop → settle → stash → veto order, the
         // supersession and quit checks and the restart decision are the
@@ -401,7 +470,8 @@ final class AppModel: ObservableObject {
     func newConversation() {
         var base = config
         base.model = nil
-        let convo = Conversation(configSnapshot: ConversationConfigSnapshot(base))
+        let convo = Conversation(
+            configSnapshot: ConversationConfigRecord(conversation: base.conversation))
         conversations.insert(convo, at: 0)
         store.scheduleSave(conversations)
         select(convo.id)
@@ -628,7 +698,14 @@ final class AppModel: ObservableObject {
     }
 
     private func engineConfig(for conversation: Conversation, base: ChatConfig) -> ChatConfig {
-        var cfg = conversation.configSnapshot?.makeConfig() ?? base
+        // ADR 0011: the conversation contributes its own half, the DEVICE always
+        // contributes the audio half — a conversation last saved on a machine with
+        // a different voice must not bring that voice here.
+        var cfg = base
+        cfg.audio = preferences.audioConfig
+        if let record = conversation.configSnapshot {
+            cfg.conversation = record.normalizedConversation
+        }
         cfg.resumeSessionID = conversation.claudeSessionID
         return engineReadyConfig(cfg)
     }
@@ -636,7 +713,7 @@ final class AppModel: ObservableObject {
     /// The last stop before an engine is built: workspace defaulting, the
     /// default model, and the standing permission rules. EVERY construction
     /// site goes through here, so none can forget them. Deliberately not part
-    /// of `ConversationConfigSnapshot` — a stale per-chat snapshot must never
+    /// of `ConversationConfigRecord` — a stale per-chat record must never
     /// resurrect rules the user has since revoked.
     private func engineReadyConfig(_ config: ChatConfig) -> ChatConfig {
         var cfg = Self.withDefaultWorkspace(config)

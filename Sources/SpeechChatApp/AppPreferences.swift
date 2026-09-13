@@ -1,12 +1,46 @@
 import Foundation
 import NatterPersistence
 import NatterSupport
+import SpeechChatCore
 
 /// App-level preferences that belong to no single conversation.
 struct AppPreferences: Codable, Equatable, Sendable {
     /// The model a conversation runs when it hasn't pinned one of its own
     /// (`ChatConfig.model == nil`). Always a concrete id from `ModelCatalog`.
     var defaultModel: String = ModelCatalog.fallbackDefault
+
+    /// The per-device half of the config (ADR 0011): voice, engine, locale, mic
+    /// mode, timings, echo cancellation, barge-in, cues. Until PR 7.4b these were
+    /// stored with each conversation, which meant a phone subscribing to one would
+    /// receive this Mac's echo-cancellation and mic-mode choices.
+    ///
+    /// Optional, and that is load-bearing: `nil` means "this file predates the
+    /// split", which is what triggers the one-time seed from the newest
+    /// conversation record (`AppModel.init`) so nothing changes for the user on
+    /// the launch that moves the settings. After the seed it is never nil again.
+    /// Read it through `audioConfig`, never directly.
+    var audio: ClientAudioConfig?
+
+    /// The device's audio settings, defaults applied. `nil` only ever survives to
+    /// here in a test that constructs `AppPreferences()` directly.
+    var audioConfig: ClientAudioConfig { audio ?? ClientAudioConfig() }
+
+    /// Tolerant field by field, not value by value: a corrupt or
+    /// future-shaped `audio` block must not cost the user their default model,
+    /// and an unreadable `defaultModel` must not cost them their voice. A single
+    /// `try?` around the whole decode (which is what `JSONFileStore` falls back
+    /// to) would do exactly that.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        defaultModel = (try? container.decodeIfPresent(String.self, forKey: .defaultModel))
+            .flatMap { $0 } ?? ModelCatalog.fallbackDefault
+        audio = try? container.decodeIfPresent(ClientAudioConfig.self, forKey: .audio)
+    }
+
+    init(defaultModel: String = ModelCatalog.fallbackDefault, audio: ClientAudioConfig? = nil) {
+        self.defaultModel = defaultModel
+        self.audio = audio
+    }
 }
 
 /// Loads/saves `AppPreferences` as JSON under Application Support.

@@ -128,9 +128,9 @@ let package = Package(
             ]
         ),
         // SwiftUI app (macOS) over the same core. NatterSpeech added in PR
-        // 4.4 (plan §3 Phase 4): SettingsSheet's TTS-engine picker and
-        // ChatStore's `ConversationConfigSnapshot.makeConfig()` both need
-        // the `TTSEngine` enum directly.
+        // 4.4 (plan §3 Phase 4): SettingsSheet's TTS-engine picker and the
+        // persisted record's mapping onto a `ChatConfig` (ChatStore.swift, PR
+        // 7.4b) both need the `TTSEngine` enum directly.
         // NatterPersistence added in PR 7.4: `ChatStore` and `PreferencesStore`
         // are wrappers over `JSONFileStore<T>`, and the persisted conversation
         // record itself (`Conversation`, `TitleSource`,

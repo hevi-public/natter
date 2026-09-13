@@ -54,36 +54,13 @@ import NatterVoiceGate
 public final class VoiceClient {
     // MARK: configuration
 
-    /// The per-device half of today's `ChatConfig` — §1.4's `ClientAudioConfig`,
-    /// as far as 6.2 needs it. It is not yet the persisted, split config (7.4
-    /// owns that, with `ConversationConfig` on the other side); it is the subset
-    /// the moved code reads, constructed from `ChatConfig` by the host so there
-    /// is exactly one copy.
-    public struct Config: Sendable {
-        public var ttsEngine: TTSEngine
-        public var ttsVoice: String?
-        public var micMode: MicMode
-        public var pauseSeconds: Double
-        public var newThoughtSeconds: Double
-        public var echoCancellation: Bool
-        public var bargeIn: BargeInMode
-        public var auditoryCues: Bool
-
-        public init(
-            ttsEngine: TTSEngine, ttsVoice: String?, micMode: MicMode,
-            pauseSeconds: Double, newThoughtSeconds: Double, echoCancellation: Bool,
-            bargeIn: BargeInMode, auditoryCues: Bool
-        ) {
-            self.ttsEngine = ttsEngine
-            self.ttsVoice = ttsVoice
-            self.micMode = micMode
-            self.pauseSeconds = pauseSeconds
-            self.newThoughtSeconds = newThoughtSeconds
-            self.echoCancellation = echoCancellation
-            self.bargeIn = bargeIn
-            self.auditoryCues = auditoryCues
-        }
-    }
+    /// The per-device half of the config (§1.4). PR 6.2 declared this as "the
+    /// subset of `ClientAudioConfig` the moved code reads … 7.4 still owns the
+    /// persisted split"; PR 7.4b IS that split, so the subset and the real type
+    /// are one thing again and this is its name at the call sites.
+    ///
+    /// Declaration: `ClientAudioConfig.swift`.
+    public typealias Config = ClientAudioConfig
 
     /// What the mic tap, the device-change observer and the TTS pipeline yield
     /// into. The host supplies them from its event-stream continuation, so each

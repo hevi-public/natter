@@ -4,244 +4,86 @@ import NatterSpeech
 import NatterSupport
 import SpeechChatCore
 
-/// A persisted config snapshot for a conversation.
-///
-/// `ChatConfig` (from `SpeechChatCore`) is not guaranteed `Codable` by the
-/// engine contract, so conversations store their own mirror of the fields
-/// worth remembering per-chat and convert to/from `ChatConfig` explicitly.
-/// `resumeSessionID` is deliberately excluded here — `Conversation.claudeSessionID`
-/// is the canonical source for that.
-struct ConversationConfigSnapshot: Codable, Equatable {
-    /// Stays a bare `String` on disk (PR 4.4, plan §3 Phase 4) even though
-    /// `ChatConfig.ttsEngine` is now `TTSEngine`: a conversation saved by a
-    /// future engine, or hand-edited, must still decode instead of losing
-    /// the whole conversation. `makeConfig()` parses it, falling back to
-    /// `.kokoro` with a notice for anything `TTSEngine(rawValue:)` rejects.
-    var ttsEngine: String
-    var ttsVoice: String?
-    var localeID: String?
-    var pauseSeconds: Double
-    var newThoughtSeconds: Double
-    var echoCancellation: Bool
-    // Optional so conversations saved before these fields existed still decode.
-    /// `BargeInMode.rawValue`. nil in snapshots written before barge-in
-    /// became a three-way mode — `makeConfig()` folds `energyBargeIn` in then.
-    var bargeIn: String?
-    /// LEGACY, decode-only: the pre-enum "fast VAD" switch. Never written any
-    /// more (init leaves it nil, so the key drops out on the next save), but
-    /// it must stay declared or a chat saved with it set to false would come
-    /// back as fully interruptible.
-    var energyBargeIn: Bool?
-    var workspaceDirectory: String?
-    var capability: CapabilityLevel?
-    var privateFolders: [String]?
-    var model: String?
-    var auditoryCues: Bool?
-    var micMode: String?
+// `Conversation`, `TitleSource`, `ConversationConfigRecord` and the single-file
+// `ChatStore` itself moved into NatterPersistence in PR 7.4b (plan §1.4). They
+// could not move before the config split, because the record's config half was a
+// hand-copied mirror of `SpeechChatCore.ChatConfig` that parsed a
+// `NatterSpeech.TTSEngine` — neither of which NatterPersistence may import.
+//
+// What is left in the app is this file: the names the app spells, and the mapping
+// between a persisted record and a `ChatConfig`. The mapping stays here because it
+// needs `ModelCatalog` (the app's own list of model tiers) and `TTSEngine`, and
+// because it is where it already was.
 
-    init(_ config: ChatConfig) {
-        ttsEngine = config.ttsEngine.rawValue
-        ttsVoice = config.ttsVoice
-        localeID = config.localeID
-        pauseSeconds = config.pauseSeconds
-        newThoughtSeconds = config.newThoughtSeconds
-        echoCancellation = config.echoCancellation
-        bargeIn = config.bargeIn.rawValue
-        energyBargeIn = nil
-        workspaceDirectory = config.workspaceDirectory
-        capability = config.capability
-        privateFolders = config.privateFolders
-        model = config.model
-        auditoryCues = config.auditoryCues
-        micMode = config.micMode.rawValue
-    }
+/// Declaration: NatterPersistence/Conversation.swift.
+typealias Conversation = NatterPersistence.Conversation
+/// Declaration: NatterPersistence/Conversation.swift.
+typealias TitleSource = NatterPersistence.TitleSource
+/// Declaration: NatterPersistence/ConversationRecord.swift. The name this record
+/// carried while it was a hand-copied mirror of `ChatConfig`; ~10 call sites and
+/// the characterization tests spell it, and the shape on disk is the same.
+typealias ConversationConfigSnapshot = NatterPersistence.ConversationConfigRecord
 
-    /// Rebuilds a `ChatConfig` from this snapshot. `resumeSessionID` is left
-    /// at its default (`nil`) — callers set it from `Conversation.claudeSessionID`.
-    func makeConfig() -> ChatConfig {
-        var config = ChatConfig()
-        // An unrecognised stored string (a future engine's name, or hand
-        // corruption) falls back to the default rather than failing the
-        // whole decode — same shape as the unknown-micMode/bargeIn fallbacks
-        // below, plus a notice since silently swapping the user's chosen
-        // voice engine out from under them is more surprising than falling
-        // back to the reply text's default barge-in mode.
-        if let parsed = TTSEngine(rawValue: ttsEngine) {
-            config.ttsEngine = parsed
-        } else {
-            print("ConversationConfigSnapshot: unknown ttsEngine '\(ttsEngine)', using \(TTSEngine.kokoro.rawValue)")
-        }
-        config.ttsVoice = ttsVoice
-        config.localeID = localeID
-        config.pauseSeconds = pauseSeconds
-        config.newThoughtSeconds = newThoughtSeconds
-        config.echoCancellation = echoCancellation
-        // Pre-enum snapshots carry only the old sub-switch: "no fast VAD"
-        // is exactly what .speechOnly means now, and its absence is the
-        // default. A stored mode always wins over the legacy flag.
-        config.bargeIn = bargeIn.flatMap(BargeInMode.init(rawValue:))
-            ?? ((energyBargeIn ?? true) ? .full : .speechOnly)
-        config.workspaceDirectory = workspaceDirectory
-        config.capability = capability ?? .readOnly
-        config.privateFolders = privateFolders ?? ChatConfig.defaultPrivateFolders
-        // Pre-alias snapshots hold exact ids; fold them onto a tier so the
-        // picker still has a row to select. (nil = follow the default.)
-        config.model = ModelCatalog.normalized(model)
-        config.auditoryCues = auditoryCues ?? true
-        config.micMode = micMode.flatMap(MicMode.init(rawValue:)) ?? .open
-        return config
-    }
-}
-
-/// Where a conversation's current name came from.
-///
-/// This replaces the `title.isEmpty` sentinel the manual-rename work used,
-/// which cannot survive AI titles: a generated name FILLS `title`, so under
-/// the old rule the chat would instantly look user-named and could never be
-/// re-titled.
-///
-/// Three cases rather than a plain auto/user pair, because `.generated` is
-/// what makes the trigger idempotent. Titling fires from the transcript sink,
-/// which runs on every reply, and restored turns come back complete
-/// (`ChatEngine.normalizeRestored`) — so with no "already named" state the
-/// titler would re-run on every reply and again on every relaunch.
-enum TitleSource: String, Codable {
-    /// The first-message truncation. Eligible for generation.
-    case fallback
-    /// A model named it. Left alone until the user asks for another.
-    case generated
-    /// The user named it. Final until they clear the name.
-    case user
-}
-
-/// One persisted conversation: its display metadata, the claude session it
-/// resumes into, and the transcript to show immediately on selection (before
-/// / without re-contacting claude).
-struct Conversation: Identifiable, Codable, Equatable {
-    let id: UUID
-    var title: String
-    /// Optional so conversations saved before this field existed still decode.
-    /// `nil` reads as `.fallback`, which is exactly right for them: their
-    /// truncated titles are the ones worth upgrading.
-    var titleSource: TitleSource?
-    var createdAt: Date
-    var updatedAt: Date
-    var claudeSessionID: String?
-    var configSnapshot: ConversationConfigSnapshot?
-    var turns: [ChatTurn]
-
-    init(
-        id: UUID = UUID(),
-        title: String = "",
-        titleSource: TitleSource? = nil,
-        createdAt: Date = Date(),
-        updatedAt: Date = Date(),
-        claudeSessionID: String? = nil,
-        configSnapshot: ConversationConfigSnapshot? = nil,
-        turns: [ChatTurn] = []
-    ) {
-        self.id = id
-        self.title = title
-        self.titleSource = titleSource
-        self.createdAt = createdAt
-        self.updatedAt = updatedAt
-        self.claudeSessionID = claudeSessionID
-        self.configSnapshot = configSnapshot
-        self.turns = turns
-    }
-
-    /// Display title, falling back to a placeholder before auto-titling kicks in.
-    var displayTitle: String {
-        title.isEmpty ? "New Chat" : title
-    }
-
-    /// The automatic name for a chat nobody has named: the first user message,
-    /// trimmed and capped. `nil` when there's nothing to derive one from.
-    static func autoTitle(from turns: [ChatTurn]) -> String? {
-        guard let firstUser = turns.first(where: { $0.role == .user }) else { return nil }
-        let trimmed = firstUser.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : String(trimmed.prefix(40))
-    }
-
-    /// `titleSource` with the pre-existing-record default applied. Read this,
-    /// never the stored optional.
-    var nameSource: TitleSource { titleSource ?? .fallback }
-
-    /// The opening exchange to summarize, or nil when there is nothing to
-    /// summarize yet. The single definition of "is this chat nameable",
-    /// shared by the automatic trigger and the Regenerate command.
+extension ConversationConfigRecord {
+    /// The per-conversation half of a `ChatConfig`, for storing on a record.
     ///
-    /// The assistant turn must be COMPLETE: mid-stream it holds one clause of
-    /// a sentence, which names nothing. Empty completed turns (a reply barged
-    /// in on before its first word) are skipped rather than accepted.
-    var titlingSlice: (user: String, assistant: String)? {
-        guard let user = turns.first(where: { $0.role == .user })?.text
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-            !user.isEmpty
-        else { return nil }
-        guard let assistant = turns.first(where: {
-            $0.role == .assistant && $0.isComplete
-                && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        })?.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        else { return nil }
-        return (user, assistant)
+    /// Since ADR 0011 this is the WHOLE of what a new record carries: the
+    /// per-device audio half goes to `AppPreferences` instead. An existing
+    /// record's audio keys are preserved rather than rewritten — see
+    /// `Conversation.store(conversation:)`, which every write goes through.
+    init(_ config: ChatConfig) {
+        self.init(conversation: config.conversation)
     }
 
-    /// Derives the fallback title from the transcript, but only while the chat
-    /// still carries a fallback name — a generated or user-set name is never
-    /// clobbered by a later transcript update. Idempotent: `autoTitle` reads
-    /// the first user turn, which does not change as the chat grows.
-    mutating func applyAutoTitleIfNeeded(from turns: [ChatTurn]) {
-        guard nameSource == .fallback, let auto = Self.autoTitle(from: turns) else { return }
-        title = auto
+    /// The stored conversation config with a pre-alias exact model id folded onto
+    /// its tier. This app pinned exact ids until 2026-08-28, and a value that maps
+    /// to nothing must leave the picker following the default rather than with
+    /// nothing selected. Applied on the way OUT, not on decode, so the stored
+    /// value is preserved for a build that understands it.
+    var normalizedConversation: ConversationConfig {
+        var normalized = conversation
+        normalized.model = ModelCatalog.normalized(conversation.model)
+        return normalized
+    }
+
+    /// The per-device settings this record carried before ADR 0011, read through
+    /// `ClientAudioConfig`'s fallback table — the one place the on-disk raw
+    /// strings are given meaning. `nil` for a record written after the split.
+    ///
+    /// The ONLY caller is the first-run seed in `AppModel.init`: after that the
+    /// audio settings live in `preferences.json` and these keys are preserved and
+    /// ignored.
+    var seedAudioConfig: ClientAudioConfig? {
+        guard let audio else { return nil }
+        return ClientAudioConfig(
+            ttsEngine: ClientAudioConfig.engine(fromRaw: audio.ttsEngine),
+            ttsVoice: audio.ttsVoice,
+            localeID: audio.localeID,
+            micMode: ClientAudioConfig.micMode(fromRaw: audio.micMode),
+            pauseSeconds: audio.pauseSeconds ?? ClientAudioConfig().pauseSeconds,
+            newThoughtSeconds: audio.newThoughtSeconds ?? ClientAudioConfig().newThoughtSeconds,
+            echoCancellation: audio.echoCancellation ?? ClientAudioConfig().echoCancellation,
+            bargeIn: ClientAudioConfig.bargeIn(
+                fromRaw: audio.bargeIn, legacyEnergyBargeIn: audio.energyBargeIn),
+            auditoryCues: audio.auditoryCues ?? ClientAudioConfig().auditoryCues)
+    }
+
+    /// Rebuilds a `ChatConfig` from this record and the device's own audio
+    /// settings. `resumeSessionID` is left at its default (`nil`) — callers set it
+    /// from `Conversation.claudeSessionID`.
+    ///
+    /// Takes the audio half as an argument rather than reading it off the record,
+    /// which is the whole of ADR 0011 in one signature: the conversation says
+    /// which model in which workspace, the device says in which voice.
+    func makeConfig(audio: ClientAudioConfig) -> ChatConfig {
+        ChatConfig(conversation: normalizedConversation, audio: audio)
     }
 }
 
-/// Loads/saves the full conversation list as JSON under Application Support.
-/// Writes are debounced (~1s) so a streaming reply doesn't hit disk on every
-/// delta; `saveNow` is available for an immediate flush (e.g. before quit).
-///
-/// A thin wrapper over `NatterPersistence.JSONFileStore` since PR 7.4: the
-/// debounce, the atomic write, the pinned encoder settings and the
-/// tolerate-a-missing-or-corrupt-file policy were written out here, in
-/// `PreferencesStore` and in `PermissionRuleStore` three times over. The file's
-/// LOCATION, including the new `SPEECHCHAT_CONVERSATIONS_FILE` override, is
-/// `NatterSupport.AppSupportLocator`'s.
-@MainActor
-final class ChatStore {
-    private let file: JSONFileStore<[Conversation]>
-
-    /// `fileURL` is for tests, the same seam and for the same reason as
-    /// `PermissionRuleStore.init(fileURL:)`: a temp file beats `setenv` in a
-    /// process whose other tests read the environment. Production passes nil and
-    /// gets the locator's answer, override included.
-    init(fileURL: URL? = nil) {
-        self.file = JSONFileStore(
-            fileURL: fileURL ?? AppSupportLocator.fromProcessEnvironment().conversationsFile,
-            label: "ChatStore")
-    }
-
-    /// Loads persisted conversations, tolerating a missing or corrupt file
-    /// (returns an empty array in either case rather than throwing). A corrupt
-    /// file now says so on stdout; before PR 7.4 it became an empty chat list
-    /// with no sign anything had gone wrong.
-    func load() -> [Conversation] {
-        guard let loaded = file.load() else {
-            if let diagnostic = file.lastLoadDiagnostic, diagnostic.isFault {
-                print(diagnostic.message)
-            }
-            return []
-        }
-        return loaded
-    }
-
-    /// Schedules a debounced write; a new call within the window resets the timer.
-    func scheduleSave(_ conversations: [Conversation]) {
-        file.scheduleSave(conversations)
-    }
-
-    /// Writes immediately, bypassing the debounce.
-    func saveNow(_ conversations: [Conversation]) {
-        file.saveNow(conversations)
+extension ChatStore {
+    /// The production store: the conversations file `AppSupportLocator` names,
+    /// `SPEECHCHAT_CONVERSATIONS_FILE` included.
+    static func atDefaultLocation() -> ChatStore {
+        ChatStore(fileURL: AppSupportLocator.fromProcessEnvironment().conversationsFile)
     }
 }
