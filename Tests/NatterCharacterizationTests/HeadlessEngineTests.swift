@@ -148,3 +148,63 @@ struct HeadlessEngineTypedTurnTests {
         #expect(!lines(sink).contains { $0.hasPrefix("app projection mismatch") })
     }
 }
+
+/// The composition function (PR 6.4): one call, a correctly paired engine and view
+/// model, and the three things pairing them by hand gets wrong (N3).
+@MainActor
+struct InProcessCompositionTests {
+    @Test("the pair is built seeded, attached, and wired to one recorder")
+    func pairIsBuiltCorrectly() async throws {
+        let sink = InMemorySink()
+        let restored = [
+            ChatTurn(id: UUID(), role: .user, text: "earlier", isComplete: true),
+            ChatTurn(id: UUID(), role: .assistant, text: "answer", isComplete: true),
+        ]
+        let harness = ScriptedHarness { _, _ in [] }
+        let backends = PipelineBackends(
+            microphoneAuthorization: {},
+            provisionsLocalVoices: false,
+            speechSource: { _ in NullSpeechSource() },
+            audio: { NullAudioBackend() },
+            harness: { _ in harness },
+            synthesizer: { _ in NullSynthesizer(secondsPerWord: 0, silentDuration: 0.05) }
+        )
+        var config = ChatConfig()
+        config.auditoryCues = false
+        let (engine, viewModel) = InProcessComposition.make(
+            config: config, restoredTranscript: restored,
+            restoredPendingSpeech: "  half a sentence  ",
+            clock: ManualClock(), tickSource: ManualTickSource(),
+            backends: backends, traceSinks: [sink])
+        // H9: seeded at construction, with the engine's own normalisation — so a
+        // restored conversation never renders blank and selecting it does not bump
+        // `updatedAt`. The trimmed pending speech is on the preview line, ready to send.
+        #expect(viewModel.transcript == restored)
+        #expect(viewModel.partialText == "half a sentence")
+        #expect(viewModel.status == .idle, "the seed's status, before anything is published")
+
+        // Attached to both destinations (H2/H8): the stream feeds the pump, the rescue
+        // box the synchronous drain. The drain is the one that can be observed
+        // without waiting on the MainActor's queue.
+        await engine.start()
+        engine.sendText("now")
+        await engine.drain()
+        viewModel.drainLatest()
+        // "half a sentence now": the restored pending speech is an unsent utterance,
+        // so typing merges with it rather than discarding it — which is what carrying
+        // it across an engine swap is for.
+        #expect(viewModel.transcript.map(\.text) == ["earlier", "answer", "half a sentence now"])
+        #expect(viewModel.transcript.prefix(2).map(\.id) == restored.map(\.id),
+                "the restored rows keep the ids the app stored them under")
+
+        // The view model's diagnostics land in the engine's recorder, not a second one.
+        viewModel.diagnostics?("ui rescue test")
+        await engine.drain()
+        _ = await engine.stop()
+        let lines = sink.events.compactMap { event -> String? in
+            if case .raw(let line) = event.kind { return line } else { return nil }
+        }
+        #expect(lines.contains("app  ui rescue test"))
+        #expect(!lines.contains { $0.hasPrefix("app projection mismatch") })
+    }
+}

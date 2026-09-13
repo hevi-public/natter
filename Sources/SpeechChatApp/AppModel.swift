@@ -179,7 +179,7 @@ final class AppModel: ObservableObject {
         let initial = loaded[0]
         selectedConversationID = initial.id
         let initialConfig = engineConfig(for: initial, base: config)
-        let (newEngine, newVM) = ChatEngine.make(
+        let (newEngine, newVM) = InProcessComposition.make(
             config: initialConfig, restoredTranscript: initial.turns,
             onApprovalResolved: approvalRecorder()
         )
@@ -399,7 +399,7 @@ final class AppModel: ObservableObject {
             // Session id from the authoritative read first — the record can
             // miss a .claudeReady still in flight through the mirror. (H5)
             cfg.resumeSessionID = final?.claudeSessionID ?? convo.claudeSessionID
-            let (newEngine, newVM) = ChatEngine.make(
+            let (newEngine, newVM) = InProcessComposition.make(
                 config: self.engineReadyConfig(cfg),
                 restoredTranscript: convo.turns,
                 restoredPendingSpeech: self.takeCarriedSpeech(for: id),
@@ -628,7 +628,7 @@ final class AppModel: ObservableObject {
             // surface unsent words as a notice in the conversation they
             // belong to (the drain above) — never silently re-arm them for
             // auto-send on a later re-selection. (F2)
-            let (newEngine, newVM) = ChatEngine.make(
+            let (newEngine, newVM) = InProcessComposition.make(
                 config: engineConfig,
                 restoredTranscript: convo.turns,
                 restoredPendingSpeech: nil,

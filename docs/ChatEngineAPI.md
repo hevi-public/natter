@@ -157,11 +157,15 @@ public actor ChatEngine {
 
     /// The ONLY sanctioned construction path — builds a correctly seeded
     /// (engine, viewModel) pair and attaches the snapshot pump.
+    ///
+    /// Since PR 6.4 (2026-09-13) this lives in `InProcessComposition.make(...)`,
+    /// because what is composed is a `SessionServer`, a `VoiceClient` and the link
+    /// between them; `ChatEngine.make` is a deprecated forwarder for one release.
     @MainActor
     public static func make(config: ChatConfig,
                             restoredTranscript: [ChatTurn] = [],
                             restoredPendingSpeech: String? = nil)
-        -> (engine: ChatEngine, viewModel: EngineViewModel)
+        -> (engine: ChatEngine, viewModel: ConversationViewModel)
 
     /// Requests mic permission, starts STT/TTS/claude, begins listening.
     /// Returning means "pipeline ready, or status == .failed".
@@ -174,11 +178,16 @@ public actor ChatEngine {
 
     /// Tears everything down; safe to call more than once. Returns the
     /// authoritative final state — engine swaps and quit MUST use this
-    /// rather than the (deliberately stale) mirror.
+    /// rather than the (deliberately stale) mirror. Since PR 6.3 its `transcript`
+    /// is the client's view of the conversation and its `claudeSessionID` the
+    /// server's; see `ChatEngine.stop()` for why the two come from different halves.
     @discardableResult
     public func stop() -> EngineFinalState
 
-    public private(set) var status: ChatStatus        // actor-isolated
+    /// Actor-isolated. Composed rather than stored since PR 6.3: this client's
+    /// lifecycle phase + whether it is speaking + the conversation's phase off the
+    /// wire (`NatterClient.ClientStatus`). Same values in the same situations.
+    public var status: ChatStatus
 
     // Control surface — synchronous, callable from any thread or actor.
     // These only yield into the event stream; they never touch the actor,

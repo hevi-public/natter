@@ -346,8 +346,15 @@ public actor ChatEngine {
         )
     }
 
-    /// The only sanctioned construction path outside tests: engine + seeded
-    /// view model built together, pump attached, impossible to mis-pair.
+    /// Deprecated forwarder to `InProcessComposition.make(...)`, which is where the
+    /// pair is built since PR 6.4 (plan §3 Phase 6).
+    ///
+    /// The façade is one of the things in the composition now, so a factory hanging
+    /// off it reads backwards — and the thing being composed is a server, a client and
+    /// a link, not "an engine". Kept one release, as the plan asks, so a caller is not
+    /// broken by the rename; it goes with `SpeechChatCore` at 8.1.
+    @available(*, deprecated, renamed: "InProcessComposition.make",
+               message: "Build the pair through InProcessComposition.make(...) — plan §3 PR 6.4.")
     @MainActor
     public static func make(
         config: ChatConfig,
@@ -360,12 +367,7 @@ public actor ChatEngine {
         cues: any CuePlayer = SystemCuePlayer(),
         onApprovalResolved: (@Sendable (ApprovalResolved) -> Void)? = nil
     ) -> (engine: ChatEngine, viewModel: EngineViewModel) {
-        let viewModel = EngineViewModel(seed: seedSnapshot(
-            restoredTranscript: restoredTranscript,
-            restoredPendingSpeech: restoredPendingSpeech,
-            bargeIn: config.bargeIn
-        ))
-        let engine = ChatEngine(
+        InProcessComposition.make(
             config: config,
             restoredTranscript: restoredTranscript,
             restoredPendingSpeech: restoredPendingSpeech,
@@ -376,14 +378,6 @@ public actor ChatEngine {
             cues: cues,
             onApprovalResolved: onApprovalResolved
         )
-        viewModel.attach(to: engine.snapshots, rescue: engine.latestSnapshot)
-        // The VM's UI-lag instrumentation lands in the SAME flight recorder as
-        // the engine's own lines. noteExternal is nonisolated and yields an
-        // .appNote, whose handler only log()s — no UI state touched, so no
-        // snapshot emission and no feedback loop. Lines yielded while the
-        // engine is not running are dropped, as for the waker's stats.
-        viewModel.diagnostics = { [weak engine] line in engine?.noteExternal(line) }
-        return (engine, viewModel)
     }
 
     // MARK: events

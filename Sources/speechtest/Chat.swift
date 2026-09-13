@@ -86,7 +86,7 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
     // spoken "always allow", a typed one, or the y/a/n keys below. Before PR
     // 5.2b only the keys recorded, so `verify-permission.sh voice` could not have
     // found the rule in the file. Same shape as AppModel.approvalRecorder().
-    let (engine, viewModel) = ChatEngine.make(
+    let (engine, viewModel) = InProcessComposition.make(
         config: config,
         backends: headless ? .headless : .live,
         onApprovalResolved: { resolved in
