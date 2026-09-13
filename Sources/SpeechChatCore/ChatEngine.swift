@@ -125,7 +125,7 @@ public actor ChatEngine {
     /// The reason the conversation itself failed, for the one instant between
     /// `stateCore(phase: .failed)` arriving and `failAndStop` putting the same message
     /// on `clientPhase`.
-    private var lastFailure: String?
+    private var lastFailure: EngineFailure?
     /// The client half (plan §1.4; `NatterClient.VoiceClient`). Everything about the
     /// device — audio, recognition, speech, cues, the gate, the assembler — and, since
     /// PR 6.3, this client's view of the conversation itself.
@@ -665,11 +665,47 @@ public actor ChatEngine {
             // stop() ran while startPipeline() was suspended; stopInternal()
             // already tore down everything that had been wired up and set the
             // status — nothing more to do here.
-        } catch {
+        } catch let staged as StagedFailure {
             if running, generation == gen {
                 stopInternal()
-                clientPhase = .failed(error.localizedDescription)
+                clientPhase = .failed(EngineFailure(kind: staged.kind, message: staged.message))
             }
+        } catch {
+            // Reachable only if a future pipeline step throws without going
+            // through `staged(_:_:)` — every stage today is wrapped (see
+            // `startPipeline`), so this is a compile-time safety net, not an
+            // observed path.
+            if running, generation == gen {
+                stopInternal()
+                clientPhase = .failed(EngineFailure(kind: .other, message: error.localizedDescription))
+            }
+        }
+    }
+
+    /// One pipeline error, tagged with which stage produced it — purely for
+    /// `EngineFailure.Kind`. Never changes the message: `message` is the
+    /// wrapped error's own `localizedDescription`, exactly what the untagged
+    /// catch used to show (plan §3 PR 7.5).
+    ///
+    /// `StartAborted` passes through untouched: it is not a failure, it is
+    /// `stop()` unwinding an in-flight start, and `runStartPipeline`'s
+    /// dedicated `catch is StartAborted` must still see it as that type.
+    private struct StagedFailure: Error {
+        let kind: EngineFailure.Kind
+        let underlying: Error
+        var message: String { underlying.localizedDescription }
+    }
+
+    /// Runs one `startPipeline` stage and tags whatever it throws with `kind`.
+    /// Every throwing call in `startPipeline` goes through this — see the
+    /// comment on `EngineFailure.Kind` for why each stage maps onto the kind
+    /// it does.
+    private func staged<T>(_ kind: EngineFailure.Kind, _ body: () async throws -> T) async throws -> T {
+        do {
+            return try await body()
+        } catch {
+            if error is StartAborted { throw error }
+            throw StagedFailure(kind: kind, underlying: error)
         }
     }
 
@@ -816,12 +852,13 @@ public actor ChatEngine {
                     log("local voices: no usable venv, provisioning \(VenvSetup.managedVenv.path)")
                     appendNotice("Setting up the local voices — a one-time download of about a gigabyte. "
                         + "The conversation starts as soon as it finishes.")
-                    clientPhase = .installing("Setting up local voices…")
+                    clientPhase = .installing(InstallProgress(stage: .starting, message: "Setting up local voices…"))
                     flushSnapshotIfDirty()
                 case .step(let line):
                     try checkStillStarting(gen)
                     log("venv: \(line)")
-                    clientPhase = .installing("Setting up local voices — \(Self.abbreviate(line))")
+                    clientPhase = .installing(InstallProgress(
+                        stage: .step, message: "Setting up local voices — \(Self.abbreviate(line))"))
                     flushSnapshotIfDirty()
                 case .finished:
                     try checkStillStarting(gen)
@@ -847,14 +884,16 @@ public actor ChatEngine {
         // Before anything else: a first install is a multi-minute download,
         // and holding an open mic and a warmed analyzer through it would be
         // pure waste.
-        if backends.provisionsLocalVoices { try await ensureLocalVoicesInstalled(gen) }
-        try await backends.microphoneAuthorization()
+        if backends.provisionsLocalVoices {
+            try await staged(.venv) { try await ensureLocalVoicesInstalled(gen) }
+        }
+        try await staged(.audio) { try await backends.microphoneAuthorization() }
         try checkStillStarting(gen)
 
         // Built prepared — model download, analyzer, format negotiation — by
         // the factory (SpeechAnalyzerSource for the live pair), so this one
         // re-check covers what used to be three around the same awaits.
-        let speechSource = try await backends.speechSource(config)
+        let speechSource = try await staged(.stt) { try await backends.speechSource(config) }
         try checkStillStarting(gen)
 
         // Preheat the analyzer (model load, ANE warmup) so the FIRST
@@ -880,10 +919,10 @@ public actor ChatEngine {
             onSpokenEnd: { cancelled, type in
                 eventBuilder.yield(.spokenEnd(cancelled: cancelled, type: type))
             })
-        apply(try client.attach(audio: try backends.audio(), speech: speechSource, hooks: hooks))
+        apply(try await staged(.audio) { try client.attach(audio: try backends.audio(), speech: speechSource, hooks: hooks) })
 
-        try client.startAudio()
-        try await speechSource.start()
+        try await staged(.audio) { try client.startAudio() }
+        try await staged(.stt) { try await speechSource.start() }
         // If stop() ran during the await above it already removed the tap,
         // stopped the audio engine, and finished the streams — abort before
         // spawning the claude/TTS subprocesses.
@@ -892,7 +931,7 @@ public actor ChatEngine {
         // The server owns the agent session since PR 6.1; this is still the same
         // `backends.harness(config)` call, made through the factory it was handed
         // in `init`, in the same position.
-        let harnessEvents = try server.launchHarness()
+        let harnessEvents = try await staged(.workspaceUnreadable) { try server.launchHarness() }
         // One client, one microphone: claim the audio lease here, with a TTL
         // longer than any session (see `SessionServer.Options.audioLeaseTTL`), so
         // the spoken-answer rule (ADR 0010 §3) has a holder to compare against and
@@ -903,7 +942,7 @@ public actor ChatEngine {
         // Persistent TTS process for the local engines, the system synthesizer
         // for `apple` — the choice is PipelineBackends.live's, as is the
         // harness launch spec above.
-        let synthesizer = try backends.synthesizer(config)
+        let synthesizer = try await staged(.tts) { try backends.synthesizer(config) }
 
         // Subscribe the in-process client to the conversation. Delivery is the
         // synchronous hand-off ADR 0003 describes — the server encodes, decodes and
@@ -1254,7 +1293,7 @@ public actor ChatEngine {
             conversationEvent(.harness(.died(reason), speech: speechFacts))
 
         case .sttFailed(let message):
-            failAndStop("transcriber error: \(message)")
+            failAndStop("transcriber error: \(message)", kind: .stt)
 
         case .audioConfigChanged:
             guard running else { return }
@@ -1419,7 +1458,9 @@ public actor ChatEngine {
             case .approvalAnswer(let requestID, let decision, let via):
                 answerApproval(requestID: requestID, decision: decision, via: via)
             case .fail(let message):
-                failAndStop(message)
+                // The only producer is `VoiceClient`'s audio-restart failure
+                // (`ClientEffect.fail`'s one call site).
+                failAndStop(message, kind: .audio)
             case .finishOpeningMic:
                 apply(client.finishOpeningMic())
             case .accumulate(let text, let isFinal):
@@ -1549,7 +1590,10 @@ public actor ChatEngine {
                 log(line)
 
             case .fail(let message):
-                failAndStop(message)
+                // The only producer is the reducer's `.died` handling
+                // ("claude process died: …", `ConversationEffect.fail`'s one
+                // call site).
+                failAndStop(message, kind: .harnessDied)
 
             case .approval(let approvalEffect):
                 apply([approvalEffect])
@@ -1730,10 +1774,10 @@ public actor ChatEngine {
         client.rearmApprovalHold()
     }
 
-    private func failAndStop(_ message: String) {
+    private func failAndStop(_ message: String, kind: EngineFailure.Kind) {
         client.playFailureCue()
         stopInternal()
-        clientPhase = .failed(message)
+        clientPhase = .failed(EngineFailure(kind: kind, message: message))
     }
 
     // MARK: - lease seam (PR 6.3, `internal` on purpose)

@@ -12,11 +12,14 @@ import Testing
 struct ClientStatusCompositionTests {
     private func compose(
         _ phase: ClientPhase, speaking: Bool = false,
-        _ conversation: ConversationPhase? = nil, failure: String? = nil
+        _ conversation: ConversationPhase? = nil, failure: EngineFailure? = nil
     ) -> ChatStatus {
         ClientStatus.compose(
             phase: phase, speaking: speaking, conversation: conversation, failure: failure)
     }
+
+    private static let installingPip = InstallProgress(stage: .step, message: "pip…")
+    private static let boom = EngineFailure(kind: .other, message: "boom")
 
     @Test("a client that is not running ignores the conversation entirely", arguments: [
         ConversationPhase.launching, .idle, .working, .awaitingApproval, .failed,
@@ -27,9 +30,9 @@ struct ClientStatusCompositionTests {
         #expect(compose(.stopped, conversation) == .idle)
         #expect(compose(.stopped, speaking: true, conversation) == .idle)
         #expect(compose(.starting, conversation) == .starting)
-        #expect(compose(.installing("pip…"), conversation) == .installing("pip…"))
-        #expect(compose(.failed("boom"), conversation) == .failed("boom"))
-        #expect(compose(.failed("boom"), speaking: true, conversation) == .failed("boom"))
+        #expect(compose(.installing(Self.installingPip), conversation) == .installing(Self.installingPip))
+        #expect(compose(.failed(Self.boom), conversation) == .failed(Self.boom))
+        #expect(compose(.failed(Self.boom), speaking: true, conversation) == .failed(Self.boom))
     }
 
     @Test("while the reply is audible the status is .speaking, whatever the conversation is doing",
@@ -63,10 +66,11 @@ struct ClientStatusCompositionTests {
 
     @Test("a failed conversation composes to .failed with its reason")
     func conversationFailed() {
-        #expect(compose(.running, .failed, failure: "claude process died: exit 1")
-            == .failed("claude process died: exit 1"))
+        let diedFailure = EngineFailure(kind: .harnessDied, message: "claude process died: exit 1")
+        #expect(compose(.running, .failed, failure: diedFailure) == .failed(diedFailure))
         // Without a reason it still reads as failed rather than as idle: the phase is
         // the fact, the message is the detail.
-        #expect(compose(.running, .failed) == .failed("the conversation failed"))
+        #expect(compose(.running, .failed)
+            == .failed(EngineFailure(kind: .harnessDied, message: "the conversation failed")))
     }
 }

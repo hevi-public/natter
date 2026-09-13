@@ -52,9 +52,40 @@ struct CapabilityLevelCodableTests {
     }
 }
 
+/// `InstallProgress` and `EngineFailure` (PR 7.5): the typed payloads that
+/// replaced `ChatStatus.installing(String)` / `.failed(String)`.
+struct InstallProgressCodableTests {
+    @Test("every stage round-trips through JSON", arguments: InstallProgress.Stage.allCases)
+    func roundTrips(stage: InstallProgress.Stage) throws {
+        let progress = InstallProgress(stage: stage, message: "setting up local voices…")
+        let data = try JSONEncoder().encode(progress)
+        #expect(try JSONDecoder().decode(InstallProgress.self, from: data) == progress)
+    }
+}
+
+struct EngineFailureCodableTests {
+    @Test("every kind round-trips through JSON", arguments: EngineFailure.Kind.allCases)
+    func roundTrips(kind: EngineFailure.Kind) throws {
+        let failure = EngineFailure(kind: kind, message: "something went wrong")
+        let data = try JSONEncoder().encode(failure)
+        #expect(try JSONDecoder().decode(EngineFailure.self, from: data) == failure)
+    }
+
+    @Test("raw values are unchanged", arguments: [
+        (EngineFailure.Kind.audio, "audio"), (.stt, "stt"), (.harnessDied, "harness_died"),
+        (.tts, "tts"), (.venv, "venv"), (.workspaceUnreadable, "workspace_unreadable"), (.other, "other"),
+    ])
+    func rawValuesPinned(kind: EngineFailure.Kind, expected: String) {
+        #expect(kind.rawValue == expected)
+    }
+}
+
 struct ChatStatusCodableTests {
     static let allCases: [ChatStatus] = [
-        .idle, .starting, .installing("42%"), .listening, .thinking, .speaking, .failed("boom"),
+        .idle, .starting,
+        .installing(InstallProgress(stage: .step, message: "42%")),
+        .listening, .thinking, .speaking,
+        .failed(EngineFailure(kind: .other, message: "boom")),
     ]
 
     @Test("every case round-trips through JSON", arguments: allCases)

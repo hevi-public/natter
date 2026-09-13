@@ -137,8 +137,8 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
     // MUST read the actor, not the VM mirror: start()'s catch sets .failed on
     // the actor before returning, but the mirror is an async hop behind — a
     // mirror read here would print "chat ready" and exit 0 on a failed start. (H1)
-    if case .failed(let message) = await engine.status {
-        throw CLIError(message)
+    if case .failed(let failure) = await engine.status {
+        throw CLIError(failure.message)
     }
 
     print("chat ready (tts: \(config.ttsEngine.rawValue), streaming claude session, echo cancellation: \(config.echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"), barge-in: \(config.bargeIn.rawValue))"
@@ -242,8 +242,8 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
     cancellables.removeAll()
     let failure: String?
     // Same H1 rule as after start(): the actor is the truth, not the mirror.
-    if case .failed(let message) = await engine.status {
-        failure = message
+    if case .failed(let engineFailure) = await engine.status {
+        failure = engineFailure.message
     } else {
         failure = nil
     }

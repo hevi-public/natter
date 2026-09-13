@@ -643,7 +643,7 @@ struct ChatView: View {
         switch viewModel.status {
         case .idle: return "Idle"
         case .starting: return "Starting…"
-        case .installing(let detail): return detail
+        case .installing(let detail): return detail.message
         case .listening:
             guard !micMode.isGated || viewModel.micOpen else {
                 return micMode.isHoldToTalk
@@ -657,7 +657,7 @@ struct ChatView: View {
             // Without this the muted mic reads as a bug ("it stopped hearing
             // me") rather than the setting the user chose.
             return viewModel.bargeIn == .off ? "Speaking — mic paused" : "Speaking"
-        case .failed(let message): return "Failed: \(message)"
+        case .failed(let failure): return "Failed: \(failure.message)"
         }
     }
 

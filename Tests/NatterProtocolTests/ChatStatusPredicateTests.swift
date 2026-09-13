@@ -11,14 +11,16 @@ import Testing
 /// a test rather than four views one at a time.
 struct ChatStatusPredicateTests {
     @Test("every case that has a session to stop is running", arguments: [
-        ChatStatus.starting, .installing("downloading voice…"), .listening, .thinking, .speaking,
+        ChatStatus.starting,
+        .installing(InstallProgress(stage: .starting, message: "downloading voice…")),
+        .listening, .thinking, .speaking,
     ])
     func running(status: ChatStatus) {
         #expect(status.isRunning)
     }
 
     @Test("a stopped or failed engine is not running", arguments: [
-        ChatStatus.idle, .failed("claude exited with status 1"),
+        ChatStatus.idle, .failed(EngineFailure(kind: .harnessDied, message: "claude exited with status 1")),
     ])
     func notRunning(status: ChatStatus) {
         // `.failed` is the row that forbids `!= .idle`: a failed engine has nothing
@@ -36,8 +38,9 @@ struct ChatStatusPredicateTests {
     }
 
     @Test("nothing else can be interrupted, running or not", arguments: [
-        ChatStatus.idle, .starting, .installing("downloading voice…"), .listening,
-        .failed("claude exited with status 1"),
+        ChatStatus.idle, .starting,
+        .installing(InstallProgress(stage: .starting, message: "downloading voice…")), .listening,
+        .failed(EngineFailure(kind: .harnessDied, message: "claude exited with status 1")),
     ])
     func notInterruptible(status: ChatStatus) {
         // `.listening` is why this is a separate predicate and not `isRunning`: the

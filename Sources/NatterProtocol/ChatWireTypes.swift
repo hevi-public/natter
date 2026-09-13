@@ -118,14 +118,72 @@ public enum CapabilityLevel: String, Sendable, Codable, CaseIterable, Identifiab
     }
 }
 
+/// One-time local-voice setup, with its progress (plan §3 PR 7.5). Replaces
+/// the bare `String` `ChatStatus.installing` used to carry — the display text
+/// is unchanged (`message`), `stage` is new structure for a consumer that
+/// wants to tell "just started" from "under way" without parsing prose.
+public struct InstallProgress: Sendable, Equatable, Codable {
+    public enum Stage: String, Sendable, Codable, CaseIterable {
+        /// The venv did not exist yet; provisioning is starting from scratch.
+        case starting
+        /// One line of ongoing pip/uv output.
+        case step
+    }
+    public let stage: Stage
+    public let message: String
+
+    public init(stage: Stage, message: String) {
+        self.stage = stage
+        self.message = message
+    }
+}
+
+/// Why the engine cannot continue (plan §3 PR 7.5). Replaces the bare
+/// `String` `ChatStatus.failed` used to carry. `message` is exactly what
+/// `.failed(String)` used to hold — the CLI and ChatView show the same text
+/// as before — and `kind` is enumerated from the actual `failAndStop` call
+/// sites and the stages of `ChatEngine.startPipeline`, not invented: every
+/// throw site in the pipeline maps onto exactly one of these (see
+/// `ChatEngine.staged(_:_:)`).
+public struct EngineFailure: Sendable, Equatable, Codable {
+    public enum Kind: String, Sendable, Codable, CaseIterable {
+        /// Microphone permission/authorization, the audio graph (`AudioBackend`),
+        /// or a live device restart mid-session.
+        case audio
+        /// The speech recognizer (`SpeechSource`) — model load, format
+        /// negotiation, or the transcription stream ending unexpectedly.
+        case stt
+        /// The claude subprocess started and then exited or was killed.
+        case harnessDied = "harness_died"
+        /// The speech synthesizer (`Synthesizer`) — process launch or model load.
+        case tts
+        /// The local-voice venv provisioning step (`LocalVoiceProvisioner`).
+        case venv
+        /// The configured workspace directory does not exist, or TCC denies
+        /// reading it (`ClaudeCLIHarness.init`).
+        case workspaceUnreadable = "workspace_unreadable"
+        /// Anything that reaches `runStartPipeline`'s catch-all without a more
+        /// specific stage — kept so a future pipeline step is a display
+        /// oddity, not a compile error or a crash.
+        case other
+    }
+    public let kind: Kind
+    public let message: String
+
+    public init(kind: Kind, message: String) {
+        self.kind = kind
+        self.message = message
+    }
+}
+
 public enum ChatStatus: Sendable, Equatable, Codable {
     case idle          // engine not started or stopped
     case starting      // permissions, model warmup, claude launch
-    case installing(String)  // one-time local-voice setup, with its progress
+    case installing(InstallProgress)  // one-time local-voice setup, with its progress
     case listening     // waiting for / accumulating user speech
     case thinking      // utterance sent, reply not yet audible
     case speaking      // reply audio playing
-    case failed(String)
+    case failed(EngineFailure)
 
     /// Is there a session to stop? Three views asked this by switching over every
     /// case, identically, and each copy had to be kept in step with a new case by

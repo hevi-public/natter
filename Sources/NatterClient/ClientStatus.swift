@@ -43,31 +43,32 @@ public enum ClientPhase: Sendable, Equatable {
     /// `start()` has committed; the pipeline is not up yet.
     case starting
     /// One-time local-voice provisioning, with its progress line.
-    case installing(String)
+    case installing(InstallProgress)
     /// The pipeline is up.
     case running
     /// This device cannot continue (`failAndStop`).
-    case failed(String)
+    case failed(EngineFailure)
 }
 
 public enum ClientStatus {
     /// The one producer of the value the app displays. See the table above.
     public static func compose(
         phase: ClientPhase, speaking: Bool, conversation: ConversationPhase?,
-        failure: String? = nil
+        failure: EngineFailure? = nil
     ) -> ChatStatus {
         switch phase {
         case .stopped: return .idle
         case .starting: return .starting
         case .installing(let progress): return .installing(progress)
-        case .failed(let message): return .failed(message)
+        case .failed(let failure): return .failed(failure)
         case .running:
             if speaking { return .speaking }
             switch conversation {
             case .none, .some(.launching): return .starting
             case .some(.idle): return .listening
             case .some(.working), .some(.awaitingApproval): return .thinking
-            case .some(.failed): return .failed(failure ?? "the conversation failed")
+            case .some(.failed):
+                return .failed(failure ?? EngineFailure(kind: .harnessDied, message: "the conversation failed"))
             }
         }
     }
