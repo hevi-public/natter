@@ -9,8 +9,12 @@
 /// table (moved as-is — plan §3 PR 3.4 is the owner's call on deleting it),
 /// `voiceTrustSeconds`, and `resetCalibration()` for a device change.
 ///
-/// Still to come (plan §1.1): `MicGatePolicy` (the single gate writer) —
-/// PR 3.5.
+/// Since PR 3.5: `MicGatePolicy` (MicGatePolicy.swift) — push-to-talk/toggle
+/// arming (`micArmed`) and the barge-in-off mute tail
+/// (`speechMuteUntil`/`speechMuted`/`speechMuteTailSeconds`), returning
+/// `.setGate(open:)`/`.log(String)` actions. It never touches the
+/// audio-thread `GateFlag` itself — that stays `ChatEngine`'s field and
+/// single ground truth, written only through its `refreshMicGate()` wrapper.
 public enum NatterVoiceGateModule {
     public static let version = 1
 }

@@ -428,28 +428,18 @@ public actor ChatEngine {
     /// TWO independent reasons close it, combined in `refreshMicGate()`:
     /// `micArmed` (the user's mic mode) and `speechMuted` (barge-in off, reply
     /// audio playing). Never write the gate directly — the other reason would
-    /// be silently dropped.
+    /// be silently dropped. The audio-thread ground truth stays here (plan §3
+    /// PR 3.5); `micArmed`/`speechMuted`/`speechMuteUntil` moved to
+    /// NatterVoiceGate as `MicGatePolicy`, which only ChatEngine's
+    /// `refreshMicGate()`/`openMic()`/`closeMicAndSend()` call into.
     private let micGate = GateFlag(open: true)
-    private var micArmed = true
+    private var micGatePolicy = MicGatePolicy()
     /// Live barge-in policy. Seeded from `config.bargeIn` and then owned here:
     /// the app flips it mid-session through `setBargeIn`, without the engine
     /// rebuild a config change would cost. (Same seed-only contract as
     /// `alwaysAllowedTools`.) Named `bargeInMode` because `bargeIn(cause:)` is
     /// a method on this type.
     private var bargeInMode: BargeInMode { didSet { uiDirty = true } }
-    /// With barge-in off, the mic is held shut while reply audio plays. The
-    /// deadline outlives the last `spokenEnd` by `speechMuteTailSeconds`
-    /// because `speaking` flaps per SENTENCE — without the tail the gate
-    /// flicks open in every inter-sentence gap. It is also why the mute cannot
-    /// get stuck: it decays on its own even if a sentence fails to synthesize
-    /// and never reports an end at all.
-    ///
-    /// Two utterances end without a tail, both because the user is already
-    /// talking into it: a tool-approval announcement (the question is the cue
-    /// to answer) and anything interruptPlayback() cancelled.
-    private var speechMuteUntil = Date.distantPast
-    private var speechMuted = false
-    private static let speechMuteTailSeconds = 0.4
     /// Interrupt acks still expected from claude — every `interrupt()` we
     /// issue comes back as a `turnDone err=true`. A late ack must not be
     /// misattributed to the NEXT turn: a field trace showed one arriving
@@ -639,7 +629,7 @@ public actor ChatEngine {
         log("darwin-bg clamp: before=\(clampBefore) after=\(getpriority(PRIO_DARWIN_PROCESS, 0))")
         // Push-to-talk / toggle sessions start with the mic gated shut — the
         // user opens it per utterance. Open mode listens from the start.
-        micArmed = !config.micMode.isGated
+        micGatePolicy.micArmed = !config.micMode.isGated
         refreshMicGate()
         if config.micMode.isGated { log("mic mode \(config.micMode.rawValue): starting gated") }
         if bargeInMode != .full { log("barge-in \(bargeInMode.rawValue)") }
@@ -1126,10 +1116,10 @@ public actor ChatEngine {
         voiceGate.lastLoggedThreshold = -1
         voiceGate.lastVoiceAt = .distantPast
         micGate.set(true)
-        micArmed = true
+        micGatePolicy.micArmed = true
         micOpen = true
-        speechMuteUntil = .distantPast
-        speechMuted = false
+        micGatePolicy.speechMuteUntil = .distantPast
+        micGatePolicy.speechMuted = false
         pendingInterruptAcks = 0
         micClosePendingAt = nil
         lastTranscriptEventAt = .distantPast
@@ -1242,7 +1232,7 @@ public actor ChatEngine {
                 log("backchannel ignored [spk=\(speaking ? 1 : 0) turn=\(inTurn ? 1 : 0)]: \(String(text.prefix(30)))")
                 return
             }
-            if config.micMode.isGated, !micArmed {
+            if config.micMode.isGated, !micGatePolicy.micArmed {
                 // Tail results for PRE-close audio, arriving after the gated
                 // send (the recognizer lags by seconds). These are the user's
                 // words, not new input: they must never barge into or cancel
@@ -1369,7 +1359,7 @@ public actor ChatEngine {
             // last spokenEnd set a deadline, and nothing else is guaranteed
             // to fire after it. Cheap and self-limiting — once the mute
             // clears, this stops doing anything.
-            if speechMuted { refreshMicGate() }
+            if micGatePolicy.speechMuted { refreshMicGate() }
             if let calibrateLine = voiceGate.recalibrateVoiceThreshold() { log(calibrateLine) }
             // Heartbeat (~10s): proves in traces that the event loop is alive,
             // and carries the mic-level stats calibration runs on (percentiles
@@ -1404,7 +1394,7 @@ public actor ChatEngine {
             guard !speaking, !inTurn else { return }
             // Which modes let silence decide the send, and when, lives on
             // MicMode itself (see endpoints(micArmed:)).
-            guard config.micMode.endpoints(micArmed: micArmed) else {
+            guard config.micMode.endpoints(micArmed: micGatePolicy.micArmed) else {
                 // Gated close-flush: send once the recognizer has delivered
                 // the tail of the pre-close audio, or when it has clearly
                 // gone quiet, or at a hard ceiling.
@@ -1493,15 +1483,15 @@ public actor ChatEngine {
             case .pushToTalk:
                 openMic()
             case .toggle:
-                micArmed ? closeMicAndSend() : openMic()
+                micGatePolicy.micArmed ? closeMicAndSend() : openMic()
             }
 
         case .micRelease:
-            if config.micMode.isHoldToTalk, micArmed { closeMicAndSend() }
+            if config.micMode.isHoldToTalk, micGatePolicy.micArmed { closeMicAndSend() }
 
         case .micToggle:
             guard config.micMode.isGated else { return }
-            micArmed ? closeMicAndSend() : openMic()
+            micGatePolicy.micArmed ? closeMicAndSend() : openMic()
 
         case .userText(let text):
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1674,15 +1664,10 @@ public actor ChatEngine {
             // reasoning and the same line as interruptPlayback() — the user
             // is talking NOW, not 0.4s from now.
             let answerExpected = type == .announcement && !pendingApprovals.isEmpty
-            // A cancelled sentence must not re-arm the tail at all: the only
-            // thing that bumps the epoch mid-playback is interruptPlayback(),
-            // which drops the mute deliberately, and this event lands just
-            // after it — re-arming here silently undid that decision.
-            if !cancelled {
-                speechMuteUntil = answerExpected
-                    ? .distantPast
-                    : clock.now.addingTimeInterval(Self.speechMuteTailSeconds)
-            }
+            // The `.spokenEnd` mute-tail logic moved to NatterVoiceGate as
+            // `MicGatePolicy.noteSpokenEnd` in PR 3.5 (plan §3) — see its doc
+            // for why a cancelled sentence must not re-arm the tail.
+            micGatePolicy.noteSpokenEnd(cancelled: cancelled, answerExpected: answerExpected, now: clock.now)
             refreshMicGate()
             // Restart the hold cue's lead-in after anything spoken — the
             // announcement included, deliberately (see approvalHoldCueLeadIn:
@@ -1707,7 +1692,7 @@ public actor ChatEngine {
             // Echo is only possible if the mic was actually live during
             // playback — in gated modes with the gate shut there is nothing
             // to cool down (the cooldown was erasing gated-mode speech).
-            if !aecActive, micArmed {
+            if !aecActive, micGatePolicy.micArmed {
                 echoCooldownUntil = clock.now.addingTimeInterval(2.0)
             }
             if running { status = inTurn ? .thinking : .listening }
@@ -1729,26 +1714,34 @@ public actor ChatEngine {
     /// mode) and the barge-in-off mute (reply audio is playing, so the mic
     /// must not hear the assistant's own voice). Writing `micGate` directly
     /// anywhere else silently drops whichever reason the writer forgot.
+    /// The state and the log line moved to NatterVoiceGate as
+    /// `MicGatePolicy.refresh` in PR 3.5 (plan §3); this wrapper is the only
+    /// caller and the only place that applies the returned actions to the
+    /// audio-thread `GateFlag`.
     private func refreshMicGate() {
-        let muted = bargeInMode.pausesMicWhileSpeaking
-            && (speaking || clock.now < speechMuteUntil)
-        if muted != speechMuted {
-            log("mic \(muted ? "MUTED (barge-in off, audio playing)" : "unmuted (audio over)")")
-            speechMuted = muted
+        for action in micGatePolicy.refresh(
+            pausesMicWhileSpeaking: bargeInMode.pausesMicWhileSpeaking, speaking: speaking, now: clock.now) {
+            switch action {
+            case .setGate(let open):
+                micGate.set(open)
+                micOpen = open
+            case .log(let line):
+                log(line)
+            }
         }
-        let open = micArmed && !muted
-        micGate.set(open)
-        micOpen = open
     }
 
+    /// Arming moved to NatterVoiceGate as `MicGatePolicy.openMic` in PR 3.5
+    /// (plan §3); the barge-in/continuation orchestration below needs
+    /// `isContinuation()`/`inTurn`/the harness, which that type has no
+    /// business owning, so it stays here.
     private func openMic() {
-        guard !micArmed else { return }
-        micArmed = true
+        guard let actions = micGatePolicy.openMic(micModeLabel: config.micMode.rawValue) else { return }
         // Reopening cancels a pending close-flush — the user is talking
         // again, so their words merge into one utterance instead of racing a
         // timer (the audited un-cancellable 600ms fuse).
         micClosePendingAt = nil
-        log("mic OPEN (\(config.micMode.rawValue))")
+        for case .log(let line) in actions { log(line) }
         // Pressing to talk over a playing/pending reply is an interrupt — or
         // a continuation when nothing of the reply has been heard yet.
         if speaking || inTurn || isContinuation() {
@@ -1766,11 +1759,14 @@ public actor ChatEngine {
         if running, !speaking { status = .listening }
     }
 
+    /// Disarming moved to NatterVoiceGate as `MicGatePolicy.closeMic` in PR
+    /// 3.5 (plan §3). `refreshMicGate()` runs BEFORE this method's own log
+    /// line, exactly as before: a "mic MUTED/unmuted" line (if any) precedes
+    /// "mic CLOSED" in the trace.
     private func closeMicAndSend() {
-        guard micArmed else { return }
-        micArmed = false
+        guard let actions = micGatePolicy.closeMic() else { return }
         refreshMicGate()
-        log("mic CLOSED — waiting for the recognizer tail, then send")
+        for case .log(let line) in actions { log(line) }
         // The recognizer lags the audio by seconds; the gate now feeds it
         // silence so it can flush what it already heard. The tick loop sends
         // once a post-close final has settled, or at the ceiling.
@@ -1779,6 +1775,10 @@ public actor ChatEngine {
 
     /// Sends everything accumulated for a gated-mode close. Runs from the
     /// tick loop only when no turn is in flight, so the send can't be lost.
+    /// Named in PR 3.5's move list but nothing here moved: its only state,
+    /// `micClosePendingAt`, is gated-flush bookkeeping PR 3.3 left on
+    /// `ChatEngine` (read by `VoiceGate.gatedFlushDecision` as a parameter),
+    /// not owned by `MicGatePolicy` either.
     private func flushGatedSend(reason: String) {
         micClosePendingAt = nil
         log("gated flush [\(reason)]")
@@ -1821,7 +1821,7 @@ public actor ChatEngine {
         // The reply is over as far as the mic is concerned: drop the tail so
         // the user is heard immediately, not 0.4s from now. (Every caller
         // here is an explicit gesture or a barge-in — the user is talking.)
-        speechMuteUntil = .distantPast
+        micGatePolicy.speechMuteUntil = .distantPast
         refreshMicGate()
     }
 
