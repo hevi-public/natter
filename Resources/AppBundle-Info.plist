@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>local.speechtest.app</string>
+	<string>local.natter.app</string>
 	<key>CFBundleName</key>
-	<string>SpeechChat</string>
+	<string>Natter</string>
 	<key>CFBundleDisplayName</key>
-	<string>SpeechChat</string>
+	<string>Natter</string>
 	<key>CFBundleExecutable</key>
-	<string>SpeechChat</string>
+	<string>Natter</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -23,16 +23,16 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>SpeechChat captures microphone audio for the live voice conversation.</string>
+	<string>Natter captures microphone audio for the live voice conversation.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>SpeechChat transcribes your speech on-device to talk to Claude.</string>
+	<string>Natter transcribes your speech on-device to talk to Claude.</string>
 	<key>NSFileProviderDomainUsageDescription</key>
-	<string>SpeechChat opens the workspace folder you choose so Claude can read it. iCloud Drive folders, including Obsidian vaults, need this.</string>
+	<string>Natter opens the workspace folder you choose so Claude can read it. iCloud Drive folders, including Obsidian vaults, need this.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>SpeechChat opens the workspace folder you choose so Claude can read it.</string>
+	<string>Natter opens the workspace folder you choose so Claude can read it.</string>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>SpeechChat opens the workspace folder you choose so Claude can read it.</string>
+	<string>Natter opens the workspace folder you choose so Claude can read it.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>SpeechChat opens the workspace folder you choose so Claude can read it.</string>
+	<string>Natter opens the workspace folder you choose so Claude can read it.</string>
 </dict>
 </plist>

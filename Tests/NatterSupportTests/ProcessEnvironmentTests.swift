@@ -11,7 +11,7 @@ import Testing
 /// Those rows take the environment as a VALUE (PR 5.0). They used to read the
 /// live process environment twice and compare the two reads, which fails
 /// whenever something writes to it in between — `TraceReplayer` does exactly
-/// that once per process (`setenv("SPEECHCHAT_NO_NARRATOR", …)`), so in a
+/// that once per process (`setenv("NATTER_NO_NARRATOR", …)`), so in a
 /// parallel suite two of these rows failed about 1 run in 30, measured at
 /// 4c52e6c. The live read keeps one row of its own, asserting only what cannot
 /// change underneath it.
@@ -63,6 +63,66 @@ struct ProcessEnvironmentTests {
     @Test("the search path of an environment with no PATH is empty")
     func searchPathWithoutPath() {
         #expect(ProcessEnvironment.searchPath(in: ["HOME": "/Users/someone"]).isEmpty)
+    }
+
+    // MARK: - The 8.2 rename's compatibility window
+
+    @Test("a NATTER_ key wins over its SPEECHCHAT_ twin")
+    func renamedPrefersTheNewName() {
+        let both = ["NATTER_DEBUG_LOG": "/new.log", "SPEECHCHAT_DEBUG_LOG": "/old.log"]
+        #expect(ProcessEnvironment.renamed("NATTER_DEBUG_LOG", in: both) == "/new.log")
+    }
+
+    @Test("a SPEECHCHAT_ key is still honoured when its NATTER_ twin is unset")
+    func renamedFallsBackToTheOldName() {
+        // The whole point of the window (ADR 0004): a shell profile or a
+        // hand-typed probe invocation written before PR 8.2 keeps working for
+        // one release instead of silently doing nothing.
+        let old = ["SPEECHCHAT_DEBUG_LOG": "/old.log"]
+        #expect(ProcessEnvironment.renamed("NATTER_DEBUG_LOG", in: old) == "/old.log")
+    }
+
+    @Test("an explicitly empty NATTER_ key overrules a set SPEECHCHAT_ one")
+    func renamedIsPresenceNotEmptiness() {
+        // Presence, not non-emptiness, and deliberately so: this function cannot
+        // apply an emptiness rule because its callers disagree about one, and the
+        // useful consequence is that `NATTER_X=` switches off a stale
+        // `SPEECHCHAT_X` still exported somewhere instead of being overruled by it.
+        let conflicting = ["NATTER_DEBUG_LOG": "", "SPEECHCHAT_DEBUG_LOG": "/old.log"]
+        #expect(ProcessEnvironment.renamed("NATTER_DEBUG_LOG", in: conflicting) == "")
+        // And the caller's own emptiness rule is what then decides: TraceConfig
+        // reads "" as "no override" and falls back to the default location.
+        #expect(TraceConfig.fromEnvironment(conflicting).legacyLogURL
+            == TraceConfig.defaultLegacyLogURL)
+    }
+
+    @Test("a key that is not ours has no legacy twin to fall back to")
+    func renamedOnlyRewritesOurOwnPrefix() {
+        // Without this guard, routing every read through `renamed` would invent a
+        // "SPEECHCHAT_PATH" lookup for PATH.
+        #expect(ProcessEnvironment.renamed("PATH", in: Self.fixture) == "/usr/bin:/bin:/usr/sbin")
+        #expect(ProcessEnvironment.renamed("HOME", in: ["SPEECHCHAT_HOME": "/x"]) == nil)
+        #expect(ProcessEnvironment.renamed("NATTER_NOTHING", in: Self.fixture) == nil)
+    }
+
+    @Test("every renamed key the package reads carries the NATTER_ prefix")
+    func keysAreAllRenamed() {
+        // The list the rename had to cover. A key that kept its old spelling
+        // would read the legacy name as its PRIMARY, which the fallback above
+        // would then hide rather than surface.
+        let keys = [
+            ProcessEnvironment.narratorDisabledKey,
+            ProcessEnvironment.thinkingCueScaleKey,
+            TraceConfig.legacyLogOverrideKey,
+            TraceConfig.jsonlKey,
+            AppSupportLocator.conversationsFileKey,
+            AppSupportLocator.preferencesFileKey,
+            AppSupportLocator.permissionRulesFileKey,
+        ]
+        for key in keys {
+            #expect(key.hasPrefix(ProcessEnvironment.keyPrefix), "\(key) is not a NATTER_ key")
+        }
+        #expect(Set(keys).count == keys.count)
     }
 
     @Test("the live wrappers are the pure rules applied to the live read")

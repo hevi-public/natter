@@ -181,10 +181,10 @@ jobs:
   # scripts/verify-narration.sh pins the deterministic half of the spoken tool
   # approval (natter#46). Its header states: "No microphone, no model session,
   # no claude subprocess" (read 2026-09-12). TEMPLATE cases run with
-  # SPEECHCHAT_NO_NARRATOR=1 and are asserted exactly; INVARIANT cases assert
+  # NATTER_NO_NARRATOR=1 and are asserted exactly; INVARIANT cases assert
   # only what must hold regardless of which layer spoke, so they pass whether
   # or not Apple Intelligence is available on the runner. It needs the built
-  # `speechtest` binary, hence the build step. Kept as a separate job because
+  # `natter` binary, hence the build step. Kept as a separate job because
   # it is the one probe the dev loop's gate runs unattended today
   # (scripts/dev-loop.sh gate), and it should stay green independently of the
   # unit tests until Phase 5 subsumes it into NarrationTemplateTests.

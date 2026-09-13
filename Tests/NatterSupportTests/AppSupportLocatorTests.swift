@@ -53,7 +53,7 @@ struct AppSupportLocatorTests {
 
     /// The venv and the trace log are paths, not overridable files, here: the
     /// venv is a directory of installed wheels and the log's own override
-    /// (`SPEECHCHAT_DEBUG_LOG`) belongs to `TraceConfig` with the rest of the
+    /// (`NATTER_DEBUG_LOG`) belongs to `TraceConfig` with the rest of the
     /// tracing rules. A file-override key must not move either by accident.
     @Test("the venv and the default trace log ignore the three file overrides")
     func unredirectedPaths() {
@@ -61,7 +61,7 @@ struct AppSupportLocatorTests {
             AppSupportLocator.conversationsFileKey: "/elsewhere/a.json",
             AppSupportLocator.preferencesFileKey: "/elsewhere/b.json",
             AppSupportLocator.permissionRulesFileKey: "/elsewhere/c.json",
-            "SPEECHCHAT_DEBUG_LOG": "/elsewhere/d.log",
+            "NATTER_DEBUG_LOG": "/elsewhere/d.log",
         ])
         #expect(locator.legacyTraceLogFile.path == "/tmp/app-support-locator/engine-debug.log")
         #expect(locator.venvDirectory.path == "/tmp/app-support-locator/venv")

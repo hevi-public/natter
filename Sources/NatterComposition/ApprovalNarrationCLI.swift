@@ -9,7 +9,7 @@ import NatterSupport
 // and the one thing that was never a re-export stayed.
 
 extension ApprovalNarrationPreview {
-    /// The `speechtest narrate <tool> <input-json>` entry point: builds the ask
+    /// The `natter narrate <tool> <input-json>` entry point: builds the ask
     /// out of a `can_use_tool` input object, then runs both layers over it.
     ///
     /// Here and not in NatterApprovals because `ClaudePermissionRequest` is

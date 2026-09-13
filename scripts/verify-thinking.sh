@@ -17,7 +17,7 @@
 #             one early ping for it, because 9s of nothing still read as the
 #             ambiguous gap the whole feature is about.)
 #
-# The ladder runs under SPEECHCHAT_THINK_CUE_SCALE, which compresses every
+# The ladder runs under NATTER_THINK_CUE_SCALE, which compresses every
 # thinking-cue duration by one factor. That seam exists because the escalation
 # is 45s into an UNBROKEN think and no probe can summon that from a live model:
 # measured while building this, `sleep 60` gets backgrounded and the turn ENDS
@@ -41,8 +41,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # Own the recorder outright: the default one is shared with the running GUI
 # app and every other CLI session, and it DELETES itself past ~2MB — byte-offset
 # isolation silently returns a foreign or truncated slice when either happens.
-export SPEECHCHAT_DEBUG_LOG=$(mktemp -t speechchat-enginelog).log
-LOG="$SPEECHCHAT_DEBUG_LOG"
+export NATTER_DEBUG_LOG=$(mktemp -t natter-enginelog).log
+LOG="$NATTER_DEBUG_LOG"
 
 # Mirrors CueTimings.production in Sources/NatterCues/CueTimings.swift, which is
 # the single source of truth since PR 1.3 (the values moved there out of
@@ -66,18 +66,18 @@ LATE_AFTER=45.0
 LATE_INTERVAL=20.0
 
 cd "$ROOT" || exit 1
-[ -x .build/debug/speechtest ] || { echo "FAIL: run swift build first"; exit 1; }
+[ -x .build/debug/natter ] || { echo "FAIL: run swift build first"; exit 1; }
 
 V=0
-OUT=$(mktemp -t speechchat-think)
-SLICE=$(mktemp -t speechchat-thinkslice)
+OUT=$(mktemp -t natter-think)
+SLICE=$(mktemp -t natter-thinkslice)
 
 run() {
   local secs=$1 msg=$2
   local before=0
   [ -f "$LOG" ] && before=$(wc -c < "$LOG" | tr -d ' ')
   ( { printf '%s\n' "$msg"; sleep "$secs"; printf '\n'; } \
-      | ./.build/debug/speechtest chat --mic toggle --capability full \
+      | ./.build/debug/natter chat --mic toggle --capability full \
       > "$OUT" 2>&1 )
   sleep 1
   local after=0
@@ -106,9 +106,9 @@ scaled() { awk -v v="$1" -v s="$SCALE" 'BEGIN{printf "%.2f", v*s}'; }
 # most reliable way to buy one long UNBROKEN quiet stretch — the shape the
 # escalation needs. Compressed by SCALE so it fits in a bearable run.
 echo "=== ladder: long think, timings scaled x$SCALE ==="
-export SPEECHCHAT_THINK_CUE_SCALE=$SCALE
+export NATTER_THINK_CUE_SCALE=$SCALE
 run 45 "Using the Read tool, read Sources/NatterCues/Earcons.swift, then scripts/verify-session.sh, then Package.swift, then say done."
-unset SPEECHCHAT_THINK_CUE_SCALE
+unset NATTER_THINK_CUE_SCALE
 
 echo
 echo "=== flight recorder, this run only ==="

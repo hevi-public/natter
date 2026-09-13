@@ -9,7 +9,7 @@ import Foundation
 /// next person re-litigating it.
 ///
 /// `production` is what every real session uses. `scaled(by:)` reproduces the
-/// `SPEECHCHAT_THINK_CUE_SCALE` seam exactly: it multiplies the eight ladder
+/// `NATTER_THINK_CUE_SCALE` seam exactly: it multiplies the eight ladder
 /// durations the engine multiplied and leaves `thinkingCueVoiceHold` and the
 /// three approval-hold constants alone — see `scaled(by:)` for why each one is
 /// on the side it is on. The engine still reads the env var (it is the only
@@ -113,7 +113,7 @@ public struct CueTimings: Sendable {
     /// What every real session uses: scale 1.0, the values as written above.
     public static let production = CueTimings()
 
-    /// The `SPEECHCHAT_THINK_CUE_SCALE` seam, moved verbatim: the engine used
+    /// The `NATTER_THINK_CUE_SCALE` seam, moved verbatim: the engine used
     /// to spell `N * thinkingCueScale` on each of these eight and nowhere
     /// else, so this list IS the old behaviour, not a new policy.
     ///
@@ -123,7 +123,7 @@ public struct CueTimings: Sendable {
     ///   not shrink it into uselessness;
     /// - the three `approvalHoldCue*` values were `static let` with no scale
     ///   factor applied: the approval ladder is exercised by
-    ///   `verify-permission.sh` with `SPEECHCHAT_HOLD`, which holds the ask
+    ///   `verify-permission.sh` with `NATTER_HOLD`, which holds the ask
     ///   open in real time rather than compressing the clock.
     ///
     /// No validation here: `scale > 0` is checked once where the env var is

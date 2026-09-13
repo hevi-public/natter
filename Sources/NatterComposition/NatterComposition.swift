@@ -29,7 +29,7 @@
 /// NatterConversation or NatterApprovals. ADR 0012 records the decision, the
 /// alternatives, and what changes when the network transport arrives.
 ///
-/// Only the executables (`speechtest`, `SpeechChatApp`) and their test targets may
+/// Only the executables (`natter`, `NatterApp`) and their test targets may
 /// depend on this module; the check enforces it through
 /// `architecture/modules.json`.
 public enum NatterCompositionModule {

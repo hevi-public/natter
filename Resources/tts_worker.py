@@ -4,7 +4,7 @@ over stdin/stdout as JSON lines.
 Request:  {"text": "...", "voice": "af_heart"}
 Response: {"path": "/tmp/….wav"} or {"error": "..."}
 
-Started by speechtest's chat command so per-sentence synthesis skips the
+Started by `natter chat` (and the app) so per-sentence synthesis skips the
 process-spawn + model-load cost (~2-4s) and only pays generation time.
 """
 
@@ -42,7 +42,7 @@ def main() -> None:
         except Exception:
             pass
 
-    out_dir = tempfile.mkdtemp(prefix="speechtest-tts-")
+    out_dir = tempfile.mkdtemp(prefix="natter-tts-")
     print(json.dumps({"ready": True}), flush=True)
 
     for line in sys.stdin:

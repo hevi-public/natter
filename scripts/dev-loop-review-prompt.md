@@ -35,22 +35,22 @@ asks for.
   detached and discarded when you are done, so anything you change is thrown
   away silently. If you can see the fix, describe it in the comment instead.
   (Scratch files under `/tmp` for your own probes are fine.)
-- **Never run `./make-app.sh`.** It force-quits any running SpeechChat —
+- **Never run `./make-app.sh`.** It force-quits any running Natter —
   which on this machine is Hevi's live dogfooding session.
 - **Never push, comment, or touch a git remote or `gh`.** The script owns
   every outbound GitHub action. `git diff`, `git log`, `git checkout --detach`
   are yours; anything that writes to GitHub is not.
 - **Do not trust `scripts/verify-typed.sh` or `scripts/verify-session.sh`.**
   Both judge by byte offset into a flight recorder that a running
-  `SpeechChat.app` also writes to, so they return confident wrong answers
-  while the app is up. Run `pgrep -fl 'SpeechChat|speechtest'` first; if
+  `Natter.app` also writes to, so they return confident wrong answers
+  while the app is up. Run `pgrep -fl 'Natter|natter'` first; if
   anything is running, say so in the comment rather than quoting a verdict.
 - **Read the diff yourself.** You may hand bulk lookups to subagents (see
   below), but never the diff under review — not reading it, not summarising
   it, not judging it. A reviewer that reviews summaries is not reviewing.
   This stage's entire value is one careful, first-hand read.
 - **Nothing that needs the microphone or the speakers.** Non-audio
-  subcommands of the built CLI (`speechtest narrate …`, `--help`, parsing
+  subcommands of the built CLI (`natter narrate …`, `--help`, parsing
   probes) are fine.
 
 ## How to review

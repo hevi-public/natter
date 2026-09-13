@@ -2,7 +2,7 @@ import Foundation
 import NatterPersistence
 import NatterSpeech
 import Testing
-@testable import SpeechChatApp
+@testable import NatterApp
 import NatterApprovals
 import NatterClient
 @testable import NatterComposition

@@ -65,7 +65,7 @@ public enum Earcons {
     /// the engine actor's event loop, which is on the latency-critical path
     /// for mic capture and TTS. NSSound.play() is itself asynchronous, but
     /// the named-sound lookup is not, so both hop off here.
-    private static let queue = DispatchQueue(label: "SpeechChatCore.Earcons", qos: .userInitiated)
+    private static let queue = DispatchQueue(label: "NatterCues.Earcons", qos: .userInitiated)
 
     /// The working cues are the only ones that can still be sounding when the
     /// thing they were covering for arrives: `Blow` runs 1.4s, and the reply it

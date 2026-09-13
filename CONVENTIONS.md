@@ -44,7 +44,7 @@ Mechanics: the review stage measures per-function size and complexity before and
 
 **Never run `make-app.sh` on a machine where the app is being dogfooded.** It force-quits any running app to replace the bundle (`osascript … quit` then `pkill`; verified in `make-app.sh` lines 80–92, 2026-09-12), and on the owner's machine the running app is a live session, not a stale process.
 
-**`verify-typed.sh` and `verify-session.sh` are untrustworthy while the GUI app is running.** Both judge by byte offset into a flight recorder the running app also writes to, so they return confident wrong answers. Check for a running `SpeechChat`/`speechtest` process first; if one is up, say so rather than quoting a verdict. (This rule retires when the probes read per-session JSONL traces — see ADR 0006.)
+**`verify-typed.sh` and `verify-session.sh` are untrustworthy while the GUI app is running.** Both judge by byte offset into a flight recorder the running app also writes to, so they return confident wrong answers. Check for a running `Natter`/`natter` process first (`SpeechChat`/`speechtest` before PR 8.2 renamed both, 2026-09-13); if one is up, say so rather than quoting a verdict. (This rule retires when the probes read per-session JSONL traces — see ADR 0006.)
 
 **Swift 6 language mode for every new `Natter*` module, warnings as errors; legacy targets stay in Swift 5 until their contents have migrated** (ADR 0004). Expected Swift 6 errors when moving code are real concurrency findings; never silence one with `nonisolated(unsafe)` or `@unchecked` without a comment and an entry in the budgeted list.
 

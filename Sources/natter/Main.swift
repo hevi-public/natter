@@ -39,27 +39,27 @@ struct SpeechTest {
 
     static func printUsage() {
         print("""
-        speechtest — playground for Apple speech APIs (TTS + STT)
+        natter — voice conversation with Claude, and a playground for Apple speech APIs
 
         USAGE:
-          speechtest voices [--lang en]
+          natter voices [--lang en]
               List available text-to-speech voices.
 
-          speechtest speak <text> [--engine kokoro|qwen|apple] [--voice <name>] [--out <file>]
+          natter speak <text> [--engine kokoro|qwen|apple] [--voice <name>] [--out <file>]
               Speak text aloud, or render it to an audio file with --out.
                 kokoro = Kokoro-82M on MLX (default); voices: af_heart, bf_emma (British), …
                 qwen   = Qwen3-TTS on MLX; voices: vivian, serena, …; --instruct for style
                 apple  = AVSpeechSynthesizer; also --rate 0.5, --pitch 1.0
 
-          speechtest transcribe <audio-file> [--api classic|modern] [--locale en-US]
+          natter transcribe <audio-file> [--api classic|modern] [--locale en-US]
               Transcribe an audio file.
                 classic = SFSpeechRecognizer (SFSpeechURLRecognitionRequest)
                 modern  = SpeechAnalyzer/SpeechTranscriber (macOS 26, default)
 
-          speechtest listen [--api classic|modern] [--locale en-US]
+          natter listen [--api classic|modern] [--locale en-US]
               Live microphone transcription. Press Return to stop.
 
-          speechtest chat [--engine kokoro|qwen|apple] [--voice <name>] [--locale en-US]
+          natter chat [--engine kokoro|qwen|apple] [--voice <name>] [--locale en-US]
                           [--mic open|ptt|toggle] [--barge-in full|speech|off]
               Voice conversation with Claude (via claude -p). Speak, pause, and
               Claude answers aloud; talk over it to interrupt. Return to quit.
@@ -67,17 +67,17 @@ struct SpeechTest {
               speech), speech (words only, noise can't), off (nothing does —
               the mic is paused while Claude speaks). `b` cycles it live.
 
-          speechtest narrate <tool> <input-json>
+          natter narrate <tool> <input-json>
               Print the approval line a tool-permission ask would be announced
               with — the deterministic one, and the on-device narrator's, so
               phrasing can be swept without driving a voice session.
 
         EXAMPLES:
-          speechtest speak "Hello from Apple speech synthesis"
-          speechtest narrate Bash '{"command":"sudo rm -rf ~/Library/Caches/x"}'
-          speechtest speak "Round trip test" --out /tmp/tts.caf
-          speechtest transcribe /tmp/tts.caf --api modern
-          speechtest listen --api classic
+          natter speak "Hello from Apple speech synthesis"
+          natter narrate Bash '{"command":"sudo rm -rf ~/Library/Caches/x"}'
+          natter speak "Round trip test" --out /tmp/tts.caf
+          natter transcribe /tmp/tts.caf --api modern
+          natter listen --api classic
         """)
     }
 }

@@ -84,7 +84,7 @@ extension ConversationConfigRecord {
 
 extension ChatStore {
     /// The production store: the conversations file `AppSupportLocator` names,
-    /// `SPEECHCHAT_CONVERSATIONS_FILE` included.
+    /// `NATTER_CONVERSATIONS_FILE` included.
     static func atDefaultLocation() -> ChatStore {
         ChatStore(fileURL: AppSupportLocator.fromProcessEnvironment().conversationsFile)
     }

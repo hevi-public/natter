@@ -737,7 +737,7 @@ final class AppModel: ObservableObject {
     /// existing conversation there died instantly ("exit status 1" a
     /// second after start, field report). When the user hasn't chosen a
     /// workspace, pin claude's cwd to the project root (walk up from the
-    /// executable, past dist/SpeechChat.app, to Package.swift), falling
+    /// executable, past dist/Natter.app, to Package.swift), falling
     /// back to the user's home. Applied to the ENGINE's config only —
     /// the stored per-chat snapshot still shows "no workspace chosen".
     static func withDefaultWorkspace(_ config: ChatConfig) -> ChatConfig {

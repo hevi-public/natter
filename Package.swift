@@ -17,8 +17,26 @@ func natterTarget(_ name: String, dependencies: [Target.Dependency] = []) -> Tar
 }
 
 let package = Package(
-    name: "speechtest",
+    name: "natter",
     platforms: [.macOS(.v26)],
+    // No `products:` on purpose, which is also why the target names ARE the
+    // binary names: `.build/<config>/natter`, `NatterApp`, `LayoutLoopProbe`.
+    //
+    // PR 8.2 first declared `.executable(name: "Natter", targets: ["NatterApp"])`
+    // beside `.executable(name: "natter", targets: ["natter"])`, per plan §3 item
+    // 8.2's "product `Natter`". That does not work on a Mac: the default APFS
+    // volume is case-INSENSITIVE, so `.build/debug/Natter` and
+    // `.build/debug/natter` are one file (verified 2026-09-13 — both paths
+    // reported inode 245045201, and the CLI, built second, had silently replaced
+    // the app binary). `make-app.sh` would then have copied the 5.7 MB CLI into
+    // `dist/Natter.app/Contents/MacOS/Natter` and the bundle would have launched
+    // a command-line tool with no window.
+    //
+    // The app does not need a SwiftPM product called `Natter` anyway: the name a
+    // user sees is the BUNDLE's — `dist/Natter.app`, `CFBundleExecutable`
+    // `Natter` — and `make-app.sh` has always renamed the binary as it copied it.
+    // So the capitalised name exists only inside the bundle, where nothing else
+    // shares its directory.
     targets: [
         // The composition layer, and the only place a server object and a client
         // object coexist (plan §1.2: "app: NatterApp, natter — the only places a
@@ -55,7 +73,9 @@ let package = Package(
                 .treatAllWarnings(as: .error),
             ]
         ),
-        // Command-line interface (speechtest voices/speak/transcribe/listen/chat).
+        // Command-line interface (natter voices/speak/transcribe/listen/chat);
+        // `speechtest` until PR 8.2 renamed it, with scripts/speechtest kept as a
+        // shim for one release.
         // NatterSpeech added in PR 4.1 (plan §3 Phase 4): ModernSTT.swift,
         // ClassicSTT.swift and TTS.swift call `makeTranscriber`,
         // `ensureMicrophoneAuthorization`, `bestFemaleVoice`, `renderToFile`
@@ -66,11 +86,25 @@ let package = Package(
         // NatterSupport for `CLIError`, NatterComposition for `VoiceSession` and
         // `ChatConfig`.
         .executableTarget(
-            name: "speechtest",
+            name: "natter",
             dependencies: [
                 "NatterComposition", "NatterProtocol", "NatterApprovals", "NatterSupport",
                 "NatterSpeech",
             ],
+            // The one target still on `legacyV5` after PR 8.2, and the only one
+            // whose rename did NOT come with the Swift 6 flip: under `.v6` this
+            // target produces three `SendingRisksDataRace` errors —
+            // `ClassicSTT.swift:86` (`SFSpeechRecognitionResult` out of the
+            // recognition callback), `ClassicSTT.swift:96` (the `Task.detached`
+            // closure that tears the mic tap down) and `Chat.swift:114` (the
+            // `BargeInMode` handed to the key handler) — plus a mutable
+            // `onFinish` on a `Sendable` `SpeakDelegate` (`TTS.swift:95`). Every
+            // one of them is a real finding in live AVFoundation/Speech callback
+            // code that cannot be exercised on a Mac with no audio, and none is
+            // fixable without either a `Mutex` box or an unsafe opt-out, which
+            // ADR 0004 budgets deliberately rather than by accident. So they stay
+            // visible as a v5 target rather than silenced — the owner decides
+            // whether the fix belongs in a PR of its own.
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ],
@@ -89,16 +123,17 @@ let package = Package(
         // 7.3), extracted so `LayoutLoopProbe` composes the SAME view instead of
         // hand-maintaining a mirrored copy that can drift from it silently. A
         // plain library target rather than a `Natter*` one: it is pure SwiftUI
-        // (no wire types, no ChatEngine), and it stays Swift 5/legacyV5 beside
-        // SpeechChatApp and LayoutLoopProbe rather than joining the Swift 6
-        // ratchet — an executable target cannot safely depend on ANOTHER
+        // (no wire types, no ChatEngine), which is also why PR 8.2 could take it
+        // off `legacyV5` for free — under `.v6` it produces no diagnostic at all.
+        // It keeps its name (nothing about it is product identity) and stays a
+        // separate target because an executable target cannot safely depend on ANOTHER
         // executable target (the `@main` in each would collide at link time),
-        // which is why this is its own target instead of SpeechChatApp
+        // which is why this is its own target instead of NatterApp
         // exporting the type to the probe directly.
         .target(
             name: "TranscriptViewKit",
             swiftSettings: [
-                .swiftLanguageMode(.v5)
+                .swiftLanguageMode(.v6)
             ]
         ),
         // Regression harness for issue #31 (runaway SwiftUI layout loop).
@@ -109,11 +144,14 @@ let package = Package(
         // pre-#32 shape, kept as a control) stays a probe-local, clearly-marked
         // copy, because the shared view has no reason ever to reproduce it. Run
         // via scripts/verify-layout-loop.sh.
+        // Swift 6 since PR 8.2, like `TranscriptViewKit`: the flip cost nothing
+        // (zero diagnostics), so the ratchet took it even though the rename did
+        // not touch this target's name.
         .executableTarget(
             name: "LayoutLoopProbe",
             dependencies: ["TranscriptViewKit"],
             swiftSettings: [
-                .swiftLanguageMode(.v5)
+                .swiftLanguageMode(.v6)
             ]
         ),
         // SwiftUI app (macOS) over the same core. NatterSpeech added in PR
@@ -131,14 +169,25 @@ let package = Package(
         // (`PermissionRuleStore`, `ApprovalResolved`), NatterAgent (`ChatTitler`)
         // and NatterComposition (`VoiceSession`, `ChatConfig`, `EngineFinalState`,
         // `InProcessComposition`).
+        //
+        // `SpeechChatApp` until PR 8.2, which renamed it and flipped it to Swift
+        // 6 in the same change — the rename is what forced the question, since
+        // `scripts/check-architecture.py`'s ratchet requires every target matching
+        // `Natter*` to be `.v6`, and the answer was free: zero errors. Warnings
+        // are NOT errors here, unlike every `Natter*` library: three remain, all
+        // in `EventLoopWaker.swift`'s watchdog thread (MainActor-isolated `NSApp`
+        // and `postEvent` reached from a `Thread` body), and that thread is
+        // issue #31/#32's medicine — fixing it means reasoning about what may
+        // run off the main actor mid-freeze, not adding an annotation. Left as
+        // warnings on purpose so the next person sees them.
         .executableTarget(
-            name: "SpeechChatApp",
+            name: "NatterApp",
             dependencies: [
                 "NatterComposition", "NatterProtocol", "NatterClient", "NatterApprovals",
                 "NatterAgent", "NatterSpeech", "NatterPersistence", "TranscriptViewKit",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v5)
+                .swiftLanguageMode(.v6)
             ],
             linkerSettings: [
                 .unsafeFlags([
@@ -200,7 +249,7 @@ let package = Package(
         natterTarget("NatterTestSupport", dependencies: shared + ["NatterAgent", "NatterSpeech", "NatterCues"]),
 
         // Characterization tests (plan Phase 0.1): pin today's pure functions
-        // in SpeechChatCore and SpeechChatApp before anything moves. The
+        // in SpeechChatCore and what is now NatterApp before anything moves. The
         // only test target allowed to depend on the legacy targets — see
         // "testExtra" in architecture/modules.json.
         // NatterSupport: TraceConfig path rules (PR 0.3); clock/tick seams (0.4).
@@ -311,7 +360,7 @@ let package = Package(
         // machine's #81 properties. NatterProtocol for `PermissionAsk` and
         // NatterAgent for `ClaudePermissionRequest` — the fixture rows are
         // `can_use_tool` input objects and the test builds the ask exactly as
-        // `speechtest narrate` does, so it reads them the same way (both listed
+        // `natter narrate` does, so it reads them the same way (both listed
         // in modules.json testExtra).
         .testTarget(
             name: "NatterApprovalsTests",
@@ -436,7 +485,7 @@ let package = Package(
         // `ScriptedHarness`, read through its recorder — the three approval channels
         // persisting a standing rule (5.2b), the spoken-answer authority rule (ADR
         // 0010 §3), a headless turn end to end, and `AppModel`'s half of the same.
-        // `SpeechChatApp` is still a dependency for the last of those, and remains
+        // `NatterApp` is still a dependency for the last of those, and remains
         // the one test target allowed to depend on an executable (modules.json
         // testExtra). `resources:` dropped in PR 5.1: narration-cases.json was the
         // only fixture this target had, and it moved to NatterApprovalsTests with
@@ -444,7 +493,7 @@ let package = Package(
         .testTarget(
             name: "NatterCompositionTests",
             dependencies: [
-                "NatterComposition", "SpeechChatApp", "NatterTestSupport",
+                "NatterComposition", "NatterApp", "NatterTestSupport",
                 "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals",
                 "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport",
             ],

@@ -13,19 +13,19 @@ struct TraceConfigTests {
         #expect(config.jsonlURL == nil)
     }
 
-    @Test("SPEECHCHAT_DEBUG_LOG moves the prose log; an empty value does not")
+    @Test("NATTER_DEBUG_LOG moves the prose log; an empty value does not")
     func legacyOverride() {
-        let moved = TraceConfig.fromEnvironment(["SPEECHCHAT_DEBUG_LOG": "/tmp/probe.log"])
+        let moved = TraceConfig.fromEnvironment(["NATTER_DEBUG_LOG": "/tmp/probe.log"])
         #expect(moved.legacyLogURL == URL(fileURLWithPath: "/tmp/probe.log"))
-        let empty = TraceConfig.fromEnvironment(["SPEECHCHAT_DEBUG_LOG": ""])
+        let empty = TraceConfig.fromEnvironment(["NATTER_DEBUG_LOG": ""])
         #expect(empty.legacyLogURL == TraceConfig.defaultLegacyLogURL)
     }
 
-    @Test("SPEECHCHAT_EVENT_LOG turns the JSONL sink on, and only then")
+    @Test("NATTER_EVENT_LOG turns the JSONL sink on, and only then")
     func jsonlOptIn() {
-        let on = TraceConfig.fromEnvironment(["SPEECHCHAT_EVENT_LOG": "/tmp/events.jsonl"])
+        let on = TraceConfig.fromEnvironment(["NATTER_EVENT_LOG": "/tmp/events.jsonl"])
         #expect(on.jsonlURL == URL(fileURLWithPath: "/tmp/events.jsonl"))
         #expect(on.legacyLogURL == TraceConfig.defaultLegacyLogURL)
-        #expect(TraceConfig.fromEnvironment(["SPEECHCHAT_EVENT_LOG": ""]).jsonlURL == nil)
+        #expect(TraceConfig.fromEnvironment(["NATTER_EVENT_LOG": ""]).jsonlURL == nil)
     }
 }

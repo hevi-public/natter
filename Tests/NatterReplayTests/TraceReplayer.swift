@@ -88,7 +88,7 @@ final class TraceReplayer {
     /// template announcement (the same choice `verify-narration.sh` makes for
     /// its template rows). Set once per process, before any engine is built.
     private static let narratorDisabled: Bool = {
-        setenv("SPEECHCHAT_NO_NARRATOR", "1", 1)
+        setenv("NATTER_NO_NARRATOR", "1", 1)
         return true
     }()
 

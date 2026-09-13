@@ -419,12 +419,12 @@ public actor VoiceSession {
 
     /// Open between commitStart and stopInternal. The prose sink is the old
     /// debug log, byte-identical (LegacyProseSink owns the path's rotation);
-    /// a JSONL sink is added when SPEECHCHAT_EVENT_LOG names a path. ADR 0006.
+    /// a JSONL sink is added when NATTER_EVENT_LOG names a path. ADR 0006.
     private var recorder: FlightRecorder?
     private let startedAt: Date
 
     private func openDebugLog() {
-        // Overridable (SPEECHCHAT_DEBUG_LOG, resolved in TraceConfig) so a
+        // Overridable (NATTER_DEBUG_LOG, resolved in TraceConfig) so a
         // probe can own its recorder outright. The shared default is written
         // by the GUI app AND every CLI session at once, and rotation DELETES
         // it — so a script trying to isolate its own run by byte offset gets

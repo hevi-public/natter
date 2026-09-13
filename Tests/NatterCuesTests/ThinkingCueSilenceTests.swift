@@ -11,7 +11,7 @@ import Testing
 ///
 /// Run unscaled on purpose — this contract is about the real numbers being
 /// right, which is also why the bash probe ran this half without
-/// `SPEECHCHAT_THINK_CUE_SCALE`. Unlike the probe it cannot report
+/// `NATTER_THINK_CUE_SCALE`. Unlike the probe it cannot report
 /// INCONCLUSIVE: the reply's arrival is a fact the test sets, not agent latency.
 @Suite("Thinking cue silence")
 struct ThinkingCueSilenceTests {

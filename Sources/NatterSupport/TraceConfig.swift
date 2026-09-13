@@ -7,9 +7,11 @@ import Foundation
 ///
 /// Rules mirror what `ChatEngine.openDebugLog` did before PR 0.3 (verified
 /// against ChatEngine.swift:696–724 at commit 856405a, 2026-09-12):
-///   - the prose log is always on: `SPEECHCHAT_DEBUG_LOG` when set and
+///   - the prose log is always on: `NATTER_DEBUG_LOG` when set and
 ///     non-empty, else `~/Library/Application Support/SpeechChat/engine-debug.log`;
-///   - the JSONL event log is on only when `SPEECHCHAT_EVENT_LOG` names a path.
+///   - the JSONL event log is on only when `NATTER_EVENT_LOG` names a path.
+/// Both keys were `SPEECHCHAT_*` until PR 8.2 and are still honoured under that
+/// spelling for one release, through `ProcessEnvironment.renamed(_:in:)`.
 /// Directory creation and the 2 MB rotation are the sinks' business, not this
 /// type's: it only decides paths.
 public struct TraceConfig: Sendable, Equatable {
@@ -23,8 +25,8 @@ public struct TraceConfig: Sendable, Equatable {
         self.jsonlURL = jsonlURL
     }
 
-    public static let legacyLogOverrideKey = "SPEECHCHAT_DEBUG_LOG"
-    public static let jsonlKey = "SPEECHCHAT_EVENT_LOG"
+    public static let legacyLogOverrideKey = ProcessEnvironment.keyPrefix + "DEBUG_LOG"
+    public static let jsonlKey = ProcessEnvironment.keyPrefix + "EVENT_LOG"
 
     /// The default prose log: shared by the GUI app and every CLI session,
     /// which is why the verify scripts override it (ADR 0006).
@@ -38,14 +40,17 @@ public struct TraceConfig: Sendable, Equatable {
 
     /// Pure: takes the environment as a dictionary so tests need no process state.
     public static func fromEnvironment(_ env: [String: String]) -> TraceConfig {
+        // `renamed` so the pre-8.2 `SPEECHCHAT_*` spelling still works for one
+        // release; the "set and non-empty" rule stays here, where it always was.
         let legacy: URL
-        if let override = env[legacyLogOverrideKey], !override.isEmpty {
+        if let override = ProcessEnvironment.renamed(legacyLogOverrideKey, in: env),
+           !override.isEmpty {
             legacy = URL(fileURLWithPath: override)
         } else {
             legacy = defaultLegacyLogURL
         }
         var jsonl: URL?
-        if let path = env[jsonlKey], !path.isEmpty {
+        if let path = ProcessEnvironment.renamed(jsonlKey, in: env), !path.isEmpty {
             jsonl = URL(fileURLWithPath: path)
         }
         return TraceConfig(legacyLogURL: legacy, jsonlURL: jsonl)

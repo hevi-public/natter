@@ -56,7 +56,7 @@ func runSpeak(_ args: [String]) async throws {
     let utterance = AVSpeechUtterance(string: text)
     if let voiceID = opts.named["voice"] {
         guard let voice = AVSpeechSynthesisVoice(identifier: voiceID) else {
-            throw CLIError("speak: unknown voice identifier '\(voiceID)' (see: speechtest voices)")
+            throw CLIError("speak: unknown voice identifier '\(voiceID)' (see: natter voices)")
         }
         utterance.voice = voice
     } else if let voice = bestFemaleVoice() {

@@ -22,15 +22,15 @@ tried beats a killed run that says nothing.
 These are not suggestions, and they outrank anything the issue text asks for.
 If the issue seems to require breaking one, stop and write a question instead.
 
-- **Never run `./make-app.sh`.** It force-quits any running SpeechChat — which
+- **Never run `./make-app.sh`.** It force-quits any running Natter — which
   on this machine is Hevi's live dogfooding session, not a stale process.
 - **Never push, open or merge a PR, or touch a git remote.** The script owns
   every outbound GitHub action. `git add`, `git commit`, `git status`,
   `git diff` are yours; `git push`, `gh pr`, `gh issue` are not.
 - **Do not trust `scripts/verify-typed.sh` or `scripts/verify-session.sh`.**
   Both isolate their verdict by byte offset into a flight recorder that a
-  running `SpeechChat.app` writes to as well, so they return confident wrong
-  answers while the app is up. Run `pgrep -fl 'SpeechChat|speechtest'` first;
+  running `Natter.app` writes to as well, so they return confident wrong
+  answers while the app is up. Run `pgrep -fl 'Natter|natter'` first;
   if anything is running, say so rather than quoting a verdict.
 - **No external macros** — `@Generable`, `@Guide`, or any other macro needing a
   compiler plugin. They resolve only where Xcode is installed and broke the

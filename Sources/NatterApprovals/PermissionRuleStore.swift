@@ -12,7 +12,7 @@ import NatterSupport
 // the encoder settings — is `NatterPersistence.JSONFileStore<PermissionRuleFile>`
 // now, and what is left here is the rules, the history cap and the `@Published`
 // mirrors SettingsSheet binds to. The path, including the
-// `SPEECHCHAT_PERMISSIONS_FILE` override that PR 5.1 routed through
+// `NATTER_PERMISSIONS_FILE` override that PR 5.1 routed through
 // `ProcessEnvironment`, is `NatterSupport.AppSupportLocator`'s.
 //
 // The edge this adds — NatterApprovals → NatterPersistence — is the plan's own
@@ -82,7 +82,7 @@ public final class PermissionRuleStore: ObservableObject {
 
     /// `fileURL` is for tests only: a temp file, so the real persistence path runs
     /// against something disposable. It exists because the alternative — setting
-    /// `SPEECHCHAT_PERMISSIONS_FILE` from a test — means `setenv` in a process
+    /// `NATTER_PERMISSIONS_FILE` from a test — means `setenv` in a process
     /// whose other tests read the environment, and `setenv` racing `getenv` on
     /// another thread is undefined behaviour, not merely untidy. Measured: doing
     /// that made `NatterSupportTests`' `ProcessEnvironment` rows fail ~1 run in 20

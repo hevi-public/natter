@@ -84,7 +84,7 @@ public final class VoiceClient {
         }
     }
 
-    /// Probe seam, in the same spirit as `SPEECHCHAT_NO_NARRATOR`: one factor
+    /// Probe seam, in the same spirit as `NATTER_NO_NARRATOR`: one factor
     /// scaling every thinking-cue duration in `CueTimings` (see `scaled(by:)`
     /// there for which ones, and why the rest are left alone), so a script can
     /// compress the whole ladder and still be testing its shape.

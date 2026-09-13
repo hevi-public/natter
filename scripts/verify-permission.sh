@@ -22,22 +22,22 @@
 # (with voice processing on, the engine's AEC cancels the `say` output and the
 # mic hears nothing), and needs audible speakers.
 #
-# Usage: scripts/verify-permission.sh [answer] [extra speechtest args...]
+# Usage: scripts/verify-permission.sh [answer] [extra natter args...]
 #          answer: y (allow once, default) | a (always) | n (deny) | voice
 #
-# SPEECHCHAT_HOLD=<seconds> sits on the prompt before answering, which is the
+# NATTER_HOLD=<seconds> sits on the prompt before answering, which is the
 # only way to see the "waiting for your approval" cue — an instant answer
 # never reaches it. The slice then carries `perm hold cue n` lines (the last
 # one marked "window closed"), so the lead-in (~1.5s), the spacing (~2.5s),
 # the "never over the announcement" rule and the 2-minute window are all
 # checkable from the trace rather than by ear:
-#   SPEECHCHAT_HOLD=30 scripts/verify-permission.sh y
+#   NATTER_HOLD=30 scripts/verify-permission.sh y
 #
-# SPEECHCHAT_NO_NARRATOR=1 makes the approval line skip the on-device
+# NATTER_NO_NARRATOR=1 makes the approval line skip the on-device
 # paraphrase, which is what every Mac without Apple Intelligence gets. The
 # slice then carries `perm narrate template` instead of `perm narrate model`,
 # so the fallback is checkable on a machine that HAS the model:
-#   SPEECHCHAT_NO_NARRATOR=1 SPEECHCHAT_HOLD=10 scripts/verify-permission.sh y
+#   NATTER_NO_NARRATOR=1 NATTER_HOLD=10 scripts/verify-permission.sh y
 # Exit:  0 = the ask/answer round trip was observed; 1 = otherwise.
 
 set -uo pipefail
@@ -46,17 +46,17 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # Own the recorder outright: the default one is shared with the running GUI
 # app and every other CLI session, and it DELETES itself past ~2MB — byte-offset
 # isolation silently returns a foreign or truncated slice when either happens.
-export SPEECHCHAT_DEBUG_LOG=$(mktemp -t speechchat-enginelog).log
-LOG="$SPEECHCHAT_DEBUG_LOG"
+export NATTER_DEBUG_LOG=$(mktemp -t natter-enginelog).log
+LOG="$NATTER_DEBUG_LOG"
 ANSWER=${1:-y}
 shift || true
 # A WRITE, deliberately: read-only shell commands (echo, ls) are auto-approved
 # by the CLI's own safety classifier and never reach the approval flow.
-MSG=${SPEECHCHAT_PROBE_MSG:-"Use the Bash tool to run exactly: touch permission-probe.tmp"}
-OUT=$(mktemp -t speechchat-perm)
+MSG=${NATTER_PROBE_MSG:-"Use the Bash tool to run exactly: touch permission-probe.tmp"}
+OUT=$(mktemp -t natter-perm)
 
 cd "$ROOT" || exit 1
-[ -x .build/debug/speechtest ] || { echo "FAIL: run swift build first"; exit 1; }
+[ -x .build/debug/natter ] || { echo "FAIL: run swift build first"; exit 1; }
 
 MODE=typed
 case "$ANSWER" in
@@ -70,19 +70,19 @@ case "$ANSWER" in
     ;;
   *) echo "FAIL: answer must be y, a, n or voice"; exit 1 ;;
 esac
-export SPEECHCHAT_ANSWER_MODE="$MODE"
+export NATTER_ANSWER_MODE="$MODE"
 
-# Voice mode needs the microphone. A running SpeechChat session holds the
+# Voice mode needs the microphone. A running Natter session holds the
 # input device, and this probe then records total silence and reports a
 # confusing "decision recorded MISSING" instead of the real cause.
-if [ "$MODE" = voice ] && pgrep -f "SpeechChat.app/Contents/MacOS/SpeechChat" > /dev/null; then
-  echo "FAIL: SpeechChat is running and holds the microphone — quit it, or use 'y' instead."
+if [ "$MODE" = voice ] && pgrep -f "(Natter|SpeechChat)\.app/Contents/MacOS/" > /dev/null; then
+  echo "FAIL: the app is running and holds the microphone — quit it, or use 'y' instead."
   exit 1
 fi
 
 # Never touch the user's real rules.
-export SPEECHCHAT_PERMISSIONS_FILE=$(mktemp -t speechchat-perms).json
-rm -f "$SPEECHCHAT_PERMISSIONS_FILE"
+export NATTER_PERMISSIONS_FILE=$(mktemp -t natter-perms).json
+rm -f "$NATTER_PERMISSIONS_FILE"
 
 rm -f permission-probe.tmp
 BEFORE=0
@@ -92,13 +92,13 @@ echo "=== permission run: answer '$ANSWER' ==="
 # Exported, not inline: the always-allow check runs the driver a SECOND time
 # and needs the same message (an inline prefix reached only the first call,
 # and the second session quit on the resulting empty line).
-export SPEECHCHAT_PROBE_MSG="$MSG"
-export SPEECHCHAT_PROBE_ANSWER="$ANSWER"
+export NATTER_PROBE_MSG="$MSG"
+export NATTER_PROBE_ANSWER="$ANSWER"
 python3 "$ROOT/scripts/permission_driver.py" "$@" > "$OUT" 2>&1
 RC=$?
 
 sleep 1
-SLICE=$(mktemp -t speechchat-permslice)
+SLICE=$(mktemp -t natter-permslice)
 AFTER=$(wc -c < "$LOG" | tr -d ' ')
 # The recorder DELETES itself past ~2MB on engine start (see openDebugLog).
 # When that happens mid-run the byte offset points past the new, smaller file
@@ -153,17 +153,17 @@ done
 # "Always allow" only means anything if the NEXT session honors it.
 if [ "$ANSWER" = "a" ]; then
   echo
-  if grep -q '"'"$(printf 'Bash')"'"' "$SPEECHCHAT_PERMISSIONS_FILE" 2>/dev/null; then
+  if grep -q '"'"$(printf 'Bash')"'"' "$NATTER_PERMISSIONS_FILE" 2>/dev/null; then
     echo "rule persisted           ok"
   else
     echo "rule persisted           MISSING"; V=1
   fi
   echo "=== second session: the same tool must not prompt ==="
   BEFORE2=$(wc -c < "$LOG" | tr -d ' ')
-  SPEECHCHAT_EXPECT_ASK=0 SPEECHCHAT_SETTLE=30 \
+  NATTER_EXPECT_ASK=0 NATTER_SETTLE=30 \
     python3 "$ROOT/scripts/permission_driver.py" "$@" > "$OUT.2" 2>&1
   sleep 1
-  SLICE2=$(mktemp -t speechchat-permslice2)
+  SLICE2=$(mktemp -t natter-permslice2)
   tail -c +$((BEFORE2 + 1)) "$LOG" > "$SLICE2"
   grep -E 'perm |clde tool|SEND ' "$SLICE2"
   if grep -q 'perm auto-allow' "$SLICE2"; then
@@ -182,5 +182,5 @@ if [ "$ANSWER" = "a" ]; then
 fi
 
 [ "$V" -eq 0 ] && echo "PERMISSION LOOP OK" || echo "PERMISSION LOOP INCOMPLETE"
-echo "(stdout: $OUT   slice: $SLICE   rules: $SPEECHCHAT_PERMISSIONS_FILE)"
+echo "(stdout: $OUT   slice: $SLICE   rules: $NATTER_PERMISSIONS_FILE)"
 exit $V

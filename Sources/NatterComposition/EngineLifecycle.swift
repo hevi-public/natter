@@ -10,7 +10,7 @@ import NatterClient
 // and keeps the app free of glue.
 //
 // The `public typealias EngineLifecycleCoordinator` that was here is gone: PR 7.1 kept
-// the app naming the coordinator through the façade to avoid "a `SpeechChatApp →
+// the app naming the coordinator through the façade to avoid "a `NatterApp` (then `SpeechChatApp`) →
 // NatterClient` edge added for one type that 8.1 deletes again", and 8.1 is here — the
 // app has that edge now, for `ClientViewState` and `ConversationViewModel` too.
 //

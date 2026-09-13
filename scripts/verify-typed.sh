@@ -10,7 +10,7 @@
 # The flight recorder is shared with the bundled app, so this isolates its own
 # slice by byte offset rather than reading the whole file.
 #
-# Usage: scripts/verify-typed.sh [--headless] [wait-seconds] [extra speechtest args...]
+# Usage: scripts/verify-typed.sh [--headless] [wait-seconds] [extra natter args...]
 #        --headless runs the engine over null audio/STT/TTS backends (a Mac
 #        with no microphone or speakers; PR 0.6) — same greps, same verdict.
 # Exit:  0 = every stage observed and no stalls; 1 = otherwise.
@@ -21,30 +21,30 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # Own the recorder outright: the default one is shared with the running GUI
 # app and every other CLI session, and it DELETES itself past ~2MB — byte-offset
 # isolation silently returns a foreign or truncated slice when either happens.
-export SPEECHCHAT_DEBUG_LOG=$(mktemp -t speechchat-enginelog).log
-LOG="$SPEECHCHAT_DEBUG_LOG"
+export NATTER_DEBUG_LOG=$(mktemp -t natter-enginelog).log
+LOG="$NATTER_DEBUG_LOG"
 HEADLESS=""
 if [ "${1:-}" = "--headless" ]; then HEADLESS="--headless"; shift; fi
 WAIT=${1:-35}
 shift || true
-MSG=${SPEECHCHAT_PROBE_MSG:-"What is the capital of France? Answer in one short sentence."}
-OUT=$(mktemp -t speechchat-typed)
+MSG=${NATTER_PROBE_MSG:-"What is the capital of France? Answer in one short sentence."}
+OUT=$(mktemp -t natter-typed)
 
 cd "$ROOT" || exit 1
-[ -x .build/debug/speechtest ] || { echo "FAIL: run swift build first"; exit 1; }
+[ -x .build/debug/natter ] || { echo "FAIL: run swift build first"; exit 1; }
 
 BEFORE=0
 [ -f "$LOG" ] && BEFORE=$(wc -c < "$LOG" | tr -d ' ')
 
-echo "=== typed-loop run: speechtest chat $* $HEADLESS (message at t+5s, quit at t+$((WAIT + 5))s) ==="
+echo "=== typed-loop run: natter chat $* $HEADLESS (message at t+5s, quit at t+$((WAIT + 5))s) ==="
 # $HEADLESS goes last: the CLI's option parser takes the next argument as a
 # flag's value, so it must not precede the caller's own args.
 ( { sleep 5; printf '%s\n' "$MSG"; sleep "$WAIT"; printf '\n'; } \
-    | ./.build/debug/speechtest chat "$@" $HEADLESS > "$OUT" 2>&1 )
+    | ./.build/debug/natter chat "$@" $HEADLESS > "$OUT" 2>&1 )
 RC=$?
 
 sleep 1
-SLICE=$(mktemp -t speechchat-typedslice)
+SLICE=$(mktemp -t natter-typedslice)
 AFTER=$(wc -c < "$LOG" | tr -d ' ')
 # The recorder DELETES itself past ~2MB on engine start (see openDebugLog).
 # When that happens mid-run the byte offset points past the new, smaller file

@@ -34,7 +34,7 @@ final class StemControl {
 
         let info = MPNowPlayingInfoCenter.default()
         info.nowPlayingInfo = [
-            MPMediaItemPropertyTitle: "SpeechChat — stem press toggles the mic",
+            MPMediaItemPropertyTitle: "Natter — stem press toggles the mic",
             MPNowPlayingInfoPropertyPlaybackRate: 1.0,
         ]
         info.playbackState = .playing

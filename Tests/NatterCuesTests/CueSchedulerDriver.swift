@@ -5,7 +5,7 @@ import NatterSupport
 // The engine's 0.25 s tick spine, turned by hand.
 //
 // `scripts/verify-thinking.sh` had to ask a live agent for a long think, run it
-// under SPEECHCHAT_THINK_CUE_SCALE=0.1 to make the 45 s escalation reachable,
+// under NATTER_THINK_CUE_SCALE=0.1 to make the 45 s escalation reachable,
 // and then do awk arithmetic over prose timestamps — and still reported
 // INCONCLUSIVE whenever the agent happened to be fast. These helpers replace
 // all of that: a `ManualClock` plus a pure scheduler means the ladder is exact

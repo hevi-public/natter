@@ -1,7 +1,7 @@
 import Foundation
 import NatterAgent
 import Testing
-@testable import SpeechChatApp
+@testable import NatterApp
 import NatterApprovals
 @testable import NatterComposition
 import NatterProtocol

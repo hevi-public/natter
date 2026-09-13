@@ -12,7 +12,7 @@ import NatterSupport
 ///
 /// `.live` is today's construction, byte-for-byte in what it logs; `.headless` runs
 /// the whole pipeline on a Mac with no microphone and no speakers
-/// (`speechtest chat --headless`).
+/// (`natter chat --headless`).
 ///
 /// It was `PipelineBackends` in the legacy target until PR 8.1, which split the one
 /// struct along the seam §1.2 draws: these three are client-side factories and

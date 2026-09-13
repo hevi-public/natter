@@ -303,7 +303,7 @@ struct ConversationCodableTests {
             .appendingPathComponent("ChatStoreTests-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = ChatStore(fileURL: directory.appendingPathComponent("conversations.json"))
-        // The property SPEECHCHAT_CONVERSATIONS_FILE exists for: conversation
+        // The property NATTER_CONVERSATIONS_FILE exists for: conversation
         // persistence is exercised end to end without going near ~/Library.
         #expect(store.load().isEmpty)
         store.saveNow([Self.sample()])

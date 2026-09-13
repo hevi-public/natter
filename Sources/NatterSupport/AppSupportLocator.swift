@@ -31,13 +31,13 @@ public struct AppSupportLocator: Sendable, Equatable {
     /// now conversation persistence was the one store with no override, so the
     /// only way to exercise it was against the user's own chat history — which
     /// means it was never exercised by a test at all.
-    public static let conversationsFileKey = "SPEECHCHAT_CONVERSATIONS_FILE"
+    public static let conversationsFileKey = ProcessEnvironment.keyPrefix + "CONVERSATIONS_FILE"
     /// Where `preferences.json` may be redirected to (PR 6.x, `PreferencesStore`).
-    public static let preferencesFileKey = "SPEECHCHAT_PREFERENCES_FILE"
+    public static let preferencesFileKey = ProcessEnvironment.keyPrefix + "PREFERENCES_FILE"
     /// Where `tool-permissions.json` may be redirected to — the key
     /// `scripts/verify-permission.sh` sets so a probe answers real approval
     /// prompts without rewriting the user's standing rules.
-    public static let permissionRulesFileKey = "SPEECHCHAT_PERMISSIONS_FILE"
+    public static let permissionRulesFileKey = ProcessEnvironment.keyPrefix + "PERMISSIONS_FILE"
 
     /// The directory every unredirected file lives in.
     public let directory: URL
@@ -83,7 +83,7 @@ public struct AppSupportLocator: Sendable, Equatable {
     }
 
     /// The prose flight-recorder log's DEFAULT location. Its own override
-    /// (`SPEECHCHAT_DEBUG_LOG`) stays with `TraceConfig`, which owns the rest of
+    /// (`NATTER_DEBUG_LOG`) stays with `TraceConfig`, which owns the rest of
     /// the tracing rules; what moved here is only the path this type is the
     /// owner of.
     public var legacyTraceLogFile: URL {
@@ -100,8 +100,11 @@ public struct AppSupportLocator: Sendable, Equatable {
     /// An override wins when it is set AND non-empty: an empty override is not a
     /// path, and treating it as one wrote to "" (the rule `PreferencesStore` and
     /// `PermissionRuleStore` each carried separately).
+    ///
+    /// Read through `ProcessEnvironment.renamed(_:in:)` since PR 8.2, so the
+    /// pre-rename `SPEECHCHAT_*` spelling of each key still works for one release.
     private func resolve(_ key: String, defaultName: String) -> URL {
-        if let value = overrides[key], !value.isEmpty {
+        if let value = ProcessEnvironment.renamed(key, in: overrides), !value.isEmpty {
             return URL(fileURLWithPath: value)
         }
         return directory.appendingPathComponent(defaultName)

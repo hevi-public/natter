@@ -13,7 +13,7 @@ import Testing
 /// probe could not tell you had gone wrong.
 ///
 /// Each test gets its own temp file through `PermissionRuleStore(fileURL:)`. The
-/// first draft of this suite set `SPEECHCHAT_PERMISSIONS_FILE` instead, since
+/// first draft of this suite set `NATTER_PERMISSIONS_FILE` instead, since
 /// that is the only path seam the store had; that is why the initialiser
 /// parameter now exists. `setenv` in a process whose other tests read the
 /// environment is undefined behaviour, not untidiness — it made

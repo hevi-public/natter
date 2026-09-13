@@ -1,7 +1,7 @@
 import Foundation
 import NatterProtocol
 
-// Moved here from `SpeechChatApp/ChatStore.swift` in PR 7.4b (plan §1.4, row
+// Moved here from `NatterApp/ChatStore.swift` (`SpeechChatApp/` until PR 8.2) in PR 7.4b (plan §1.4, row
 // "`ChatStore`/`ConversationConfigSnapshot` → `ConversationStore`"). It could not
 // move before the config split: the record's config half was
 // `ConversationConfigSnapshot`, whose `makeConfig()` returned a
@@ -11,7 +11,7 @@ import NatterProtocol
 // record is built from NatterProtocol types and primitives, which is what §1.1
 // asked for.
 //
-// What stayed in SpeechChatApp: the mapping between a record and a `ChatConfig`
+// What stayed in NatterApp: the mapping between a record and a `ChatConfig`
 // (`ConversationRecordBridge.swift`), because it needs `ModelCatalog` — the app's
 // own list of model tiers — and `TTSEngine`. That mapping is where it already was.
 //
@@ -141,7 +141,7 @@ public struct Conversation: Identifiable, Codable, Equatable, Sendable {
 /// A thin wrapper over `JSONFileStore` since PR 7.4a: the debounce, the atomic
 /// write, the pinned encoder settings and the tolerate-a-missing-or-corrupt-file
 /// policy are that type's, and the file's location — including the
-/// `SPEECHCHAT_CONVERSATIONS_FILE` override, new in 7.4a — is
+/// `NATTER_CONVERSATIONS_FILE` override, new in 7.4a — is
 /// `NatterSupport.AppSupportLocator`'s.
 @MainActor
 public final class ChatStore {

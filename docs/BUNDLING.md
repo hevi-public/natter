@@ -1,20 +1,29 @@
-# SpeechChat as a .app bundle
+# Natter as a .app bundle
 
 Why, how, and the sharp edges — including everything learned solving the
 freeze that forced this. No Xcode project and **no paid Apple developer
 licence** are involved at any step.
 
+Renamed by PR 8.2 (2026-09-13): the bundle is `dist/Natter.app`, its binary and
+`CFBundleExecutable` are `Natter`, the bundle id is `local.natter.app` and the
+keychain identity is `Natter Dev`. **A bundle id is a TCC identity**, so the
+first launch of the renamed app asks for the microphone, speech recognition and
+the Files & Folders permissions again — once. The grants made against
+`local.speechtest.app` are not transferable and the old entries stay in System
+Settings until removed by hand. `$SPEECHCHAT_SIGN_ID` and the `SpeechChat Dev`
+certificate are still honoured for one release (below).
+
 ## Build & run
 
 ```sh
-./make-app.sh              # debug build → dist/SpeechChat.app
+./make-app.sh              # debug build → dist/Natter.app
 ./make-app.sh -c release   # release build
-open dist/SpeechChat.app
+open dist/Natter.app
 ```
 
 The bundle **belongs at `dist/` inside the project**: the app finds the
 Python venv (`.venv/`) and `Resources/` by walking up five directories
-from its own binary, and `dist/SpeechChat.app/Contents/MacOS/` is exactly
+from its own binary, and `dist/Natter.app/Contents/MacOS/` is exactly
 within reach of that walk. `tts_worker.py` also rides inside the bundle at
 `Contents/Resources/`, which the same walk resolves.
 
@@ -33,7 +42,7 @@ Three things extend that search, all for the venv only:
 - **The app-managed venv** at `~/Library/Application Support/SpeechChat/venv`,
   searched last. This is the one a delivered bundle uses, and the only one
   the app ever writes to — see [Provisioning the venv](#provisioning-the-venv).
-- **`SPEECHCHAT_VENV`.** Set it to a venv directory (the one containing
+- **`NATTER_VENV`** (`SPEECHCHAT_VENV` for one release). Set it to a venv directory (the one containing
   `bin/python`) and the search is skipped. A value with no executable
   `bin/python` is an error, not a silent fall-through to the walk.
 
@@ -44,7 +53,7 @@ First launch of the bundle will prompt for microphone (and speech
 recognition) access again — the bundle is a new identity to TCC. Expected,
 one-time (see signing, below, for the "per rebuild" caveat).
 
-`swift run SpeechChatApp` still works for quick dev checks — the
+`swift run NatterApp` still works for quick dev checks — the
 `EventLoopWaker` workaround (below) arms itself automatically there and
 no-ops inside the bundle.
 
@@ -85,7 +94,7 @@ Sharp edges the implementation exists to handle:
   For the same reason readiness is an import check (`find_spec`), not a
   file-exists check.
 - **Only the managed venv is written to.** A checkout's `.venv` or a
-  `SPEECHCHAT_VENV` that is missing packages produces a message with the
+  `NATTER_VENV` that is missing packages produces a message with the
   command to run, never a silent mutation of someone else's environment.
 
 ### The alternative: shipping the venv inside the bundle
@@ -156,15 +165,19 @@ worthwhile anyway: stable TCC identity, sane activation, a real app.
 
 The script signs the bundle automatically, choosing in order:
 
-1. `$SPEECHCHAT_SIGN_ID` if set;
-2. a keychain identity named **"SpeechChat Dev"** if one exists;
-3. ad-hoc (`codesign --sign -`) as fallback.
+1. `$NATTER_SIGN_ID` if set, else `$SPEECHCHAT_SIGN_ID` (honoured one release);
+2. a keychain identity named **"Natter Dev"** if one exists;
+3. a keychain identity named **"SpeechChat Dev"** if one exists — the pre-8.2
+   name, kept one release and announced when used. Not for convenience: the
+   alternative is step 4, and an ad-hoc signature is re-made on every build, so
+   every build would cost a fresh round of permission prompts;
+4. ad-hoc (`codesign --sign -`) as fallback.
 
 **TCC re-prompts**: mic permission is keyed to the code signature, and an
 ad-hoc signature changes on every rebuild — so macOS may re-ask for
 microphone access after rebuilds. Fixable without Apple by creating a free
 self-signed signing certificate: Keychain Access → Certificate Assistant →
-Create a Certificate → name it `SpeechChat Dev`, certificate type **Code
+Create a Certificate → name it `Natter Dev`, certificate type **Code
 Signing**. The script picks it up by name automatically and the signature
 (and TCC grant) then stays stable across rebuilds.
 
@@ -181,11 +194,11 @@ Developed and verified on a personal laptop; a managed company laptop is
 - **MDM policy** can restrict unsigned/ad-hoc apps or gate microphone
   access via PPPC (Privacy Preferences Policy Control) profiles.
 - First checks on such a machine: does the *unbundled* binary
-  (`swift run SpeechChatApp`) run and get a mic prompt at all? If yes, the
+  (`swift run NatterApp`) run and get a mic prompt at all? If yes, the
   bundle almost certainly works too (same trust level, better identity).
   If the mic prompt never appears or is denied without a prompt, it's an
   MDM profile — talk to IT; nothing in this repo can override it.
-- A self-signed "SpeechChat Dev" identity (above) is still fine on managed
+- A self-signed "Natter Dev" identity (above) is still fine on managed
   machines unless policy explicitly requires notarized/Developer-ID apps.
 - The Python venv, MLX models (downloaded to `~/.cache/huggingface`), and
   the `claude` CLI must all exist on that machine too — the app is

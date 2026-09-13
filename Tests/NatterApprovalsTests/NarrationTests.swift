@@ -10,7 +10,7 @@ struct NarrationCase: Sendable, CustomTestStringConvertible {
     let label: String
     let tool: String
     /// The tool's raw input object, re-serialised so the case stays Sendable;
-    /// the test parses it back exactly as `speechtest narrate` parses argv.
+    /// the test parses it back exactly as `natter narrate` parses argv.
     let inputJSON: String
     let want: [String]
     let avoid: [String]
@@ -40,7 +40,7 @@ struct NarrationCase: Sendable, CustomTestStringConvertible {
 }
 
 /// Builds the ask exactly the way `ApprovalNarrationPreview.run` (and so
-/// `speechtest narrate`) does, minus the narrator: the template layer only.
+/// `natter narrate`) does, minus the narrator: the template layer only.
 func makeAsk(tool: String, inputJSON: String) throws -> PermissionAsk {
     let input = try #require(
         try JSONSerialization.jsonObject(with: Data(inputJSON.utf8)) as? [String: Any])

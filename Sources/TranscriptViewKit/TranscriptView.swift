@@ -4,7 +4,7 @@ import SwiftUI
 // jump-to-bottom overlay (plan §3 PR 7.3).
 //
 // Generic over the row model so this one view can be shared between
-// SpeechChatApp's `ChatView` (rows are `ChatTurn`) and `LayoutLoopProbe`
+// NatterApp's `ChatView` (rows are `ChatTurn`) and `LayoutLoopProbe`
 // (issue #31's regression harness, rows are its own synthetic `Turn`) instead
 // of the harness keeping a hand-maintained, drift-prone copy of the whole
 // modifier stack. Everything below is moved verbatim from `ChatView.swift`

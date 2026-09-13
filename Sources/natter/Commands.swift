@@ -35,7 +35,7 @@ func runListen(_ args: [String]) async throws {
     }
 }
 
-/// `speechtest narrate <tool> <input-json>` — what a tool-permission ask
+/// `natter narrate <tool> <input-json>` — what a tool-permission ask
 /// would be announced as, both layers shown. See ApprovalNarrationPreview.
 func runNarrate(_ args: [String]) async throws {
     let opts = Options(args)

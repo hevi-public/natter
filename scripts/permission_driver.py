@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drives `speechtest chat` through one approval round trip.
+"""Drives `natter chat` through one approval round trip.
 
 Fixed sleeps race the prompt (the ask can take 20s to arrive, or 3s), so this
 watches stdout instead: send the message, wait for the `[approval]` line,
@@ -12,27 +12,45 @@ import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MESSAGE = os.environ.get("SPEECHCHAT_PROBE_MSG", "")
-ANSWER = os.environ.get("SPEECHCHAT_PROBE_ANSWER", "y")
-ASK_TIMEOUT = float(os.environ.get("SPEECHCHAT_ASK_TIMEOUT", "60"))
-SETTLE = float(os.environ.get("SPEECHCHAT_SETTLE", "25"))
+
+
+def env(key, default):
+    """`NATTER_<key>`, falling back to the pre-8.2 `SPEECHCHAT_<key>` spelling.
+
+    The shell twin of `NatterSupport.ProcessEnvironment.renamed(_:in:)`, with the
+    same rule and for the same reason: PR 8.2 renamed every variable this project
+    owns, and the old spelling keeps working for one release (ADR 0004) so a
+    hand-typed `SPEECHCHAT_HOLD=30 scripts/verify-permission.sh y` does not
+    silently do nothing. Presence, not non-emptiness, so `NATTER_X=` can switch
+    off a stale `SPEECHCHAT_X`.
+    """
+    value = os.environ.get("NATTER_" + key)
+    if value is None:
+        value = os.environ.get("SPEECHCHAT_" + key)
+    return default if value is None else value
+
+
+MESSAGE = env("PROBE_MSG", "")
+ANSWER = env("PROBE_ANSWER", "y")
+ASK_TIMEOUT = float(env("ASK_TIMEOUT", "60"))
+SETTLE = float(env("SETTLE", "25"))
 # "0" = this run must NOT be prompted (the second half of the always-allow
 # check): send the message, let it settle, quit.
-EXPECT_ASK = os.environ.get("SPEECHCHAT_EXPECT_ASK", "1") != "0"
+EXPECT_ASK = env("EXPECT_ASK", "1") != "0"
 # "voice" answers by SPEAKING through the speakers instead of typing, so the
 # whole mic -> STT -> approval path is exercised. Needs --aec off: with voice
 # processing on, the engine's own AEC cancels the `say` output and the mic
 # hears nothing at all (verified).
-ANSWER_MODE = os.environ.get("SPEECHCHAT_ANSWER_MODE", "typed")
+ANSWER_MODE = env("ANSWER_MODE", "typed")
 # Seconds to sit on the prompt before answering. The point of a hold is the
 # "waiting for your approval" cue, which only exists once the ask has been
 # parked a while — an instant answer never sees it.
-HOLD = float(os.environ.get("SPEECHCHAT_HOLD", "0"))
+HOLD = float(env("HOLD", "0"))
 VOICE_WORD = {"y": "yes", "a": "always allow", "n": "no"}
 
 # --mic toggle starts with the mic gated shut, so room audio cannot barge in
 # and deny the pending ask mid-probe. Voice mode passes its own --mic open.
-args = [os.path.join(ROOT, ".build/debug/speechtest"), "chat"]
+args = [os.path.join(ROOT, ".build/debug/natter"), "chat"]
 if "--mic" not in sys.argv[1:]:
     args += ["--mic", "toggle"]
 args += sys.argv[1:]
@@ -86,7 +104,7 @@ if HOLD:
 if ANSWER_MODE == "voice":
     # Wait out the spoken announcement (and, with --aec off, the 2s echo
     # cooldown that follows it) before talking over it.
-    time.sleep(float(os.environ.get("SPEECHCHAT_VOICE_DELAY", "9")))
+    time.sleep(float(env("VOICE_DELAY", "9")))
     subprocess.run(["/usr/bin/say", "-r", "165", VOICE_WORD.get(ANSWER, "yes")])
 else:
     send(ANSWER)

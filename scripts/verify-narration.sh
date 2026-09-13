@@ -4,7 +4,7 @@
 #
 # Two kinds of case:
 #
-#   TEMPLATE — run with SPEECHCHAT_NO_NARRATOR=1, so the deterministic layer is
+#   TEMPLATE — run with NATTER_NO_NARRATOR=1, so the deterministic layer is
 #   the only thing speaking and the whole line can be asserted exactly. This is
 #   also the line every Mac without Apple Intelligence gets.
 #
@@ -27,7 +27,7 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT" || exit 1
-BIN=.build/debug/speechtest
+BIN=.build/debug/natter
 [ -x "$BIN" ] || { echo "FAIL: run swift build first"; exit 1; }
 
 PASS=0
@@ -40,7 +40,7 @@ check() {
     local layer=$1 label=$2 tool=$3 json=$4 want=$5 avoid=$6
     local line
     if [ "$layer" = template ]; then
-        line=$(SPEECHCHAT_NO_NARRATOR=1 "$BIN" narrate "$tool" "$json" 2>/dev/null | sed -n 's/^template: //p')
+        line=$(NATTER_NO_NARRATOR=1 "$BIN" narrate "$tool" "$json" 2>/dev/null | sed -n 's/^template: //p')
     else
         line=$("$BIN" narrate "$tool" "$json" 2>/dev/null | sed -n 's/^narrated: //p')
     fi

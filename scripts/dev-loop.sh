@@ -679,7 +679,7 @@ if [ -n "$RESUME_PR" ]; then
         printf '## Standing rules (the same ones every dev-loop run gets)\n\n'
         printf -- '- Work only in `%s`, on branch `%s`.\n' "$WT" "$BRANCH"
         printf -- '- Never push, never open or merge a PR, never touch a git remote or gh — the script owns every outbound GitHub action. Local commits are yours.\n'
-        printf -- '- Never run `./make-app.sh` — it force-quits a live SpeechChat session.\n'
+        printf -- '- Never run `./make-app.sh` — it force-quits a live Natter session.\n'
         printf -- '- If you change code, `swift build` must pass before you stop.\n'
     }
 
@@ -1340,7 +1340,7 @@ log "agent exited $AGENT_RC after $(( $(date +%s) - STARTED ))s"
 # build does.
 # verify-narration.sh is the one probe safe to run unattended here: no
 # microphone, no subprocess, ~2s. verify-typed.sh and verify-session.sh are
-# deliberately absent — a running SpeechChat.app corrupts the log slice they
+# deliberately absent — a running Natter.app corrupts the log slice they
 # judge by, so they fail confidently and wrongly.
 GATE_NOTE=""
 # run_leashed backgrounds what it is given, so gate() runs in a subshell and

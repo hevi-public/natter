@@ -1,9 +1,15 @@
-# speechtest
+# Natter
 
-A macOS command-line playground for Apple's speech APIs — text-to-speech and two
-generations of speech recognition, side by side — that grew into a voice-driven
-Claude Code client (`SpeechChatApp`) with a sandboxed coding mode. History and
-roadmap: [docs/PROJECT_LOG.md](docs/PROJECT_LOG.md).
+A voice-driven Claude Code client for macOS with a sandboxed coding mode (the
+app target `NatterApp`), grown out of a command-line playground for Apple's
+speech APIs — text-to-speech and two generations of speech recognition, side by
+side — which is still the `natter` CLI. History and roadmap:
+[docs/PROJECT_LOG.md](docs/PROJECT_LOG.md).
+
+The app, the CLI, the bundle id and the environment variables were all called
+`SpeechChat*`/`speechtest`/`SPEECHCHAT_*` until PR 8.2 (2026-09-13). The old
+environment-variable names still work for one release, and `scripts/speechtest`
+is a shim onto `.build/debug/natter`; nothing else of the old names remains.
 
 Requires macOS 26 (Tahoe) and Xcode 26.
 
@@ -13,9 +19,11 @@ Requires macOS 26 (Tahoe) and Xcode 26.
 swift build
 ```
 
-The binary lands at `.build/debug/speechtest`.
+The CLI lands at `.build/debug/natter` and the app binary at `.build/debug/NatterApp`
+(there is deliberately no `.build/debug/Natter`: on a case-insensitive APFS volume
+that would be the same file as `natter` — see the comment in `Package.swift`).
 
-## The app (SpeechChat.app)
+## The app (Natter.app)
 
 Run the GUI app as a real bundle — **not** via `swift run` for real
 sessions (macOS throttles unbundled GUI binaries; that caused multi-second
@@ -25,7 +33,7 @@ freezes — the story and the fix live in
 ### First run
 
 ```sh
-./make-app.sh && open dist/SpeechChat.app
+./make-app.sh && open dist/Natter.app
 ```
 
 That is the whole install. The local neural voices (kokoro/qwen) need a
@@ -47,30 +55,30 @@ uv venv --seed .venv \
 ### Rebuild after pulling changes
 
 ```sh
-git checkout main && git pull && ./make-app.sh && open dist/SpeechChat.app
+git checkout main && git pull && ./make-app.sh && open dist/Natter.app
 ```
 
 For everyday use, build optimized instead — noticeably snappier:
 
 ```sh
-./make-app.sh -c release && open dist/SpeechChat.app
+./make-app.sh -c release && open dist/Natter.app
 ```
 
 Three things that surprise people:
 
-- **`make-app.sh` quits any running SpeechChat first.** That is deliberate:
+- **`make-app.sh` quits any running Natter first.** That is deliberate:
   otherwise you keep looking at the previous build and conclude your change
   did nothing.
 - **The bundle is best kept in `dist/`.** The app locates a checkout's
   `.venv/` by walking up from its own binary, so a copy in `/Applications`
   does not see the one you already built — it falls back to the venv it
   manages in Application Support, and builds that on first use if it has to.
-  `SPEECHCHAT_VENV` skips the search entirely and wins over both.
+  `NATTER_VENV` skips the search entirely and wins over both.
 - **The build you launch is the build in *that* checkout.** Running
-  `make-app.sh` from a worktree and then opening `dist/SpeechChat.app` from
+  `make-app.sh` from a worktree and then opening `dist/Natter.app` from
   the main clone (or the reverse) is the easiest way to spend an hour
   debugging a feature that is not in the binary you are running. `pgrep -fl
-  SpeechChat` prints the path of what is actually running.
+  Natter` prints the path of what is actually running.
 
 No Xcode project or Apple developer licence needed; signing, TCC/mic
 permission behavior across rebuilds, and managed-laptop (MDM) caveats are
@@ -82,7 +90,7 @@ Each worktree is its own directory with its own `dist/`, so build and run
 from inside it:
 
 ```sh
-cd .claude/worktrees/<name> && ./make-app.sh && open dist/SpeechChat.app
+cd .claude/worktrees/<name> && ./make-app.sh && open dist/Natter.app
 ```
 
 A fresh worktree has no `.venv` — it is gitignored, so it is not copied —
@@ -90,7 +98,7 @@ but you do not need to make one. The venv lookup reads the worktree's `.git`
 file, finds the main clone behind it, and uses the `.venv` there. Everything
 else (`Resources/`, the sources) *is* tracked, so the worktree has its own.
 
-To use some other venv, set `SPEECHCHAT_VENV` to its directory (the one
+To use some other venv, set `NATTER_VENV` to its directory (the one
 containing `bin/python`); it wins over the search. A venv the app does not
 own is never written to — if it is missing packages the app says so and
 prints the command, rather than installing into it.
@@ -106,27 +114,27 @@ git worktree remove .claude/worktrees/<name> && git branch -d <branch>
 
 ```sh
 # Text-to-speech
-speechtest speak "Hello there"                    # Kokoro (local MLX model, default)
-speechtest speak "Hello" --voice bf_emma          # Kokoro's British voice
-speechtest speak "Hello" --engine qwen            # Qwen3-TTS (expressive; --instruct for style)
-speechtest speak "Hello" --engine apple           # AVSpeechSynthesizer (best female system voice)
-speechtest voices --lang en                       # list Apple system voices
-speechtest speak "Round trip" --out /tmp/tts.caf --engine apple  # render to a file
+natter speak "Hello there"                    # Kokoro (local MLX model, default)
+natter speak "Hello" --voice bf_emma          # Kokoro's British voice
+natter speak "Hello" --engine qwen            # Qwen3-TTS (expressive; --instruct for style)
+natter speak "Hello" --engine apple           # AVSpeechSynthesizer (best female system voice)
+natter voices --lang en                       # list Apple system voices
+natter speak "Round trip" --out /tmp/tts.caf --engine apple  # render to a file
 
 # Speech recognition — audio file
-speechtest transcribe /tmp/tts.caf                # modern API (default)
-speechtest transcribe /tmp/tts.caf --api classic  # classic API
+natter transcribe /tmp/tts.caf                # modern API (default)
+natter transcribe /tmp/tts.caf --api classic  # classic API
 
 # Speech recognition — live microphone (press Return to stop)
-speechtest listen                                 # modern API
-speechtest listen --api classic --locale en-US
+natter listen                                 # modern API
+natter listen --api classic --locale en-US
 
 # Voice conversation with Claude (needs the claude CLI on PATH)
-speechtest chat                                   # speak, pause, Claude answers aloud
-speechtest chat --engine qwen --voice serena      # different TTS voice
+natter chat                                   # speak, pause, Claude answers aloud
+natter chat --engine qwen --voice serena      # different TTS voice
 
 # Voice coding: full agent pinned to a workspace (edits + Seatbelt-sandboxed shell)
-speechtest chat --capability full --workspace ~/Projects/myapp
+natter chat --capability full --workspace ~/Projects/myapp
 #   --capability read-only|edit|full, --private-folders "~/Documents,…"|none
 ```
 
@@ -263,7 +271,7 @@ so the request comes back to the app and its turn **parks** until answered:
   Preview any line without starting a session:
 
   ```sh
-  speechtest narrate Bash '{"command":"git push --force origin main"}'
+  natter narrate Bash '{"command":"git push --force origin main"}'
   ```
 
   The phrasing rules are pinned by `scripts/verify-narration.sh` — the
@@ -352,8 +360,8 @@ embedded into the binary's `__TEXT,__info_plist` section via linker flags — se
 
 ```sh
 swift build
-.build/debug/speechtest speak "The quick brown fox jumps over the lazy dog" --out /tmp/tts.caf
-.build/debug/speechtest transcribe /tmp/tts.caf
+.build/debug/natter speak "The quick brown fox jumps over the lazy dog" --out /tmp/tts.caf
+.build/debug/natter transcribe /tmp/tts.caf
 # → The quick brown fox jumps over the lazy dog.
 ```
 

@@ -4,7 +4,7 @@ import NatterSupport
 import Testing
 
 /// "Still waiting on you": the lead-in, the rhythm, and the two-minute window
-/// that ends it. Hand-verified until now by `SPEECHCHAT_HOLD=30
+/// that ends it. Hand-verified until now by `NATTER_HOLD=30
 /// scripts/verify-permission.sh y`, which can only hold an ask open for as long
 /// as a person is willing to wait — the window's far end (120 s, and the line
 /// that announces it) was never exercised by anything.

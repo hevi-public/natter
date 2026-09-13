@@ -16,7 +16,7 @@ struct EngineLifecycleKindTests {
             == "    5.38 === engine start capability=read-only tts=kokoro aecRequested=true\n")
     }
 
-    @Test("engine start under SPEECHCHAT_THINK_CUE_SCALE carries thinkCueScale=%.2f")
+    @Test("engine start under NATTER_THINK_CUE_SCALE carries thinkCueScale=%.2f")
     func startScaled() {
         let event = RecordedEvent(t: 0.0, at: Date(), kind: .engineStart(
             capability: "full", tts: "apple", aecRequested: false, thinkCueScale: 0.1))

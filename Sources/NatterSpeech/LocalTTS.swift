@@ -29,7 +29,7 @@ public enum LocalTTS {
     ]
 
     /// `engineName` stays a raw `String` here: this is the CLI-facing
-    /// `speechtest speak --engine` path (TTS.swift), which validates the
+    /// `natter speak --engine` path (TTS.swift), which validates the
     /// argument (`TTSEngine(rawValue:)`) itself before ever reaching this
     /// call — unrecognised strings never get this far.
     public static func speak(engineName: String, text: String, voice: String?, instruct: String?, outPath: String?) async throws {
@@ -52,7 +52,7 @@ public enum LocalTTS {
         }
         let python = try findPython()
         let outDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("speechtest-qwen-\(UUID().uuidString)")
+            .appendingPathComponent("natter-qwen-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: outDir) }
 
@@ -80,29 +80,35 @@ public enum LocalTTS {
             throw CLIError("\(engineName): generation produced no audio (run with --engine apple as fallback)")
         }
         let stable = FileManager.default.temporaryDirectory
-            .appendingPathComponent("speechtest-reply-\(UUID().uuidString).wav")
+            .appendingPathComponent("natter-reply-\(UUID().uuidString).wav")
         try FileManager.default.moveItem(at: wav, to: stable)
         return stable
     }
+
+    /// `NATTER_VENV` (`SPEECHCHAT_VENV` for one release after PR 8.2) points at
+    /// a venv directory the walk-up below would not find.
+    static let venvOverrideKey = ProcessEnvironment.keyPrefix + "VENV"
 
     /// The venv lives next to Package.swift; walk up from the binary so the
     /// tool also works when invoked from another directory.
     static func findPython() throws -> String {
         // Overridable so a venv that does not sit next to Package.swift can
         // still be used — a shared one, or a checkout whose layout the walk
-        // below does not anticipate (parity with SPEECHCHAT_PREFERENCES_FILE
-        // / SPEECHCHAT_PERMISSIONS_FILE).
+        // below does not anticipate (parity with NATTER_PREFERENCES_FILE
+        // / NATTER_PERMISSIONS_FILE).
         //
         // `NatterSupport.ProcessEnvironment`, not the raw process environment,
         // directly, since this file crossed into `Sources/Natter*` in PR 4.1 —
         // `scripts/check-architecture.py` rule 6 allows the raw read only in
         // NatterSupport (TraceConfig.swift, ProcessEnvironment.swift).
-        if let override = ProcessEnvironment.inherited["SPEECHCHAT_VENV"],
+        // `renamed`, so `SPEECHCHAT_VENV` keeps working for one release after
+        // the PR 8.2 rename (ADR 0004).
+        if let override = ProcessEnvironment.renamed(venvOverrideKey),
            !override.isEmpty {
             let python = URL(fileURLWithPath: override, isDirectory: true)
                 .appendingPathComponent("bin/python").path
             guard FileManager.default.isExecutableFile(atPath: python) else {
-                throw CLIError("SPEECHCHAT_VENV=\(override) has no executable bin/python")
+                throw CLIError("\(venvOverrideKey)=\(override) has no executable bin/python")
             }
             return python
         }
@@ -113,7 +119,7 @@ public enum LocalTTS {
         // wins above — a developer's environment is not second-guessed.
         let managed = VenvSetup.python(of: VenvSetup.managedVenv)
         if FileManager.default.isExecutableFile(atPath: managed) { return managed }
-        throw CLIError("local voices are not set up — start a conversation in SpeechChat and it installs them, or, from a checkout: uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile")
+        throw CLIError("local voices are not set up — start a conversation in Natter and it installs them, or, from a checkout: uv venv .venv && uv pip install -p .venv/bin/python mlx-audio 'misaki[en]' soundfile")
     }
 
     /// `findPython` as a question rather than an error — the app asks before
@@ -135,7 +141,7 @@ public enum LocalTTS {
         var candidates = [URL(fileURLWithPath: FileManager.default.currentDirectoryPath)]
         var dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
         // 5 levels is exactly the deepest supported layout —
-        // dist/SpeechChat.app/Contents/MacOS/SpeechChat → project root.
+        // dist/Natter.app/Contents/MacOS/Natter → project root.
         for _ in 0..<5 {
             candidates.append(dir)
             dir.deleteLastPathComponent()

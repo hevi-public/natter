@@ -36,7 +36,7 @@ struct DrainSeamTests {
         // is `{ line in Task { await self?.log(line) } }` — a second,
         // separate unstructured Task that reaches the engine's actor without
         // ever passing through the event stream `drain()`'s sentinel walks.
-        // With the narrator disabled for every replay (`SPEECHCHAT_NO_NARRATOR`,
+        // With the narrator disabled for every replay (`NATTER_NO_NARRATOR`,
         // set once in `TraceReplayer.narratorDisabled`), that chain always
         // writes exactly one line — `narrateDisabledLine` below — but WHEN it
         // lands relative to this test's `drain()` calls is a genuine race,
@@ -56,9 +56,9 @@ struct DrainSeamTests {
     }
 
     /// What `ApprovalNarrator.available()` logs when
-    /// `SPEECHCHAT_NO_NARRATOR` disables it (`noteUnavailable`,
+    /// `NATTER_NO_NARRATOR` disables it (`noteUnavailable`,
     /// ApprovalNarrator.swift) — emitted once per engine, from `prewarm()`.
-    private static let narrateDisabledLine = "narrate unavailable: off (SPEECHCHAT_NO_NARRATOR)"
+    private static let narrateDisabledLine = "narrate unavailable: off (NATTER_NO_NARRATOR)"
 
     /// Spins (yield first, then 1ms sleeps) until `line` appears in the
     /// recorder, or fails loudly naming what never arrived — same idiom as

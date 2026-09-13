@@ -48,7 +48,7 @@ struct AppPreferences: Codable, Equatable, Sendable {
 /// Loads/saves `AppPreferences` as JSON under Application Support.
 ///
 /// A file rather than `UserDefaults`: the app runs both bundled
-/// (`dist/SpeechChat.app`, which has a bundle id) and via `swift run`, which
+/// (`dist/Natter.app`, which has a bundle id) and via `swift run`, which
 /// does not — the two resolve to different defaults domains, so a preference
 /// set in one would silently not exist in the other. Mirrors `ChatStore`:
 /// same directory, same tolerate-a-missing-or-corrupt-file policy (a broken
@@ -59,7 +59,7 @@ final class PreferencesStore {
 
     /// `fileURL` is for tests, the same seam as `ChatStore` and
     /// `PermissionRuleStore`. Production passes nil: the path, including the
-    /// `SPEECHCHAT_PREFERENCES_FILE` override a probe sets so it can exercise the
+    /// `NATTER_PREFERENCES_FILE` override a probe sets so it can exercise the
     /// real persistence path without rewriting the user's own preferences, is
     /// `NatterSupport.AppSupportLocator`'s since PR 7.4.
     init(fileURL: URL? = nil) {

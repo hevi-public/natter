@@ -30,8 +30,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 FIXTURE="$ROOT/Tests/NatterTraceTests/Fixtures/legacy-log-vocabulary.txt"
 
 # The probes that read the flight recorder are exactly the ones that own a
-# recorder file via SPEECHCHAT_DEBUG_LOG.
-PROBES=$(grep -l 'SPEECHCHAT_DEBUG_LOG' "$ROOT"/scripts/verify-*.sh)
+# recorder file via NATTER_DEBUG_LOG.
+PROBES=$(grep -l 'NATTER_DEBUG_LOG' "$ROOT"/scripts/verify-*.sh)
 
 extract() {
   local f="$1"

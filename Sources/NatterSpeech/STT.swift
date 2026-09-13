@@ -42,7 +42,7 @@ public func makeTranscriber(localeID: String?, volatileResults: Bool) async thro
     let installed = await SpeechTranscriber.installedLocales
     if !installed.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) {
         // Left as `print`, not a trace event (PR 4.1, plan §3 Phase 4): this
-        // func is called both from `speechtest transcribe`/`listen` (a plain
+        // func is called both from `natter transcribe`/`listen` (a plain
         // CLI with no recorder at all) and from `SpeechAnalyzerSource.init`
         // (which has no recorder handle to give it — the engine's
         // `FlightRecorder` is ChatEngine's, not NatterSpeech's, and this

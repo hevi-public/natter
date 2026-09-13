@@ -17,7 +17,7 @@ func appleGenerateWav(text: String, voiceID: String?) async throws -> URL {
         utterance.voice = voice
     }
     let url = FileManager.default.temporaryDirectory
-        .appendingPathComponent("speechtest-reply-\(UUID().uuidString).caf")
+        .appendingPathComponent("natter-reply-\(UUID().uuidString).caf")
     try await renderToFile(utterance, url: url)
     return url
 }

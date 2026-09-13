@@ -17,7 +17,7 @@ private let claudeHarnessFactory = ClaudeCLIHarnessFactory()
 /// that only exist for a live machine (the microphone TCC prompt and the
 /// local-voice venv). `.live` is today's construction, byte-for-byte in what
 /// it logs; `.headless` runs the whole session on a Mac with no microphone and
-/// no speakers (`speechtest chat --headless`), against the real `claude`.
+/// no speakers (`natter chat --headless`), against the real `claude`.
 ///
 /// Three of the four moved to `NatterClient.ClientBackends` in PR 8.1 and are
 /// reached through `client` here: they are client-side factories, and §1.2 puts them

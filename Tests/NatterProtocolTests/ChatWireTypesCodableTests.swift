@@ -4,7 +4,7 @@ import Testing
 
 /// Codable round trips for the wire-level chat types moved from
 /// SpeechChatCore/ChatEngine.swift in PR 2.1: `MicMode`, `BargeInMode`,
-/// `CapabilityLevel`, `ChatStatus`, `ChatTurn`. `ChatStore` (SpeechChatApp)
+/// `CapabilityLevel`, `ChatStatus`, `ChatTurn`. `ChatStore` (NatterApp)
 /// persists `ChatTurn` inside `Conversation`, so its round trip doubles as a
 /// drift guard against silently breaking that store.
 struct MicModeCodableTests {
@@ -108,7 +108,7 @@ struct ChatTurnCodableTests {
 
     @Test("a Conversation's turns array round-trips unchanged")
     func conversationShapedArrayRoundTrips() throws {
-        // Mirrors what SpeechChatApp's `Conversation.turns` actually persists:
+        // Mirrors what NatterApp's `Conversation.turns` actually persists:
         // a plain array, not a keyed container.
         let turns = [
             ChatTurn(id: UUID(), role: .user, text: "hi", isComplete: true),

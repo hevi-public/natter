@@ -114,7 +114,7 @@ public enum VenvSetup {
     /// Shown when there is nothing on the machine to build a venv with.
     public static let toolchainGuidance =
         "local voices need uv or Python 3.10–3.12, and neither was found. "
-        + "Install one (brew install uv), then start again — or point SPEECHCHAT_VENV "
+        + "Install one (brew install uv), then start again — or point NATTER_VENV "
         + "at a venv that already has the voice packages."
 
     private static func install(progress: @escaping @Sendable (String) -> Void) async throws {

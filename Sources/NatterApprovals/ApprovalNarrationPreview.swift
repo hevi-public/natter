@@ -13,10 +13,10 @@ import NatterProtocol
 //     8.1, `SpeechChatCore/ApprovalsReexports.swift` before it): it reads Claude's wire
 //     format through `NatterAgent.ClaudePermissionRequest`, and NatterApprovals
 //     must not import NatterAgent (both are server modules; plan §1.2 allows
-//     each only the three shared leaves). `speechtest narrate` calls the same
+//     each only the three shared leaves). `natter narrate` calls the same
 //     spelling as before and `scripts/verify-narration.sh` sees no change.
 
-/// Debug surface behind `speechtest narrate`: runs one made-up ask through
+/// Debug surface behind `natter narrate`: runs one made-up ask through
 /// both layers and reports what each produced.
 ///
 /// This repo verifies by script rather than unit test, and the phrasing is the

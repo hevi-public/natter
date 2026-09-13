@@ -6,7 +6,7 @@
 /// `ApprovalHoldCueScheduler`, pure state machines over
 /// `(inputs, now) -> [CueAction]` — and `CueTimings`, which holds the twelve
 /// tunables that were `private static` members of `ChatEngine` and reproduces
-/// the `SPEECHCHAT_THINK_CUE_SCALE` seam as `scaled(by:)`. The engine still
+/// the `NATTER_THINK_CUE_SCALE` seam as `scaled(by:)`. The engine still
 /// reads the env var and still prints `thinkCueScale=`; NatterSupport is the
 /// long-term home for that read (plan §1.1).
 public enum NatterCuesModule {

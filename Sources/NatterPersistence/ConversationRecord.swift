@@ -73,7 +73,7 @@ public struct PersistedAudioKeys: Codable, Sendable, Equatable {
 /// of it from ADR 0011 on, plus whatever per-device audio keys the record already
 /// had.
 ///
-/// Replaces `ConversationConfigSnapshot` (SpeechChatApp/ChatStore.swift), the
+/// Replaces `ConversationConfigSnapshot` (NatterApp/ChatStore.swift), the
 /// hand-copied mirror of `ChatConfig` that silently drifted from it: fourteen
 /// fields, each assigned twice, with a `Mirror` test standing guard over the
 /// copying. There is nothing to copy now — `conversation` IS the wire type

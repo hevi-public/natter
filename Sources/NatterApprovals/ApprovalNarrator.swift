@@ -9,7 +9,7 @@ import NatterSupport
 //      Every member that names a FoundationModels type is guarded the same
 //      way; without the framework `phrase(for:)` returns nil, which is the
 //      path every Mac with Apple Intelligence switched off already takes.
-//   2. `SPEECHCHAT_NO_NARRATOR` is read through
+//   2. `NATTER_NO_NARRATOR` is read through
 //      `NatterSupport.ProcessEnvironment.narratorDisabled`: this module is a
 //      `Natter*` module now, and `scripts/check-architecture.py` rule 6 allows
 //      the process-environment read only in NatterSupport (the rule is a
@@ -95,7 +95,7 @@ public actor ApprovalNarrator {
     private let log: @Sendable (String) -> Void
     /// Read once: `ProcessInfo.environment` materialises the whole environment
     /// on every access, and this is on the path the announcement deadline is
-    /// guarding. Matches how the other SPEECHCHAT_* seams are read.
+    /// guarding. Matches how the other NATTER_* seams are read.
     private let disabledByEnvironment: Bool
 
     public init(log: @escaping @Sendable (String) -> Void = { _ in }) {
@@ -256,10 +256,10 @@ public actor ApprovalNarrator {
     private func available() -> Bool {
         // The template line is what plays on every Mac without Apple
         // Intelligence, so it has to be verifiable on a Mac that has it
-        // (parity with SPEECHCHAT_HOLD as a probe seam — see
+        // (parity with NATTER_HOLD as a probe seam — see
         // scripts/verify-permission.sh).
         if disabledByEnvironment {
-            noteUnavailable("off (SPEECHCHAT_NO_NARRATOR)")
+            noteUnavailable("off (NATTER_NO_NARRATOR)")
             return false
         }
         guard !ineligible else { return false }

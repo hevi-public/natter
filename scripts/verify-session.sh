@@ -1,13 +1,13 @@
 #!/bin/bash
 # Headless engine session probe.
 #
-# Runs `speechtest chat` for a fixed duration, then reports ONLY the flight-recorder
+# Runs `natter chat` for a fixed duration, then reports ONLY the flight-recorder
 # lines this run produced. The recorder at
 #   ~/Library/Application Support/SpeechChat/engine-debug.log
 # is shared with the user's bundled app, so the run is isolated by byte offset:
 # everything appended while we held the process is ours.
 #
-# Usage: verify-session.sh [seconds] [extra speechtest args...]
+# Usage: verify-session.sh [seconds] [extra natter args...]
 #   e.g. verify-session.sh 25 --mic toggle
 #
 # Exit status is the verdict: 0 = clean session, 1 = stalls/lag detected or the
@@ -19,16 +19,16 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # Own the recorder outright: the default one is shared with the running GUI
 # app and every other CLI session, and it DELETES itself past ~2MB — byte-offset
 # isolation silently returns a foreign or truncated slice when either happens.
-export SPEECHCHAT_DEBUG_LOG=$(mktemp -t speechchat-enginelog).log
-LOG="$SPEECHCHAT_DEBUG_LOG"
+export NATTER_DEBUG_LOG=$(mktemp -t natter-enginelog).log
+LOG="$NATTER_DEBUG_LOG"
 SECS=${1:-25}
 shift || true
-OUT=$(mktemp -t speechchat-verify)
+OUT=$(mktemp -t natter-verify)
 
 cd "$ROOT" || exit 1
 
-if [ ! -x .build/debug/speechtest ]; then
-  echo "FAIL: .build/debug/speechtest missing — run swift build first"
+if [ ! -x .build/debug/natter ]; then
+  echo "FAIL: .build/debug/natter missing — run swift build first"
   exit 1
 fi
 
@@ -36,8 +36,8 @@ fi
 BEFORE=0
 [ -f "$LOG" ] && BEFORE=$(wc -c < "$LOG" | tr -d ' ')
 
-echo "=== running: speechtest chat $* (${SECS}s) ==="
-( { sleep "$SECS"; printf '\n'; } | ./.build/debug/speechtest chat "$@" > "$OUT" 2>&1 )
+echo "=== running: natter chat $* (${SECS}s) ==="
+( { sleep "$SECS"; printf '\n'; } | ./.build/debug/natter chat "$@" > "$OUT" 2>&1 )
 RC=$?
 
 sleep 1
@@ -49,13 +49,13 @@ AFTER=0
 # A shrunken log means it rotated: take the whole thing instead.
 [ "$AFTER" -lt "$BEFORE" ] && BEFORE=0
 
-SLICE=$(mktemp -t speechchat-slice)
+SLICE=$(mktemp -t natter-slice)
 if [ "$AFTER" -gt "$BEFORE" ]; then
   tail -c +$((BEFORE + 1)) "$LOG" > "$SLICE"
 fi
 
 echo
-echo "=== stdout (speechtest chat, exit $RC) ==="
+echo "=== stdout (natter chat, exit $RC) ==="
 cat "$OUT"
 
 echo

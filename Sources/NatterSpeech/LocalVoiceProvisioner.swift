@@ -54,7 +54,7 @@ public enum LocalVoiceProvisioner {
                         return
                     case .incomplete(let python, isManaged: false):
                         // Someone else's venv (a checkout's, or
-                        // SPEECHCHAT_VENV): say what is wrong with it, never
+                        // NATTER_VENV): say what is wrong with it, never
                         // write to it.
                         continuation.finish(throwing: InstallFailure(
                             notice: "The venv at \(python) is missing voice packages:\n"

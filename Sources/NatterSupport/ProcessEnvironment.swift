@@ -15,7 +15,7 @@ import Foundation
 /// wrapper beside it — `TraceConfig.fromEnvironment(_:)` / `fromProcessEnvironment()`
 /// split the same way and for the same reason. The live read is not a testable
 /// input: this process's environment changes under its own tests (PR 5.0
-/// measured it, `TraceReplayer` sets `SPEECHCHAT_NO_NARRATOR` once per process),
+/// measured it, `TraceReplayer` sets `NATTER_NO_NARRATOR` once per process),
 /// so a test that reads it twice and compares the two reads fails whenever the
 /// write lands in between — 1 run in 30, by measurement.
 public enum ProcessEnvironment {
@@ -52,9 +52,49 @@ public enum ProcessEnvironment {
         searchPath(in: inherited)
     }
 
+    // MARK: - The 8.2 rename (NATTER_* with SPEECHCHAT_* honoured one release)
+
+    /// The prefix every environment variable this project owns carries since PR
+    /// 8.2, and the one it carried before.
+    public static let keyPrefix = "NATTER_"
+    public static let legacyKeyPrefix = "SPEECHCHAT_"
+
+    /// `environment[key]`, falling back to the pre-8.2 `SPEECHCHAT_` spelling of
+    /// the same key. THE one place the rename's compatibility window lives (ADR
+    /// 0004: "`SPEECHCHAT_*` are read alongside `NATTER_*` for one release after
+    /// the rename"), so removing the window is deleting one function body rather
+    /// than auditing nine call sites.
+    ///
+    /// Two rules, both deliberate:
+    ///
+    /// 1. **Presence, not non-emptiness.** A key that EXISTS wins even when its
+    ///    value is empty, and the legacy name is consulted only when the new name
+    ///    is absent entirely. This function cannot apply an emptiness rule
+    ///    because its callers disagree about one: `TraceConfig` and
+    ///    `AppSupportLocator` treat an empty value as "no override", while
+    ///    `narratorDisabled` treats set-to-anything as "off". Each keeps its own
+    ///    rule, applied to whatever this returns. The useful consequence:
+    ///    `NATTER_X=` explicitly switches off a stale `SPEECHCHAT_X` still
+    ///    exported in some shell profile, instead of being silently overruled
+    ///    by it.
+    /// 2. **Only `NATTER_`-prefixed keys have a legacy twin.** A key that is not
+    ///    one of ours gets a plain lookup, so this is safe to route every read
+    ///    through.
+    public static func renamed(_ key: String, in environment: [String: String]) -> String? {
+        if let value = environment[key] { return value }
+        guard key.hasPrefix(keyPrefix) else { return nil }
+        return environment[legacyKeyPrefix + key.dropFirst(keyPrefix.count)]
+    }
+
+    /// `renamed(_:in:)` against this process's environment.
+    public static func renamed(_ key: String) -> String? {
+        renamed(key, in: inherited)
+    }
+
     // MARK: - NatterApprovals seams (PR 5.1)
 
-    /// `SPEECHCHAT_NO_NARRATOR` — switches the on-device paraphraser off so the
+    /// `NATTER_NO_NARRATOR` (`SPEECHCHAT_NO_NARRATOR` one release longer) —
+    /// switches the on-device paraphraser off so the
     /// deterministic announcement is the only thing speaking. The line every
     /// Mac without Apple Intelligence gets, which is why it has to be
     /// reachable on a Mac that has it (`scripts/verify-narration.sh` runs its
@@ -62,8 +102,9 @@ public enum ProcessEnvironment {
     ///
     /// Presence, not value: set-to-anything means off, exactly as the read in
     /// `ApprovalNarrator.init` did before the move.
+    public static let narratorDisabledKey = keyPrefix + "NO_NARRATOR"
     public static var narratorDisabled: Bool {
-        inherited["SPEECHCHAT_NO_NARRATOR"] != nil
+        renamed(narratorDisabledKey) != nil
     }
 
     // `permissionRulesFileOverride` lived here between PR 5.1 and PR 7.4. It is
@@ -76,7 +117,8 @@ public enum ProcessEnvironment {
 
     // MARK: - NatterClient seam (PR 6.2)
 
-    /// `SPEECHCHAT_THINK_CUE_SCALE` — one factor compressing every thinking-cue
+    /// `NATTER_THINK_CUE_SCALE` (`SPEECHCHAT_THINK_CUE_SCALE` one release
+    /// longer) — one factor compressing every thinking-cue
     /// duration so `scripts/verify-thinking.sh` can exercise a 45-second
     /// escalation without waiting 45 seconds (see `VoiceClient.thinkingCueScale`
     /// for why no probe can summon a real unbroken think). Raw, because the
@@ -85,7 +127,8 @@ public enum ProcessEnvironment {
     /// Moved here from `ChatEngine` in PR 6.2 with the cue schedulers: the read was
     /// the last `ProcessInfo.processInfo.environment` left in `SpeechChatCore`, and
     /// rule 6 of the architecture check allows it only in this leaf.
+    public static let thinkingCueScaleKey = keyPrefix + "THINK_CUE_SCALE"
     public static var thinkingCueScale: String? {
-        inherited["SPEECHCHAT_THINK_CUE_SCALE"]
+        renamed(thinkingCueScaleKey)
     }
 }

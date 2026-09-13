@@ -425,7 +425,7 @@ reviewer is forbidden to commit, and there is nothing in it to keep.
   agent is told not to touch a remote at all.
 - **The gate excludes two verify scripts on purpose.** `verify-typed.sh` and
   `verify-session.sh` judge a run by byte-slicing a flight recorder that a
-  running `SpeechChat.app` also writes to, so unattended they fail confidently
+  running `Natter.app` also writes to, so unattended they fail confidently
   and wrongly. `verify-narration.sh` needs no microphone, no subprocess and no
   app, which is why it is the one that gates.
 - **`verify-layout-loop.sh` does not gate either, and this was established
@@ -437,7 +437,7 @@ reviewer is forbidden to commit, and there is nothing in it to keep.
   fail the gate at random. Hand-run, alongside `verify-typed.sh`.
 
 The agent is also told never to run `./make-app.sh` — it force-quits any
-running SpeechChat, which on this machine is a live dogfooding session.
+running Natter, which on this machine is a live dogfooding session.
 
 ## Not here yet
 

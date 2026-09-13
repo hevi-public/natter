@@ -3,14 +3,14 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>local.speechtest.cli</string>
+	<string>local.natter.cli</string>
 	<key>CFBundleName</key>
-	<string>speechtest</string>
+	<string>natter</string>
 	<key>CFBundleShortVersionString</key>
 	<string>0.1.0</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>speechtest transcribes audio to test Apple speech recognition APIs.</string>
+	<string>natter transcribes audio to test Apple speech recognition APIs.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>speechtest captures microphone audio for live transcription tests.</string>
+	<string>natter captures microphone audio for live transcription tests.</string>
 </dict>
 </plist>

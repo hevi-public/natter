@@ -3,14 +3,14 @@ import NatterCues
 import NatterSupport
 import Testing
 
-/// `SPEECHCHAT_THINK_CUE_SCALE`, which `scripts/verify-thinking.sh` runs at 0.1,
+/// `NATTER_THINK_CUE_SCALE`, which `scripts/verify-thinking.sh` runs at 0.1,
 /// mapped onto one value read at composition time.
 ///
 /// The point of these rows is that the split between scaled and unscaled is a
 /// decision with reasons, not an accident: the ladder's own rhythm compresses so
 /// a probe can reach the 45 s escalation, while the voice hold measures a human
 /// talking and the approval-hold ladder runs in real time under
-/// `SPEECHCHAT_HOLD`. Asserted field by field because the engine used to spell
+/// `NATTER_HOLD`. Asserted field by field because the engine used to spell
 /// `N * thinkingCueScale` twelve times by hand, and a missed one was invisible.
 @Suite("Cue timings scale")
 struct CueTimingsScaleTests {
