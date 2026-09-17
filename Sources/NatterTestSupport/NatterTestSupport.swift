@@ -1,10 +1,14 @@
 /// Test support, as a regular library so every test target can share it:
 /// `ScriptedAgentHarness` (replays stream-
 /// json, parks on `can_use_tool`), `FakeAudioIO`, `FakeSTT`, `FakeTTS`,
-/// `RecordingCuePlayer`, in-memory stores, `InProcessTransport` with
-/// `drop/delay/disconnect`, fixture loaders, `Capabilities` (ci / audioInput /
-/// windowServer / claudeAuth / foundationModels). No product target may depend
-/// on it — `scripts/check-architecture.py` enforces that. `ManualClock` and
+/// `RecordingCuePlayer`, in-memory stores, fixture loaders, `Capabilities`
+/// (ci / audioInput / windowServer / claudeAuth / foundationModels). No product
+/// target may depend on it — `scripts/check-architecture.py` enforces that.
+/// (An `InProcessTransport` with `drop/delay/disconnect` was long planned here
+/// for the async transport family; that family was never built out beyond
+/// `NatterProtocol`'s own `InProcessLink.pair()`, which PR #130's review
+/// removed 2026-09-17 as unreachable — see `Transport.swift`. Nothing here ever
+/// implemented drop/delay/disconnect.) `ManualClock` and
 /// `ManualTickSource` live in NatterSupport (PR 0.4): the engine's `clock:` /
 /// `tickSource:` parameters and the test doubles share one protocol, and a
 /// product target must not import this library to get them.

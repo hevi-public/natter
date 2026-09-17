@@ -44,12 +44,6 @@ public struct ApprovalID: Hashable, Codable, Sendable {
     public init(rawValue: String) { self.rawValue = rawValue }
 }
 
-/// The identity of one artifact (see the placeholder `Artifact` type below).
-public struct ArtifactID: Hashable, Codable, Sendable {
-    public let rawValue: UUID
-    public init(rawValue: UUID = UUID()) { self.rawValue = rawValue }
-}
-
 /// A held audio lease's token (target-architecture §D.3).
 public struct LeaseToken: Hashable, Codable, Sendable {
     public let rawValue: UUID
@@ -74,16 +68,12 @@ public struct SessionSeq: Comparable, Codable, Sendable {
 }
 
 // MARK: - Placeholders filled in by later phases
-
-/// A typed reference to something the agent produced (a diff, a file, a
-/// generated image) that the transcript can point at instead of inlining.
-/// Placeholder: today's transcript carries only text, so every artifact
-/// decodes as `.unknown` until target-architecture §D.6 lands the real
-/// cases (Phase 5+). Present now so `ArtifactID` and the wire shapes that
-/// will reference it can be typed from the start.
-public enum Artifact: Codable, Sendable {
-    case unknown(type: String, spokenFallback: String)
-}
+//
+// `Artifact`/`ArtifactID` — a typed reference to something the agent produced,
+// present ahead of a producer per target-architecture §D.6 — were removed
+// 2026-09-17 (owner review of PR #130, natter#TBD): nothing constructed one,
+// and a placeholder with no reader is a claim about code that does not exist.
+// §D.6 is unchanged as the shape to reintroduce once a harness can emit one.
 
 /// What kind of client is attached to a conversation. Placeholder: `.audio`
 /// is the only role today (this app); target-architecture §1.7 adds others

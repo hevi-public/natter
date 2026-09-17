@@ -84,20 +84,11 @@ struct LeaseTableTests {
         #expect(table.holder(of: .audio)?.since == Self.t0, "the holder has held it since t0")
     }
 
-    @Test("expiry frees the role and reports who lost it; nothing is reassigned")
-    func expiryFrees() {
-        var table = LeaseTable()
-        _ = table.claim(claim(), from: Self.mac, name: "this Mac", now: Self.t0)
-        #expect(table.expire(now: Self.t0.addingTimeInterval(14)).isEmpty)
-        let lost = table.expire(now: Self.t0.addingTimeInterval(15))
-        #expect(lost.count == 1)
-        #expect(lost.first?.role == .audio)
-        #expect(lost.first?.holder.clientID == Self.mac)
-        // "The server never auto-assigns a microphone" (§D.3): free means free.
-        #expect(table.holder(of: .audio) == nil)
-        #expect(!table.holds(Self.mac, .audio))
-        #expect(table.expire(now: Self.t0.addingTimeInterval(99)).isEmpty, "once, not forever")
-    }
+    // `renew`, `release` and the coarse `expire` tick were removed 2026-09-17
+    // (owner review of PR #130, natter#TBD) as unreachable with today's single
+    // in-process client, which claims once at start with a TTL longer than any
+    // session; their rows (`renewExtends`, `renewAfterExpiryIsRefused`,
+    // `releaseFrees`, `expiryFrees`) went with them.
 
     @Test("an expired lease is claimable by anyone, with no takeover flag")
     func expiredLeaseIsFree() {
@@ -106,36 +97,5 @@ struct LeaseTableTests {
         let result = table.claim(
             claim(), from: Self.phone, name: "iPhone", now: Self.t0.addingTimeInterval(20))
         #expect(grant(result)?.holder == Self.phone)
-    }
-
-    @Test("renew extends by the original TTL, and only for the current token")
-    func renewExtends() throws {
-        var table = LeaseTable()
-        let granted = try #require(grant(table.claim(
-            claim(), from: Self.mac, name: "this Mac", now: Self.t0)))
-        let renewed = table.renew(granted.token, now: Self.t0.addingTimeInterval(5))
-        #expect(renewed?.expiresAt == Self.t0.addingTimeInterval(20))
-        #expect(renewed?.grantedAt == Self.t0, "a renewal is not a new grant")
-        #expect(table.renew(LeaseToken(), now: Self.t0.addingTimeInterval(5)) == nil)
-    }
-
-    @Test("a renewal after expiry is refused — the role has already been announced free")
-    func renewAfterExpiryIsRefused() throws {
-        var table = LeaseTable()
-        let granted = try #require(grant(table.claim(
-            claim(), from: Self.mac, name: "this Mac", now: Self.t0)))
-        #expect(table.renew(granted.token, now: Self.t0.addingTimeInterval(15)) == nil)
-    }
-
-    @Test("release frees the role, and a stale token releases nothing")
-    func releaseFrees() throws {
-        var table = LeaseTable()
-        let granted = try #require(grant(table.claim(
-            claim(), from: Self.mac, name: "this Mac", now: Self.t0)))
-        #expect(table.release(LeaseToken()) == nil, "a stale token must not free a live lease")
-        #expect(table.holds(Self.mac, .audio))
-        #expect(table.release(granted.token) == Self.mac)
-        #expect(table.holder(of: .audio) == nil)
-        #expect(table.release(granted.token) == nil, "releasing twice frees nothing twice")
     }
 }

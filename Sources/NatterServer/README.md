@@ -1,22 +1,33 @@
 # NatterServer
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-17, commit 3a06866, by Claude (issue #132,
+> PR #130 review)
 
 ## Purpose
 
 `SessionServer`, the host of `NatterConversation`'s reducer and the source
 of truth every client subscribes to. Owns the lease table (`LeaseTable` —
-one holder, refuse without takeover, takeover, expiry frees and broadcasts,
-renew extends, release), idempotency (`IdempotencyCache`, same `MessageID`
-twice yields one reducer event and a cached ack), and replay from a cursor
+one holder, refuse without takeover, takeover) and replay from a cursor
 inside the ring buffer (`ReplayBuffer`), with a snapshot fallback outside
 its window. `SessionServer.postNotice` is the one place a HOST-appended
 transcript row (as opposed to one the reducer appends itself) goes through
 — `INV-TRANSCRIPT-one-producer-per-row`.
 
+*As implemented 2026-09-17 (owner review of PR #130 in issue #132,
+natter#TBD):* removed as unreachable with today's single in-process client —
+`LeaseTable.renew`/`.release`/`.expire` and `SessionServer.renewLease`/
+`.releaseLease`/`.expireLeases`/`.audioHolder` (the lease this table grants
+now lives for the process, claimed once at start); `IdempotencyCache` and the
+guard in `SessionServer.receive` (`Ack.Result.duplicate` had no production
+producer); the `.stream` subscriber sink, the `AsyncStream`-returning
+`subscribe(_:from:now:)` overload, and `subscriberCount` (only the `.direct`,
+synchronous hand-off the in-process client uses is reachable). `claim`,
+`holds`, `holder(of:)`, the `.direct` `subscribe`, and the replay ring are
+unchanged — see ADR 0003's "As implemented" entry.
+
 ## Public surface
 
-`SessionServer`, `LeaseTable`, `IdempotencyCache`, `ReplayBuffer`.
+`SessionServer`, `LeaseTable`, `ReplayBuffer`.
 
 ## What it must never depend on
 
@@ -34,11 +45,13 @@ notices via `postNotice`.
 
 ## Tests that cover it
 
-`Tests/NatterServerTests`: `LeaseTableTests` (the five lease rows),
-`ReplayBufferTests`, `SessionServerRoutingTests`, `SpokenDecisionTests` (a
-spoken decision from a non-holder — `.security`), `SubscriptionTests`, plus
-`ReplayAndSnapshotTests` (the `Projection(from: snapshot) ==
-Projection(replaying: history)` equivalence and idempotent replay).
+`Tests/NatterServerTests`: `LeaseTableTests` (claim, refuse, takeover, reclaim,
+and reclaiming after natural expiry), `ReplayBufferTests`,
+`SessionServerRoutingTests`, `SpokenDecisionTests` (a spoken decision from a
+non-holder — `.security`), `SubscriptionTests` (in `ReplayAndSnapshotTests.swift`,
+against the `.direct` sink), plus `ReplayAndSnapshotTests` itself (the
+`Projection(from: snapshot) == Projection(replaying: history)` equivalence and
+idempotent replay).
 
 ## Open hazards
 

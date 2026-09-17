@@ -59,6 +59,13 @@ struct ReplayBufferTests {
 
 /// Subscribing: catch-up from a cursor, the snapshot fallback, and §B.5's
 /// equivalence between the two.
+///
+/// Retargeted at the `.direct` sink 2026-09-17 (owner review of PR #130,
+/// natter#TBD): the `.stream` sink and the `AsyncStream`-returning `subscribe`
+/// overload these tests drove were removed as unreachable, alongside
+/// `subscriberCount`. `.direct` delivers synchronously, so a test reads
+/// `collector.collected` directly rather than draining a stream — nothing here
+/// is `async` any more.
 struct SubscriptionTests {
     /// One clean turn, which is the sequence both catch-up paths have to agree on.
     private func runOneTurn(_ fixture: ServerFixture, exchangeID: ExchangeID) {
@@ -80,15 +87,13 @@ struct SubscriptionTests {
     }
 
     @Test("a subscriber inside the ring is caught up with exactly (cursor, latest]")
-    func replayFromCursor() async throws {
+    func replayFromCursor() {
         let fixture = ServerFixture()
         runOneTurn(fixture, exchangeID: ExchangeID())
         let latest = fixture.server.snapshot(at: ServerFixture.t0).seq
         let cursor = Seq(rawValue: latest.rawValue - 3)
-        let subscription = fixture.server.subscribe(
-            Subscribe(conversationID: ServerFixture.conversationID, cursor: cursor),
-            from: ServerFixture.mac, now: ServerFixture.t0)
-        let envelopes = await fixture.collect(subscription)
+        let (_, collector) = fixture.subscribeDirect(cursor: cursor)
+        let envelopes = collector.collected
         #expect(envelopes.map { $0.seq?.rawValue }
             == [latest.rawValue - 2, latest.rawValue - 1, latest.rawValue])
         #expect(!envelopes.contains { if case .snapshot = $0.body { return true } else { return false } },
@@ -96,35 +101,31 @@ struct SubscriptionTests {
     }
 
     @Test("live events keep arriving after the catch-up, in order")
-    func liveAfterCatchUp() async throws {
+    func liveAfterCatchUp() {
         let fixture = ServerFixture()
         let exchangeID = ExchangeID()
         runOneTurn(fixture, exchangeID: exchangeID)
         let latest = fixture.server.snapshot(at: ServerFixture.t0).seq
-        let subscription = fixture.server.subscribe(
-            Subscribe(conversationID: ServerFixture.conversationID, cursor: latest),
-            from: ServerFixture.mac, now: ServerFixture.t0)
+        let (_, collector) = fixture.subscribeDirect(cursor: latest)
         _ = fixture.server.handle(
             .harness(.ready(session: "s-1", model: "m-2"), speech: fixture.quiet),
             now: ServerFixture.t0)
-        let envelopes = await fixture.collect(subscription)
+        let envelopes = collector.collected
         #expect(envelopes.count == 1)
         #expect(envelopes.first?.seq?.rawValue == latest.rawValue + 1)
         #expect(envelopes.first?.conversationID == ServerFixture.conversationID)
     }
 
     @Test("a cursor older than the ring gets a snapshot, then the live stream")
-    func snapshotFallback() async throws {
+    func snapshotFallback() {
         // A ring of two, so one turn overflows it several times over.
         let fixture = ServerFixture(replyCapacity: 2)
         runOneTurn(fixture, exchangeID: ExchangeID())
-        let subscription = fixture.server.subscribe(
-            Subscribe(conversationID: ServerFixture.conversationID, cursor: Seq(rawValue: 1)),
-            from: ServerFixture.mac, now: ServerFixture.t0)
+        let (_, collector) = fixture.subscribeDirect(cursor: Seq(rawValue: 1))
         _ = fixture.server.handle(
             .harness(.ready(session: "s-1", model: "m-2"), speech: fixture.quiet),
             now: ServerFixture.t0)
-        let envelopes = await fixture.collect(subscription)
+        let envelopes = collector.collected
         guard case .snapshot(let snapshot) = envelopes.first?.body else {
             Issue.record("the first envelope must be the snapshot, got \(String(describing: envelopes.first))")
             return
@@ -138,15 +139,13 @@ struct SubscriptionTests {
     /// to date agree. A snapshot is a compression of the history, so a client that
     /// arrived by either route holds the same conversation.
     @Test("Projection(from: snapshot) == Projection(replaying: history)")
-    func snapshotEqualsReplay() async throws {
+    func snapshotEqualsReplay() {
         let fixture = ServerFixture()
         // Subscribe FIRST with a cursor inside the ring, so this subscriber sees
         // the whole history event by event.
-        let replaying = fixture.server.subscribe(
-            Subscribe(conversationID: ServerFixture.conversationID, cursor: Seq(rawValue: 0)),
-            from: ServerFixture.mac, now: ServerFixture.t0)
+        let (_, collector) = fixture.subscribeDirect(cursor: Seq(rawValue: 0))
         runOneTurn(fixture, exchangeID: ExchangeID())
-        let history = await fixture.collect(replaying)
+        let history = collector.collected
         #expect(history.count > 5, "there is a history to replay")
 
         var replayed = Projection()
@@ -165,13 +164,11 @@ struct SubscriptionTests {
     }
 
     @Test("an envelope at or before the cursor is dropped, so an overlap is not applied twice")
-    func overlapIsIdempotent() async throws {
+    func overlapIsIdempotent() {
         let fixture = ServerFixture()
-        let replaying = fixture.server.subscribe(
-            Subscribe(conversationID: ServerFixture.conversationID, cursor: Seq(rawValue: 0)),
-            from: ServerFixture.mac, now: ServerFixture.t0)
+        let (_, collector) = fixture.subscribeDirect(cursor: Seq(rawValue: 0))
         runOneTurn(fixture, exchangeID: ExchangeID())
-        let history = await fixture.collect(replaying)
+        let history = collector.collected
         var once = Projection()
         for envelope in history { once.apply(envelope) }
         var twice = Projection()
@@ -180,7 +177,7 @@ struct SubscriptionTests {
     }
 
     @Test("a parked approval survives a snapshot")
-    func snapshotCarriesPendingApprovals() async throws {
+    func snapshotCarriesPendingApprovals() {
         let fixture = ServerFixture()
         _ = fixture.server.receive(
             fixture.envelope(fixture.utterance("list the folder")),
@@ -198,16 +195,12 @@ struct SubscriptionTests {
     }
 
     @Test("a subscriber stops receiving once it unsubscribes")
-    func unsubscribeStops() async throws {
+    func unsubscribeStops() {
         let fixture = ServerFixture()
-        let subscription = fixture.server.subscribe(
-            Subscribe(conversationID: ServerFixture.conversationID, cursor: Seq(rawValue: 0)),
-            from: ServerFixture.mac, now: ServerFixture.t0)
-        #expect(fixture.server.subscriberCount == 1)
-        let envelopes = await fixture.collect(subscription)      // unsubscribes
-        #expect(envelopes.isEmpty)
-        #expect(fixture.server.subscriberCount == 0)
+        let (id, collector) = fixture.subscribeDirect(cursor: Seq(rawValue: 0))
+        #expect(collector.collected.isEmpty, "a fresh conversation has nothing to catch up on")
+        fixture.server.unsubscribe(id)
         runOneTurn(fixture, exchangeID: ExchangeID())
-        #expect(fixture.server.subscriberCount == 0)
+        #expect(collector.collected.isEmpty, "nothing reaches a subscriber once it is detached")
     }
 }

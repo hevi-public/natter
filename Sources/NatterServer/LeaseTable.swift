@@ -14,11 +14,16 @@ import NatterProtocol
 /// - one holder per role, ever;
 /// - a claim against a LIVE lease is refused unless `takeover` is set;
 /// - a takeover displaces the holder and says who it was, so the server can tell
-///   them;
-/// - expiry frees the role — it is never reassigned here, because "the server
-///   never auto-assigns a microphone";
-/// - renew extends, and only for the exact token;
-/// - release frees, and only for the exact token.
+///   them.
+///
+/// `renew`, `release` and the coarse `expire` tick — all real §D.3 rules for a
+/// second device — were removed 2026-09-17 (owner review of PR #130, natter#TBD)
+/// as unreachable: today's single in-process client claims once, at start, with
+/// a TTL longer than any session (`SessionServer.Options.audioLeaseTTL`), and
+/// nothing ever renews, releases or lets one expire. They return when a second
+/// client needs them; `claim`, `holds` and `holder(of:)` — everything
+/// `VoiceSession.leaseAudioToAnotherClient`'s security test exercises — are
+/// unaffected.
 public struct LeaseTable: Sendable {
     public enum ClaimResult: Sendable, Equatable {
         /// `displacing` is the holder this claim took the role from — nil unless
@@ -74,62 +79,19 @@ public struct LeaseTable: Sendable {
         return .granted(grant, displacing: displaced)
     }
 
-    // MARK: keeping and giving up
-
-    /// Extends the holder's lease by its original TTL. nil for a token that is not
-    /// the current one, or for a lease that has already expired — a renewal after
-    /// expiry would resurrect a role the server has already announced as free.
-    public mutating func renew(_ token: LeaseToken, now: Date) -> LeaseGrant? {
-        guard let role = role(of: token), var entry = entries[role],
-              entry.grant.expiresAt > now else { return nil }
-        entry.grant = LeaseGrant(
-            role: role,
-            token: token,
-            holder: entry.grant.holder,
-            grantedAt: entry.grant.grantedAt,
-            expiresAt: now.addingTimeInterval(entry.ttl),
-            renewEvery: entry.grant.renewEvery)
-        entries[role] = entry
-        return entry.grant
-    }
-
-    /// Gives the role up. Returns the client that held it, or nil for a token that
-    /// is not the current one — so a stale client cannot release the lease its
-    /// successor now holds.
-    public mutating func release(_ token: LeaseToken) -> ClientID? {
-        guard let role = role(of: token), let entry = entries[role] else { return nil }
-        entries[role] = nil
-        return entry.holder.clientID
-    }
-
-    /// Drops everything that has run out, returning who lost what so the server can
-    /// tell them and broadcast that the role is free. Called from the server's
-    /// coarse tick.
-    public mutating func expire(now: Date) -> [(role: ClientRole, holder: LeaseHolder)] {
-        var lost: [(role: ClientRole, holder: LeaseHolder)] = []
-        for (role, entry) in entries where entry.grant.expiresAt <= now {
-            lost.append((role, entry.holder))
-            entries[role] = nil
-        }
-        return lost.sorted { $0.role.rawValue < $1.role.rawValue }
-    }
-
     // MARK: reading
 
     public func holder(of role: ClientRole) -> LeaseHolder? { entries[role]?.holder }
 
     public func grant(for role: ClientRole) -> LeaseGrant? { entries[role]?.grant }
 
-    /// Does this client hold this role? Deliberately takes no `now`, matching
-    /// §D.3: expiry is driven by `expire(now:)` from the server's tick, so that
-    /// "is the lease live" has one answer at a time rather than one per caller's
-    /// clock read.
+    /// Does this client hold this role? Deliberately takes no `now`: with renew,
+    /// release and the coarse expiry tick gone (2026-09-17, unreachable with
+    /// today's single in-process client — natter#TBD), a lease this table grants
+    /// lives for the length of the process, so "is the lease live" has one
+    /// answer without a clock read at all. `holdsAudio`'s own doc in
+    /// `SessionServer` still calls this out as the read path.
     public func holds(_ client: ClientID, _ role: ClientRole) -> Bool {
         entries[role]?.holder.clientID == client
-    }
-
-    /// Which role this token currently grants, nil for a stale one.
-    public func role(of token: LeaseToken) -> ClientRole? {
-        entries.first { $0.value.grant.token == token }?.key
     }
 }

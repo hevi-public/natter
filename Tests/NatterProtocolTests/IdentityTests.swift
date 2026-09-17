@@ -52,14 +52,6 @@ struct IdentityNewtypeTests {
         #expect(decoded.rawValue == "req-42")
     }
 
-    @Test("ArtifactID round-trips through JSON and is Hashable")
-    func artifactID() throws {
-        let id = ArtifactID(rawValue: UUID())
-        let data = try JSONEncoder().encode(id)
-        #expect(try JSONDecoder().decode(ArtifactID.self, from: data) == id)
-        #expect(Set([id, id]).count == 1)
-    }
-
     @Test("LeaseToken round-trips through JSON and is Hashable")
     func leaseToken() throws {
         let token = LeaseToken(rawValue: UUID())
@@ -98,21 +90,6 @@ struct SeqOrderingTests {
         let seq = SessionSeq(rawValue: 7)
         let data = try JSONEncoder().encode(seq)
         #expect(try JSONDecoder().decode(SessionSeq.self, from: data) == seq)
-    }
-}
-
-struct ArtifactPlaceholderTests {
-    @Test("the .unknown placeholder case round-trips through JSON")
-    func unknownRoundTrips() throws {
-        let artifact = Artifact.unknown(type: "diff", spokenFallback: "a code change")
-        let data = try JSONEncoder().encode(artifact)
-        let decoded = try JSONDecoder().decode(Artifact.self, from: data)
-        guard case .unknown(let type, let fallback) = decoded else {
-            Issue.record("expected .unknown, got \(decoded)")
-            return
-        }
-        #expect(type == "diff")
-        #expect(fallback == "a code change")
     }
 }
 

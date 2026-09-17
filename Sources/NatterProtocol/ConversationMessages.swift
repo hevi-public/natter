@@ -25,8 +25,9 @@ import Foundation
 /// client.
 public enum TurnState: Codable, Sendable, Equatable {
     /// Accepted but not yet handed to the agent. Unreachable until the queue
-    /// lands (6.1): `Utterance.queueIfBusy` defaults false, so today's client
-    /// interrupts first and the head is always sent at once.
+    /// lands (6.1): today's client interrupts first, so the head is always sent
+    /// at once. (`Utterance.queueIfBusy`, the field this depended on, was
+    /// removed 2026-09-17 as a zero-reader placeholder — natter#TBD.)
     case queued
     /// Handed to the agent, nothing produced yet.
     case sent
@@ -345,21 +346,16 @@ public struct Utterance: Codable, Sendable, Equatable {
     public let text: String
     public let source: Source
     public let capturedAt: Date
-    /// Queue it instead of refusing when a turn is already active. Defaults
-    /// false, which preserves today's behaviour exactly: the client interrupts
-    /// first (plan §1.5).
-    public let queueIfBusy: Bool
 
     public init(
         conversationID: ConversationID, exchangeID: ExchangeID, text: String,
-        source: Source, capturedAt: Date, queueIfBusy: Bool = false
+        source: Source, capturedAt: Date
     ) {
         self.conversationID = conversationID
         self.exchangeID = exchangeID
         self.text = text
         self.source = source
         self.capturedAt = capturedAt
-        self.queueIfBusy = queueIfBusy
     }
 }
 
@@ -415,18 +411,17 @@ public struct ApprovalDecision: Codable, Sendable, Equatable {
 /// (`create`/`configure`/`rename`/`delete`) are still absent: they are about a
 /// session holding MANY conversations, and there is one. `audioState` is absent
 /// because there is no second device to relay it to.
+///
+/// PR 6.1 also added `subscribe`, `unsubscribe`, `leaseClaim`, `leaseRenew` and
+/// `leaseRelease` as wire cases; removed 2026-09-17 (owner review of PR #130,
+/// natter#TBD) because production never constructed any of them — the in-process
+/// client calls `SessionServer.subscribe(...)`/`.claim(...)` directly, never
+/// through a `ClientMessage`. They return with a socket transport, which is the
+/// first client that cannot call those methods in-process.
 public enum ClientMessage: Codable, Sendable, Equatable {
     case utterance(Utterance)
     case interrupt(Interrupt)
     case approvalDecision(ApprovalDecision)
-
-    // MARK: session (PR 6.1)
-
-    case subscribe(Subscribe)
-    case unsubscribe(ConversationID)
-    case leaseClaim(LeaseClaim)
-    case leaseRenew(LeaseToken)
-    case leaseRelease(LeaseToken)
 }
 
 /// Attach to a conversation's event stream. `cursor` is the last `Seq` the client

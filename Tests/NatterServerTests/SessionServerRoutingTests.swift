@@ -6,8 +6,14 @@ import NatterProtocol
 import NatterServer
 import Testing
 
-/// `receive(_:)`: the idempotency key, and what a client is allowed to claim it
-/// decided.
+/// `receive(_:)`: what a client is allowed to claim it decided.
+///
+/// The idempotency-cache rows this suite used to carry (`idempotency`,
+/// `differentMessageIDIsNotADuplicate`, `cacheEvicts`, `refusalIsReplayed`)
+/// were dropped 2026-09-17 (owner review of PR #130, natter#TBD) along with
+/// `IdempotencyCache` and `Ack.Result.duplicate` — nothing in this package
+/// ever re-sent an envelope, so the cache was unreachable outside these tests
+/// of itself. `MessageID` stays on `ClientEnvelope` as identity.
 struct SessionServerRoutingTests {
     @Test("an utterance reaches the agent once, and is acknowledged")
     func utteranceRoutes() {
@@ -23,73 +29,6 @@ struct SessionServerRoutingTests {
         #expect(reception.effects.contains(.harnessSend("what time is it")))
         #expect(reception.effects.contains(.log("SEND what time is it")))
         #expect(fixture.server.inTurn)
-    }
-
-    @Test("the same MessageID twice runs the reducer once and answers `duplicate`")
-    func idempotency() {
-        let fixture = ServerFixture()
-        let messageID = MessageID()
-        let envelope = fixture.envelope(
-            fixture.utterance("what time is it"), messageID: messageID)
-        let first = fixture.server.receive(
-            envelope, speech: fixture.quiet, now: ServerFixture.t0)
-        let versionAfterFirst = fixture.server.stateVersion
-        let second = fixture.server.receive(
-            envelope, speech: fixture.quiet, now: ServerFixture.t0.addingTimeInterval(1))
-        #expect(first.ack.result == .accepted)
-        #expect(second.ack.result == .duplicate)
-        #expect(second.ack.messageID == messageID)
-        #expect(second.effects.isEmpty, "a repeat must not produce the send a second time")
-        #expect(fixture.server.stateVersion == versionAfterFirst,
-                "the reducer did not run again")
-    }
-
-    @Test("a different MessageID with the same body is not a duplicate")
-    func differentMessageIDIsNotADuplicate() {
-        let fixture = ServerFixture()
-        let exchangeID = ExchangeID()
-        let body = fixture.utterance("again", exchangeID: exchangeID)
-        let first = fixture.server.receive(
-            fixture.envelope(body), speech: fixture.quiet, now: ServerFixture.t0)
-        let second = fixture.server.receive(
-            fixture.envelope(body), speech: fixture.quiet, now: ServerFixture.t0)
-        #expect(first.ack.result == .accepted)
-        #expect(second.ack.result == .accepted,
-                "the key is the MessageID; §B.1's structural ExchangeID guard is 6.x's")
-    }
-
-    @Test("the idempotency cache evicts the least recently used")
-    func cacheEvicts() {
-        var cache = IdempotencyCache(capacity: 2)
-        let a = MessageID(), b = MessageID(), c = MessageID()
-        cache.record(Ack(messageID: a, result: .accepted))
-        cache.record(Ack(messageID: b, result: .accepted))
-        #expect(cache.cached(a) != nil, "reading `a` makes `b` the oldest")
-        cache.record(Ack(messageID: c, result: .accepted))
-        #expect(cache.count == 2)
-        #expect(cache.cached(b) == nil)
-        #expect(cache.cached(a) != nil)
-        #expect(cache.cached(c) != nil)
-    }
-
-    @Test("a repeat of a REFUSED envelope replays the refusal, not `duplicate`")
-    func refusalIsReplayed() {
-        let fixture = ServerFixture()
-        // No lease claimed, so a spoken answer is refused (see the security suite).
-        let messageID = MessageID()
-        let envelope = fixture.envelope(.approvalDecision(ApprovalDecision(
-            conversationID: ServerFixture.conversationID,
-            approvalID: ApprovalID(rawValue: "req-1"), decision: .allowOnce,
-            via: .voice, heardAt: ServerFixture.t0, capturedWhileSpeaking: false)),
-            messageID: messageID)
-        let first = fixture.server.receive(
-            envelope, speech: fixture.quiet, now: ServerFixture.t0)
-        let second = fixture.server.receive(
-            envelope, speech: fixture.quiet, now: ServerFixture.t0)
-        guard case .rejected = first.ack.result, case .rejected = second.ack.result else {
-            Issue.record("a refusal must stay a refusal on a re-send: \(second.ack.result)")
-            return
-        }
     }
 }
 

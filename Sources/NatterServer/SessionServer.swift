@@ -9,9 +9,14 @@ import NatterProtocol
 //
 // It owns what §1.1 lists: the conversations and the reducer that moves them, the
 // agent harness, the subscriber table with per-subscriber cursors, a bounded
-// replay ring, snapshot generation, the audio `LeaseTable`, the idempotency cache,
-// and the routing of `ClientMessage`s — including the rule that a SPOKEN decision
-// is only accepted from the client holding the audio lease (ADR 0010 §3).
+// replay ring, snapshot generation, the audio `LeaseTable`, and the routing of
+// `ClientMessage`s — including the rule that a SPOKEN decision is only accepted
+// from the client holding the audio lease (ADR 0010 §3). The idempotency cache
+// §B.1 asked for (`MessageID` → cached `Ack`) was removed 2026-09-17 (owner
+// review of PR #130, natter#TBD) as unreachable — nothing in this package ever
+// re-sends an envelope, so `Ack.Result.duplicate` never fired outside its own
+// tests. `MessageID` stays on `ClientEnvelope` as identity, and `.rejected`
+// stays as the vehicle for ADR 0010 §3's refusal.
 //
 // THREE things about its shape, all deliberate:
 //
@@ -32,14 +37,24 @@ import NatterProtocol
 // 3. `stateVersion` rather than a change callback. `ChatEngine` used to mark the
 //    UI dirty from `didSet` on the conversation value it held; with the value in
 //    here, a callback would have to be a closure mutating actor state from outside
-//    the actor. A monotone counter the engine compares in
-//    `flushSnapshotIfDirty` — exactly as it already compares
-//    `TranscriptLog.revision` — is the same signal with none of that.
+//    the actor. A monotone counter — bumped on every mutation below — was meant to
+//    be the replacement, compared by the host the way `TranscriptLog.revision` was.
+//    It has no production reader, and (as of 2026-09-17, when the idempotency
+//    cache that was its last test reader came out — natter#TBD) no test reader
+//    either: `VoiceSession.swift:128` says so directly ("The server's
+//    `stateVersion` is no longer one of them: nothing server-side feeds a frame
+//    directly any more, it arrives as envelopes") — the host derives dirtiness
+//    from `ClientProjection.version`/`VoiceClient.viewVersion` instead, both fed
+//    by the wire. Kept rather than deleted despite that: it is still the
+//    accurate "did this mutate the conversation" signal the doc above describes,
+//    and nothing in this file's removal list named it.
 //
 // What is NOT here yet, and why: persistence (7.4 owns the stores), more than one
 // conversation (the dictionary is keyed and holds one; plurality is natter#16,
-// and a second key with nothing to put in it would be a claim), and the
-// `ServerListener` half of the transport (6.2/6.4).
+// and a second key with nothing to put in it would be a claim), and a listener
+// half of the transport — the `ServerListener` protocol 6.2 added for it was
+// removed 2026-09-17 as unreachable (natter#TBD) alongside the rest of the async
+// transport family; a socket transport re-adds the shape it names.
 
 /// One server process's worth of state. In-process today, a `natterd` with a
 /// listener later; nothing here knows which.
@@ -49,8 +64,6 @@ public final class SessionServer {
     public struct Options: Sendable {
         /// Events kept per conversation for replay-from-cursor.
         public var replayCapacity: Int
-        /// Envelopes remembered for idempotency.
-        public var idempotencyCapacity: Int
         /// The in-process client claims the audio lease at start with a TTL longer
         /// than any session, and nothing renews it: there is one microphone, one
         /// process, and a lease that could expire mid-conversation would be a new
@@ -60,11 +73,9 @@ public final class SessionServer {
 
         public init(
             replayCapacity: Int = ReplayBuffer.defaultCapacity,
-            idempotencyCapacity: Int = 512,
             audioLeaseTTL: TimeInterval = 60 * 60 * 24 * 365
         ) {
             self.replayCapacity = replayCapacity
-            self.idempotencyCapacity = idempotencyCapacity
             self.audioLeaseTTL = audioLeaseTTL
         }
     }
@@ -79,62 +90,41 @@ public final class SessionServer {
     }
 
     /// A client attached to a conversation's event stream, with its own cursor.
+    ///
+    /// `deliver` hands the envelope over inside the same call that produced it —
+    /// the in-process client (ADR 0003 confines both halves to one executor): the
+    /// peer's view of the conversation is current before the event that changed
+    /// it has finished being handled. PR 6.2 delivered through an `AsyncStream`
+    /// and a task and the client's view lagged the server by one event on every
+    /// turn; with the client's projection now the source of truth for the frame,
+    /// that lag would be a frame published before its own cause. The
+    /// `AsyncStream`-backed sink a socket connection would need (§B.6) was
+    /// removed 2026-09-17 as unreachable — natter#TBD tracks bringing it back
+    /// alongside the rest of the async transport family.
     private final class Subscriber {
-        /// Where this subscriber's envelopes go.
-        ///
-        /// `.stream` is §B.6's shape, which is what a socket connection will be fed
-        /// from. `.direct` is the in-process one ADR 0003 confines to a single
-        /// executor: the envelope is handed over inside this call, so the peer's
-        /// view of the conversation is current before the event that changed it has
-        /// finished being handled. PR 6.2 delivered through a stream and a task and
-        /// the client's view lagged the server by one event on every turn; with the
-        /// client's projection now the source of truth for the frame, that lag
-        /// would be a frame published before its own cause.
-        enum Sink {
-            case stream(AsyncStream<ServerEnvelope>.Continuation)
-            case direct(@Sendable (ServerEnvelope) -> Void)
-        }
-
         let id: SubscriberID
         let clientID: ClientID
         let conversationID: ConversationID
         var cursor: Seq?
-        let sink: Sink
+        let deliver: @Sendable (ServerEnvelope) -> Void
 
         init(
             id: SubscriberID, clientID: ClientID, conversationID: ConversationID,
-            cursor: Seq?, sink: Sink
+            cursor: Seq?, deliver: @escaping @Sendable (ServerEnvelope) -> Void
         ) {
             self.id = id
             self.clientID = clientID
             self.conversationID = conversationID
             self.cursor = cursor
-            self.sink = sink
+            self.deliver = deliver
         }
 
-        func yield(_ envelope: ServerEnvelope) {
-            switch sink {
-            case .stream(let continuation): continuation.yield(envelope)
-            case .direct(let deliver): deliver(envelope)
-            }
-        }
-
-        /// Streams are finished explicitly on unsubscribe (the server owns their
-        /// lifetime); a direct sink has nothing to end.
-        func finish() {
-            if case .stream(let continuation) = sink { continuation.finish() }
-        }
+        func yield(_ envelope: ServerEnvelope) { deliver(envelope) }
     }
 
     public struct SubscriberID: Hashable, Sendable {
         public let rawValue: UUID
         public init(rawValue: UUID = UUID()) { self.rawValue = rawValue }
-    }
-
-    /// What `subscribe` hands back: the cursor to resume from and the stream.
-    public struct Subscription: Sendable {
-        public let id: SubscriberID
-        public let envelopes: AsyncStream<ServerEnvelope>
     }
 
     /// What one client envelope produced: the answer, and whatever the host must
@@ -149,11 +139,10 @@ public final class SessionServer {
     private var conversations: [ConversationID: Hosted] = [:]
     private var subscribers: [SubscriberID: Subscriber] = [:]
     private var leases = LeaseTable()
-    private var idempotency: IdempotencyCache
     private var nextSessionSeq: UInt64 = 1
 
-    /// Bumped by every mutation of conversation state. The host compares it to
-    /// decide whether a UI frame is owed — see the note at the top of this file.
+    /// Bumped by every mutation of conversation state — see the note at the top
+    /// of this file for what reads it today (nothing in production).
     public private(set) var stateVersion: UInt64 = 0
 
     /// The only conversation there is. A convenience for the in-process host,
@@ -167,7 +156,6 @@ public final class SessionServer {
     ) {
         self.options = options
         self.harnessFactory = harnessFactory
-        idempotency = IdempotencyCache(capacity: options.idempotencyCapacity)
         primaryConversationID = conversation.id
         conversations[conversation.id] = Hosted(
             state: conversation, ring: ReplayBuffer(capacity: options.replayCapacity))
@@ -307,46 +295,30 @@ public final class SessionServer {
 
     // MARK: - subscribers and replay
 
-    /// Attaches a client to a conversation's event stream (§B.5).
+    /// Attaches a client to a conversation's event stream (§B.5), delivered by a
+    /// synchronous hand-off — the in-process client (PR 6.3; see `Subscriber`'s
+    /// doc). A cursor inside the ring is caught up event by event; anything
+    /// else — nil, or older than the ring's head — gets a `snapshot` first and
+    /// the live stream after it. The catch-up envelopes are delivered BEFORE
+    /// this returns, so the caller is up to date the moment it has a subscriber
+    /// id.
     ///
-    /// A cursor inside the ring is caught up event by event; anything else — nil,
-    /// or older than the ring's head — gets a `snapshot` first and the live stream
-    /// after it. The catch-up envelopes are yielded into the stream BEFORE this
-    /// returns, so a consumer that starts iterating afterwards sees them in order
-    /// with whatever arrives next.
-    public func subscribe(
-        _ request: Subscribe, from client: ClientID, now: Date
-    ) -> Subscription {
-        let (stream, continuation) = AsyncStream<ServerEnvelope>.makeStream()
-        let id = attach(request, from: client, now: now, sink: .stream(continuation))
-        return Subscription(id: id, envelopes: stream)
-    }
-
-    /// The same subscription, delivered by a synchronous hand-off instead of
-    /// through a stream — the in-process client (PR 6.3; see `Subscriber.Sink`).
-    /// The catch-up envelopes are delivered BEFORE this returns, so the caller is
-    /// up to date the moment it has a subscriber id.
+    /// The `AsyncStream`-returning overload PR 6.2 added — what a socket
+    /// connection would be fed from — was removed 2026-09-17 as unreachable
+    /// (natter#TBD, alongside the rest of the async transport family): nothing
+    /// but its own tests ever called it.
     @discardableResult
     public func subscribe(
         _ request: Subscribe, from client: ClientID, now: Date,
         deliver: @escaping @Sendable (ServerEnvelope) -> Void
     ) -> SubscriberID {
-        attach(request, from: client, now: now, sink: .direct(deliver))
-    }
-
-    private func attach(
-        _ request: Subscribe, from client: ClientID, now: Date, sink: Subscriber.Sink
-    ) -> SubscriberID {
         let id = SubscriberID()
         let hosted = conversations[request.conversationID]
         let subscriber = Subscriber(
             id: id, clientID: client, conversationID: request.conversationID,
-            cursor: request.cursor, sink: sink)
+            cursor: request.cursor, deliver: deliver)
         subscribers[id] = subscriber
-        guard let hosted else {
-            subscriber.finish()
-            return id
-        }
+        guard let hosted else { return id }
         if let caughtUp = hosted.ring.events(after: request.cursor) {
             for envelope in caughtUp {
                 subscriber.yield(envelope)
@@ -361,14 +333,12 @@ public final class SessionServer {
         return id
     }
 
-    /// Detaches a subscriber and finishes its stream. Explicit, unlike the
-    /// client's own view-state stream (H2): the server owns these streams'
-    /// lifetimes, so ending one is a decision rather than a deinit.
+    /// Detaches a subscriber. Explicit, unlike the client's own view-state
+    /// stream (H2): the server owns a subscription's lifetime, so ending one is
+    /// a decision rather than a deinit.
     public func unsubscribe(_ id: SubscriberID) {
-        subscribers.removeValue(forKey: id)?.finish()
+        subscribers.removeValue(forKey: id)
     }
-
-    public var subscriberCount: Int { subscribers.count }
 
     // MARK: - the audio lease (ADR 0010 §3, §D.3)
 
@@ -399,43 +369,28 @@ public final class SessionServer {
         return result
     }
 
-    public func renewLease(_ token: LeaseToken, now: Date) -> LeaseGrant? {
-        guard let grant = leases.renew(token, now: now) else { return nil }
-        send(.leaseGranted(grant), to: grant.holder, now: now)
-        return grant
-    }
-
-    @discardableResult
-    public func releaseLease(_ token: LeaseToken, now: Date) -> ClientID? {
-        guard let role = leases.role(of: token), let client = leases.release(token) else {
-            return nil
-        }
-        send(.leaseRevoked(role: role, reason: .released), to: client, now: now)
-        broadcastToAll(.leaseHolderChanged(role: role, holder: nil), now: now)
-        return client
-    }
-
-    /// The server's coarse tick (§D.3). Frees what has run out and says so; it
-    /// never reassigns the role, because "the server never auto-assigns a
-    /// microphone".
-    @discardableResult
-    public func expireLeases(now: Date) -> [ClientRole] {
-        let lost = leases.expire(now: now)
-        for (role, holder) in lost {
-            send(.leaseRevoked(role: role, reason: .expired), to: holder.clientID, now: now)
-            broadcastToAll(.leaseHolderChanged(role: role, holder: nil), now: now)
-        }
-        return lost.map(\.role)
-    }
+    // `renewLease`, `releaseLease` and `expireLeases` (the server's coarse tick,
+    // §D.3) were removed 2026-09-17 (owner review of PR #130, natter#TBD) as
+    // unreachable: `grep -rn "renewLease\|releaseLease\|expireLeases"
+    // Sources Tests` found zero callers. Today's single in-process client claims
+    // once, at start, with a TTL longer than any session
+    // (`Options.audioLeaseTTL`'s doc), so nothing ever renews, releases or lets
+    // one expire. They return with the second device, alongside `LeaseTable`'s
+    // own `renew`/`release`/`expire`.
 
     public func holdsAudio(_ client: ClientID) -> Bool { leases.holds(client, .audio) }
 
-    public var audioHolder: LeaseHolder? { leases.holder(of: .audio) }
-
     // MARK: - routing client messages (§B.3)
 
-    /// One client envelope. Idempotent by `MessageID`, and the only place the
-    /// spoken-answer rule is enforced.
+    /// One client envelope, and the only place the spoken-answer rule is
+    /// enforced.
+    ///
+    /// No longer idempotent by `MessageID`: the idempotency cache (`MessageID` →
+    /// cached `Ack`) was removed 2026-09-17 (owner review of PR #130, natter#TBD)
+    /// as unreachable — nothing in this package ever re-sends an envelope, so a
+    /// repeat was never observed outside the cache's own tests. `MessageID`
+    /// stays on `ClientEnvelope` as identity, for when a reconnecting client
+    /// needs it again.
     ///
     /// `speech` is the transitional parameter ADR 0009 already carries on
     /// `ConversationEvent`: the reducer needs the client's TTS epoch and whether
@@ -444,19 +399,7 @@ public final class SessionServer {
     public func receive(
         _ envelope: ClientEnvelope, speech: SpeechFacts, now: Date
     ) -> Reception {
-        if let cached = idempotency.cached(envelope.messageID) {
-            // A repeat of something that was REFUSED replays the refusal, because
-            // the client needs the reason a second time; a repeat of something
-            // that landed is told so and nothing is run again.
-            if case .rejected = cached.result {
-                return Reception(ack: cached, effects: [])
-            }
-            let ack = Ack(messageID: envelope.messageID, result: .duplicate)
-            send(.ack(ack), to: envelope.clientID, now: now)
-            return Reception(ack: ack, effects: [])
-        }
         let reception = execute(envelope, speech: speech, now: now)
-        idempotency.record(reception.ack)
         send(.ack(reception.ack), to: envelope.clientID, now: now)
         return reception
     }
@@ -493,19 +436,17 @@ public final class SessionServer {
 
         case .approvalDecision(let decision):
             return approvalDecision(decision, envelope: envelope, now: now)
-
-        case .subscribe, .unsubscribe, .leaseClaim, .leaseRenew, .leaseRelease:
-            // Session-level messages have their own typed entry points above,
-            // because each hands something back that an `Ack` cannot carry: a
-            // stream, a grant, a refusal naming the holder. Routing them through
-            // here as well would be a second way to do the same thing.
-            return Reception(
-                ack: Ack(messageID: envelope.messageID, result: .rejected(Notice(
-                    exchangeID: nil, kind: .warning,
-                    text: "Session messages are not routed through receive()."))),
-                effects: [])
         }
     }
+
+    // The `.subscribe`/`.unsubscribe`/`.leaseClaim`/`.leaseRenew`/`.leaseRelease`
+    // `ClientMessage` cases, and the rejection branch above that handled them,
+    // were removed 2026-09-17 (owner review of PR #130, natter#TBD): production
+    // never constructed any of them — session-level operations go through
+    // `subscribe(...)`/`claim(...)` directly, never through `receive`/`execute`,
+    // so the branch was dead on every path that could reach it. They return with
+    // the second device, alongside a real reason for a client to send them over
+    // the wire.
 
     /// A human's answer to one ask, with the rule ADR 0010 §3 exists for.
     ///

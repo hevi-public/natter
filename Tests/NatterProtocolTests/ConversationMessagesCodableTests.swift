@@ -170,9 +170,12 @@ struct ConversationMessagesCodableTests {
 
     // MARK: client → server
 
+    // `subscribe`, `unsubscribe`, `leaseClaim`, `leaseRenew` and `leaseRelease`
+    // were removed from `ClientMessage` 2026-09-17 (owner review of PR #130,
+    // natter#TBD): production never constructed any of them. `ClientKind` and
+    // `clientCases` below shrink to the three cases that are actually sent.
     enum ClientKind: String, CaseIterable {
         case utterance, interrupt, approvalDecision
-        case subscribe, unsubscribe, leaseClaim, leaseRenew, leaseRelease
     }
 
     static func kind(_ message: ClientMessage) -> ClientKind {
@@ -180,11 +183,6 @@ struct ConversationMessagesCodableTests {
         case .utterance: return .utterance
         case .interrupt: return .interrupt
         case .approvalDecision: return .approvalDecision
-        case .subscribe: return .subscribe
-        case .unsubscribe: return .unsubscribe
-        case .leaseClaim: return .leaseClaim
-        case .leaseRenew: return .leaseRenew
-        case .leaseRelease: return .leaseRelease
         }
     }
 
@@ -193,7 +191,7 @@ struct ConversationMessagesCodableTests {
             conversationID: conversationID, exchangeID: exchangeID,
             text: "what time is it", source: .voice(segments: ["what time", "is it"]),
             capturedAt: t0)),
-            json: #"{"utterance":{"_0":{"capturedAt":1000000,"conversationID":{"rawValue":"11111111-1111-4111-8111-111111111111"},"exchangeID":{"rawValue":"22222222-2222-4222-8222-222222222222"},"queueIfBusy":false,"source":{"voice":{"segments":["what time","is it"]}},"text":"what time is it"}}}"#),
+            json: #"{"utterance":{"_0":{"capturedAt":1000000,"conversationID":{"rawValue":"11111111-1111-4111-8111-111111111111"},"exchangeID":{"rawValue":"22222222-2222-4222-8222-222222222222"},"source":{"voice":{"segments":["what time","is it"]}},"text":"what time is it"}}}"#),
         Case(message: .interrupt(Interrupt(
             conversationID: conversationID, reason: .continuation(reclaim: exchangeID))),
             json: #"{"interrupt":{"_0":{"conversationID":{"rawValue":"11111111-1111-4111-8111-111111111111"},"reason":{"continuation":{"reclaim":{"rawValue":"22222222-2222-4222-8222-222222222222"}}}}}}"#),
@@ -201,18 +199,6 @@ struct ConversationMessagesCodableTests {
             conversationID: conversationID, approvalID: approvalID, decision: .deny,
             via: .voice, heardAt: t0, capturedWhileSpeaking: false)),
             json: #"{"approvalDecision":{"_0":{"approvalID":{"rawValue":"req-1"},"capturedWhileSpeaking":false,"conversationID":{"rawValue":"11111111-1111-4111-8111-111111111111"},"decision":"deny","heardAt":1000000,"via":"voice"}}}"#),
-        // PR 6.1: attaching, and the audio lease.
-        Case(message: .subscribe(Subscribe(
-            conversationID: conversationID, cursor: Seq(rawValue: 7))),
-            json: #"{"subscribe":{"_0":{"conversationID":{"rawValue":"11111111-1111-4111-8111-111111111111"},"cursor":{"rawValue":7}}}}"#),
-        Case(message: .unsubscribe(conversationID),
-             json: #"{"unsubscribe":{"_0":{"rawValue":"11111111-1111-4111-8111-111111111111"}}}"#),
-        Case(message: .leaseClaim(LeaseClaim(role: .audio, ttl: 15, takeover: true)),
-             json: #"{"leaseClaim":{"_0":{"role":"audio","takeover":true,"ttl":15}}}"#),
-        Case(message: .leaseRenew(leaseToken),
-             json: #"{"leaseRenew":{"_0":{"rawValue":"55555555-5555-4555-8555-555555555555"}}}"#),
-        Case(message: .leaseRelease(leaseToken),
-             json: #"{"leaseRelease":{"_0":{"rawValue":"55555555-5555-4555-8555-555555555555"}}}"#),
     ]
 
     @Test("every ClientMessage case encodes to its pinned JSON", arguments: clientCases)
@@ -279,8 +265,9 @@ struct ConversationMessagesCodableTests {
     func clientEnvelope() throws {
         let envelope = ClientEnvelope(
             messageID: Self.messageID, clientID: Self.clientID, sentAt: Self.t0,
-            body: .unsubscribe(Self.conversationID))
-        let json = #"{"body":{"unsubscribe":{"_0":{"rawValue":"11111111-1111-4111-8111-111111111111"}}},"clientID":{"rawValue":"33333333-3333-4333-8333-333333333333"},"messageID":{"rawValue":"44444444-4444-4444-8444-444444444444"},"sentAt":1000000}"#
+            body: .interrupt(Interrupt(
+                conversationID: Self.conversationID, reason: .continuation(reclaim: Self.exchangeID))))
+        let json = #"{"body":{"interrupt":{"_0":{"conversationID":{"rawValue":"11111111-1111-4111-8111-111111111111"},"reason":{"continuation":{"reclaim":{"rawValue":"22222222-2222-4222-8222-222222222222"}}}}}},"clientID":{"rawValue":"33333333-3333-4333-8333-333333333333"},"messageID":{"rawValue":"44444444-4444-4444-8444-444444444444"},"sentAt":1000000}"#
         #expect(String(decoding: try Self.encoder.encode(envelope), as: UTF8.self) == json)
         #expect(try Self.decoder.decode(ClientEnvelope.self, from: Data(json.utf8)) == envelope)
     }

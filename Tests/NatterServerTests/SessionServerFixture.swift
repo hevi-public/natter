@@ -61,17 +61,44 @@ struct ServerFixture {
     /// §1.3 keeps off the wire; see `SessionServer.receive`.)
     var quiet: SpeechFacts { SpeechFacts(epoch: 0, speaking: false) }
 
-    /// Everything the server put in a subscription's stream, in order.
-    ///
-    /// It unsubscribes FIRST and then iterates: the server finishes the
-    /// continuation on unsubscribe, so the `for await` ends on its own once the
-    /// buffer is drained. A count-based `break` would hang the test suite the first
-    /// time the server emitted one envelope fewer than the test expected, and a
-    /// test that can hang is worse than one that fails.
-    func collect(_ subscription: SessionServer.Subscription) async -> [ServerEnvelope] {
-        server.unsubscribe(subscription.id)
-        var collected: [ServerEnvelope] = []
-        for await envelope in subscription.envelopes { collected.append(envelope) }
-        return collected
+    /// Attaches a `.direct` subscriber (the only sink `SessionServer` has since
+    /// 2026-09-17 — the `.stream` sink and its `AsyncStream`-returning overload
+    /// were removed as unreachable, owner review of PR #130, natter#TBD) and
+    /// hands back its id plus the collector every envelope it is given lands in.
+    /// Delivery is synchronous and in order, so by the time a caller has run
+    /// whatever it wants observed, `collector.envelopes` already holds
+    /// everything — nothing to await.
+    func subscribeDirect(
+        cursor: Seq?, from client: ClientID = ServerFixture.mac, at now: Date = ServerFixture.t0
+    ) -> (id: SessionServer.SubscriberID, collector: EnvelopeCollector) {
+        let collector = EnvelopeCollector()
+        let id = server.subscribe(
+            Subscribe(conversationID: Self.conversationID, cursor: cursor), from: client, now: now,
+            deliver: { collector.append($0) })
+        return (id, collector)
+    }
+}
+
+/// Collects every envelope a `.direct` subscription delivers, in order.
+///
+/// `.direct` hands each envelope over synchronously and on the caller's own
+/// executor (ADR 0003), but `SessionServer.subscribe`'s `deliver` parameter is
+/// still typed `@Sendable` to match what a future socket-fed sink will need, so
+/// the array this appends to lives behind a lock — the same reason every other
+/// state a `@Sendable` closure reaches into in this package does.
+final class EnvelopeCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var envelopes: [ServerEnvelope] = []
+
+    func append(_ envelope: ServerEnvelope) {
+        lock.lock()
+        defer { lock.unlock() }
+        envelopes.append(envelope)
+    }
+
+    var collected: [ServerEnvelope] {
+        lock.lock()
+        defer { lock.unlock() }
+        return envelopes
     }
 }
