@@ -197,7 +197,7 @@ public enum ConversationReducer {
             // at arrival would start the count early and drop the ping onto the
             // announcement it is supposed to wait behind.
             let approvalEffects = state.approvals
-                .narrationResult(requestID: requestID, phrase: phrase, now: now)
+                .narrationResult(requestID: requestID, phrase: phrase)
             var effects = approvalEffects.map { ConversationEffect.approval($0) }
             // The line comes out of the queue's own `.speak` effect rather than
             // being composed again here: one producer (ADR 0010 §1).

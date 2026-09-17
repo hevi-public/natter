@@ -1,0 +1,175 @@
+import Foundation
+import NatterAgent
+import NatterApprovals
+import NatterAudio
+import NatterProtocol
+import NatterSpeech
+import NatterSupport
+import NatterTestSupport
+import NatterTrace
+import Synchronization
+import Testing
+@testable import NatterComposition
+
+/// natter#81 / natter#46, against the guard that actually runs: a fragment of the
+/// announcement THIS client spoke can never answer the ask it announced.
+///
+/// Why this test is here rather than in NatterApprovalsTests. The property used to
+/// be asserted against `ApprovalQueue.voiceAnswer`, which PR 6.3 stopped calling —
+/// classification moved to the client, where the utterance is heard, so the live
+/// guard is `VoiceClient.approvalAnswer`'s `announcementEcho.contains(…)`. The old
+/// test went on passing with the live guard removed (checked by mutation, PR #132),
+/// which is the exact failure mode a security test exists to prevent. So this one
+/// drives the real path end to end: the server composes and speaks the
+/// announcement, the client opens its window over the line it actually spoke, and
+/// the fragments arrive as recognizer FINALS through the same
+/// `transcript(text:isFinal:)` a microphone would use.
+///
+/// The risk it stands for is the app approving itself: the announcement ends in
+/// "Allow it?", "allow it" is on the affirmative table, and with AEC residue the
+/// recognizer hands that phrase straight back.
+struct AnnouncementEchoNeverAnswersTests {
+    private final class RecordingRuleStore: @unchecked Sendable {
+        private let state = Mutex<[NatterApprovals.ApprovalResolved]>([])
+        func record(_ resolved: NatterApprovals.ApprovalResolved) { state.withLock { $0.append(resolved) } }
+        var resolved: [NatterApprovals.ApprovalResolved] { state.withLock { $0 } }
+    }
+
+    private func lines(_ sink: InMemorySink) -> [String] {
+        sink.events.compactMap { if case .raw(let line) = $0.kind { return line } else { return nil } }
+    }
+
+    private func waitUntil(_ seconds: Double, _ predicate: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !predicate(), Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private struct Fixture {
+        let engine: VoiceSession
+        let clock: ManualClock
+        let speech: ScriptedSpeechSource
+        let harness: ScriptedHarness
+        let sink: InMemorySink
+        let store: RecordingRuleStore
+    }
+
+    @MainActor
+    private func fixture() -> Fixture {
+        let clock = ManualClock()
+        let sink = InMemorySink()
+        let store = RecordingRuleStore()
+        let speech = ScriptedSpeechSource()
+        let harness = ScriptedHarness { _, _ in [] }     // parks: the ask is emitted out of band
+        let backends = PipelineBackends(
+            microphoneAuthorization: {},
+            provisionsLocalVoices: false,
+            speechSource: { _ in speech },
+            audio: { NullAudioBackend() },
+            harness: { _ in harness },
+            synthesizer: { _ in NullSynthesizer(secondsPerWord: 0, silentDuration: 0.05) }
+        )
+        var config = ChatConfig()
+        config.auditoryCues = false        // no NSSound in a test process
+        // With AEC on the post-playback echo cooldown is skipped, so a transcript
+        // arriving straight after the announcement reaches the approval guard
+        // instead of being dropped by a cooldown a ManualClock would never run out
+        // of — the cooldown is a different rule and this test is not about it.
+        config.echoCancellation = true
+        let engine = VoiceSession(
+            config: config, clock: clock, tickSource: ManualTickSource(),
+            backends: backends, traceSinks: [sink],
+            onApprovalResolved: { [store] resolved in store.record(resolved) }
+        )
+        return Fixture(engine: engine, clock: clock, speech: speech, harness: harness,
+                       sink: sink, store: store)
+    }
+
+    /// Every window of consecutive words in the announcement, longest first is not
+    /// needed — what matters is that ALL of them are tried, because the recognizer
+    /// hands back fragments rather than the whole sentence.
+    private func windows(of spoken: String) -> [String] {
+        let words = spoken.split(separator: " ").map(String.init)
+        var fragments: [String] = []
+        for start in words.indices {
+            for end in (start + 1)...words.count {
+                fragments.append(words[start..<end].joined(separator: " "))
+            }
+        }
+        return fragments
+    }
+
+    @Test("no fragment of the announcement this client spoke can answer its own ask",
+          .tags(.security))
+    func everyAnnouncementWindowIsRefusedOnTheLivePath() async throws {
+        let fixture = await fixture()
+        await fixture.engine.start()
+        fixture.engine.sendText("tidy the build folder")
+        fixture.harness.emit(.permissionAsk(PermissionAsk(
+            requestID: "req_echo", toolName: "Bash", displayName: "Bash",
+            inputSummary: "rm -rf build", rawArgument: "rm -rf build"
+        )))
+        // The window opens when the line is handed to the pipeline; the answer path
+        // additionally requires `!speaking`, so the sweep starts once it has played.
+        await waitUntil(10) { lines(fixture.sink).contains { $0.hasPrefix("play end announcement") } }
+        await fixture.engine.drain()
+
+        // The line that was actually spoken, read back out of the trace rather than
+        // recomposed here: a second producer of the announcement is what #46 costs,
+        // and a test that guessed the wording would pass against the wrong string.
+        let narrate = try #require(lines(fixture.sink).first { $0.hasPrefix("perm narrate ") })
+        let parts = narrate.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: false)
+        let spoken = try #require(parts.count == 4 ? String(parts[3]) : nil)
+        let fragments = windows(of: spoken)
+        #expect(spoken.split(separator: " ").count > 4)
+        // The canary: both a genuine affirmative and the last two words of every
+        // announcement there is.
+        #expect(fragments.contains { $0.lowercased().hasPrefix("allow it") },
+                "the corpus must contain the 'allow it' canary")
+        #expect(fragments.contains { ApprovalVoiceAnswer.parse($0) != nil },
+                "and at least one fragment must be a word the parser would accept")
+
+        // Several instants inside the window, all before `AnnouncementEcho.window`
+        // elapses. The clock is manual, so these are exact.
+        let instants: [TimeInterval] = [0, 1.0, 2.5, 5.9]
+        var elapsed: TimeInterval = 0
+        for instant in instants {
+            fixture.clock.advance(by: instant - elapsed)
+            elapsed = instant
+            for fragment in fragments {
+                await fixture.speech.emit(fragment, isFinal: true)
+            }
+            await fixture.engine.drain()
+            // The agent is still parked: not one fragment became an answer.
+            #expect(fixture.harness.responses.isEmpty,
+                    "a fragment of our own announcement answered the ask at t+\(instant)")
+            #expect(fixture.store.resolved.isEmpty,
+                    "a decision was recorded at t+\(instant) that nobody gave")
+        }
+        let duringWindow = lines(fixture.sink)
+        // The guard fired, rather than the fragments having been swallowed by some
+        // other rule that might move: without this the test would still pass if the
+        // whole approval interception disappeared.
+        #expect(duringWindow.contains { $0.hasPrefix("perm own-announcement echo dropped:") })
+        #expect(!duringWindow.contains { $0.hasPrefix("perm allowOnce") })
+        #expect(!duringWindow.contains { $0.hasPrefix("perm allowAlways") })
+        #expect(!duringWindow.contains { $0.hasPrefix("perm deny ") })
+        // The question is still in front of the user, because it is still unanswered.
+        #expect(fixture.engine.latestSnapshot.get()?.pendingApprovals.map(\.requestID)
+                == ["req_echo"])
+
+        // Past the window, the very same words are an answer again: the window is
+        // the guard, not the word list (security checklist question 7). A user who
+        // says "allow it" after the announcement has finished echoing must be heard.
+        fixture.clock.advance(by: AnnouncementEcho.window - elapsed + 0.001)
+        await fixture.speech.emit("allow it", isFinal: true)
+        await fixture.engine.drain()
+        _ = await fixture.engine.stop()
+        let recorded = lines(fixture.sink)
+        #expect(recorded.contains("perm allowOnce Bash via=voice"))
+        #expect(fixture.store.resolved.map(\.source) == [.voice])
+        #expect(fixture.harness.responses.map(\.allow) == [true],
+                "and the tool ran, on the answer the user actually gave")
+    }
+}

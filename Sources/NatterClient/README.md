@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-17, commit 3a06866, by Claude (PR #132)
 
 ## Purpose
 
@@ -8,8 +8,12 @@ Everything on the client side of the protocol seam. `VoiceClient` is the
 biggest single piece: the recognizer-result interception chain (echo
 cooldown → our own announcement → a spoken approval answer → backchannel →
 gated tail → barge-in-off guard → length gates → accumulation —
-`INV-INTERCEPT-order`), composed from `NatterAudio`/`NatterVoiceGate`/
-`NatterUtterance`/`NatterSpeech`/`NatterCues`. `ConversationViewModel`
+`INV-INTERCEPT-order`). Its `approvalAnswer` step is where a spoken "yes"
+becomes a decision at all, and the own-announcement window in front of it is
+the text-dependent half of `INV-S81-no-decision-without-input` — the live
+guard for natter#46/#81, swept by
+`NatterCompositionTests/AnnouncementEchoNeverAnswersTests`. Composed from
+`NatterAudio`/`NatterVoiceGate`/`NatterUtterance`/`NatterSpeech`/`NatterCues`. `ConversationViewModel`
 (today's `EngineViewModel`) applies coalesced `ClientViewState` snapshots in
 the H4 order (`INV-H4-apply-order`). `ClientProjection` folds server
 envelopes into rows with the same no-observer/revision-counter discipline as

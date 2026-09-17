@@ -800,6 +800,7 @@ public final class VoiceClient {
     /// host an `.approvalAnswer` rather than a decision.
     private func approvalAnswer(text: String, isFinal: Bool) -> [ClientEffect]? {
         guard let ask = projection.pendingApprovals.first else { return nil }
+        // INV-S81-no-decision-without-input: see docs/invariants/INV-S81-no-decision-without-input.md
         if announcementEcho.contains(text, now: clock.now) {
             // `log` only for finals: the recognizer emits a volatile per word, and
             // logging each one buried the trace (9 lines for one sentence, observed).

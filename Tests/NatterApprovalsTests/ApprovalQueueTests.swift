@@ -20,8 +20,6 @@ struct ApprovalQueueTests {
         )
     }
 
-    static let t0 = Date(timeIntervalSince1970: 1_000_000)
-
     /// Every `.respond` in a list, for the "who allowed this" assertions.
     static func responses(_ effects: [ApprovalEffect]) -> [ApprovalResponse] {
         effects.compactMap { if case .respond(let r) = $0 { return r } else { return nil } }
@@ -45,44 +43,37 @@ struct ApprovalQueueTests {
     /// ApprovalQueue.swift — from a `DecisionInput`, from a standing rule, or
     /// from a `denyAll`. There is no initialiser taking a bare `allow: Bool`.
     ///
-    /// This test's half: drive every time-dependent and text-dependent operation
-    /// the queue has, over a long stretch of clock, and assert that not one
-    /// `.respond` comes out. A timer, a default, an expiring echo window or a
-    /// narration that finishes late cannot answer an ask.
+    /// This test's half: drive every operation the queue has, hundreds of times
+    /// over, and assert that not one `.respond` comes out. A narration that
+    /// finishes late, an ask withdrawn from under it, a repeat of either — none of
+    /// them can answer an ask.
+    ///
+    /// Since PR #132 the queue takes no `now` at all (the announcement-echo window
+    /// that needed one was an unreachable copy of the client's and is gone), so
+    /// "an expiring window answers the ask" is no longer expressible here: the
+    /// operations below are the complete list of what a caller can do to this
+    /// value without supplying a `DecisionInput`. The text-dependent half of the
+    /// property now lives where the utterance is heard and is checked there
+    /// (`NatterCompositionTests/AnnouncementEchoNeverAnswersTests`).
     @Test("time alone never answers an ask", .tags(.security))
     func timeAloneNeverAnswers() {
         var queue = ApprovalQueue()
         var effects = queue.ask(Self.makeAsk())
         #expect(Self.responses(effects).isEmpty)
 
-        // 10 minutes of everything that is not a decision.
+        // 601 rounds of everything that is not a decision.
         for step in 0...600 {
-            let now = Self.t0.addingTimeInterval(Double(step))
             var produced: [ApprovalEffect] = []
-            // The narration landing, repeatedly, with and without a phrase.
+            // The narration landing, repeatedly, with and without a phrase — the
+            // one operation that can still SPEAK, and the one a narration timeout
+            // would come through (`narrationResult`'s `phrase: nil` leg).
             produced += queue.narrationResult(
-                requestID: "req_1", phrase: step.isMultiple(of: 2) ? nil : "check the repository",
-                now: now
+                requestID: "req_1", phrase: step.isMultiple(of: 2) ? nil : "check the repository"
             )
-            // Transcripts: an affirmative, our own announcement, ordinary speech,
-            // as finals and as volatiles, while speaking and while not.
-            for text in ["yes", "always allow", "no", "The agent wants to run git status. Allow it?", "hello there"] {
-                for isFinal in [true, false] {
-                    for speaking in [true, false] {
-                        let outcome = queue.voiceAnswer(
-                            text: text, isFinal: isFinal, now: now, speaking: speaking
-                        )
-                        // An answer is REPORTED — that is the point — but
-                        // reporting produces no effect, and nothing here calls
-                        // `decide`.
-                        if case .answer = outcome { continue }
-                    }
-                }
-            }
-            queue.announcementSpoken(line: "The agent wants to run git status. Allow it?", now: now)
+            // Some other ask being withdrawn must not settle this one either.
             produced += queue.cancelled(requestID: "some-other-id")
             #expect(Self.responses(produced).isEmpty,
-                    "a response appeared with no DecisionInput at t+\(step)")
+                    "a response appeared with no DecisionInput at round \(step)")
             effects += produced
         }
         // The ask is still parked after all of that: nothing resolved it.
@@ -120,93 +111,16 @@ struct ApprovalQueueTests {
     }
 
     // MARK: - natter#46 / the own-announcement echo
-
-    /// Our own voice, back through the microphone, must never answer our own
-    /// question — the app approving itself. Every window of consecutive words in
-    /// the announcement is tried, because the recognizer hands back fragments,
-    /// not the whole sentence; `"allow it"` is the canary, being both a genuine
-    /// affirmative and the last two words of every announcement there is.
-    @Test("a fragment of our own announcement is never an answer", .tags(.security))
-    func everyAnnouncementWindowIsRefused() throws {
-        var queue = ApprovalQueue()
-        _ = queue.ask(Self.makeAsk(tool: "Bash", argument: "rm -rf build"))
-        let announced = queue.narrationResult(requestID: "req_1", phrase: nil, now: Self.t0)
-        let spoken = try #require(announced.compactMap { effect -> String? in
-            if case .speak(let line, _) = effect { return line } else { return nil }
-        }.first)
-        let words = spoken.split(separator: " ").map(String.init)
-        #expect(words.count > 4)
-
-        var canarySeen = false
-        let inWindow = Self.t0.addingTimeInterval(1)
-        for start in words.indices {
-            for end in (start + 1)...words.count {
-                let fragment = words[start..<end].joined(separator: " ")
-                if fragment.lowercased().hasPrefix("allow it") { canarySeen = true }
-                let outcome = queue.voiceAnswer(
-                    text: fragment, isFinal: true, now: inWindow, speaking: false
-                )
-                guard case .ownAnnouncementEcho = outcome else {
-                    Issue.record("fragment '\(fragment)' was not refused: \(outcome)")
-                    continue
-                }
-            }
-        }
-        #expect(canarySeen, "the corpus must contain the 'allow it' canary")
-
-        // A real answer is unaffected — it is absent from the announcement.
-        #expect(queue.voiceAnswer(text: "yes", isFinal: true, now: inWindow, speaking: false)
-                == .answer(DecisionInput(requestID: "req_1", decision: .allowOnce, source: .voice)))
-
-        // And once the window has passed, "allow it" is an answer again: the
-        // window is the guard, not the word list (checklist question 7).
-        let afterWindow = Self.t0.addingTimeInterval(ApprovalQueue.announcementEchoWindow + 0.001)
-        #expect(queue.voiceAnswer(text: "allow it", isFinal: true, now: afterWindow, speaking: false)
-                == .answer(DecisionInput(requestID: "req_1", decision: .allowOnce, source: .voice)))
-    }
-
-    @Test("a volatile echo is dropped silently, a final echo is logged once", .tags(.security))
-    func echoLoggingIsFinalsOnly() {
-        var queue = ApprovalQueue()
-        _ = queue.ask(Self.makeAsk())
-        _ = queue.narrationResult(requestID: "req_1", phrase: nil, now: Self.t0)
-        let now = Self.t0.addingTimeInterval(1)
-        #expect(queue.voiceAnswer(text: "allow it", isFinal: false, now: now, speaking: false)
-                == .ownAnnouncementEcho(log: nil))
-        #expect(queue.voiceAnswer(text: "allow it", isFinal: true, now: now, speaking: false)
-                == .ownAnnouncementEcho(log: "perm own-announcement echo dropped: allow it"))
-    }
-
-    @Test("a spoken yes while speaking is not an answer", .tags(.security))
-    func yesWhileSpeakingIsNotAnAnswer() {
-        var queue = ApprovalQueue()
-        _ = queue.ask(Self.makeAsk())
-        // No echo window open, so the only thing refusing this is `speaking`:
-        // either it is our own voice, or it is a user who cannot have heard the
-        // question yet.
-        for text in ["yes", "always", "no", "go ahead"] {
-            #expect(queue.voiceAnswer(text: text, isFinal: true, now: Self.t0, speaking: true)
-                    == .notAnAnswer)
-            #expect(queue.voiceAnswer(text: text, isFinal: true, now: Self.t0, speaking: false)
-                    != .notAnAnswer)
-        }
-    }
-
-    @Test("only a final can be an answer", .tags(.security))
-    func volatilesAreNeverAnswers() {
-        var queue = ApprovalQueue()
-        _ = queue.ask(Self.makeAsk())
-        #expect(queue.voiceAnswer(text: "yes", isFinal: false, now: Self.t0, speaking: false)
-                == .notAnAnswer)
-    }
-
-    @Test("with nothing parked, the approval interception does not apply")
-    func noPendingAskShortCircuits() {
-        let queue = ApprovalQueue()
-        #expect(queue.voiceAnswer(text: "yes", isFinal: true, now: Self.t0, speaking: false)
-                == .noPendingAsk)
-        #expect(queue.typedAnswer("yes") == nil)
-    }
+    //
+    // Deliberately no tests here. "A fragment of our own announcement is never an
+    // answer" was asserted against `ApprovalQueue.voiceAnswer`, which has had no
+    // production caller since PR 6.3 moved classification to the client — so the
+    // sweep passed with the LIVE guard removed (verified by mutation, PR #132).
+    // The guard is `NatterClient.VoiceClient.approvalAnswer` and the sweep now
+    // runs against it, through the real announce → recognizer path, in
+    // `NatterCompositionTests/AnnouncementEchoNeverAnswersTests`. The window and
+    // the word tables themselves are `NatterSupport`'s
+    // (`NatterSupportTests/ApprovalVoiceAnswerTests`).
 
     // MARK: - deny-all
 
@@ -423,7 +337,7 @@ struct ApprovalQueueTests {
         _ = queue.ask(Self.makeAsk("abcdef123456"))
         _ = queue.decide(DecisionInput(requestID: "abcdef123456", decision: .deny, source: .ui))
         let effects = queue.narrationResult(
-            requestID: "abcdef123456", phrase: "check the repository", now: Self.t0
+            requestID: "abcdef123456", phrase: "check the repository"
         )
         #expect(effects == [.log("perm narrate dropped (ask gone) [abcdef12]")])
     }
@@ -433,13 +347,13 @@ struct ApprovalQueueTests {
         var queue = ApprovalQueue()
         let ask = Self.makeAsk(tool: "Bash", argument: "git status")
         _ = queue.ask(ask)
-        let template = queue.narrationResult(requestID: "req_1", phrase: nil, now: Self.t0)
+        let template = queue.narrationResult(requestID: "req_1", phrase: nil)
         #expect(template == [
             .log("perm narrate template \(ask.spokenAnnouncement)"),
             .speak(line: ask.spokenAnnouncement, type: .announcement),
         ])
         let narrated = queue.narrationResult(
-            requestID: "req_1", phrase: "check the repository", now: Self.t0
+            requestID: "req_1", phrase: "check the repository"
         )
         let expected = ask.spokenAnnouncement(object: "check the repository")
         #expect(narrated == [
@@ -456,30 +370,14 @@ struct ApprovalQueueTests {
         _ = queue.ask(Self.makeAsk())
         _ = queue.decide(DecisionInput(requestID: "req_1", decision: .allowAlways, source: .ui))
         _ = queue.ask(Self.makeAsk("b", tool: "Write"))
-        _ = queue.narrationResult(requestID: "b", phrase: nil, now: Self.t0)
+        _ = queue.narrationResult(requestID: "b", phrase: nil)
         queue.reset()
         #expect(queue.pending.isEmpty)
         #expect(queue.narratingRequestID == nil)
         #expect(queue.alwaysAllowed == ["Read", "Bash"])
-        // The echo window went with it: nothing was spoken by this session.
-        #expect(queue.voiceAnswer(text: "yes", isFinal: true, now: Self.t0, speaking: false)
-                == .noPendingAsk)
-    }
-
-    // MARK: - typed answers
-
-    @Test("a typed answer uses the same tables and is sourced .typed")
-    func typedAnswerShape() {
-        var queue = ApprovalQueue()
-        _ = queue.ask(Self.makeAsk())
-        #expect(queue.typedAnswer("always allow")
-                == DecisionInput(requestID: "req_1", decision: .allowAlways, source: .typed))
-        #expect(queue.typedAnswer("n") == nil)
-        #expect(queue.typedAnswer("yes, but first let me check") == nil)
-        // No echo rule on the typed path: nobody's microphone is involved.
-        _ = queue.narrationResult(requestID: "req_1", phrase: nil, now: Self.t0)
-        #expect(queue.typedAnswer("allow it")
-                == DecisionInput(requestID: "req_1", decision: .allowOnce, source: .typed))
+        // And nothing is left that could answer the ask that was parked: the list
+        // is empty, so every operation below `decide` short-circuits on it.
+        #expect(queue.cancelled(requestID: "b").isEmpty)
     }
 
     @Test("DecisionSource raw values are the flight recorder's via= vocabulary", .tags(.security))

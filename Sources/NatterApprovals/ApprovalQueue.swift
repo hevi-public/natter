@@ -1,26 +1,34 @@
 import Foundation
 import NatterProtocol
-import NatterSupport
 
 // ApprovalQueue — the pending-ask state machine, extracted from ChatEngine in
 // PR 5.2 (plan §3 Phase 5; the lines named there are 2646–2777, 2101–2141,
 // 1599–1621, 2065–2069).
 //
-// A value type with no clock, no actor, no harness and no audio. Every
-// operation takes whatever `now` it needs and returns an ordered
-// `[ApprovalEffect]` the caller applies; the engine supplies the four things
-// only it can (the harness handle, the cue player, the TTS pipeline, the
+// A value type with no clock, no actor, no harness and no audio. Since PR #132
+// took the announcement-echo window out (below), no operation takes a `now`
+// either: every one of them returns an ordered `[ApprovalEffect]` from its
+// arguments and the parked list alone, which is "time alone never answers an
+// ask" made structural rather than merely asserted. The engine supplies the four
+// things only it can (the harness handle, the cue player, the TTS pipeline, the
 // recorder) and keeps the one genuinely unstructured piece, the 0.8 s narration
 // race, for the reason recorded at `NarrationRace` (FirstAnswer.swift).
 //
 // Why a value type and an effect list rather than a protocol the engine
-// implements: the two properties this module exists to hold are properties of
-// the LIST, not of any call site. "Time alone never answers an ask" (natter#81)
-// is checkable by driving every time-dependent operation and reading the
-// effects; "a fragment of our own announcement is never an answer" is checkable
-// by feeding the parser every window of an announcement. Neither is checkable
-// through a mock harness, and both were previously only true by inspection of a
-// 130-line stretch of a 2,168-line actor.
+// implements: the property this module exists to hold is a property of the
+// LIST, not of any call site. "Time alone never answers an ask" (natter#81) is
+// checkable by driving every operation the queue has, repeatedly, and reading
+// the effects — not checkable through a mock harness, and previously only true
+// by inspection of a 130-line stretch of a 2,168-line actor.
+//
+// The sibling property — "a fragment of our own announcement is never an
+// answer" (natter#46/#81) — is NOT here. PR 6.3 moved classification of an
+// utterance to the client, which owns the microphone and must consume a spoken
+// "yes" before it becomes a barge-in; the guard is `VoiceClient.approvalAnswer`
+// and it is checked against that live path
+// (`Tests/NatterCompositionTests/AnnouncementEchoNeverAnswersTests.swift`). This
+// file kept an unreachable second copy until PR #132 deleted it: a guard with no
+// caller cannot protect anything, and its tests made the gap look covered.
 
 // MARK: - decisions (natter#81, ADR 0010 §2)
 
@@ -206,28 +214,10 @@ public enum ApprovalEffect: Sendable, Equatable {
     case decided(ApprovalResolved)
 }
 
-/// What a transcript did to a parked ask.
-public enum VoiceAnswerOutcome: Sendable, Equatable {
-    /// Nothing is parked; the approval interception does not apply.
-    case noPendingAsk
-    /// Our own announcement, back through the microphone. Drop the event
-    /// entirely — it must neither answer the prompt nor reach the barge-in
-    /// branch, which would deny the prompt the app just asked. `log` is non-nil
-    /// only for finals: the recognizer emits a volatile per word, and logging
-    /// each one buried the trace (9 lines for one sentence, observed).
-    case ownAnnouncementEcho(log: String?)
-    /// A real answer for the ask at the head of the queue. The caller clears its
-    /// recognizer state and hands this straight to `decide(_:)`.
-    case answer(DecisionInput)
-    /// Not an answer; the utterance belongs to the conversation.
-    case notAnAnswer
-}
-
 // MARK: - the queue
 
-/// Tool-permission asks parked on the user, oldest first, plus the two pieces of
-/// state that protect them: the tool names a standing rule already covers, and
-/// the announcement we most recently spoke.
+/// Tool-permission asks parked on the user, oldest first, plus the tool names a
+/// standing rule already covers.
 ///
 /// The agent's turn is blocked on each pending ask, so `pending` is the
 /// difference between "waiting for you" and "stuck".
@@ -240,24 +230,11 @@ public struct ApprovalQueue: Sendable {
     /// `reset()` — it is the user's standing intent, not session state.
     public private(set) var alwaysAllowed: Set<String>
 
-    /// The approval announcement we just spoke, for as long as its echo may still
-    /// be arriving. `NatterSupport.AnnouncementEcho` since PR 6.3 — the client
-    /// holds a window over the line it SPOKE and this one is over the line it
-    /// COMPOSED, and a rule the #81 guard depends on is not a thing to implement
-    /// twice (see that type).
-    private var announcementEcho = AnnouncementEcho()
-
     /// Which ask the in-flight narration belongs to, so a newly-announced ask
     /// does not leave the previous one's model call running behind it and a
     /// withdrawn ask takes its narration with it. The `Task` itself stays in the
     /// engine: it is not state, it is a running thing.
     public private(set) var narratingRequestID: String?
-
-    /// How long after an announcement its echo may still be arriving. The number
-    /// and its reasoning moved to `NatterSupport.AnnouncementEcho.window` with the
-    /// window itself in PR 6.3; the spelling stays because tests and readers use
-    /// it.
-    public static let announcementEchoWindow: TimeInterval = AnnouncementEcho.window
 
     public init(alwaysAllowed: Set<String> = []) {
         self.alwaysAllowed = alwaysAllowed
@@ -362,7 +339,6 @@ public struct ApprovalQueue: Sendable {
             if let note { effects.append(.notice("[\(ask.friendlyName) — denied (\(note))]")) }
         }
         pending.removeAll()
-        announcementEcho.clear()
         // Nothing is left to announce. `narrationResult` would refuse anyway (its
         // ask is gone), but a model call still running for a question no one will
         // be asked is pure waste.
@@ -371,48 +347,6 @@ public struct ApprovalQueue: Sendable {
             effects.append(.cancelNarration)
         }
         return effects
-    }
-
-    // MARK: voice and typed answers
-
-    /// Classifies a transcript against the parked asks. Non-mutating on purpose:
-    /// this cannot settle anything, it can only report that the caller has a
-    /// `DecisionInput` to hand to `decide(_:)`. One of the two halves of "time
-    /// alone never answers an ask" — the other is that `ApprovalResponse` has no
-    /// public initialiser.
-    ///
-    /// `isFinal` is a parameter rather than a `finalText:` label because the
-    /// own-announcement echo must be dropped for VOLATILES too: a volatile of our
-    /// own voice that reached the barge-in branch would cancel the announcement
-    /// the app is waiting on an answer to.
-    public func voiceAnswer(
-        text: String, isFinal: Bool, now: Date, speaking: Bool
-    ) -> VoiceAnswerOutcome {
-        guard !pending.isEmpty else { return .noPendingAsk }
-        if announcementEcho.contains(text, now: now) {
-            return .ownAnnouncementEcho(
-                log: isFinal ? "perm own-announcement echo dropped: \(String(text.prefix(40)))" : nil
-            )
-        }
-        // Finals only, and never while our own voice is playing: a "yes" heard
-        // under the announcement is either the announcement or a user who cannot
-        // yet have heard the question.
-        guard isFinal, !speaking, let answer = ApprovalVoiceAnswer.parse(text) else {
-            return .notAnAnswer
-        }
-        return .answer(DecisionInput(
-            requestID: pending[0].requestID, decision: answer.decision, source: .voice
-        ))
-    }
-
-    /// A typed line, which has no echo risk: the same word tables, the head of
-    /// the queue, `source: .typed`. nil when the line is not an answer and
-    /// belongs to the conversation.
-    public func typedAnswer(_ text: String) -> DecisionInput? {
-        guard let ask = pending.first, let answer = ApprovalVoiceAnswer.parse(text) else {
-            return nil
-        }
-        return DecisionInput(requestID: ask.requestID, decision: answer.decision, source: .typed)
     }
 
     // MARK: announcing
@@ -426,15 +360,17 @@ public struct ApprovalQueue: Sendable {
     }
 
     /// The narration race finished (with a phrase, or with nothing in time).
-    /// Composes the announcement and remembers what was said so the recognizer
-    /// cannot feed it back to us as an answer.
+    /// Composes the announcement. Remembering what was spoken, so the recognizer
+    /// cannot hand it back as an answer, belongs to whoever SPEAKS it: the client
+    /// opens its window in `VoiceClient.speak` over the line that actually
+    /// reached the pipeline (natter#81, ADR 0010 §3).
     ///
     /// `phrase`, not `line`: the line is composed HERE, by
     /// `spokenAnnouncement(object:)`, which is the only producer of a spoken
     /// announcement (ADR 0010 §1). A caller that passed a finished line in would
     /// be a second producer, and #46 is what a second producer costs.
     public mutating func narrationResult(
-        requestID: String, phrase: String?, now: Date
+        requestID: String, phrase: String?
     ) -> [ApprovalEffect] {
         if narratingRequestID == requestID { narratingRequestID = nil }
         // The narrator's head start is time the user can act in: a spoken "yes",
@@ -445,18 +381,10 @@ public struct ApprovalQueue: Sendable {
             return [.log("perm narrate dropped (ask gone) [\(requestID.prefix(8))]")]
         }
         let line = ask.spokenAnnouncement(object: phrase)
-        announcementSpoken(line: line, now: now)
         return [
             .log("perm narrate \(phrase == nil ? "template" : "model") \(line)"),
             .speak(line: line, type: .announcement),
         ]
-    }
-
-    /// Opens the echo window for a line we are about to speak. Called by
-    /// `narrationResult`; public so the window is a named, directly testable
-    /// operation rather than a side effect of one.
-    public mutating func announcementSpoken(line: String, now: Date) {
-        announcementEcho.spoke(line, at: now)
     }
 
     // MARK: teardown
@@ -469,7 +397,6 @@ public struct ApprovalQueue: Sendable {
     /// is the order `stopInternal` uses: answer the agent, then forget.
     public mutating func reset() {
         pending.removeAll()
-        announcementEcho.clear()
         narratingRequestID = nil
     }
 }

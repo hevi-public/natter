@@ -5,7 +5,7 @@ status: enforced
 incident: natter#81 — an approval accepted that nobody gave; "time alone answers an ask" was the shape of the gap
 enforced_in: NatterApprovals/ApprovalQueue.swift#ApprovalResponse.allow
 verified_by: NatterApprovalsTests/ApprovalQueueTests/timeAloneNeverAnswers
-last_verified: 2026-09-13 by test run (local)
+last_verified: 2026-09-17 by test run (local)
 ---
 ## Why
 
@@ -21,11 +21,37 @@ compiler's half of the property.
 
 The half a compiler cannot check is that nothing time-dependent or
 text-dependent EVER produces a `.respond` on its own: a timer, a default, an
-expiring echo window, or a narration landing late. `timeAloneNeverAnswers`
-drives every such operation `ApprovalQueue` has over ten minutes of
-simulated clock and asserts not one `.respond` effect ever comes out —
-`DecisionInput`/`ApprovalAuthority`'s cases `.policy`/`.interrupt`/
-`.teardown`/`.timeout` from the plan's `DecisionVia` are deliberately NOT
-representable here, because a standing rule and a deny-all are not answers
-given by a person, and giving them a `DecisionSource` would make
-`DecisionInput` constructible for exactly the case natter#81 is.
+expiring echo window, or a narration landing late. It is enforced in two
+places, because the two halves sit on opposite sides of the client/server
+seam:
+
+- **Time.** `ApprovalQueue` takes no clock at all — since PR #132 not one of
+  its operations even takes a `now` — so nothing inside it can elapse into an
+  answer. `timeAloneNeverAnswers` drives every operation it has, hundreds of
+  rounds, and asserts not one `.respond` effect ever comes out.
+  `DecisionInput`/`ApprovalAuthority`'s cases `.policy`/`.interrupt`/
+  `.teardown`/`.timeout` from the plan's `DecisionVia` are deliberately NOT
+  representable, because a standing rule and a deny-all are not answers given
+  by a person, and giving them a `DecisionSource` would make `DecisionInput`
+  constructible for exactly the case natter#81 is.
+- **Text.** Whether an utterance is an answer at all is decided where it is
+  heard: `NatterClient/VoiceClient.swift#approvalAnswer` refuses a fragment of
+  the announcement THIS client just spoke (`announcementEcho.contains`, the
+  window opened in `VoiceClient.speak` for a `.announcement`) and only then
+  lets a FINAL heard while not speaking become an `.approvalAnswer` the host
+  sends on. That guard is the ONLY producer of a voice-sourced `DecisionInput`
+  on the live path; the server then decides whether the answer is *allowed*
+  (audio-lease holder, not `capturedWhileSpeaking` — ADR 0010 §3). It is
+  verified by `NatterCompositionTests/AnnouncementEchoNeverAnswersTests/`
+  `everyAnnouncementWindowIsRefusedOnTheLivePath`, which sweeps every window
+  of consecutive words in the real announcement at four instants inside
+  `AnnouncementEcho.window` and then answers for real once it has passed.
+
+`enforced_in` names one symbol because the checker parses one
+`Module/File.swift#symbol`; the client guard above is the second enforcement
+site and is named here deliberately. It had no test at all until PR #132:
+the sweep existed, but against `ApprovalQueue.voiceAnswer`, which has had no
+production caller since PR 6.3 moved classification to the client — mutating
+the live guard to `if !isFinal, announcementEcho.contains(…)` left all 592
+tests green. The callerless copy is gone, so the property cannot be tested
+against the wrong one again.
