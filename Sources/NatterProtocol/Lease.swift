@@ -15,7 +15,8 @@ import Foundation
 //
 // One deviation from §D.3: `renewEvery` is a `TimeInterval`, not a `Duration`.
 // Every other interval in this package is a `TimeInterval` (`CueTimings`,
-// `ChatConfig.pauseSeconds`, `ApprovalQueue.announcementEchoWindow`), and a
+// `ChatConfig.pauseSeconds`, `AnnouncementEcho.window` — the client's echo
+// guard in `VoiceClient.approvalAnswer`), and a
 // single `Duration` on the wire would be the only one — with a two-field
 // `{seconds, attoseconds}` JSON encoding to go with it.
 

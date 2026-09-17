@@ -5,7 +5,7 @@ status: enforced
 incident: none — design constraint carried over verbatim from ChatEngine in PR 3.5, recorded here so a future edit does not reintroduce a second gate writer
 enforced_in: NatterVoiceGate/MicGatePolicy.swift#refresh(pausesMicWhileSpeaking:speaking:now:)
 verified_by: NatterVoiceGateTests/MicGatePolicyTests/refreshMutesWhileSpeaking
-last_verified: 2026-09-13 by test run (local)
+last_verified: 2026-09-17 by test run (local)
 ---
 ## Why
 
@@ -28,3 +28,9 @@ single point of audio-thread synchronization, which is a different property
 `refreshMutesWhileSpeaking` exercises the combination directly: barge-in off
 while speaking must mute the gate and log the transition, in one call, from
 one function.
+
+What no test verifies: the "single writer" half. That `refresh` has exactly
+one caller that applies `.setGate(open:)` is a call-site property a unit test
+cannot observe; it rests on `enforced_in` and on review, not on `verified_by`
+(stated during the review of #130, 2026-09-17, so the gap is explicit rather
+than implied).
