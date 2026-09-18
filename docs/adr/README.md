@@ -47,3 +47,4 @@ A superseded ADR is never edited or deleted; its `status` changes to `superseded
 | [0010](0010-approvals-deterministic-announcement-decision-identity.md) | Approvals: deterministic announcement produced server-side only; no decision without a `DecisionInput`; spoken answers only from the audio-lease holder | accepted | 2026-09-12 |
 | [0011](0011-config-split-device-vs-conversation.md) | Config split: per-device `ClientAudioConfig` vs per-conversation `ConversationConfig` | accepted | 2026-09-12 |
 | [0012](0012-host-actor-lives-in-the-composition-layer.md) | The event loop's host actor lives in the composition layer, not in NatterClient | accepted | 2026-09-13 |
+| [0014](0014-audio-recovery-is-verified-not-assumed.md) | Recovery from an audio route change is verified, not assumed | proposed | 2026-09-18 |
