@@ -1,6 +1,18 @@
 import AVFoundation
 import Foundation
 import NatterSupport
+import Synchronization
+
+/// A render-thread heartbeat: incremented from a tap closure, read from
+/// anywhere. A class rather than an `Atomic` stored on the backend because a
+/// tap closure cannot capture a noncopyable value, and capturing the backend
+/// itself would make the engine's own tap hold the object that holds the
+/// engine.
+private final class RenderCounter: Sendable {
+    private let value = Atomic<UInt64>(0)
+    func increment() { value.wrappingAdd(1, ordering: .relaxed) }
+    var count: UInt64 { value.load(ordering: .relaxed) }
+}
 
 /// The live `AudioBackend`: the `AVAudioEngine` half of `ChatEngine`, moved
 /// VERBATIM from ChatEngine.swift at commit 6936d0b in PR 0.6 — graph setup
@@ -35,6 +47,16 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
     private var lastAnalyzerFormat: AVAudioFormat?
     private var lastOnLevel: (@Sendable (Float) -> Void)?
     private var lastOnBuffer: (@Sendable (AVAudioPCMBuffer) -> Void)?
+    // Also kept for `rebuildAfterConfigChange()`, which builds a whole new
+    // engine: the AEC request from `configure` (voice processing has to be
+    // re-enabled on the new input node before any format is read) and the
+    // `onChange` closure from `observeConfigurationChanges` (the registration
+    // is scoped by `object:`, so the new engine needs its own).
+    private var lastEchoCancellation = false
+    private var lastOnChange: (@Sendable () -> Void)?
+
+    private let inputRenders = RenderCounter()
+    private let outputRenders = RenderCounter()
 
     public init() throws {
         // Fixed playback format for the whole session. Reconnecting the player
@@ -48,6 +70,16 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
     }
 
     public func configure(echoCancellation: Bool) throws -> AudioGraphReport {
+        lastEchoCancellation = echoCancellation
+        return buildGraph(echoCancellation: echoCancellation)
+    }
+
+    /// Creates the engine, attaches the player, connects it to the main mixer
+    /// at the fixed `playbackFormat` and enables voice processing when asked.
+    /// Shared by `configure` and `rebuildAfterConfigChange` so a rebuilt graph
+    /// is built in exactly the order the first one was. Installs no taps, and
+    /// neither prepares nor starts.
+    private func buildGraph(echoCancellation: Bool) -> AudioGraphReport {
         let audio = AVAudioEngine()
         let input = audio.inputNode
         let player = AVAudioPlayerNode()
@@ -103,6 +135,7 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         lastAnalyzerFormat = analyzerFormat
         lastOnLevel = onLevel
         lastOnBuffer = onBuffer
+        installMixerTap(on: audio)
         let input = audio.inputNode
         input.removeTap(onBus: 0)
         // With voice processing enabled the input node delivers a multichannel
@@ -122,7 +155,12 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         else {
             throw CLIError("cannot convert \(micFormat) to \(analyzerFormat)")
         }
+        let inputRenders = self.inputRenders
         input.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
+            // Ahead of the gate check on purpose: the tap fires on hardware
+            // buffers whether or not the gate is open, so this still ticks in
+            // push-to-talk mode.
+            inputRenders.increment()
             // Push-to-talk gate: while closed, the analyzer is fed SILENCE
             // instead of nothing. Cutting the feed entirely starved the
             // recognizer of the audio it needs to finalize what it already
@@ -179,7 +217,22 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         }
     }
 
+    /// The OUTPUT half's heartbeat. The mixer renders every cycle the output
+    /// pulls it, silence included, and a tap is not a connection — so this
+    /// reads the output path without rewiring the player → mixer connection
+    /// that `init`'s comment protects. `format: nil` takes the bus's own
+    /// format, so a device swap cannot make this tap a format mismatch.
+    private func installMixerTap(on audio: AVAudioEngine) {
+        let mixer = audio.mainMixerNode
+        mixer.removeTap(onBus: 0)
+        let outputRenders = self.outputRenders
+        mixer.installTap(onBus: 0, bufferSize: 4096, format: nil) { _, _ in
+            outputRenders.increment()
+        }
+    }
+
     public func observeConfigurationChanges(_ onChange: @escaping @Sendable () -> Void) {
+        lastOnChange = onChange
         guard let audio else { return }
         // A default-device change (earphones in/out, AirPods connecting)
         // stops the engine and can change the input format — without handling
@@ -206,6 +259,9 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         audio?.inputNode.outputFormat(forBus: 0).sampleRate ?? 0
     }
 
+    public var inputRenderCount: UInt64 { inputRenders.count }
+    public var outputRenderCount: UInt64 { outputRenders.count }
+
     /// The engine stopped itself because the audio device configuration
     /// changed (`AVAudioEngineConfigurationChange`, observed via
     /// `observeConfigurationChanges`). Reinstalls the tap for the (possibly
@@ -218,9 +274,15 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
     /// the engine. Returns the input sample rate for the engine's log line
     /// (`audio restarted after config change (rate=…)`), unchanged.
     public func restartAfterConfigChange() throws -> Double {
-        guard let lastGate, let lastAnalyzerFormat, let lastOnLevel, let lastOnBuffer else {
+        guard let audio, let lastGate, let lastAnalyzerFormat, let lastOnLevel, let lastOnBuffer else {
             throw CLIError("restartAfterConfigChange called before installMicTap")
         }
+        // `prepare()` BEFORE the format read inside `installMicTap`: Apple
+        // uninitializes the engine when it posts
+        // `AVAudioEngineConfigurationChange`, and an uninitialized engine still
+        // reports the PREVIOUS device's input format — a tap installed against
+        // it never fires (natter#49).
+        audio.prepare()
         try installMicTap(
             gate: lastGate,
             analyzerFormat: lastAnalyzerFormat,
@@ -229,6 +291,52 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         )
         try start()
         return inputSampleRate
+    }
+
+    /// The ladder's second rung: the graph is thrown away and rebuilt against
+    /// whatever device is there now, because a restart that returns without
+    /// throwing is not evidence the graph passes audio (natter#49). Voice
+    /// processing is never toggled on the EXISTING engine — that is itself a
+    /// configuration change — so it is re-enabled here, on the new input node,
+    /// before any format is read.
+    public func rebuildAfterConfigChange() throws -> AudioGraphReport {
+        guard let lastGate, let lastAnalyzerFormat, let lastOnLevel, let lastOnBuffer else {
+            throw CLIError("rebuildAfterConfigChange called before installMicTap")
+        }
+        // The observer goes first: the dying engine posts its own
+        // configuration changes as it is torn down, and a re-entrant recovery
+        // attempt mid-rebuild is how one route change becomes a storm.
+        if let configChangeObserver {
+            NotificationCenter.default.removeObserver(configChangeObserver)
+            self.configChangeObserver = nil
+        }
+        if let audio {
+            audio.inputNode.removeTap(onBus: 0)
+            audio.mainMixerNode.removeTap(onBus: 0)
+            player?.stop()
+            audio.stop()
+        }
+        audio = nil
+        player = nil
+
+        let report = buildGraph(echoCancellation: lastEchoCancellation)
+        guard let audio else {
+            throw CLIError("rebuildAfterConfigChange could not build a new audio graph")
+        }
+        audio.prepare()
+        try installMicTap(
+            gate: lastGate,
+            analyzerFormat: lastAnalyzerFormat,
+            onLevel: lastOnLevel,
+            onBuffer: lastOnBuffer
+        )
+        // On the NEW engine object: `observeConfigurationChanges` registers
+        // with `object: audio`, so the old registration would never fire again.
+        if let lastOnChange {
+            observeConfigurationChanges(lastOnChange)
+        }
+        try start()
+        return report
     }
 
     public func play(_ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async {
@@ -273,6 +381,7 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         }
         if let audio {
             audio.inputNode.removeTap(onBus: 0)
+            audio.mainMixerNode.removeTap(onBus: 0)
             audio.stop()
         }
     }

@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import NatterAudio
+import NatterSupport
 
 /// An `AudioBackend` the script drives: mic levels are injected by hand and
 /// playback finishes when the script says so, not after a duration (plan §3
@@ -24,6 +25,15 @@ import NatterAudio
 /// the playback pump can hold it from a detached task, and the state below is
 /// lock-guarded.
 public final class ScriptedAudioBackend: AudioBackend, @unchecked Sendable {
+    /// What a recovery attempt does to this backend. `silent` is natter#49
+    /// itself: the call RETURNS NORMALLY and the graph still passes no audio,
+    /// so the counters stay frozen and only they can tell the two apart.
+    public enum AttemptOutcome: Sendable, Equatable {
+        case alive
+        case throwsError(String)
+        case silent
+    }
+
     /// How a parked `play` call ended.
     public enum PlaybackRelease: Sendable, Equatable {
         /// The script let the sentence finish.
@@ -54,6 +64,17 @@ public final class ScriptedAudioBackend: AudioBackend, @unchecked Sendable {
         var configureCalls = 0
         var started = 0
         var stopped = 0
+
+        var onChange: (@Sendable () -> Void)?
+        var observerRegistrations = 0
+        var restartCalls = 0
+        var rebuildCalls = 0
+        var restartOutcome = AttemptOutcome.alive
+        var rebuildOutcome = AttemptOutcome.alive
+        /// A live graph renders; `silent` and a thrown attempt leave it dead.
+        var rendersArmed = true
+        var inputRenders: UInt64 = 0
+        var outputRenders: UInt64 = 0
     }
 
     private let lock = NSLock()
@@ -97,7 +118,12 @@ public final class ScriptedAudioBackend: AudioBackend, @unchecked Sendable {
         }
     }
 
-    public func observeConfigurationChanges(_ onChange: @escaping @Sendable () -> Void) {}
+    public func observeConfigurationChanges(_ onChange: @escaping @Sendable () -> Void) {
+        withState {
+            $0.onChange = onChange
+            $0.observerRegistrations += 1
+        }
+    }
 
     public func start() throws {
         withState { $0.started += 1 }
@@ -105,7 +131,84 @@ public final class ScriptedAudioBackend: AudioBackend, @unchecked Sendable {
 
     public var inputSampleRate: Double { 48_000 }
 
-    public func restartAfterConfigChange() throws -> Double { 48_000 }
+    // MARK: recovery
+
+    public func restartAfterConfigChange() throws -> Double {
+        let outcome = withState { state -> AttemptOutcome in
+            state.restartCalls += 1
+            return state.restartOutcome
+        }
+        try apply(outcome)
+        return 48_000
+    }
+
+    public func rebuildAfterConfigChange() throws -> AudioGraphReport {
+        let outcome = withState { state -> AttemptOutcome in
+            state.rebuildCalls += 1
+            return state.rebuildOutcome
+        }
+        try apply(outcome)
+        return AudioGraphReport(aecActive: true)
+    }
+
+    private func apply(_ outcome: AttemptOutcome) throws {
+        switch outcome {
+        case .alive:
+            withState { $0.rendersArmed = true }
+        case .silent:
+            withState { $0.rendersArmed = false }
+        case .throwsError(let message):
+            withState { $0.rendersArmed = false }
+            throw CLIError(message)
+        }
+    }
+
+    /// What the next `restartAfterConfigChange` / `rebuildAfterConfigChange`
+    /// does. Both start `.alive`.
+    public var restartOutcome: AttemptOutcome {
+        get { withState { $0.restartOutcome } }
+        set { withState { $0.restartOutcome = newValue } }
+    }
+
+    public var rebuildOutcome: AttemptOutcome {
+        get { withState { $0.rebuildOutcome } }
+        set { withState { $0.rebuildOutcome = newValue } }
+    }
+
+    public var restartCalls: Int { withState { $0.restartCalls } }
+    public var rebuildCalls: Int { withState { $0.rebuildCalls } }
+
+    /// Invokes the stored `onChange` synchronously on the caller's thread —
+    /// what `NotificationCenter` does with an `AVAudioEngineConfigurationChange`.
+    /// It also stops the graph rendering, as the real one does when it posts
+    /// the notification: until some attempt revives it, `pulseRender()` moves
+    /// nothing.
+    public func fireConfigurationChange() {
+        let onChange = withState { state -> (@Sendable () -> Void)? in
+            state.rendersArmed = false
+            return state.onChange
+        }
+        onChange?()
+    }
+
+    /// How many times the configuration-change observer has been registered: a
+    /// rebuild has to re-register on the new engine or the next route change
+    /// is never seen.
+    public var observerRegistrations: Int { withState { $0.observerRegistrations } }
+
+    /// One render cycle of a live graph. Moves both counters regardless of the
+    /// mic gate (the real tap counts hardware buffers, open or shut); a graph
+    /// left dead by a `silent` or thrown attempt moves neither.
+    public func pulseRender() {
+        withState { state in
+            guard state.rendersArmed else { return }
+            state.inputRenders += 1
+            state.outputRenders += 1
+        }
+    }
+
+    public var inputRenderCount: UInt64 { withState { $0.inputRenders } }
+    public var outputRenderCount: UInt64 { withState { $0.outputRenders } }
 
     public func stop() {
         withState { $0.stopped += 1 }

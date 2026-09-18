@@ -42,11 +42,24 @@ public final class NullAudioBackend: AudioBackend {
 
     public var inputSampleRate: Double { 0 }
 
+    /// Nothing ever renders here, so both counters stay 0 forever — and
+    /// `AudioRecoveryPolicy` never runs on this backend anyway, because
+    /// `observeConfigurationChanges` never calls its `onChange`.
+    public var inputRenderCount: UInt64 { 0 }
+    public var outputRenderCount: UInt64 { 0 }
+
     public func restartAfterConfigChange() throws -> Double {
         // No device: `installMicTap` and `start` are already no-ops on this
         // backend, so there is nothing to redo. Present for protocol
         // conformance so the caller treats both backends identically.
         0
+    }
+
+    public func rebuildAfterConfigChange() throws -> AudioGraphReport {
+        // Same no-op, and the same AEC answer `configure` gives when it is
+        // asked for: on a machine with no echo the working-device path is the
+        // one the engine should follow.
+        AudioGraphReport(aecActive: true)
     }
 
     public func play(_ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async {

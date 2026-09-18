@@ -1,6 +1,8 @@
 # NatterAudio
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-18, by Claude (natter#49, commit 1 of the
+> AirPods route-change fix — branch
+> `claude/issue-49-audio-dies-on-airpods-route-change`)
 
 ## Purpose
 
@@ -11,10 +13,23 @@ headless stand-in, so a Mac with no microphone or speakers can still run
 protocol both implement; `MicGateReading` and `AudioGraphReport` are the
 small value types the graph reports back through.
 
+Since natter#49 the module also owns `AudioRecoveryPolicy`: the pure state
+machine that decides what to do about a device/route change (settle, attempt a
+rung of `[.restart, .rebuild, .rebuild]`, verify, cool off), judged by the two
+render counters `AudioBackend.inputRenderCount`/`outputRenderCount` rather than
+by an engine that keeps reporting `isRunning == true` on a dead graph. See
+`docs/invariants/INV-AUDIORECOVERY-single-writer.md`.
+
 ## Public surface
 
 `AudioBackend`, `AVAudioBackend`, `NullAudioBackend`, `MicGateReading`,
-`AudioGraphReport`.
+`AudioGraphReport`, `AudioRecoveryPolicy` (with its nested `Counters`,
+`Action` and `AttemptResult`) and `AudioRecoveryStrategy`.
+
+`AudioBackend` gained three members in natter#49: the two counters above and
+`rebuildAfterConfigChange() throws -> AudioGraphReport`, the ladder's second
+rung — a whole new engine, with voice processing re-enabled and the
+configuration-change observer re-registered on the new engine object.
 
 ## What it must never depend on
 
@@ -25,7 +40,9 @@ it does not need to import this module (see `NatterSpeech/README.md`).
 
 ## Events it emits
 
-None directly; `AudioBackend.play`'s epoch-gated wait is what
+Still none directly — `AudioRecoveryPolicy` returns actions to its caller and
+emits nothing itself, so the recovery episode's events belong to whoever drives
+it. `AudioBackend.play`'s epoch-gated wait is what
 `NatterSpeech.SpeechPipeline`'s epoch double-check
 (`INV-EPOCH-double-check`) depends on.
 
@@ -33,9 +50,25 @@ None directly; `AudioBackend.play`'s epoch-gated wait is what
 
 `Tests/NatterAudioTests`: `NullAudioBackendPlaybackTests` (`honoursEpochBump`
 — play returns within one step once the epoch moves on),
-`ConvertWavToBufferTests`, `MeanAbsLevelTests`.
+`ConvertWavToBufferTests`, `MeanAbsLevelTests`, and since natter#49
+`AudioRecoveryPolicyTests` — the burst that yields one attempt, the
+re-baselining change during verification, both counters advancing as the only
+recovery, one counter alone as none, the thrown attempt that escalates at once,
+the exhausted ladder's single `.failed`, the change during cooling that keeps
+the budget, and `silentRestartIsNotRecovery`: a restart that returns normally
+and passes no audio, driven through `ScriptedAudioBackend`'s `.silent` outcome.
 
 ## Open hazards
 
-None carded directly against this module; its epoch contract is exercised
-from `NatterSpeech`'s side by `INV-EPOCH-double-check`.
+`INV-AUDIORECOVERY-single-writer` is carded against this module (natter#49).
+Its epoch contract is exercised from `NatterSpeech`'s side by
+`INV-EPOCH-double-check`.
+
+Unverified on hardware as of 2026-09-18: that the live `AVAudioBackend`
+counters move at all, that the mixer tap leaves the mic path alone with voice
+processing enabled, and that a rebuilt graph survives an AirPods handover. The
+machine this was written on has no microphone and no speakers, and
+`NullAudioBackend` never fires a configuration change, so every recovery test
+runs against `ScriptedAudioBackend`. The three timing constants
+(`settleSeconds`, `verifySeconds`, `coolingSeconds`) are estimates awaiting a
+real hardware trace.

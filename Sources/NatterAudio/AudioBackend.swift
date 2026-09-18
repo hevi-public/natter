@@ -63,6 +63,19 @@ public protocol AudioBackend: AnyObject, Sendable {
     /// The input node's current sample rate, for the restart log line.
     var inputSampleRate: Double { get }
 
+    // INV-AUDIORECOVERY-single-writer: see
+    // docs/invariants/INV-AUDIORECOVERY-single-writer.md — the engine's own
+    // `isRunning`/`isPlaying` keep reporting true on a dead graph, so recovery
+    // is judged by these two counters instead.
+    /// Buffers the mic tap has seen since the backend was built. Counted gate
+    /// open or shut, so it still ticks in push-to-talk mode (`onLevel` does
+    /// not: it is suppressed while gated). Monotonic across restarts and
+    /// rebuilds; readable from any thread.
+    var inputRenderCount: UInt64 { get }
+    /// Renders the main mixer has produced, silence included — the only
+    /// liveness signal available about the OUTPUT half.
+    var outputRenderCount: UInt64 { get }
+
     /// Reinstalls the mic tap (using the gate/analyzer-format/callbacks from
     /// the most recent `installMicTap` call) and restarts the graph, after a
     /// device/route change. The audio half of `ChatEngine.handleAudioConfigChange`
@@ -72,6 +85,15 @@ public protocol AudioBackend: AnyObject, Sendable {
     /// rate. `"audio restart FAILED: …"` is logged by the caller from a
     /// thrown error, as before.
     func restartAfterConfigChange() throws -> Double
+
+    /// Throws the graph away and builds a new one against the device that is
+    /// there now: the second rung of `AudioRecoveryPolicy`'s ladder, for the
+    /// case where the cheap restart above returns without throwing and still
+    /// passes no audio (natter#49). Re-registers the configuration-change
+    /// observer on the new engine object and re-enables voice processing, so
+    /// the returned `AudioGraphReport` records an AEC that failed to
+    /// re-engage — the caller logs it exactly as it logs `configure`'s.
+    func rebuildAfterConfigChange() throws -> AudioGraphReport
 
     /// Schedules the buffer and waits out its duration in 100 ms steps while
     /// `isCurrent()` holds (the TTS epoch check). Returns when the buffer has
