@@ -15,7 +15,8 @@ TCC/mic permissions and the one-time `SpeechChat` → `Natter` migration.
 swift build                 # CLI at .build/debug/natter, app at .build/debug/NatterApp
 swift test                  # the whole suite — no microphone, no window server needed
 .build/debug/natter chat --headless   # a text-only conversation with Claude, no audio hardware
-./make-app.sh && open dist/Natter.app # build and launch the real bundle (never `swift run` it — see docs/BUNDLING.md)
+./make-app.sh && open dist/Natter.app # first build: assemble and launch the real bundle (never `swift run` it — see docs/BUNDLING.md)
+scripts/update-app.sh update          # already running it? fetch main, build, report what landed, relaunch
 ```
 
 `natter help` lists every CLI subcommand (`speak`, `transcribe`, `listen`,

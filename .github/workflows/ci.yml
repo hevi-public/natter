@@ -103,6 +103,13 @@ jobs:
           xcode-select -p; swift --version
       - name: Dependency graph and language-mode check
         run: python3 scripts/check-architecture.py
+      - name: update-app report parser and fast-forward verdict
+        # scripts/lib/update_report.py takes git's OUTPUT as input and never
+        # shells out, so this needs no repository, no network and no build —
+        # which is why it sits in the one-second job rather than after `swift
+        # build`. It also asserts that update-app.sh's `--help` line range
+        # still covers its header (natter#127).
+        run: python3 scripts/test-update-app.py
       - name: Invariant-card cross-reference check
         # docs/invariants/README.md's own gate: every INV-* reference in
         # Sources/ has a card, every card's enforced_in/verified_by exists.

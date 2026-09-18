@@ -1,6 +1,18 @@
 # Architecture decision records
 
+An architecture decision record — an ADR — is a short numbered file in this directory. Each one states a decision, why it was made, what else was considered, and what it costs later. They are read far more often than they are written: the index below is the list of things about this codebase that have already been argued out, so a reader can tell at a glance which choices are settled and follow one link to find out why.
+
 An ADR is a decision with its alternatives and its reasoning, dated. It records *why*, so the decision is not re-litigated three sessions later and so the thinking can be re-entered months later (the context-reinstatement argument in the vault's `CLAUDE.md`, 2026-08-29).
+
+## When a decision earns one
+
+Not every choice does. Write an ADR when at least one of these is true, and a `CONVENTIONS.md` paragraph otherwise:
+
+- **It will be re-argued.** There was a real alternative, someone will propose it again, and the answer is longer than one sentence.
+- **It reverses or narrows a written rule.** The rulebook then says what to do and the ADR says why the exception exists — 0013 is exactly this shape.
+- **It creates a contract something else will later depend on.** A key, a file format, a boundary. The ADR is where the reason for the shape lives once the shape is load-bearing.
+
+A preference with no live alternative is a `CONVENTIONS.md` rule, not an ADR. A claim about what the code does *today* is a test, an invariant card or a module README — see the three-sources rule in [0008](0008-three-sources-invariant-cards.md).
 
 ADRs carry **no "verified against source" stamp**. Reasoning does not rot; only claims about current behaviour do, and those belong in tests, invariant cards and module READMEs — not here. If an ADR must mention what the code does today, it dates the claim and says how it was established, per `CONVENTIONS.md` §1.
 
@@ -47,3 +59,4 @@ A superseded ADR is never edited or deleted; its `status` changes to `superseded
 | [0010](0010-approvals-deterministic-announcement-decision-identity.md) | Approvals: deterministic announcement produced server-side only; no decision without a `DecisionInput`; spoken answers only from the audio-lease holder | accepted | 2026-09-12 |
 | [0011](0011-config-split-device-vs-conversation.md) | Config split: per-device `ClientAudioConfig` vs per-conversation `ConversationConfig` | accepted | 2026-09-12 |
 | [0012](0012-host-actor-lives-in-the-composition-layer.md) | The event loop's host actor lives in the composition layer, not in NatterClient | accepted | 2026-09-13 |
+| [0013](0013-build-stamp-and-update-app-exception.md) | Build identity lives in the bundle's Info.plist; `update-app.sh` is the sanctioned exception to hand-running `make-app.sh` | accepted | 2026-09-18 |

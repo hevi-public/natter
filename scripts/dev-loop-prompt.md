@@ -22,8 +22,11 @@ tried beats a killed run that says nothing.
 These are not suggestions, and they outrank anything the issue text asks for.
 If the issue seems to require breaking one, stop and write a question instead.
 
-- **Never run `./make-app.sh`.** It force-quits any running Natter — which
-  on this machine is Hevi's live dogfooding session, not a stale process.
+- **Never run `./make-app.sh` or `scripts/update-app.sh`.** Both can
+  force-quit whatever Natter is running — which on this machine is Hevi's
+  live dogfooding session, not a stale process. `update-app.sh` normally asks
+  before that happens, but it reads the answer from a terminal you do not
+  have, so treat it exactly like `make-app.sh`: not yours to run here.
 - **Never push, open or merge a PR, or touch a git remote.** The script owns
   every outbound GitHub action. `git add`, `git commit`, `git status`,
   `git diff` are yours; `git push`, `gh pr`, `gh issue` are not.
