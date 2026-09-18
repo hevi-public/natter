@@ -1,0 +1,15 @@
+    1.00 SEND run the tests
+    1.50 perm ASK Bash [ask-0001] swift test
+    1.50 perm narrate template The agent wants to run swift test. Allow it?
+    1.80 play start
+    2.60 play end announcement
+    4.25 perm hold cue 1
+    6.75 perm hold cue 2
+    9.00 perm allowOnce Bash via=typed
+   10.00 perm ASK Write [ask-0002] Sources/Thing.swift
+   10.00 perm narrate template The agent wants to write to Thing.swift. Allow it?
+   10.40 play start
+   11.20 play end announcement
+   12.75 perm hold cue 1
+   14.00 perm decide deny [ask-0002]
+   14.00 perm deny Write via=ui

@@ -1,0 +1,6 @@
+    1.25 endpoint hold [tIdle=0.25 vIdle=0.01 thr=0.0150/leg fin=0 vol=1]
+    3.50 CALIBRATE thr=0.0100 floor=0.0050 speechMedian=0.0200 n=67
+    3.50 endpoint hold [tIdle=0.10 vIdle=0.02 thr=0.0100/cal fin=0 vol=1]
+    5.75 endpoint hold [tIdle=1.15 vIdle=1.99 thr=0.0100/cal fin=1 vol=0]
+    6.00 endpoint fire [tIdle=1.40 vIdle=2.24 thr=0.0100/cal via=both]
+    6.00 SEND Could you read the file for me now?

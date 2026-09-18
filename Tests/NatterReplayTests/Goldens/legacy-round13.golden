@@ -1,0 +1,40 @@
+    9.25 endpoint hold [tIdle=0.23 vIdle=inf thr=0.0150/leg fin=0 vol=1]
+   11.50 endpoint hold [tIdle=0.58 vIdle=inf thr=0.0150/leg fin=0 vol=1]
+   13.75 endpoint hold [tIdle=0.91 vIdle=inf thr=0.0150/leg fin=2 vol=1]
+   16.00 endpoint hold [tIdle=0.27 vIdle=inf thr=0.0150/leg fin=2 vol=1]
+   18.25 endpoint hold [tIdle=0.62 vIdle=inf thr=0.0150/leg fin=2 vol=1]
+   20.50 endpoint hold [tIdle=0.86 vIdle=inf thr=0.0150/leg fin=2 vol=1]
+   22.75 endpoint hold [tIdle=0.30 vIdle=inf thr=0.0150/leg fin=4 vol=0]
+   25.00 endpoint hold [tIdle=0.56 vIdle=inf thr=0.0150/leg fin=4 vol=1]
+   27.25 endpoint hold [tIdle=0.03 vIdle=inf thr=0.0150/leg fin=5 vol=1]
+   28.75 endpoint fire [tIdle=1.50 vIdle=inf thr=0.0150/leg via=both]
+   28.75 SEND All right, testing, testing, testing again. Does it work now properly? It seems 
+   52.25 endpoint hold [tIdle=0.02 vIdle=inf thr=0.0150/leg fin=0 vol=1]
+   54.50 endpoint hold [tIdle=0.30 vIdle=inf thr=0.0150/leg fin=1 vol=1]
+   56.75 endpoint hold [tIdle=0.71 vIdle=inf thr=0.0150/leg fin=1 vol=1]
+   57.50 endpoint fire [tIdle=1.46 vIdle=inf thr=0.0150/leg via=both]
+   57.50 PROMOTE volatile at endpoint: now I'm talking now the the
+   57.50 SEND Uh, let's see, let's see then. now I'm talking now the the
+   58.03 CONTINUE [restoring 2 segments, turn=1] via=speech " talking now the the app"
+   59.00 endpoint hold [tIdle=0.96 vIdle=inf thr=0.0150/leg fin=2 vol=1]
+   61.25 endpoint hold [tIdle=0.35 vIdle=inf thr=0.0150/leg fin=3 vol=0]
+   63.50 endpoint hold [tIdle=0.68 vIdle=inf thr=0.0150/leg fin=3 vol=1]
+   65.75 endpoint hold [tIdle=0.10 vIdle=inf thr=0.0150/leg fin=3 vol=1]
+   68.00 endpoint hold [tIdle=0.37 vIdle=inf thr=0.0150/leg fin=4 vol=1]
+   70.25 endpoint hold [tIdle=0.66 vIdle=inf thr=0.0150/leg fin=5 vol=1]
+   72.50 endpoint hold [tIdle=0.07 vIdle=inf thr=0.0150/leg fin=6 vol=1]
+   74.75 endpoint hold [tIdle=0.33 vIdle=inf thr=0.0150/leg fin=7 vol=0]
+   76.75 endpoint fire [tIdle=1.47 vIdle=inf thr=0.0150/leg via=both]
+   76.75 SEND Uh, let's see, let's see then. Now I'm talking now the the, the app is in, in be
+   82.00 think cue 1
+  104.25 endpoint hold [tIdle=0.19 vIdle=inf thr=0.0150/leg fin=1 vol=0]
+  105.50 endpoint fire [tIdle=1.44 vIdle=inf thr=0.0150/leg via=both]
+  105.50 SEND Yes, please.
+  110.75 think cue 1
+  116.75 think cue 2
+  122.75 think cue 3
+  128.75 think cue 4
+  134.75 think cue 5
+  140.75 think cue 6
+  146.75 think cue 7
+  152.75 think cue late (47s quiet)

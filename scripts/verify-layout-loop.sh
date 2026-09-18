@@ -131,7 +131,7 @@ echo "  is worth investigating, and one clean run proves nothing either way."
 if [[ $DIED -ne 0 ]]; then
     echo
     echo "VERDICT: FAIL — a run of the CURRENT shape did not survive to report."
-    echo "         That is #31's failure mode. See Sources/SpeechChatApp/ChatView.swift,"
+    echo "         That is #31's failure mode. See Sources/NatterApp/ChatView.swift,"
     echo "         the FOLLOW and UNPIN rules."
     exit 1
 fi

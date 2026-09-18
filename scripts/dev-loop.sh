@@ -100,7 +100,7 @@ fi
 
 REPO=${DEV_LOOP_REPO:-hevi-public/natter}
 LEASH=${DEV_LOOP_LEASH:-3600}          # wall clock for the agent, both attempts
-GATE_LEASH=${DEV_LOOP_GATE_LEASH:-900} # separate budget: a hung build must not wedge the loop
+GATE_LEASH=${DEV_LOOP_GATE_LEASH:-900} # separate budget: a hung build or test run must not wedge the loop
 REVIEW_LEASH=${DEV_LOOP_REVIEW_LEASH:-1800} # a review is read-and-comment; half the implementing leash
 FIX_LEASH=${DEV_LOOP_FIX_LEASH:-1800}  # a resumed session answers a comment, it does not redo the hour
 MAX_OPEN_PRS=${DEV_LOOP_MAX_OPEN_PRS:-5}
@@ -679,7 +679,7 @@ if [ -n "$RESUME_PR" ]; then
         printf '## Standing rules (the same ones every dev-loop run gets)\n\n'
         printf -- '- Work only in `%s`, on branch `%s`.\n' "$WT" "$BRANCH"
         printf -- '- Never push, never open or merge a PR, never touch a git remote or gh — the script owns every outbound GitHub action. Local commits are yours.\n'
-        printf -- '- Never run `./make-app.sh` — it force-quits a live SpeechChat session.\n'
+        printf -- '- Never run `./make-app.sh` — it force-quits a live Natter session.\n'
         printf -- '- If you change code, `swift build` must pass before you stop.\n'
     }
 
@@ -1335,17 +1335,36 @@ log "agent exited $AGENT_RC after $(( $(date +%s) - STARTED ))s"
 
 # ------------------------------------------------------------------------- gate
 
-# swift build is the hard gate. verify-narration.sh is the one probe safe to
-# run unattended here: no microphone, no subprocess, ~2s. verify-typed.sh and
-# verify-session.sh are deliberately absent — a running SpeechChat.app corrupts
-# the log slice they judge by, so they fail confidently and wrongly.
+# swift build and swift test are the hard gate. check-architecture.py runs
+# first: it takes a second and a wrong module edge should fail before a long
+# build does.
+# verify-narration.sh is the one probe safe to run unattended here: no
+# microphone, no subprocess, ~2s. verify-typed.sh and verify-session.sh are
+# deliberately absent — a running Natter.app corrupts the log slice they
+# judge by, so they fail confidently and wrongly.
+# scripts/check-log-vocabulary.sh's gate step was retired in PR 8.5: the
+# probes read typed JSONL now (`scripts/lib/trace.sh`), so there is no prose
+# vocabulary left to pin, and the byte-identical-prose obligation it enforced
+# is gone (CONVENTIONS.md §5).
 GATE_NOTE=""
 # run_leashed backgrounds what it is given, so gate() runs in a subshell and
 # anything it assigns dies there. The reason travels back by file instead —
 # without this every draft PR explained itself as "the gate failed: ".
 gate() {
+    if [ -x "$WT/scripts/check-architecture.py" ]; then
+        ( cd "$WT" && ./scripts/check-architecture.py ) > "$RUN_DIR/gate-architecture.log" 2>&1 || {
+            echo "scripts/check-architecture.py failed" > "$RUN_DIR/gate-note.txt"; return 1; }
+    fi
+    # Joins the gate once the first card exists (docs/invariants/README.md's
+    # own rule; PR 8.4 is when that first happened).
+    if [ -x "$WT/scripts/check-invariant-refs.sh" ]; then
+        ( cd "$WT" && ./scripts/check-invariant-refs.sh ) > "$RUN_DIR/gate-invariants.log" 2>&1 || {
+            echo "scripts/check-invariant-refs.sh failed" > "$RUN_DIR/gate-note.txt"; return 1; }
+    fi
     ( cd "$WT" && swift build ) > "$RUN_DIR/gate-build.log" 2>&1 || {
         echo "swift build failed" > "$RUN_DIR/gate-note.txt"; return 1; }
+    ( cd "$WT" && swift test ) > "$RUN_DIR/gate-test.log" 2>&1 || {
+        echo "swift test failed" > "$RUN_DIR/gate-note.txt"; return 1; }
     if [ -x "$WT/scripts/verify-narration.sh" ]; then
         ( cd "$WT" && ./scripts/verify-narration.sh ) > "$RUN_DIR/gate-narration.log" 2>&1 || {
             echo "scripts/verify-narration.sh failed" > "$RUN_DIR/gate-note.txt"; return 1; }
@@ -1367,7 +1386,7 @@ run_gate() {
     return $rc
 }
 
-log "gate: swift build + verify-narration.sh"
+log "gate: check-architecture.py + check-invariant-refs.sh + swift build + swift test + verify-narration.sh"
 run_gate
 GATE_RC=$?
 
@@ -1380,7 +1399,7 @@ if [ "$GATE_RC" -ne 0 ] && [ "$AGENT_LEASH_FIRED" = "0" ] && [ "$REMAINING" -gt 
     {
         printf 'The verification gate failed: %s\n\n' "$GATE_NOTE"
         printf 'Fix it and commit. Output follows (last 100 lines).\n\n```\n'
-        tail -n 100 "$RUN_DIR/gate-build.log" "$RUN_DIR/gate-narration.log" 2>/dev/null
+        tail -n 100 "$RUN_DIR/gate-architecture.log" "$RUN_DIR/gate-invariants.log" "$RUN_DIR/gate-build.log" "$RUN_DIR/gate-test.log" "$RUN_DIR/gate-narration.log" 2>/dev/null
         printf '\n```\n'
     } > "$RUN_DIR/retry.md"
     run_leashed "$REMAINING" "$RUN_DIR/leash-fired" agent_resume

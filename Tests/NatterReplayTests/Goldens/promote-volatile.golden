@@ -1,0 +1,4 @@
+    1.25 endpoint hold [tIdle=0.25 vIdle=inf thr=0.0150/leg fin=0 vol=1]
+    3.00 endpoint fire [tIdle=1.60 vIdle=inf thr=0.0150/leg via=both]
+    3.00 PROMOTE volatile at endpoint: have a look at the gate
+    3.00 SEND have a look at the gate

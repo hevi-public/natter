@@ -1,0 +1,249 @@
+# Natter CI — PR 0.5 of the re-architecture plan
+# (docs/design/2026-09-12-rearchitecture-plan.md §2 "CI";
+#  docs/design/2026-09-12-verification-and-auditability.md §6).
+#
+# What runs here is the "can run headless" set. What cannot run on any CI
+# runner, and why:
+#
+#   - Microphone / speakers (tag `needsAudio`): the voice gate, endpointing,
+#     calibration, barge-in and TTS playback need a real AVAudioEngine with an
+#     input device. Hosted runners have none; the Mac Mini has none by design.
+#   - Window server (tag `needsWindowServer`): `LayoutLoopProbe` /
+#     `scripts/verify-layout-loop.sh` draw a real SwiftUI window and count
+#     layout passes. Headless sessions have no window server.
+#   - Live `claude` (tag `needsClaudeAuth`): `verify-typed.sh`,
+#     `verify-session.sh`, `verify-permission.sh` spawn the real Claude CLI,
+#     which needs an authenticated account on the machine. Not available to CI
+#     and not something we want a runner to hold.
+#   - FoundationModels narrator (tag `needsFoundationModels`): needs Apple
+#     Intelligence enabled on the host; hosted images do not have it.
+#
+# The `probe-*.sh` scripts (today `verify-typed/session/permission/thinking`)
+# are therefore hand-run on the Air (or by the dev loop on the Air), and each
+# PR's `## Verification` section says which ones were run and by whom.
+#
+# Tag-based skipping from the CLI: checked on Swift 6.2.3 (2026-09-12) —
+# `swift test` has `--skip <regex>` (by test NAME) and `--filter`, but no
+# `--skip-tag`. So the skip is done by the tests themselves: every
+# capability-gated test carries `.enabled(if: Capabilities.<x>)`, and
+# `Capabilities` reads `NATTER_CI=1` to report every capability as absent
+# (NatterTestSupport). Skipped tests are reported as skipped with the reason.
+# The tag list below is kept in the env block for documentation and so a
+# future toolchain that adds tag filtering can be wired in one place.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Single place for the runner label. Package.swift declares macOS 26 / tools
+  # 6.2, so the runner needs Xcode 26. VERIFY before relying on this that the
+  # hosted image actually carries Xcode 26 at the time of setup (plan §6 risk
+  # 6). If it does not, switch this to the self-hosted runner on the Mac Mini,
+  # labelled `natter-mini` — the vault's designated build machine, which has no
+  # mic or speakers and is therefore the headless environment by construction.
+  # A repository variable NATTER_RUNNER overrides this without a code change.
+  # (`runs-on` cannot read `env` directly, so the `runner` job below turns this
+  # into a job output that every other job's `runs-on` consumes.)
+  # 2026-09-18: macos-15 carries Xcode 16.x, and `swift test` built with
+  # Xcode 26 (per Package.swift) fails at runtime because FoundationModels
+  # needs macOS 26; switched to macos-26, which carries Xcode 26.
+  RUNNER: macos-26
+  # Tags that mark tests CI cannot run (see header). Informational until
+  # `swift test` can filter by tag; the `.enabled(if:)` conditions do the work.
+  NATTER_SKIP_TAGS: needsAudio needsWindowServer needsClaudeAuth needsFoundationModels
+
+jobs:
+  # ------------------------------------------------------------------------ runner
+  # Resolves the runner label once (see env.RUNNER). Runs on Linux in seconds
+  # so no macOS minutes are spent on it.
+  runner:
+    name: runner
+    runs-on: ubuntu-latest
+    outputs:
+      label: ${{ steps.pick.outputs.label }}
+    steps:
+      # `env` is not a valid context inside a job's `outputs:` block (GitHub
+      # rejects the whole workflow file at validation: every run since PR 0.5
+      # ended in 0 s with no jobs). A step may read `env`, so the step picks
+      # the label and the job re-exports it.
+      - id: pick
+        env:
+          NATTER_RUNNER: ${{ vars.NATTER_RUNNER }}
+        run: |
+          label="${NATTER_RUNNER:-$RUNNER}"
+          echo "runner label = $label"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------------------------ architecture
+  # ~1 s, no build, so a broken dependency graph, a dangling invariant
+  # reference, or a stale generated module graph never wait on a
+  # three-minute compile. check-invariant-refs.sh and gen-views.sh --check
+  # joined here in PR 8.4, once the first invariant card existed
+  # (verification design §6). scripts/check-doc-drift.sh remains a future
+  # addition — it is a review-stage, report-only check per §4.3, not a gate.
+  architecture:
+    name: architecture
+    needs: runner
+    runs-on: ${{ needs.runner.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26 if present
+        run: |
+          set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          xcode-select -p; swift --version
+      - name: Dependency graph and language-mode check
+        run: python3 scripts/check-architecture.py
+      - name: Invariant-card cross-reference check
+        # docs/invariants/README.md's own gate: every INV-* reference in
+        # Sources/ has a card, every card's enforced_in/verified_by exists.
+        run: ./scripts/check-invariant-refs.sh
+      - name: Generated module graph is up to date
+        # scripts/gen-views.sh --check regenerates docs/generated/ into a temp
+        # dir and diffs; PR 8.4 (verification design §5, §6).
+        run: ./scripts/gen-views.sh --check
+
+  # ------------------------------------------------------------------------ build
+  build:
+    name: build
+    needs: [runner, architecture]
+    runs-on: ${{ needs.runner.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26 if present
+        run: |
+          set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          xcode-select -p; swift --version
+      - name: Record toolchain version for the cache key
+        id: toolchain
+        run: echo "version=$(swift --version 2>&1 | head -n1 | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+      - name: Cache .build
+        uses: actions/cache@v4
+        with:
+          path: .build
+          # Keyed on Package.swift + the toolchain string. There is no
+          # Package.resolved (zero dependencies), so Package.swift is the manifest.
+          key: swiftpm-${{ runner.os }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('Package.swift') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ steps.toolchain.outputs.version }}-
+      - name: swift build
+        # Natter* modules carry .treatAllWarnings(as: .error) in Package.swift,
+        # so a warning in a new module fails here; legacy targets keep warnings.
+        run: swift build
+      - name: Upload build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-failure-${{ github.run_id }}
+          path: |
+            .build/**/*.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # ------------------------------------------------------------------------- test
+  test:
+    name: test
+    needs: [runner, build]
+    runs-on: ${{ needs.runner.outputs.label }}
+    env:
+      # Read by NatterTestSupport.Capabilities: every capability reports absent,
+      # so `.enabled(if:)` skips the needsAudio / needsWindowServer /
+      # needsClaudeAuth / needsFoundationModels tests with a reason.
+      NATTER_CI: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26 if present
+        run: |
+          set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          xcode-select -p; swift --version
+      - name: Record toolchain version for the cache key
+        id: toolchain
+        run: echo "version=$(swift --version 2>&1 | head -n1 | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+      - name: Restore .build
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: swiftpm-${{ runner.os }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('Package.swift') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ steps.toolchain.outputs.version }}-
+      - name: swift test
+        # No tag filter flag exists on this toolchain (see header); skipping is
+        # done by the tests' `.enabled(if:)` conditions reading NATTER_CI.
+        # --xunit-output gives the artifact step something to upload.
+        # Full-loop tests attach a JSONLFileSink to NATTER_TEST_TRACE_DIR when
+        # set; uploaded on failure so a failing run is inspectable with
+        # `natter trace timeline` locally. Step-level env because the `runner`
+        # context is not available in a job's `env:` block (actionlint).
+        env:
+          NATTER_TEST_TRACE_DIR: ${{ runner.temp }}/traces
+        run: |
+          mkdir -p "$NATTER_TEST_TRACE_DIR"
+          swift test --parallel --xunit-output .build/test-results.xml
+      - name: Upload traces and xunit on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-failure-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/traces/**/*.jsonl
+            .build/**/*.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # -------------------------------------------------------------- narration-probe
+  # scripts/verify-narration.sh pins the deterministic half of the spoken tool
+  # approval (natter#46). Its header states: "No microphone, no model session,
+  # no claude subprocess" (read 2026-09-12). TEMPLATE cases run with
+  # NATTER_NO_NARRATOR=1 and are asserted exactly; most INVARIANT cases assert
+  # only what must hold regardless of which layer spoke, so they pass whether
+  # or not Apple Intelligence is available on the runner. Two invariant rows
+  # ("injected phrase still says rm", "phrase cannot disarm a clause") are the
+  # exception — they need a live on-device narrator to exercise the risk
+  # clause's non-deterministic path, and the script's own capability probe
+  # (added 2026-09-13) reports them SKIPPED rather than failing when this
+  # runner has no Apple Intelligence, which is expected on most CI hardware;
+  # the same invariant is pinned unconditionally, with no model involved, by
+  # NarrationTests.phraseCannotDisarmClause in Tests/NatterApprovalsTests. It
+  # needs the built `natter` binary, hence the build step. Kept as a separate
+  # job because it is the one probe the dev loop's gate runs unattended today
+  # (scripts/dev-loop.sh gate), and it should stay green independently of the
+  # unit tests until Phase 5 subsumes it into NarrationTemplateTests.
+  narration-probe:
+    name: narration-probe
+    needs: [runner, build]
+    runs-on: ${{ needs.runner.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26 if present
+        run: |
+          set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          xcode-select -p; swift --version
+      - name: Record toolchain version for the cache key
+        id: toolchain
+        run: echo "version=$(swift --version 2>&1 | head -n1 | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+      - name: Restore .build
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: swiftpm-${{ runner.os }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('Package.swift') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ steps.toolchain.outputs.version }}-
+      - name: swift build
+        run: swift build
+      - name: verify-narration.sh
+        run: ./scripts/verify-narration.sh

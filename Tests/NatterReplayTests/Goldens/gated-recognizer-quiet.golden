@@ -1,0 +1,5 @@
+    0.00 mic mode ptt: starting gated
+    1.00 mic OPEN (ptt)
+    1.60 mic CLOSED — waiting for the recognizer tail, then send
+    2.75 gated flush [recognizer quiet 1.15s after close]
+    2.75 SEND the build is

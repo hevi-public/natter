@@ -1,0 +1,8 @@
+    1.25 endpoint hold [tIdle=0.25 vIdle=inf thr=0.0150/leg fin=1 vol=0]
+    2.50 endpoint fire [tIdle=1.50 vIdle=inf thr=0.0150/leg via=both]
+    2.50 SEND Open the file
+    3.00 CONTINUE [restoring 1 segments, turn=1] via=speech "in the project"
+    3.50 endpoint hold [tIdle=0.10 vIdle=inf thr=0.0150/leg fin=2 vol=0]
+    4.00 interrupt ack consumed (0 still pending)
+    5.00 endpoint fire [tIdle=1.60 vIdle=inf thr=0.0150/leg via=both]
+    5.00 SEND Open the file in the project folder.

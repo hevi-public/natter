@@ -1,0 +1,6 @@
+    0.00 mic mode ptt: starting gated
+    1.00 mic OPEN (ptt)
+    2.40 mic CLOSED — waiting for the recognizer tail, then send
+    3.00 gated flush [pre-settled before close]
+    3.00 SEND Can you check the build log
+    3.60 gated tail duplicate dropped: check the build log

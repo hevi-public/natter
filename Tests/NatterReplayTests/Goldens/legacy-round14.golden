@@ -1,0 +1,27 @@
+    4.50 endpoint hold [tIdle=0.09 vIdle=inf thr=0.0150/leg fin=0 vol=1]
+    6.75 endpoint hold [tIdle=0.34 vIdle=inf thr=0.0150/leg fin=0 vol=1]
+    9.00 endpoint hold [tIdle=0.68 vIdle=inf thr=0.0150/leg fin=0 vol=1]
+   10.75 endpoint fire [tIdle=1.52 vIdle=inf thr=0.0150/leg via=both]
+   10.75 PROMOTE volatile at endpoint: Uh Let's let the multiple testing, testing, test, test, test
+   10.75 SEND Uh Let's let the multiple testing, testing, test, test, test, testing,
+   11.21 CONTINUE [restoring 1 segments, turn=1] via=speech "st, test, test, testing,"
+   11.25 endpoint hold [tIdle=0.04 vIdle=inf thr=0.0150/leg fin=1 vol=1]
+   12.75 endpoint fire [tIdle=1.54 vIdle=inf thr=0.0150/leg via=both]
+   12.75 PROMOTE volatile at endpoint: Uh Let's let the multiple testing, testing, test, test, test
+   12.75 SEND Uh Let's let the multiple testing, testing, test, test, test, testing,
+   13.13 CONTINUE [restoring 1 segments, turn=1] via=speech "st, test, test, testing,"
+   13.50 endpoint hold [tIdle=0.37 vIdle=inf thr=0.0150/leg fin=1 vol=1]
+   14.75 endpoint fire [tIdle=1.62 vIdle=inf thr=0.0150/leg via=both]
+   14.75 PROMOTE volatile at endpoint: Uh Let's let the multiple testing, testing, test, test, test
+   14.75 SEND Uh Let's let the multiple testing, testing, test, test, test, testing,
+   15.02 CONTINUE [restoring 1 segments, turn=1] via=speech "st, test, test, testing,"
+   15.75 endpoint hold [tIdle=0.73 vIdle=inf thr=0.0150/leg fin=1 vol=1]
+   16.50 endpoint fire [tIdle=1.48 vIdle=inf thr=0.0150/leg via=both]
+   16.50 PROMOTE volatile at endpoint: Uh Let's let the multiple testing, testing, test, test, test
+   16.50 SEND Uh Let's let the multiple testing, testing, test, test, test, testing,
+   16.92 CONTINUE [restoring 1 segments, turn=1] via=speech "st, test, test, testing,"
+   18.00 endpoint hold [tIdle=1.08 vIdle=inf thr=0.0150/leg fin=1 vol=1]
+   20.25 endpoint hold [tIdle=0.42 vIdle=inf thr=0.0150/leg fin=1 vol=1]
+   22.50 endpoint hold [tIdle=0.77 vIdle=inf thr=0.0150/leg fin=1 vol=1]
+   24.25 endpoint fire [tIdle=1.43 vIdle=inf thr=0.0150/leg via=both]
+   24.25 SEND Uh, let's, uh, let the multiple testing, testing, test, test, test, te Dust, dus

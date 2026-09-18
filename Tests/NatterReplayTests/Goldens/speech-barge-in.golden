@@ -1,0 +1,10 @@
+    1.00 SEND tell me about the build
+    1.40 play start
+    3.00 play end reply
+    3.40 play start
+    6.00 BARGE-IN [spk=1 turn=1] via=speech "that is not what I asked"
+    6.00 play end reply (cancelled)
+    6.25 endpoint hold [tIdle=0.25 vIdle=inf thr=0.0150/leg fin=1 vol=0]
+    6.40 interrupt ack consumed (0 still pending)
+    7.50 endpoint fire [tIdle=1.50 vIdle=inf thr=0.0150/leg via=both]
+    7.50 SEND stop, that is not what I asked

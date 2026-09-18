@@ -1,0 +1,393 @@
+## (none) --send--> sent: the SEND line, the reply buffer, .thinking, the harness write
+{
+  "exchangeAccepted" : {
+    "_0" : {
+      "acceptedAt" : 1000000,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "input" : "hello",
+      "queuePosition" : 0
+    }
+  }
+}
+{
+  "turnState" : {
+    "_0" : {
+      "at" : 1000000,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "state" : {
+        "sent" : {
+
+        }
+      }
+    }
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 0,
+      "phase" : "working",
+      "queueDepth" : 1
+    }
+  }
+}
+
+## sent --textDelta--> streaming: the text is spoken
+{
+  "turnState" : {
+    "_0" : {
+      "at" : 1000000,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "state" : {
+        "streaming" : {
+
+        }
+      }
+    }
+  }
+}
+{
+  "replyDelta" : {
+    "_0" : {
+      "blockIndex" : 0,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "text" : "Half past four."
+    }
+  }
+}
+
+## sent --ready--> sent: the harness's own facts change nothing else
+{
+  "stateCore" : {
+    "_0" : {
+      "harness" : {
+        "resolvedModel" : "m-1",
+        "sessionID" : "s-1"
+      },
+      "pendingApprovals" : 0,
+      "phase" : "working",
+      "queueDepth" : 1
+    }
+  }
+}
+
+## streaming --toolStarted--> streaming: a notice, no effect
+{
+  "toolActivity" : {
+    "_0" : {
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "friendlyName" : "Bash",
+      "phase" : "started",
+      "toolName" : "Bash"
+    }
+  }
+}
+
+## streaming --blockDone--> streaming: the buffer is flushed
+{
+  "replyBlockDone" : {
+    "_0" : {
+      "rawValue" : "22222222-2222-4222-8222-222222222222"
+    },
+    "blockIndex" : 0
+  }
+}
+
+## streaming --turnDone(.ok)--> done(ok): flush, clear, end, .listening
+{
+  "turnState" : {
+    "_0" : {
+      "at" : 1000000,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "state" : {
+        "done" : {
+          "_0" : "ok"
+        }
+      }
+    }
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 0,
+      "phase" : "idle",
+      "queueDepth" : 0
+    }
+  }
+}
+
+## streaming --turnDone(.error)--> done(error): no flush, a notice instead
+{
+  "turnState" : {
+    "_0" : {
+      "at" : 1000000,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "state" : {
+        "done" : {
+          "_0" : "error"
+        }
+      }
+    }
+  }
+}
+{
+  "notice" : {
+    "_0" : {
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "kind" : "error",
+      "spoken" : false,
+      "text" : "claude error: (turn aborted)"
+    }
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 0,
+      "phase" : "idle",
+      "queueDepth" : 0
+    }
+  }
+}
+
+## streaming --turnDone(.ok) while speaking--> done(ok) with no status (the reply is still playing)
+{
+  "turnState" : {
+    "_0" : {
+      "at" : 1000000,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "state" : {
+        "done" : {
+          "_0" : "ok"
+        }
+      }
+    }
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 0,
+      "phase" : "idle",
+      "queueDepth" : 0
+    }
+  }
+}
+
+## streaming --approvalRequested--> awaitingApproval: cue then narrate
+{
+  "approvalRequested" : {
+    "_0" : {
+      "askedAt" : 1000000,
+      "conversationID" : {
+        "rawValue" : "11111111-1111-4111-8111-111111111111"
+      },
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "friendlyName" : "Bash",
+      "id" : {
+        "rawValue" : "req-1"
+      },
+      "rawArgument" : "do the thing",
+      "rawArgumentIsStructured" : false,
+      "spokenAnnouncement" : "The agent wants to run do the thing. Allow it?",
+      "summary" : "do the thing",
+      "toolName" : "Bash"
+    }
+  }
+}
+{
+  "turnState" : {
+    "_0" : {
+      "at" : 1000000,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "state" : {
+        "awaitingApproval" : {
+
+        }
+      }
+    }
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 1,
+      "phase" : "awaitingApproval",
+      "queueDepth" : 1
+    }
+  }
+}
+
+## awaitingApproval --approvalResolved--> streaming
+{
+  "approvalResolved" : {
+    "_0" : {
+      "at" : 1000000,
+      "decision" : "allowOnce",
+      "id" : {
+        "rawValue" : "req-1"
+      },
+      "via" : "touch"
+    }
+  }
+}
+{
+  "turnState" : {
+    "_0" : {
+      "at" : 1000000,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "state" : {
+        "streaming" : {
+
+        }
+      }
+    }
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 0,
+      "phase" : "working",
+      "queueDepth" : 1
+    }
+  }
+}
+
+## awaitingApproval --approvalCancelled--> streaming
+{
+  "approvalCancelled" : {
+    "_0" : {
+      "rawValue" : "req-1"
+    },
+    "reason" : "the agent withdrew the request"
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 0,
+      "phase" : "working",
+      "queueDepth" : 1
+    }
+  }
+}
+
+## streaming --interrupt(.bargeIn)--> done(interrupted): stop, deny, THEN interrupt
+{
+  "turnState" : {
+    "_0" : {
+      "at" : 1000000,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "state" : {
+        "done" : {
+          "_0" : "interrupted"
+        }
+      }
+    }
+  }
+}
+{
+  "notice" : {
+    "_0" : {
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "kind" : "info",
+      "spoken" : false,
+      "text" : "[interrupted]"
+    }
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 0,
+      "phase" : "idle",
+      "queueDepth" : 0
+    }
+  }
+}
+
+## sent --interrupt(.continuation)--> withdrawn
+{
+  "exchangeWithdrawn" : {
+    "_0" : {
+      "rawValue" : "22222222-2222-4222-8222-222222222222"
+    },
+    "reason" : "continuation"
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 0,
+      "phase" : "idle",
+      "queueDepth" : 0
+    }
+  }
+}
+
+## idle --interrupt(.bargeIn)--> idle: nothing to interrupt, still announced
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 0,
+      "phase" : "idle",
+      "queueDepth" : 0
+    }
+  }
+}
+
+## any --harness died--> failed
+{
+  "conversationFailed" : {
+    "reason" : {
+      "harnessDied" : {
+        "_0" : "exit 1"
+      }
+    }
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 0,
+      "phase" : "failed",
+      "queueDepth" : 1
+    }
+  }
+}
+
+## idle --textDelta--> idle: a delta with no turn is dropped whole
+(nothing on the wire)
+
+## idle --blockDone--> idle
+(nothing on the wire)

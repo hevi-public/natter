@@ -1,0 +1,7 @@
+#!/bin/sh
+# DEPRECATED shim, added by PR 8.2 and to be deleted one release later: the CLI
+# is `.build/debug/natter` now. This exists so muscle memory, a shell history
+# entry or a script outside this repository that still types `speechtest` keeps
+# working for one release instead of failing with "command not found" — the same
+# compatibility window `SPEECHCHAT_*` environment variables get (ADR 0004).
+exec "$(cd "$(dirname "$0")/.." && pwd)/.build/debug/natter" "$@"

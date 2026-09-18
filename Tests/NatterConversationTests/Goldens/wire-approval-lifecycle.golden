@@ -1,0 +1,90 @@
+{
+  "approvalRequested" : {
+    "_0" : {
+      "askedAt" : 1000000,
+      "conversationID" : {
+        "rawValue" : "11111111-1111-4111-8111-111111111111"
+      },
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "friendlyName" : "Bash",
+      "id" : {
+        "rawValue" : "req-1"
+      },
+      "rawArgument" : "do the thing",
+      "rawArgumentIsStructured" : false,
+      "spokenAnnouncement" : "The agent wants to run do the thing. Allow it?",
+      "summary" : "do the thing",
+      "toolName" : "Bash"
+    }
+  }
+}
+{
+  "turnState" : {
+    "_0" : {
+      "at" : 1000000,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "state" : {
+        "awaitingApproval" : {
+
+        }
+      }
+    }
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 1,
+      "phase" : "awaitingApproval",
+      "queueDepth" : 1
+    }
+  }
+}
+{
+  "approvalPhrased" : {
+    "_0" : {
+      "rawValue" : "req-1"
+    },
+    "spokenAnnouncement" : "The agent wants to run do the thing. Allow it?"
+  }
+}
+{
+  "approvalResolved" : {
+    "_0" : {
+      "at" : 1000000,
+      "decision" : "allowAlways",
+      "id" : {
+        "rawValue" : "req-1"
+      },
+      "via" : "voice"
+    }
+  }
+}
+{
+  "turnState" : {
+    "_0" : {
+      "at" : 1000000,
+      "exchangeID" : {
+        "rawValue" : "22222222-2222-4222-8222-222222222222"
+      },
+      "state" : {
+        "streaming" : {
+
+        }
+      }
+    }
+  }
+}
+{
+  "stateCore" : {
+    "_0" : {
+      "pendingApprovals" : 0,
+      "phase" : "working",
+      "queueDepth" : 1
+    }
+  }
+}

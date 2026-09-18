@@ -1,0 +1,12 @@
+lines=308 stamped=308 inputs=202 ticks=744
+span=5.38…191.38s
+output (not replayed): === engine ×2
+output (not replayed): CALIBRATE ×3
+output (not replayed): SEND ×3
+output (not replayed): app   ×34
+output (not replayed): darwin-bg ×1
+output (not replayed): endpoint fire ×3
+output (not replayed): endpoint hold ×24
+output (not replayed): tick alive ×18
+unreconstructible: play end ×9
+unreconstructible: play start ×9

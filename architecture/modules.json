@@ -1,0 +1,60 @@
+{
+  "_comment": "Single source of truth for the module dependency graph (plan §1.2). Read by scripts/check-architecture.py via `swift package dump-package`. An edge not listed here fails the gate; add it in the same PR and say why in the PR body.",
+  "_comment_7_4_NatterApprovals": "PR 7.4: NatterApprovals \u2192 NatterPersistence for JSONFileStore<PermissionRuleFile> \u2014 PermissionRuleStore's on-disk half, the split plan \u00a71.1 asked for and PR 5.1 deferred. The edge points this way, rather than the rule store moving wholesale, because PR 5.1 decided and recorded that the RULES stay beside the rest of the approval logic; NatterPersistence imports only the three shared leaves, so the graph stays acyclic.",
+  "_comment_7_4_NatterApp": "PR 7.4: NatterApp (`SpeechChatApp` until 8.2) \u2192 NatterPersistence for JSONFileStore<T> behind ChatStore/PreferencesStore, and (7.4b) for the persisted conversation record \u2014 Conversation, TitleSource and ConversationConfigRecord moved there, built from NatterProtocol types only.",
+  "_comment_8_1_NatterComposition": "PR 8.1: `SpeechChatCore` is deleted and `NatterComposition` is what replaces it — the composition layer §1.2 allows to see both halves, holding `actor VoiceSession` (the host of the single event loop, today's `ChatEngine` minus the façade), `ChatConfig`, `PipelineBackends`' harness half and `InProcessComposition.make`. It is NOT part of NatterClient, which plan §1.6 nominates for the host actor, because the host applies `[ConversationEffect]` and `[ApprovalEffect]` as well as `[ClientEffect]` — three exhaustive switches over two SERVER modules' effect vocabularies — and a client module may not import NatterConversation or NatterApprovals. See ADR 0012. Only the executables and their test targets may depend on it; the legacyV5 list shrank by one and gained nothing, since this target is Swift 6.",
+  "_comment_8_1_executables": "PR 8.1: the four `*Reexports.swift` typealias files went with `SpeechChatCore`, so `speechtest` and `SpeechChatApp` now name each type's declaring module. The new edges are all to modules whose types those targets already used through the façade — NatterProtocol (wire types), NatterClient (`ClientViewState`/`ConversationViewModel`/`ClientAudioConfig`/`EngineLifecycleCoordinator`), NatterApprovals (`PermissionRuleStore`, `ApprovalResolved`, `ApprovalNarrationPreview`), NatterAgent (`ChatTitler`), NatterSupport (`CLIError`) — so nothing reaches anywhere new; the app layer is where a server and a client module may both be imported (§1.2).",
+  "_comment_TranscriptViewKit": "PR 7.3: the transcript scroll view's FOLLOW/UNPIN modifier stack, pulled out of ChatView.swift so LayoutLoopProbe (issue #31's regression harness) composes the same view instead of hand-maintaining a mirrored copy. Pure SwiftUI, no product types — hence no edges of its own, and not a Natter* name (see Package.swift). Off legacyV5 since PR 8.2: being pure SwiftUI, the Swift 6 flip cost zero diagnostics.",
+  "_comment_8_5_natter_trace": "PR 8.5: `natter` → NatterTrace for `natter trace validate|query|timeline|stats|kinds|convert-legacy` (verification design §2.5). That subcommand's own code depends on nothing past NatterTrace/NatterSupport/NatterProtocol — it does not reach through NatterComposition, so a trace can be read without the engine attached to the binary at all.",
+  "_comment_8_2_rename": "PR 8.2: `SpeechChatApp` is `NatterApp` (executable product `Natter`) and `speechtest` is `natter` (product `natter`, binary .build/<config>/natter) — no edge changed, only the names. Three of the four legacyV5 targets came off the list in the same change: NatterApp because the new name matches the swift6Required glob and the flip cost zero errors, TranscriptViewKit and LayoutLoopProbe because the flip cost zero diagnostics at all. `natter` alone remains v5 — under .v6 it raises three SendingRisksDataRace errors in live AVFoundation/Speech callback code (ClassicSTT.swift:86/96, Chat.swift:114) plus a mutable stored property on a Sendable delegate (TTS.swift:95), none fixable without a Mutex box or an unsafe opt-out, and none testable on a Mac with no audio. Its lowercase name does not match Natter*, so the ratchet is satisfied by the legacyV5 entry rather than by an exception.",
+  "allowed": {
+    "NatterSupport": [],
+    "NatterProtocol": ["NatterSupport"],
+    "NatterTrace": ["NatterSupport", "NatterProtocol"],
+
+    "NatterAgent": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterApprovals": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterPersistence"],
+    "NatterConversation": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterApprovals"],
+    "NatterPersistence": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterServer": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterConversation", "NatterPersistence", "NatterApprovals", "NatterAgent"],
+
+    "NatterAudio": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterVoiceGate": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterUtterance": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterSpeech": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterCues": ["NatterSupport", "NatterProtocol", "NatterTrace"],
+    "NatterClient": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAudio", "NatterVoiceGate", "NatterUtterance", "NatterSpeech", "NatterCues"],
+
+    "NatterTestSupport": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterSpeech", "NatterCues"],
+
+    "NatterComposition": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterApprovals", "NatterConversation", "NatterServer", "NatterClient", "NatterCues", "NatterSpeech"],
+    "natter": ["NatterComposition", "NatterProtocol", "NatterApprovals", "NatterSupport", "NatterSpeech", "NatterTrace"],
+    "TranscriptViewKit": [],
+    "NatterApp": ["NatterComposition", "NatterProtocol", "NatterClient", "NatterApprovals", "NatterAgent", "NatterSpeech", "NatterPersistence", "TranscriptViewKit"],
+    "LayoutLoopProbe": ["TranscriptViewKit"]
+  },
+  "swift6Required": "Natter*",
+  "legacyV5": ["natter"],
+  "testSupport": "NatterTestSupport",
+  "unsafeFlagsAllowed": ["natter", "NatterApp"],
+  "testExtra": {
+    "_comment_NatterCompositionTests": "PR 8.1: `NatterCharacterizationTests` renamed with the module it is about. Still the only test target allowed to depend on an executable (`NatterApp`, `SpeechChatApp` until 8.2), for the AppModel half of the approval-recording tests; the rest is a whole `VoiceSession` over null backends and a ScriptedHarness, which needs the backend-protocol modules and the trace/support leaves, plus NatterApprovals/NatterClient/NatterProtocol now that the façade's typealiases are gone.",
+    "NatterCompositionTests": ["NatterComposition", "NatterApp", "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals", "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport"],
+    "NatterAgentTests": ["NatterProtocol"],
+    "_comment_NatterSupportTests": "PR 6.3: NatterProtocol for PermissionDecision — ApprovalVoiceAnswerTests moved here with the classifier and pins which decision each answer maps to. NatterProtocol imports NatterSupport itself.",
+    "NatterSupportTests": ["NatterProtocol"],
+    "_comment_NatterApprovalsTests": "PR 5.1: NatterProtocol for PermissionAsk; NatterAgent for ClaudePermissionRequest, because the narration fixture rows are can_use_tool input objects and the test must build the ask exactly as `natter narrate` does. A test target reaching across to a sibling server module is allowed here and nowhere in the product: NatterApprovals itself does not import NatterAgent.",
+    "NatterApprovalsTests": ["NatterProtocol", "NatterAgent"],
+    "_comment_NatterClientTests": "PR 6.2: NatterProtocol for the messages and the transport; NatterSupport for ManualClock/LockedBox; NatterCues for the RecordingCuePlayer a VoiceClient is built over. NatterClient imports all three itself. PR 6.3 added ClientProjection and ClientStatus to the same target. PR 7.1 added EngineLifecycleCoordinator with no new edge: the app's lifecycle machine is expressed against LifecycleEngine/LifecycleFinalState, both declared in NatterClient, so nothing here needs to see SpeechChatCore.",
+    "NatterClientTests": ["NatterProtocol", "NatterSupport", "NatterCues"],
+    "_comment_NatterServerTests": "PR 6.1: NatterProtocol for the envelopes, the lease values and Projection; NatterConversation for ConversationState/SpeechFacts; NatterAgent for the ScriptedHarness SessionServer launches; NatterApprovals for PermissionAsk/ApprovalEffect. SessionServer imports all four itself.",
+    "NatterServerTests": ["NatterProtocol", "NatterConversation", "NatterAgent", "NatterApprovals"],
+    "_comment_NatterConversationTests": "PR 5.3: NatterProtocol for ChatTurn/ChatStatus, NatterAgent for HarnessEvent, NatterApprovals for DecisionInput/ApprovalEffect — the reducer's event and effect vocabulary is built from all three, and NatterConversation imports all three itself.",
+    "NatterConversationTests": ["NatterProtocol", "NatterAgent", "NatterApprovals"],
+    "_comment_NatterPersistenceTests": "PR 7.4: NatterProtocol for ChatTurn and ConversationConfig \u2014 the persisted conversation record is built from them, and NatterPersistence imports NatterProtocol itself.",
+    "NatterPersistenceTests": ["NatterProtocol"],
+    "NatterTraceTests": ["NatterSupport"],
+    "NatterCuesTests": ["NatterSupport"],
+    "NatterReplayTests": ["NatterComposition", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterApprovals", "NatterCues"]
+  }
+}

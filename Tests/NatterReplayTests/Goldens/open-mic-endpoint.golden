@@ -1,0 +1,4 @@
+    1.25 endpoint hold [tIdle=0.05 vIdle=inf thr=0.0150/leg fin=0 vol=1]
+    3.50 endpoint hold [tIdle=1.10 vIdle=inf thr=0.0150/leg fin=1 vol=0]
+    4.00 endpoint fire [tIdle=1.60 vIdle=inf thr=0.0150/leg via=both]
+    4.00 SEND All right, testing, testing.

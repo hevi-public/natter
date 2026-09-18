@@ -1,5 +1,7 @@
 # The dev loop
 
+> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4).
+
 `scripts/dev-loop.sh` does one unit of work, unattended, and exits: it
 reviews a PR the loop opened earlier if one is waiting, and otherwise takes
 one issue from the `ready` queue to an open PR. Run it by hand, or keep
@@ -128,7 +130,10 @@ Exit status is the verdict, matching the `verify-*.sh` scripts:
    context clean as saving tokens. The reviewer is told the same, minus the
    diff: it may not delegate reading, summarising or judging the change under
    review, because a reviewer of summaries is not a reviewer.
-7. Gates on `swift build` and `scripts/verify-narration.sh`.
+7. Gates on `scripts/check-architecture.py`, `scripts/check-invariant-refs.sh`
+   (since PR 8.4, once the first invariant card existed), `swift build`,
+   `swift test`, and `scripts/verify-narration.sh` — in that order, fastest
+   checks first (`scripts/dev-loop.sh`'s `gate()`).
 8. If the gate is red and leash remains, **resumes the same session** with the
    failure output. The agent that wrote the code holds the context for why it
    looks that way, so findings go back to it rather than to a fresh fixer.
@@ -423,11 +428,23 @@ reviewer is forbidden to commit, and there is nothing in it to keep.
   leash-fired path push and open through the same code, which is exactly where
   a "push the branch and open a draft" fallback otherwise rots unnoticed. The
   agent is told not to touch a remote at all.
-- **The gate excludes two verify scripts on purpose.** `verify-typed.sh` and
-  `verify-session.sh` judge a run by byte-slicing a flight recorder that a
-  running `SpeechChat.app` also writes to, so unattended they fail confidently
-  and wrongly. `verify-narration.sh` needs no microphone, no subprocess and no
-  app, which is why it is the one that gates.
+- **The gate excludes the `claude`-spawning verify scripts on purpose.**
+  `verify-typed.sh`, `verify-session.sh` and `verify-permission.sh` each
+  spawn a real `claude` subprocess, which needs an authenticated account on
+  the machine — not something to hand an unattended CI runner or dev-loop
+  worktree. (Before PR 8.5 there was a second reason too: they judged a run
+  by byte-slicing a flight recorder a running `Natter.app` also wrote to, so
+  unattended they could fail confidently and wrongly; `scripts/lib/trace.sh`
+  gives every run its own private trace now, so that reason is gone —
+  the `claude`-authentication one is why they stay hand-run.)
+  `verify-narration.sh` needs no microphone, no subprocess and no app, which
+  is why it is the one that gates. Two of its invariant rows also need a live
+  on-device narrator (Apple Intelligence); a capability probe at the script's
+  top detects when one is not available and reports those two SKIPPED rather
+  than failing the gate for an environmental reason — see the script's own
+  header comment, and `NarrationTests.phraseCannotDisarmClause` in
+  `Tests/NatterApprovalsTests`, which pins the same invariant deterministically
+  and always runs.
 - **`verify-layout-loop.sh` does not gate either, and this was established
   rather than assumed** (#113). It reproduces #31's runaway layout loop, so it
   needs a real AppKit window doing real layout: it opens windows on whatever
@@ -437,7 +454,7 @@ reviewer is forbidden to commit, and there is nothing in it to keep.
   fail the gate at random. Hand-run, alongside `verify-typed.sh`.
 
 The agent is also told never to run `./make-app.sh` — it force-quits any
-running SpeechChat, which on this machine is a live dogfooding session.
+running Natter, which on this machine is a live dogfooding session.
 
 ## Not here yet
 

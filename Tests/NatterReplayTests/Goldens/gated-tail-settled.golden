@@ -1,0 +1,5 @@
+    0.00 mic mode ptt: starting gated
+    1.00 mic OPEN (ptt)
+    1.80 mic CLOSED — waiting for the recognizer tail, then send
+    2.75 gated flush [tail settled 0.95s after close]
+    2.75 SEND Let's look at the logs.
