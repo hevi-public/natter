@@ -1,15 +1,22 @@
 # Natter as a .app bundle
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4).
+> Verified against source: 2026-09-18, commit 6d62112, by Claude (issue #127).
 
 Why, how, and the sharp edges — including everything learned solving the
 freeze that forced this. No Xcode project and **no paid Apple developer
 licence** are involved at any step.
 
-**`make-app.sh` quits any running Natter first** (`osascript … quit`, then a
-`pkill` fallback — `make-app.sh:111-123`), so it force-closes a live
-dogfooding session, not just a stale process. Never run it on a machine
-where the app is being actively used (CONVENTIONS.md §4).
+**`make-app.sh` builds and signs the new bundle before it touches anything
+running.** It stages into `dist/.next/Natter.app`, stamps and signs it there,
+and only then quits any running Natter (`osascript … quit`, then a `pkill`
+fallback) and swaps the staged bundle into place — a failed build or a failed
+codesign leaves the working app exactly where it was, and a live dogfooding
+session is force-closed only in the seconds right before the swap, never
+before (verified in make-app.sh's stage/quit/swap order, 2026-09-18). Never
+run it by hand on a machine where the app is being actively used;
+`scripts/update-app.sh update` is the sanctioned path there — it confirms
+before the quit, reports what landed, and relaunches (CONVENTIONS.md §4,
+ADR 0013).
 
 Renamed by PR 8.2 (2026-09-13): the bundle is `dist/Natter.app`, its binary and
 `CFBundleExecutable` are `Natter`, the bundle id is `local.natter.app` and the
@@ -23,10 +30,20 @@ certificate are still honoured for one release (below).
 ## Build & run
 
 ```sh
-./make-app.sh              # debug build → dist/Natter.app
+./make-app.sh              # debug build, stage, sign, quit, swap → dist/Natter.app
 ./make-app.sh -c release   # release build
+./make-app.sh --stage      # build, stamp and sign into dist/.next/Natter.app only — touches nothing under dist/Natter.app
+./make-app.sh --install    # quit any running instance, then swap dist/.next/Natter.app into place; refuses if --stage hasn't run
 open dist/Natter.app
 ```
+
+`--stage`/`--install` exist so a caller can put a confirmation between the
+build and the quit — `scripts/update-app.sh` is that caller, and is what a
+dogfooding machine should run instead of either flag by hand (CONVENTIONS.md
+§4, ADR 0013). Plain `./make-app.sh` still runs both phases back to back with
+no pause, which is what a fresh clone's first build wants, and it still does
+not relaunch the app itself either way — hand-run and loop semantics are
+unchanged from before this split.
 
 The bundle **belongs at `dist/` inside the project**: the app finds the
 Python venv (`.venv/`) and `Resources/` by walking up five directories
@@ -63,6 +80,97 @@ one-time (see signing, below, for the "per rebuild" caveat).
 `swift run NatterApp` still works for quick dev checks — the
 `EventLoopWaker` workaround (below) arms itself automatically there and
 no-ops inside the bundle.
+
+## Build stamp
+
+Every build writes five custom keys into the *copied* plist at
+`dist/.next/Natter.app/Contents/Info.plist`, via `plutil -replace`,
+immediately before codesign. `Resources/AppBundle-Info.plist` — the one
+tracked in git — stays static; nothing here changes what's committed.
+
+| Key | Value |
+|---|---|
+| `NatterBuildCommit` | `git rev-parse HEAD`, or `unknown` outside a checkout |
+| `NatterBuildDirty` | bool, from `git status --porcelain --untracked-files=no` |
+| `NatterBuildBranch` | `git rev-parse --abbrev-ref HEAD` |
+| `NatterBuildConfig` | `debug` / `release` |
+| `NatterBuildDate` | ISO-8601 UTC |
+
+Read one back with no build and no `jq`:
+
+```sh
+/usr/libexec/PlistBuddy -c 'Print :NatterBuildCommit' dist/Natter.app/Contents/Info.plist
+```
+
+The write has to land before codesign: the codesign seal covers Info.plist,
+so stamping after signing would either fail verification or silently
+invalidate the seal. Once signed, the stamp survives the `--install` swap
+for free, because a signature is content-based, not path-based.
+
+**This costs no new microphone prompt.** TCC keys its grant to the bundle id
+(`local.natter.app`) plus the signing certificate, not to Info.plist's
+contents — that is how the designated requirement is built, and it is why
+PR 8.2's bundle-id change re-prompted once while a rebuild with the same id
+and certificate does not (reasoned from the rename, 2026-09-18; not
+separately tested, and the first stamped build on the Air is the check) — so
+a plist that changes on every build is
+invisible to TCC, *provided* a stable `Natter Dev` certificate exists (see
+Signing, below); an ad-hoc signature still re-prompts on every rebuild, for
+the reason already given, regardless of the stamp.
+
+`CFBundleVersion` and `CFBundleShortVersionString` are deliberately left
+alone — nothing reads either today, and scope discipline (CONVENTIONS.md,
+"Scope discipline") says not to touch what the change in front of you
+doesn't need. See ADR 0013 for why build identity lives here rather than in
+a record kept elsewhere.
+
+## Staying current: `scripts/update-app.sh`
+
+`scripts/update-app.sh` is the sanctioned wrapper around `make-app.sh --stage`
+and `make-app.sh --install` (above, and CONVENTIONS.md §4). No arguments
+prints status — the installed build's commit, branch and dirty flag read back
+from the stamp, and how far it is from `origin/main` — never touching
+anything; `update` runs the full fetch/build/confirm/swap/relaunch flow.
+
+**It defaults to `main`, but it does not require it.** Plain `update`
+fast-forwards local `main` from `origin/main`, refusing (rather than
+resolving anything) if the two have diverged. Two escape hatches, for
+dogfooding a feature branch instead:
+
+- `--branch` with no value updates and builds whatever branch is currently
+  checked out.
+- `--branch <name>` targets that branch by name, but only if it is already
+  the one checked out — the script prints the `git switch <name>` command and
+  refuses rather than switching a branch on your behalf, the same rule it
+  already applies to `main`.
+
+Either way, fast-forward-only still applies, now against that branch's own
+upstream rather than `origin/main`. A local-only branch with no upstream
+skips the fetch entirely, builds the branch as it sits, and says so — there
+is nothing to fast-forward against. `--status` names the branch the
+*installed* build came from, so a bundle built off a feature branch is never
+misreported as current with `main`.
+
+**The parsing half is Python, and it is tested.** `scripts/update-app.sh` keeps
+only the imperative work — git, `make-app.sh`, `pgrep`, `open`, the
+confirmation. Everything that could silently lie lives in
+`scripts/lib/update_report.py`: classifying merge commits into the landed
+PR/issue report, turning a `git rev-list --left-right --count` into a
+fast-forward verdict, reading the stamp back, and naming the most recent
+conversation. It takes git's *output* as input and never shells out, so
+`scripts/test-update-app.py` needs no repository, no network and no build —
+which is why CI runs it in the one-second architecture job rather than after
+`swift build`. Standard library only, like the other `scripts/*.py`.
+
+**Self-update is refused, for now.** Asking Natter's own Claude to run
+`scripts/update-app.sh update` is declined: the script would be a descendant
+of the running app's process, so the quit step it performs would kill that
+process mid-swap, taking the very session that asked with it. The workaround
+is to run it from a Terminal window instead of through the app. This is a
+deliberate, revisited-if-it-gets-annoying refusal, not a permanent design
+constraint — making it work needs a detached process and somewhere for the
+report to land once the asking session is gone, which is its own piece of
+work if it's ever wanted.
 
 ## Provisioning the venv
 

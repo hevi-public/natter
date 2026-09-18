@@ -1,6 +1,6 @@
 # The dev loop
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4).
+> Verified against source: 2026-09-18, commit 6d62112, by Claude (issue #127).
 
 `scripts/dev-loop.sh` does one unit of work, unattended, and exits: it
 reviews a PR the loop opened earlier if one is waiting, and otherwise takes
@@ -453,8 +453,13 @@ reviewer is forbidden to commit, and there is nothing in it to keep.
   range spans 7 to 424 in a single pass and a boolean cut through that would
   fail the gate at random. Hand-run, alongside `verify-typed.sh`.
 
-The agent is also told never to run `./make-app.sh` — it force-quits any
-running Natter, which on this machine is a live dogfooding session.
+The agent is also told never to run `./make-app.sh` or `scripts/update-app.sh`
+— the first force-quits whatever Natter is running, and the second can too,
+after asking a human at a terminal to confirm first, which a headless run has
+no terminal to answer. On this machine that running process is a live
+dogfooding session, not a stale one, so the loop runs neither (CONVENTIONS.md
+§4, natter#127). This does not fix #87 — the loop's own stale-checkout
+problem is a separate issue and stays open.
 
 ## Not here yet
 
