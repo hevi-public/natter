@@ -93,7 +93,7 @@ other:
 ## Consequences
 
 - Every build after this PR carries its own provenance, readable with
-  `PlistBuddy` and no toolchain. A follow-up issue (filed, not done here) is
+  `PlistBuddy` and no toolchain. A follow-up issue (#145, filed not done) is
   `RecordedEvent.engineStart` carrying the stamp too, so traces become
   self-identifying — that touches Swift, tests and a golden, which this PR
   does not.

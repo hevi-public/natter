@@ -170,7 +170,8 @@ is to run it from a Terminal window instead of through the app. This is a
 deliberate, revisited-if-it-gets-annoying refusal, not a permanent design
 constraint — making it work needs a detached process and somewhere for the
 report to land once the asking session is gone, which is its own piece of
-work if it's ever wanted.
+work if it's ever wanted. Issue #146 holds that question, including whether
+"run it from Terminal" is simply the right permanent answer.
 
 ## Provisioning the venv
 
