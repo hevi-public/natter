@@ -65,9 +65,19 @@ jobs:
     name: runner
     runs-on: ubuntu-latest
     outputs:
-      label: ${{ vars.NATTER_RUNNER || env.RUNNER }}
+      label: ${{ steps.pick.outputs.label }}
     steps:
-      - run: echo "runner label = ${{ vars.NATTER_RUNNER || env.RUNNER }}"
+      # `env` is not a valid context inside a job's `outputs:` block (GitHub
+      # rejects the whole workflow file at validation: every run since PR 0.5
+      # ended in 0 s with no jobs). A step may read `env`, so the step picks
+      # the label and the job re-exports it.
+      - id: pick
+        env:
+          NATTER_RUNNER: ${{ vars.NATTER_RUNNER }}
+        run: |
+          label="${NATTER_RUNNER:-$RUNNER}"
+          echo "runner label = $label"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
 
   # ------------------------------------------------------------------ architecture
   # ~1 s, no build, so a broken dependency graph, a dangling invariant
