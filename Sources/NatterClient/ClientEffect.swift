@@ -1,5 +1,6 @@
 import Foundation
 import NatterProtocol
+import NatterTrace
 
 /// What the host must do after a `VoiceClient` step, in the order given.
 ///
@@ -19,6 +20,20 @@ public enum ClientEffect: Sendable, Equatable {
     /// reads them since PR 8.5), which is why it is built where the numbers in it
     /// are known rather than reconstructed by the host.
     case log(String)
+
+    /// One typed flight-recorder event. The direction `.log` is migrating in
+    /// (CONVENTIONS.md §5: the `.raw` count must only go down); a client module
+    /// may name `EventKind` because NatterTrace is a shared leaf every module
+    /// already depends on (`architecture/modules.json`).
+    case record(EventKind)
+
+    /// One transcript row addressed to the user — what the app shows when
+    /// something happened that no reply will mention (today: audio recovery gave
+    /// up). The host posts it through `SessionServer.postNotice`, the same path
+    /// the local-voice install progress takes, so the server remains the only
+    /// producer of a transcript row (INV-TRANSCRIPT-one-producer-per-row) and the
+    /// client's copy is told about it in the same breath.
+    case notice(String)
 
     /// One user turn is ready to leave. The host names the `ExchangeID` and sends
     /// `ClientMessage.utterance` over the link; `source` is how the words arrived,

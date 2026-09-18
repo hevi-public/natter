@@ -98,6 +98,12 @@ struct EventKindNamesTests {
             .raw("x"),
             .engineStart(capability: "full", tts: "kokoro", aecRequested: true, thinkCueScale: 1),
             .engineStop,
+            .audioConfigChanged,
+            .audioRecoveryAttempt(strategy: "restart", attempt: 1),
+            .audioRecoveryAttemptFailed(
+                strategy: "restart", attempt: 1, error: "the device is gone"),
+            .audioRecovered(strategy: "rebuild", attempt: 2, inputRate: 48_000),
+            .audioRecoveryFailed(attempts: 3),
         ]
         #expect(Set(samples.map(\.name)) == Set(EventKind.allKindNames))
     }

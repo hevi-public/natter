@@ -50,6 +50,18 @@ public final class FlightRecorder: Sendable {
                 + (thinkCueScale == 1.0 ? "" : " thinkCueScale=\(String(format: "%.2f", thinkCueScale))")
         case .engineStop:
             "=== engine stop"
+        case .audioConfigChanged:
+            // The exact bytes `VoiceSession.logEvent` wrote for this event
+            // until natter#49 made it a typed kind.
+            "AUDIO CONFIG CHANGED (device/route switch)"
+        case .audioRecoveryAttempt(let strategy, let attempt):
+            "audio recovery attempt \(attempt) (\(strategy))"
+        case .audioRecoveryAttemptFailed(let strategy, let attempt, let error):
+            "audio recovery attempt \(attempt) (\(strategy)) FAILED: \(error)"
+        case .audioRecovered(let strategy, let attempt, let inputRate):
+            "audio RECOVERED by \(strategy) on attempt \(attempt) (rate=\(inputRate))"
+        case .audioRecoveryFailed(let attempts):
+            "audio recovery FAILED after \(attempts) attempts"
         }
     }
 }

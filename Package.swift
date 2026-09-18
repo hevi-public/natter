@@ -502,7 +502,8 @@ let package = Package(
             dependencies: [
                 "NatterComposition", "NatterApp", "NatterTestSupport",
                 "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals",
-                "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport",
+                "NatterClient", "NatterCues", "NatterProtocol", "NatterTrace",
+                "NatterSupport",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

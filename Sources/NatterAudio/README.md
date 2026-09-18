@@ -69,6 +69,8 @@ counters move at all, that the mixer tap leaves the mic path alone with voice
 processing enabled, and that a rebuilt graph survives an AirPods handover. The
 machine this was written on has no microphone and no speakers, and
 `NullAudioBackend` never fires a configuration change, so every recovery test
-runs against `ScriptedAudioBackend`. The three timing constants
+runs against `ScriptedAudioBackend` — except
+`RenderCountersOnHardwareTests`, tagged `needsAudio`, which is exactly the
+check to run on a Mac that has them. The three timing constants
 (`settleSeconds`, `verifySeconds`, `coolingSeconds`) are estimates awaiting a
 real hardware trace.

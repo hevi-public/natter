@@ -1,6 +1,8 @@
 # NatterComposition
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-18, by Claude (natter#49, commit 2 of the
+> AirPods route-change fix — branch
+> `claude/issue-49-audio-dies-on-airpods-route-change`)
 
 ## Purpose
 
@@ -40,10 +42,12 @@ both halves meet" property stops being true by construction.
 ## Events it emits
 
 `.engineStart(capability:tts:aecRequested:thinkCueScale:)` and
-`.engineStop` — the only two typed `EventKind` cases that exist today
-(`VoiceSession.swift:444-445`) — plus every `.raw` prose line relayed from
-`ClientEffect.log`/`ApprovalEffect.log`/`ConversationEffect.log` across the
-whole engine.
+`.engineStop`, recorded here; the five `audio.*` kinds (natter#49) are
+DECIDED by `VoiceClient` and relayed here as `ClientEffect.record(_:)`, which
+`apply(_:)` hands to the same recorder. Plus every `.raw` prose line relayed
+from `ClientEffect.log`/`ApprovalEffect.log`/`ConversationEffect.log` across
+the whole engine — one fewer since natter#49 made
+`AUDIO CONFIG CHANGED (device/route switch)` a typed kind.
 
 ## Tests that cover it
 
@@ -52,8 +56,9 @@ whole engine.
 read through its recorder — the three approval channels persisting a
 standing rule (`AlwaysAllowPersistsTests`), the spoken-answer authority rule
 (`SpokenAnswerAuthorityTests`, ADR 0010 §3), a headless turn end to end
-(`HeadlessEngineTypedTurnTests`), and `AppModel`'s half of the same
-(`AppModelApprovalRecordingTests`); also `InProcessCompositionTests`,
+(`HeadlessEngineTypedTurnTests`), one whole audio-recovery episode driven by
+hand-fired ticks (`AudioRecoveryEpisodeTests`, natter#49/ADR 0014), and
+`AppModel`'s half of the same (`AppModelApprovalRecordingTests`); also `InProcessCompositionTests`,
 `ConfigSplitTests`, `ModelCatalogTests`. `Tests/NatterReplayTests` drives
 the SAME `VoiceSession` through `TraceReplayer` for the golden-pinned
 scenario suite (`ReplayScenarioTests`, `LegacyTraceReplayTests`) and is

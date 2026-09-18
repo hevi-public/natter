@@ -99,11 +99,35 @@ once per episode.
 - "three dead rungs report failure exactly once".
 - "a configuration change during cooling does not reset the attempt budget".
 
+Since commit 2 of the same fix, the WIRING is pinned too, over a whole
+`VoiceSession` with `ScriptedAudioBackend` + `ManualClock` + `ManualTickSource`
+(`NatterCompositionTests/AudioRecoveryEpisodeTests`):
+
+- the change settles, exactly one restart is attempted, and `audio.recovered`,
+  the calibration reset and the `.session(.recovered)` cue happen only after
+  `pulseRender()` has moved both counters — the behaviour change ADR 0014 is
+  about;
+- a `.silent` restart escalates to a rebuild, which recovers;
+- a rung that THROWS escalates inside the same tick and records what
+  AVFoundation said (`audio.recoveryAttemptFailed`), since the owner could not
+  recall whether the capsule went red and both failure shapes must be legible;
+- three silent rungs fail the session exactly once, with one transcript notice
+  row and `status == .failed`;
+- a `stop()` during verification spends no further rung.
+
 ### What no test verifies
 
-That the live `AVAudioBackend` counters actually move on real hardware, and
-that the rebuilt graph really passes audio through AirPods. This Mac has no
-microphone and no speakers; `NullAudioBackend` never fires `onChange` at all,
-so the policy cannot run there. The single-writer half — that nothing outside
-this policy starts a restart or a rebuild — is a call-site property a unit test
-cannot observe, and rests on `enforced_in` and on review.
+That the rebuilt graph really passes audio through AirPods: that is the
+owner's MacBook Air run, and until it happens the fix is a well-tested
+hypothesis (ADR 0014's last consequence). That the live `AVAudioBackend`
+counters move at all is now ASKED by
+`NatterAudioTests/RenderCountersLivenessTests` — a `needsAudio` test that
+builds a real backend and waits for both counters — but it is `enabled(if:)` a
+default input and output device exist, so it skips on both development
+machines and is only evidence once the owner has run it. `NullAudioBackend`
+never fires `onChange` at all, so the policy cannot run there.
+
+The single-writer half — that nothing outside this policy starts a restart or
+a rebuild — is a call-site property a unit test cannot observe, and rests on
+`enforced_in`, on `VoiceClient.driveAudioRecovery` being the policy's only
+caller, and on review.

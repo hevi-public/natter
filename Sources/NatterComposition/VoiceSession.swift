@@ -502,7 +502,7 @@ public actor VoiceSession {
         case .sttFailed(let reason):
             log("stt  FAILED \(reason)")
         case .audioConfigChanged:
-            log("AUDIO CONFIG CHANGED (device/route switch)")
+            break            // the handler records `audio.configChanged`; don't double-record
         case .spokenStart:
             log("play start")
         case .spokenEnd(let cancelled, let type):
@@ -1374,6 +1374,13 @@ public actor VoiceSession {
             switch effect {
             case .log(let line):
                 log(line)
+            case .record(let kind):
+                record(kind)
+            case .notice(let text):
+                // Through the server, like every other host-appended row, so the
+                // two copies of the transcript cannot disagree about its position
+                // (`INV-TRANSCRIPT-one-producer-per-row`; see `appendNotice`).
+                appendNotice(text)
             case .send(let utterance, let segments, let source):
                 sendUtterance(utterance, segments: segments, source: source)
             case .bargeIn(let cause):
@@ -1383,8 +1390,12 @@ public actor VoiceSession {
             case .approvalAnswer(let requestID, let decision, let via):
                 answerApproval(requestID: requestID, decision: decision, via: via)
             case .fail(let message):
-                // The only producer is `VoiceClient`'s audio-restart failure
-                // (`ClientEffect.fail`'s one call site).
+                // The only producer is `VoiceClient`'s exhausted audio-recovery
+                // ladder (`ClientEffect.fail`'s one call site) — since natter#49
+                // that is a VERIFIED failure, not merely a restart that threw.
+                // The `audio.recoveryFailed` event and the transcript notice are
+                // earlier in this same list, and must be: `failAndStop` closes
+                // the recorder.
                 failAndStop(message, kind: .audio)
             case .finishOpeningMic:
                 apply(client.finishOpeningMic())

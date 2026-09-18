@@ -1,14 +1,23 @@
 # NatterTrace
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-18, by Claude (natter#49, commit 2 of the
+> AirPods route-change fix — branch
+> `claude/issue-49-audio-dies-on-airpods-route-change`)
 
 ## Purpose
 
 The typed flight recorder (ADR 0006). `RecordedEvent`/`EventKind` is the event
 vocabulary — `.raw(String)` is the single migration-debt case, carrying a
-legacy prose line verbatim; typed kinds (`.engineStart`, `.engineStop`) are
-added one log family per PR, and the `.raw` count is reported by
-`natter trace stats` and must only go down (CONVENTIONS.md §5). `TraceSink`
+legacy prose line verbatim; typed kinds are added one log family per PR, and
+the `.raw` count is reported by `natter trace stats` and must only go down
+(CONVENTIONS.md §5). Two families exist: **lifecycle** (`engine.start`,
+`engine.stop`, PR 0.3b) and, since natter#49, **audio recovery**
+(`audio.configChanged`, `audio.recoveryAttempt`,
+`audio.recoveryAttemptFailed`, `audio.recovered`, `audio.recoveryFailed` —
+ADR 0014). The recovery family carries the strategy
+that was tried as a plain `String` rather than a `NatterAudio` enum, because
+this module is a shared leaf and importing NatterAudio would make it one no
+longer. `TraceSink`
 is the fan-out point (`InMemorySink` for tests, `MultiSink`, `JSONLSink` for
 the durable trace, `LegacyProseSink` for the human-readable prose a probe used
 to grep). `FlightRecorder` stamps a kind with `t = at - epoch` and hands it to
@@ -41,15 +50,21 @@ is a from-scratch minimal parser rather than a reuse of
 This module defines the event vocabulary rather than deciding when to record
 one; the one production call site that turns a prose line into a
 `RecordedEvent` is `record(.raw(line))` in
-`NatterComposition/VoiceSession.swift`, and the two typed kinds
-(`.engineStart`/`.engineStop`) are recorded from the same file.
+`NatterComposition/VoiceSession.swift`, and the lifecycle kinds
+(`.engineStart`/`.engineStop`) are recorded from the same file. Since
+natter#49 the four `audio.*` kinds are DECIDED in
+`NatterClient/VoiceClient.swift` and reach the recorder as
+`ClientEffect.record(_:)`, which the host applies — the first typed kinds
+produced anywhere but the host itself.
 
 ## Tests that cover it
 
 `Tests/NatterTraceTests`: `LegacyLineFormatTests`/`LegacyProseSinkFileTests`
 (the `"%8.2f <text>"` formatter and rotation-by-deletion), `JSONLRoundTripTests`,
 `InMemorySinkTests`/`MultiSinkTests`, `RecorderClockTests`,
-`EngineLifecycleKindTests`/`EventKindNamesTests` (the one converted family),
+`EngineLifecycleKindTests`/`EventKindNamesTests` (the converted families —
+`EventKindNamesTests` pins `allKindNames` against every case's own `.name`,
+so a kind the CLI cannot list is a build-time-visible failure),
 `LegacyConverterTests` (round-trips both `docs/traces/*.log` files
 byte-identically through `natter trace timeline`), `TraceValidationTests`,
 `TraceStatsTests`, `TraceQueryTests`, `TraceFileTests`.

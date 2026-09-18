@@ -4,6 +4,7 @@ import NatterCues
 import NatterProtocol
 import NatterSpeech
 import NatterSupport
+import NatterTrace
 import NatterUtterance
 import NatterVoiceGate
 
@@ -202,6 +203,13 @@ public final class VoiceClient {
     private var thinkingCue = ThinkingCueScheduler(timings: VoiceClient.cueTimings)
 
     // MARK: policy
+
+    // INV-AUDIORECOVERY-single-writer: see
+    // docs/invariants/INV-AUDIORECOVERY-single-writer.md — this is the only
+    // instance and `driveAudioRecovery` is its only caller.
+    /// The recovery episode's state machine (`NatterAudio`, ADR 0014). Inert
+    /// until `handleAudioConfigChange` notes a change.
+    private var recovery = AudioRecoveryPolicy()
 
     /// Live barge-in policy. Seeded from `config.bargeIn` and then owned here: the
     /// app flips it mid-session through `setBargeIn`, without the engine rebuild a
@@ -444,6 +452,9 @@ public final class VoiceClient {
         lastHoldLogAt = .distantPast
         lastBargeOffLogAt = .distantPast
         announcementEcho.clear()
+        // A new session gets a new episode: whatever rung the last one died on
+        // says nothing about the graph the next `attach` builds.
+        recovery = AudioRecoveryPolicy()
         // `projection` is deliberately NOT reset. It is this client's view of the
         // CONVERSATION, which outlives the pipeline exactly as the server's
         // `TranscriptLog` does (`stopInternal` never cleared that either): `stop()`
@@ -458,28 +469,107 @@ public final class VoiceClient {
     /// not, and the distinction should be nameable.
     public func forgetConversation() { projection.reset() }
 
-    /// The client half of a device/route change: the backend reinstalls the tap
-    /// and restarts; the calibration reset and the `.session(.recovered)` cue are
-    /// not audio facts and stay here.
+    /// The client half of a device/route change. Since natter#49 it only NOTES
+    /// the change: the burst has to settle before anything is attempted, and the
+    /// attempt is the tick's to make (ADR 0014). Nothing here restarts anything,
+    /// and nothing here claims recovery — the calibration reset and the
+    /// `.session(.recovered)` cue moved behind the verified verdict in
+    /// `perform(_:audio:)`, because until #49 they fired after any restart that
+    /// did not throw, which is every dead transition.
     public func handleAudioConfigChange() -> [ClientEffect] {
         guard let audio else { return [] }
-        do {
-            let rate = try audio.restartAfterConfigChange()
-            var effects: [ClientEffect] = [
-                .log("audio restarted after config change (rate=\(rate))"),
-            ]
-            // A different input device measures differently — the collected speech
-            // samples and threshold no longer describe this mic.
-            voiceGate.resetCalibration()
-            effects.append(.log("calibration reset (input device changed)"))
-            if config.auditoryCues { cues.play(.session(.recovered)) }
-            return effects
-        } catch {
-            return [
-                .log("audio restart FAILED: \(error.localizedDescription)"),
-                .fail("audio device changed and restart failed: \(error.localizedDescription)"),
-            ]
+        recovery.noteConfigChange(
+            now: clock.now, counters: AudioRecoveryPolicy.Counters(reading: audio))
+        return [.record(.audioConfigChanged)]
+    }
+
+    /// The recovery episode's heartbeat, called once per tick and nowhere else.
+    ///
+    /// `running` is the host's: a `stop()` mid-episode must not spend another
+    /// rung on a graph that is being torn down, and `reset()` puts a fresh
+    /// policy back for the next session.
+    private func driveAudioRecovery(running: Bool) -> [ClientEffect] {
+        guard running, let audio else { return [] }
+        return perform(
+            recovery.tick(now: clock.now, counters: AudioRecoveryPolicy.Counters(reading: audio)),
+            audio: audio)
+    }
+
+    /// Carries out the policy's actions and feeds each outcome straight back, so
+    /// a throw escalates within the same tick instead of waiting out a
+    /// verification window with nothing to verify. Recursive for exactly that
+    /// reason, and bounded by the ladder's length.
+    private func perform(
+        _ actions: [AudioRecoveryPolicy.Action], audio: any AudioBackend
+    ) -> [ClientEffect] {
+        var effects: [ClientEffect] = []
+        for action in actions {
+            switch action {
+            case .attempt(let strategy, let attempt):
+                effects.append(.record(.audioRecoveryAttempt(
+                    strategy: strategy.traceName, attempt: attempt + 1)))
+                effects.append(contentsOf: perform(
+                    strategy, attempt: attempt, audio: audio))
+            case .recovered(let strategy, let attempt):
+                effects.append(.record(.audioRecovered(
+                    strategy: strategy.traceName, attempt: attempt + 1,
+                    inputRate: audio.inputSampleRate)))
+                // A different input device measures differently — the collected
+                // speech samples and threshold no longer describe this mic. Behind
+                // the verdict since natter#49: on a dead graph there is nothing to
+                // recalibrate against, and the cue would be a lie.
+                voiceGate.resetCalibration()
+                effects.append(.log("calibration reset (input device changed)"))
+                if config.auditoryCues { cues.play(.session(.recovered)) }
+            case .failed(let attempts):
+                effects.append(.record(.audioRecoveryFailed(attempts: attempts)))
+                // Three surfaces, none of them audible through the dead graph: the
+                // typed event, a transcript row that says what to DO, and the red
+                // capsule `.fail` produces (ADR 0014).
+                effects.append(.notice(
+                    "Audio stopped working after the device changed, and \(attempts) "
+                    + "attempts to recover it failed. Stop the session and start it "
+                    + "again to use the new device."))
+                effects.append(.fail(
+                    "audio device changed and did not recover after \(attempts) attempts"))
+            }
         }
+        return effects
+    }
+
+    /// One rung. The outcome goes back to the policy before anything else
+    /// happens, because a throw means the next rung is due NOW.
+    private func perform(
+        _ strategy: AudioRecoveryStrategy, attempt: Int, audio: any AudioBackend
+    ) -> [ClientEffect] {
+        var effects: [ClientEffect] = []
+        let result: AudioRecoveryPolicy.AttemptResult
+        do {
+            switch strategy {
+            case .restart:
+                _ = try audio.restartAfterConfigChange()
+            case .rebuild:
+                // A rebuilt graph re-enables voice processing on a NEW input
+                // node, so whether AEC came back has to be re-read: it gates
+                // the energy barge-in path.
+                aecActive = try audio.rebuildAfterConfigChange().aecActive
+            }
+            result = .succeeded
+        } catch {
+            // Typed, not prose (CONVENTIONS.md §5): a thrown rung escalates in
+            // the same tick, so without this the trace would show two attempts
+            // back to back and no reason for either.
+            effects.append(.record(.audioRecoveryAttemptFailed(
+                strategy: strategy.traceName, attempt: attempt + 1,
+                error: error.localizedDescription)))
+            result = .threw
+        }
+        effects.append(contentsOf: perform(
+            recovery.noteAttemptResult(
+                result, now: clock.now,
+                counters: AudioRecoveryPolicy.Counters(reading: audio)),
+            audio: audio))
+        return effects
     }
 
     // MARK: - the mic gate
@@ -861,6 +951,10 @@ public final class VoiceClient {
             }
         }
         lastTickAt = clock.now
+        // Audio recovery, above everything else and above the guards below: a
+        // device change can land mid-reply, and an episode that waited for the
+        // turn to end would be waiting on a graph that cannot finish it.
+        effects.append(contentsOf: driveAudioRecovery(running: running))
         // The only thing that expires the post-playback mute tail: the last
         // spokenEnd set a deadline, and nothing else is guaranteed to fire after
         // it. Cheap and self-limiting — once the mute clears, this stops doing
@@ -1219,5 +1313,17 @@ public final class VoiceClient {
             }
         }
         return effects
+    }
+}
+
+private extension AudioRecoveryStrategy {
+    /// The name the trace carries. NatterTrace is a shared leaf and may not
+    /// import NatterAudio, so the strategy crosses that seam as a string
+    /// (`EventKind.audioRecoveryAttempt`).
+    var traceName: String {
+        switch self {
+        case .restart: "restart"
+        case .rebuild: "rebuild"
+        }
     }
 }

@@ -39,7 +39,8 @@
   "unsafeFlagsAllowed": ["natter", "NatterApp"],
   "testExtra": {
     "_comment_NatterCompositionTests": "PR 8.1: `NatterCharacterizationTests` renamed with the module it is about. Still the only test target allowed to depend on an executable (`NatterApp`, `SpeechChatApp` until 8.2), for the AppModel half of the approval-recording tests; the rest is a whole `VoiceSession` over null backends and a ScriptedHarness, which needs the backend-protocol modules and the trace/support leaves, plus NatterApprovals/NatterClient/NatterProtocol now that the façade's typealiases are gone.",
-    "NatterCompositionTests": ["NatterComposition", "NatterApp", "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals", "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport"],
+    "_comment_NatterCompositionTests_cues": "natter#49: NatterCues for `Earcons.Cue` \u2014 `AudioRecoveryEpisodeTests` asserts that the `.session(.recovered)` cue sounds only behind a VERIFIED recovery verdict (ADR 0014), which means naming the cue. The `RecordingCuePlayer` it reads comes from NatterTestSupport, which imports NatterCues itself; this edge only makes the cue value nameable in the assertion.",
+    "NatterCompositionTests": ["NatterComposition", "NatterApp", "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals", "NatterClient", "NatterCues", "NatterProtocol", "NatterTrace", "NatterSupport"],
     "NatterAgentTests": ["NatterProtocol"],
     "_comment_NatterSupportTests": "PR 6.3: NatterProtocol for PermissionDecision — ApprovalVoiceAnswerTests moved here with the classifier and pins which decision each answer maps to. NatterProtocol imports NatterSupport itself.",
     "NatterSupportTests": ["NatterProtocol"],

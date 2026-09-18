@@ -270,9 +270,9 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
     /// analyzer keeps consuming the same input stream. Split out of
     /// `ChatEngine.handleAudioConfigChange` in PR 1.4: this is the audio
     /// half (reinstall, start, report the new rate); the calibration reset
-    /// and the `.session(.recovered)` cue are not audio facts and stay in
-    /// the engine. Returns the input sample rate for the engine's log line
-    /// (`audio restarted after config change (rate=…)`), unchanged.
+    /// and the `.session(.recovered)` cue are not audio facts and stay with
+    /// the caller, which since natter#49 defers them to the policy's
+    /// `.recovered` verdict. Returns the input sample rate.
     public func restartAfterConfigChange() throws -> Double {
         guard let audio, let lastGate, let lastAnalyzerFormat, let lastOnLevel, let lastOnBuffer else {
             throw CLIError("restartAfterConfigChange called before installMicTap")

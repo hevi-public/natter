@@ -32,12 +32,47 @@ public enum EventKind: Sendable, Hashable {
     case engineStart(capability: String, tts: String, aecRequested: Bool, thinkCueScale: Double)
     case engineStop
 
+    // MARK: audio recovery (converted for natter#49; ADR 0014)
+
+    /// The backend saw a device/route change and stopped the graph. The start
+    /// of a recovery episode, and on its own no claim that anything is wrong.
+    case audioConfigChanged
+
+    /// One rung of the recovery ladder is being tried. `strategy` is
+    /// `NatterAudio.AudioRecoveryStrategy`'s name (`restart` / `rebuild`),
+    /// carried as a plain string because this module is a shared leaf and may
+    /// not import NatterAudio (`architecture/modules.json`); `attempt` counts
+    /// from 1, so it pairs with `audioRecoveryFailed`'s total.
+    case audioRecoveryAttempt(strategy: String, attempt: Int)
+
+    /// The rung threw. Carries what AVFoundation said, because on the one
+    /// machine that can reproduce natter#49 this is the most diagnostic line
+    /// the run can produce — and a thrown rung escalates at once, so without it
+    /// the trace shows two attempts back to back and no reason.
+    case audioRecoveryAttemptFailed(strategy: String, attempt: Int, error: String)
+
+    /// Both render counters moved after the attempt: the graph is passing
+    /// audio again. The ONLY thing that may be read as recovery — a restart
+    /// that returns without throwing is not evidence (natter#49).
+    /// `inputRate` is the new device's sample rate, which is what the prose
+    /// line this replaces carried.
+    case audioRecovered(strategy: String, attempt: Int, inputRate: Double)
+
+    /// The ladder is exhausted and the session is dead in both directions.
+    /// Emitted once per episode.
+    case audioRecoveryFailed(attempts: Int)
+
     /// The JSONL discriminator, dotted by family (`engine.start`, `perm.ask`).
     public var name: String {
         switch self {
         case .raw: "raw"
         case .engineStart: "engine.start"
         case .engineStop: "engine.stop"
+        case .audioConfigChanged: "audio.configChanged"
+        case .audioRecoveryAttempt: "audio.recoveryAttempt"
+        case .audioRecoveryAttemptFailed: "audio.recoveryAttemptFailed"
+        case .audioRecovered: "audio.recovered"
+        case .audioRecoveryFailed: "audio.recoveryFailed"
         }
     }
 }
@@ -48,7 +83,11 @@ extension EventKind {
     /// rather than enumerating the `switch` themselves. Kept in lockstep with
     /// `name`'s cases by `KindNamesTests`; add to both in the same PR that adds
     /// a case.
-    public static let allKindNames = ["raw", "engine.start", "engine.stop"]
+    public static let allKindNames = [
+        "raw", "engine.start", "engine.stop",
+        "audio.configChanged", "audio.recoveryAttempt",
+        "audio.recoveryAttemptFailed", "audio.recovered", "audio.recoveryFailed",
+    ]
 }
 
 // MARK: - Codable
@@ -76,6 +115,21 @@ extension EventKind {
             try container.encode(thinkCueScale, forKey: DataKey("thinkCueScale"))
         case .engineStop:
             break
+        case .audioConfigChanged:
+            break
+        case .audioRecoveryAttempt(let strategy, let attempt):
+            try container.encode(strategy, forKey: DataKey("strategy"))
+            try container.encode(attempt, forKey: DataKey("attempt"))
+        case .audioRecoveryAttemptFailed(let strategy, let attempt, let error):
+            try container.encode(strategy, forKey: DataKey("strategy"))
+            try container.encode(attempt, forKey: DataKey("attempt"))
+            try container.encode(error, forKey: DataKey("error"))
+        case .audioRecovered(let strategy, let attempt, let inputRate):
+            try container.encode(strategy, forKey: DataKey("strategy"))
+            try container.encode(attempt, forKey: DataKey("attempt"))
+            try container.encode(inputRate, forKey: DataKey("inputRate"))
+        case .audioRecoveryFailed(let attempts):
+            try container.encode(attempts, forKey: DataKey("attempts"))
         }
     }
 
@@ -91,6 +145,25 @@ extension EventKind {
                 thinkCueScale: try data.decode(Double.self, forKey: DataKey("thinkCueScale")))
         case "engine.stop":
             self = .engineStop
+        case "audio.configChanged":
+            self = .audioConfigChanged
+        case "audio.recoveryAttempt":
+            self = .audioRecoveryAttempt(
+                strategy: try data.decode(String.self, forKey: DataKey("strategy")),
+                attempt: try data.decode(Int.self, forKey: DataKey("attempt")))
+        case "audio.recoveryAttemptFailed":
+            self = .audioRecoveryAttemptFailed(
+                strategy: try data.decode(String.self, forKey: DataKey("strategy")),
+                attempt: try data.decode(Int.self, forKey: DataKey("attempt")),
+                error: try data.decode(String.self, forKey: DataKey("error")))
+        case "audio.recovered":
+            self = .audioRecovered(
+                strategy: try data.decode(String.self, forKey: DataKey("strategy")),
+                attempt: try data.decode(Int.self, forKey: DataKey("attempt")),
+                inputRate: try data.decode(Double.self, forKey: DataKey("inputRate")))
+        case "audio.recoveryFailed":
+            self = .audioRecoveryFailed(
+                attempts: try data.decode(Int.self, forKey: DataKey("attempts")))
         default:
             throw DecodingError.dataCorrupted(.init(
                 codingPath: data.codingPath,

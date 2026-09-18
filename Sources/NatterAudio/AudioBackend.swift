@@ -78,12 +78,12 @@ public protocol AudioBackend: AnyObject, Sendable {
 
     /// Reinstalls the mic tap (using the gate/analyzer-format/callbacks from
     /// the most recent `installMicTap` call) and restarts the graph, after a
-    /// device/route change. The audio half of `ChatEngine.handleAudioConfigChange`
-    /// (PR 1.4): the caller still does the calibration reset and the
-    /// `.session(.recovered)` cue, and still logs
-    /// `"audio restarted after config change (rate=…)"` using the returned
-    /// rate. `"audio restart FAILED: …"` is logged by the caller from a
-    /// thrown error, as before.
+    /// device/route change. The first rung of `AudioRecoveryPolicy`'s ladder.
+    /// Returning does NOT mean the graph passes audio — that is what the
+    /// render counters are for (natter#49, ADR 0014) — so the caller's
+    /// calibration reset and `.session(.recovered)` cue now wait for the
+    /// policy's `.recovered` verdict. The returned rate is reported on that
+    /// verdict's typed event.
     func restartAfterConfigChange() throws -> Double
 
     /// Throws the graph away and builds a new one against the device that is
