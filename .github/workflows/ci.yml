@@ -52,7 +52,10 @@ env:
   # A repository variable NATTER_RUNNER overrides this without a code change.
   # (`runs-on` cannot read `env` directly, so the `runner` job below turns this
   # into a job output that every other job's `runs-on` consumes.)
-  RUNNER: macos-15
+  # 2026-09-18: macos-15 carries Xcode 16.x, and `swift test` built with
+  # Xcode 26 (per Package.swift) fails at runtime because FoundationModels
+  # needs macOS 26; switched to macos-26, which carries Xcode 26.
+  RUNNER: macos-26
   # Tags that mark tests CI cannot run (see header). Informational until
   # `swift test` can filter by tag; the `.enabled(if:)` conditions do the work.
   NATTER_SKIP_TAGS: needsAudio needsWindowServer needsClaudeAuth needsFoundationModels
