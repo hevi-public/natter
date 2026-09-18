@@ -106,6 +106,46 @@ public struct AudioRecoveryPolicy: Sendable {
         }
     }
 
+    /// A sentence was scheduled, the epoch never moved, and no frame of it was
+    /// rendered (`PlaybackOutcome.dropped`). Never yields an action, for the
+    /// same reason `noteConfigChange` does not: the attempt is `tick`'s.
+    ///
+    /// This is the hole natter#49's first three commits left open. The render
+    /// counters are moved by the mic tap and by the mixer, and both start
+    /// moving again the instant the graph is back — so the policy could declare
+    /// `.recovered` while the user heard nothing for the rest of the reply. A
+    /// drop is the one piece of evidence that is about the sound actually
+    /// reaching the user, so it is allowed to contradict the counters:
+    ///
+    /// - idle: open an episode. Nothing else noticed, and something is wrong.
+    /// - verifying: re-baseline, exactly as a configuration change does. The
+    ///   counters we were about to accept as proof have just been contradicted,
+    ///   so the graph has to prove itself again from HERE.
+    /// - cooling: the episode was declared recovered and the verdict was
+    ///   wrong — reopen it, keeping the attempt budget, so our own rebuild
+    ///   cannot buy a fresh ladder.
+    /// - settling: left alone. Unlike a configuration change a drop is not part
+    ///   of the notification burst the settle window exists to coalesce, so
+    ///   restarting the settle clock here would only postpone the attempt that
+    ///   is already coming.
+    public mutating func notePlaybackDropped(now: Date, counters: Counters) {
+        switch phase {
+        case .idle:
+            phase = .settling(since: now, attempt: 0)
+        case .settling:
+            break
+        case .verifying(let strategy, let attempt, _, _):
+            phase = .verifying(
+                strategy: strategy,
+                attempt: attempt,
+                baseline: counters,
+                deadline: now.addingTimeInterval(Self.verifySeconds)
+            )
+        case .cooling(_, let attempt):
+            phase = .settling(since: now, attempt: attempt)
+        }
+    }
+
     /// The caller's heartbeat: the only place attempts are decided.
     public mutating func tick(now: Date, counters: Counters) -> [Action] {
         switch phase {

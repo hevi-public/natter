@@ -329,6 +329,13 @@ public actor VoiceSession {
         case audioConfigChanged
         case spokenStart
         case spokenEnd(cancelled: Bool, type: SpeechType)
+        /// natter#49: `AudioBackend.play` reported that nothing rendered and
+        /// the epoch never moved. `wasReplay` is true for the second and last
+        /// drop of the same sentence.
+        case playbackDropped(wasReplay: Bool)
+        /// natter#49: the playback stage's replay circuit breaker opened, after
+        /// this many sentences were lost in a row. At most one per session.
+        case replayDisabled(afterDrops: Int)
         case appNote(String)
         /// (`server(ServerEnvelope)` was here in PR 6.2, because the fan-out arrived
         /// on a pump's own task and had to be re-serialized through this stream. The
@@ -507,6 +514,10 @@ public actor VoiceSession {
             log("play start")
         case .spokenEnd(let cancelled, let type):
             log("play end \(type.rawValue)\(cancelled ? " (cancelled)" : "")")
+        case .playbackDropped:
+            break      // the handler records `audio.playbackDropped`; don't double-record
+        case .replayDisabled:
+            break      // the handler records `audio.replayDisabled`; don't double-record
         case .appNote:
             break                      // the handler logs it; don't double-log
         }
@@ -841,6 +852,12 @@ public actor VoiceSession {
             onSpokenStart: { eventBuilder.yield(.spokenStart) },
             onSpokenEnd: { cancelled, type in
                 eventBuilder.yield(.spokenEnd(cancelled: cancelled, type: type))
+            },
+            onPlaybackDropped: { wasReplay in
+                eventBuilder.yield(.playbackDropped(wasReplay: wasReplay))
+            },
+            onReplayDisabled: { afterDrops in
+                eventBuilder.yield(.replayDisabled(afterDrops: afterDrops))
             })
         apply(try await staged(.audio) { try client.attach(audio: try backends.audio(), speech: speechSource, hooks: hooks) })
 
@@ -1252,6 +1269,19 @@ public actor VoiceSession {
                 server.noteReplyAudioFinished()
                 cueIfSpeechFinished()
             }
+
+        case .playbackDropped(let wasReplay):
+            // Evidence, not a command: the client hands it to
+            // `AudioRecoveryPolicy` and records it. The sentence's own fate is
+            // the pipeline's — it replays once and then reports the sentence
+            // through `.spokenEnd(cancelled:)` like any other unheard one, so
+            // nothing here touches the turn's accounting (natter#49).
+            guard running else { return }
+            apply(client.playbackDropped(wasReplay: wasReplay))
+
+        case .replayDisabled(let afterDrops):
+            guard running else { return }
+            apply(client.replayDisabled(afterDrops: afterDrops))
 
         case .appNote(let line):
             log("app  \(line)")

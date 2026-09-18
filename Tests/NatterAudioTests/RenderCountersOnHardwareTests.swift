@@ -89,4 +89,39 @@ struct RenderCountersLivenessTests {
         #expect(backend.inputRenderCount > 0, "the mic tap never fired")
         #expect(backend.outputRenderCount > 0, "the main mixer tap never fired")
     }
+
+    @Test(
+        "on a Mac with real audio devices, a short buffer reports .playedThrough — the callback natter#49's drop detection rests on",
+        .tags(.needsAudio),
+        .enabled(
+            if: hasMicrophoneAndSpeakers(),
+            "no default input and/or output device: this Mac cannot answer the question")
+    )
+    func aRealBufferPlaysThrough() async throws {
+        // The riskiest assumption in natter#49's fourth commit, and the one no
+        // scripted backend can test: that `scheduleBuffer`'s `.dataPlayedBack`
+        // callback actually arrives within the buffer's duration plus the
+        // 300 ms grace. If it does not, EVERY sentence reads as `.dropped` and
+        // every sentence is replayed — the fix would be worse than the bug.
+        // `ScriptedAudioBackend` and `NullAudioBackend` both answer
+        // `.playedThrough` by construction, so only this can find that out.
+        let backend = try AVAudioBackend()
+        _ = try backend.configure(echoCancellation: false)
+        try backend.start()
+        defer { backend.stop() }
+
+        let format = backend.playbackFormat
+        guard let buffer = AVAudioPCMBuffer(
+            pcmFormat: format, frameCapacity: AVAudioFrameCount(0.2 * format.sampleRate))
+        else {
+            Issue.record("could not build a playback buffer")
+            return
+        }
+        // Silence: audible output is not the claim, a rendered frame is.
+        buffer.frameLength = buffer.frameCapacity
+
+        let outcome = await backend.play(buffer) { true }
+        #expect(outcome == .playedThrough,
+                "a buffer nobody cancelled, on a graph nobody disturbed, must not read as dropped")
+    }
 }

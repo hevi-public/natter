@@ -71,17 +71,32 @@ public final class VoiceClient {
         public var onAudioConfigChanged: @Sendable () -> Void
         public var onSpokenStart: @Sendable () -> Void
         public var onSpokenEnd: @Sendable (Bool, SpeechType) -> Void
+        /// natter#49: a sentence the audio graph purged before a frame of it
+        /// was rendered, and which nobody cancelled. It comes back through the
+        /// event stream rather than straight into `recovery` because the
+        /// pipeline's playback stage is a detached task and this client's state
+        /// is only ever touched from the host's one event loop (L1/G1).
+        /// `wasReplay` is false for the first drop and true when the single
+        /// replay dropped too — at which point the sentence is reported unheard.
+        public var onPlaybackDropped: @Sendable (Bool) -> Void
+        /// natter#49: the playback stage's replay circuit breaker has opened.
+        /// Fires at most once per session.
+        public var onReplayDisabled: @Sendable (Int) -> Void
 
         public init(
             onLevel: @escaping @Sendable (Float) -> Void,
             onAudioConfigChanged: @escaping @Sendable () -> Void,
             onSpokenStart: @escaping @Sendable () -> Void,
-            onSpokenEnd: @escaping @Sendable (Bool, SpeechType) -> Void
+            onSpokenEnd: @escaping @Sendable (Bool, SpeechType) -> Void,
+            onPlaybackDropped: @escaping @Sendable (Bool) -> Void = { _ in },
+            onReplayDisabled: @escaping @Sendable (Int) -> Void = { _ in }
         ) {
             self.onLevel = onLevel
             self.onAudioConfigChanged = onAudioConfigChanged
             self.onSpokenStart = onSpokenStart
             self.onSpokenEnd = onSpokenEnd
+            self.onPlaybackDropped = onPlaybackDropped
+            self.onReplayDisabled = onReplayDisabled
         }
     }
 
@@ -210,6 +225,12 @@ public final class VoiceClient {
     /// The recovery episode's state machine (`NatterAudio`, ADR 0014). Inert
     /// until `handleAudioConfigChange` notes a change.
     private var recovery = AudioRecoveryPolicy()
+
+    /// Cleared for the rest of the session when the pipeline's replay breaker
+    /// trips: a drop signal that has been wrong three times running does not
+    /// get to drive graph recovery either. `reset()` restores it with the
+    /// policy, since a new session gets a new graph and a fresh judgement.
+    private var dropSignalTrusted = true
 
     /// Live barge-in policy. Seeded from `config.bargeIn` and then owned here: the
     /// app flips it mid-session through `setBargeIn`, without the engine rebuild a
@@ -375,9 +396,85 @@ public final class VoiceClient {
             convert: { wav, format in convertWavToBuffer(at: wav, format: format) },
             play: { buffer, isCurrent in await audio.play(buffer, whileCurrent: isCurrent) },
             onSpokenStart: hooks.onSpokenStart,
-            onSpokenEnd: hooks.onSpokenEnd)
+            onSpokenEnd: hooks.onSpokenEnd,
+            onPlaybackDropped: hooks.onPlaybackDropped,
+            awaitPlaybackReady: Self.playbackReadiness(of: audio),
+            onReplayDisabled: hooks.onReplayDisabled)
         speechPipeline = pipeline
         return tasks
+    }
+
+    /// How long a dropped sentence waits for the audio graph to come back
+    /// before its replay is abandoned: 2.5 s. Sized against
+    /// `AudioRecoveryPolicy`'s settle (0.5 s) plus one rung's verify window
+    /// (1.5 s), so the cheap rung of the ladder has a chance to land; waiting
+    /// for the whole ladder would hold a sentence past the point where
+    /// replaying it still makes sense in the conversation.
+    /// Expressed as a count of 100 ms polls — the same granularity the playback
+    /// wait loop itself uses.
+    static let playbackReadySteps = 25
+
+    /// The readiness half of natter#49's replay, built here because
+    /// `NatterSpeech` may not import `NatterAudio` and so cannot ask a backend
+    /// anything (`Sources/NatterSpeech/README.md`).
+    ///
+    /// "Alive" is `outputRenderCount` moving, and nothing else. The mixer
+    /// renders every cycle the output pulls it, silence included, so the
+    /// counter advancing is the one available claim that the OUTPUT half is
+    /// being driven again — and it is the same signal
+    /// `INV-AUDIORECOVERY-single-writer` already rests on, rather than a second
+    /// notion of health that could disagree with the policy's. `isRunning`
+    /// deliberately plays no part: it reports true on the dead graph this whole
+    /// change is about (ADR 0014).
+    ///
+    /// Captures the backend and nothing else — no `self`, so it is safe to call
+    /// from the pipeline's detached playback task.
+    static func playbackReadiness(of audio: any AudioBackend) -> @Sendable () async -> Bool {
+        {
+            let baseline = audio.outputRenderCount
+            for _ in 0..<playbackReadySteps {
+                try? await Task.sleep(for: .milliseconds(100))
+                if audio.outputRenderCount > baseline { return true }
+            }
+            return false
+        }
+    }
+
+    /// The client half of a dropped sentence (natter#49). The policy owns what
+    /// it means; this only stamps it and hands it over, which keeps
+    /// `INV-AUDIORECOVERY-single-writer` intact — the drop is evidence, not a
+    /// second thing that may start an attempt.
+    public func playbackDropped(wasReplay: Bool) -> [ClientEffect] {
+        guard let audio else { return [] }
+        // Recorded either way, acted on only while the signal is trusted. Once
+        // the pipeline's breaker has tripped, the drops are more likely to be
+        // the detector misreading a healthy graph than a graph that needs
+        // rebuilding — and feeding them on would churn the ladder to `.failed`
+        // for as long as the session lasts, putting a red capsule and a
+        // "stop and restart" notice in front of a user whose audio is fine.
+        // Evidence preserved, action stopped (ADR 0014).
+        if dropSignalTrusted {
+            recovery.notePlaybackDropped(
+                now: clock.now, counters: AudioRecoveryPolicy.Counters(reading: audio))
+        }
+        return [.record(.audioPlaybackDropped(replay: wasReplay))]
+    }
+
+    /// The playback stage has stopped replaying dropped sentences (natter#49).
+    /// Two things happen: the trip is recorded, and `dropSignalTrusted` is
+    /// cleared for the rest of the session.
+    ///
+    /// The trip is never handed to `AudioRecoveryPolicy` as an input — it is a
+    /// fact about our confidence in the detector, not about the graph. It is
+    /// what CLOSES the gate on the drops that follow: those are still recorded,
+    /// because the trace has to stay truthful about what the user did not hear,
+    /// but they no longer open or extend a recovery episode. Evidence
+    /// preserved, action stopped — see `playbackDropped(wasReplay:)` for why
+    /// the alternative (keep feeding them) is worse than a less actionable
+    /// trace.
+    public func replayDisabled(afterDrops: Int) -> [ClientEffect] {
+        dropSignalTrusted = false
+        return [.record(.audioReplayDisabled(afterDrops: afterDrops))]
     }
 
     /// The "pipeline is up" cue. Deliberately here and not in `openMic()`: a
@@ -455,6 +552,7 @@ public final class VoiceClient {
         // A new session gets a new episode: whatever rung the last one died on
         // says nothing about the graph the next `attach` builds.
         recovery = AudioRecoveryPolicy()
+        dropSignalTrusted = true
         // `projection` is deliberately NOT reset. It is this client's view of the
         // CONVERSATION, which outlives the pipeline exactly as the server's
         // `TranscriptLog` does (`stopInternal` never cleared that either): `stop()`

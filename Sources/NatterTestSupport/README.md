@@ -1,6 +1,8 @@
 # NatterTestSupport
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-18, by Claude (natter#49, commit 4 of the
+> AirPods route-change fix — branch
+> `claude/issue-49-audio-dies-on-airpods-route-change`)
 
 ## Purpose
 
@@ -8,7 +10,10 @@ Fakes and replay machinery shared by more than one test target — the one
 library `architecture/modules.json`'s check lets a test target depend on
 freely (`testSupport`) but that NO product target may import. Holds the
 scripted stand-ins for every backend protocol (`ScriptedHarness`,
-`ScriptedSpeechSource`, `ScriptedAudioBackend`, `ScriptedSynthesizer`),
+`ScriptedSpeechSource`, `ScriptedAudioBackend` — whose `dropNextPlayback()`
+scripts natter#49's purged sentence, so the replay path is testable without
+hardware, while an unscripted playback still returns `.playedThrough` and
+every golden replay stays byte-identical — `ScriptedSynthesizer`),
 `RecordingCuePlayer`, `Fixtures` (loads a test target's own `Fixtures/`
 resource directory), `GoldenFile` (the golden-comparison helper every
 replay/wire-golden test uses, with `NATTER_UPDATE_GOLDENS=1` to regenerate),

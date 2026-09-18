@@ -3,6 +3,17 @@ import Foundation
 import NatterSupport
 import Synchronization
 
+/// A one-shot flag set from the player node's completion callback (which
+/// arrives on an AVFoundation-owned thread) and read from the playback task.
+/// Same reason for being a class as `RenderCounter` below: the callback closure
+/// cannot capture a noncopyable `Atomic`, and capturing the backend would make
+/// the node hold the object that holds the engine.
+private final class RenderFlag: Sendable {
+    private let value = Atomic<Bool>(false)
+    func set() { value.store(true, ordering: .relaxed) }
+    var isSet: Bool { value.load(ordering: .relaxed) }
+}
+
 /// A render-thread heartbeat: incremented from a tap closure, read from
 /// anywhere. A class rather than an `Atomic` stored on the backend because a
 /// tap closure cannot capture a noncopyable value, and capturing the backend
@@ -339,17 +350,55 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         return report
     }
 
-    public func play(_ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async {
-        guard let player else { return }
-        schedule(buffer, on: player)
+    /// How many extra 100 ms steps a `.dataPlayedBack` callback is given to
+    /// land after the buffer's computed duration has elapsed, before the
+    /// sentence is called `.dropped`. The output has its own buffering, so the
+    /// callback legitimately trails the arithmetic; a false `.dropped` costs an
+    /// audible replay of a sentence the user already heard, which is worse than
+    /// 300 ms of quiet at the end of a rare one. Only ever paid on the path
+    /// that would otherwise report a drop.
+    private static let playedBackGraceSteps = 3
+
+    public func play(
+        _ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool
+    ) async -> PlaybackOutcome {
+        // No graph at all: nothing was scheduled, so nothing rendered. Before
+        // natter#49 this returned `Void` and the sentence counted as spoken.
+        guard let player else { return isCurrent() ? .dropped : .interrupted }
+        let playedBack = RenderFlag()
+        schedule(buffer, on: player) { playedBack.set() }
         // Wait out the buffer's duration rather than trusting completion
         // callbacks (which are unreliable across stop()), checking for
-        // interruption as we go.
+        // interruption as we go. Unchanged, deliberately: the callback below
+        // is read AFTER this loop, never as an early exit, so the moment a
+        // sentence ends is exactly the moment it was before natter#49.
         var remaining = Double(buffer.frameLength) / playbackFormat.sampleRate
-        while remaining > 0, isCurrent() {
+        var interrupted = false
+        while remaining > 0 {
+            // `if` rather than a second `while` condition so the loop's exit
+            // reason is legible without asking `isCurrent()` once more: the
+            // count of epoch checks per sentence is itself pinned
+            // (`NullAudioBackendPlaybackTests.honoursEpochBump`).
+            if !isCurrent() { interrupted = true; break }
             try? await Task.sleep(for: .milliseconds(100))
             remaining -= 0.1
         }
+        guard !interrupted else { return .interrupted }
+        // Corroboration, not an early exit: a stopped engine has already
+        // purged whatever was scheduled, so no callback is ever coming and
+        // waiting the full grace out would only delay the replay. While it
+        // IS running the callback is still allowed to trail.
+        var grace = Self.playedBackGraceSteps
+        while grace > 0, !playedBack.isSet, isCurrent(), audio?.isRunning == true {
+            try? await Task.sleep(for: .milliseconds(100))
+            grace -= 1
+        }
+        guard isCurrent() else { return .interrupted }
+        // INV-AUDIORECOVERY-single-writer: the engine's own health reports are
+        // not evidence (ADR 0014), so `.playedThrough` rests on the render-side
+        // callback alone — `isRunning` above can only shorten the wait for it,
+        // never stand in for it.
+        return playedBack.isSet ? .playedThrough : .dropped
     }
 
     /// Schedules and starts playback. `AVAudioPlayerNode.scheduleBuffer(_:completionHandler:)`
@@ -365,8 +414,25 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
     /// await scheduling completion that nothing here needs) or reaching for
     /// `@preconcurrency`. No behaviour change: same two calls, same order,
     /// still synchronous, still on whatever thread `play` runs on.
-    private func schedule(_ buffer: AVAudioPCMBuffer, on player: AVAudioPlayerNode) {
-        player.scheduleBuffer(buffer, completionHandler: nil)
+    ///
+    /// natter#49 added `onPlayedBack` without disturbing any of that. The
+    /// scheduling is still fire-and-forget — nothing awaits the callback, and
+    /// `play`'s wait loop is still the duration it always was; the handler only
+    /// flips a flag `play` reads once the wait is over, so that "the duration
+    /// elapsed" and "a frame was actually rendered" stop being the same claim.
+    /// `.dataPlayedBack` rather than `.dataRendered` on purpose: rendered means
+    /// the node handed the data on, played back means the output consumed it,
+    /// and a purged buffer produces neither.
+    private func schedule(
+        _ buffer: AVAudioPCMBuffer,
+        on player: AVAudioPlayerNode,
+        onPlayedBack: @escaping @Sendable () -> Void
+    ) {
+        player.scheduleBuffer(
+            buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack
+        ) { _ in
+            onPlayedBack()
+        }
         player.play()
     }
 

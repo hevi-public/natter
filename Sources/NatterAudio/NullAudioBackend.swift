@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import NatterSupport
 
 /// An audio backend for machines with no microphone and no speakers (CI, a
 /// Mac mini in a cupboard, the headless probes). No `AVAudioEngine` is ever
@@ -62,16 +63,29 @@ public final class NullAudioBackend: AudioBackend {
         AudioGraphReport(aecActive: true)
     }
 
-    public func play(_ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async {
+    public func play(
+        _ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool
+    ) async -> PlaybackOutcome {
         // Mirrors AVAudioBackend.play without the player: the wait loop is the
         // behaviour under test (the epoch check bounds a cancelled sentence
         // to one 100 ms step), so it is kept identical rather than collapsed
         // into a single sleep.
         var remaining = Double(buffer.frameLength) / buffer.format.sampleRate
-        while remaining > 0, isCurrent() {
+        var interrupted = false
+        while remaining > 0 {
+            // `if` rather than a second `while` condition so the outcome is
+            // read off the loop's exit rather than by asking `isCurrent()` one
+            // more time afterwards: the number of epoch checks per sentence is
+            // itself pinned (`honoursEpochBump`, `INV-EPOCH-double-check`).
+            if !isCurrent() { interrupted = true; break }
             try? await Task.sleep(for: .milliseconds(100))
             remaining -= 0.1
         }
+        // Never `.dropped`. There is no device here, so there is no purge to
+        // detect and nothing a replay could rescue; a headless run must see
+        // exactly the behaviour it saw before natter#49, which is what keeps
+        // every golden replay byte-identical.
+        return interrupted ? .interrupted : .playedThrough
     }
 
     public func stopPlayback() {}

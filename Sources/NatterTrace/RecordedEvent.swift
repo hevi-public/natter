@@ -62,6 +62,26 @@ public enum EventKind: Sendable, Hashable {
     /// Emitted once per episode.
     case audioRecoveryFailed(attempts: Int)
 
+    /// A sentence was scheduled for playback, nobody cancelled it, and no frame
+    /// of it was rendered — the route-change purge of natter#49, which used to
+    /// be invisible because `play` slept out the buffer's duration and reported
+    /// success. `replay` distinguishes the first drop (a replay is coming) from
+    /// the replay's own drop (the sentence is lost and reported unheard), which
+    /// is the difference between "the user missed a beat" and "the user missed
+    /// a sentence" when a hardware trace is read back.
+    case audioPlaybackDropped(replay: Bool)
+
+    /// The playback stage has stopped replaying dropped sentences for the rest
+    /// of the session, after `afterDrops` of them were lost in a row. The
+    /// suspicion at that point is the drop DETECTOR rather than the audio — one
+    /// route change cannot eat three sentences running — and a detector that
+    /// has lost confidence must stop acting on its own readings. Recorded
+    /// exactly once per session, because a breaker that disables itself
+    /// silently is the same class of bug as a restart that reports success on a
+    /// dead graph (ADR 0014). Drops carry on being recorded afterwards; only
+    /// the replay stops.
+    case audioReplayDisabled(afterDrops: Int)
+
     /// The JSONL discriminator, dotted by family (`engine.start`, `perm.ask`).
     public var name: String {
         switch self {
@@ -73,6 +93,8 @@ public enum EventKind: Sendable, Hashable {
         case .audioRecoveryAttemptFailed: "audio.recoveryAttemptFailed"
         case .audioRecovered: "audio.recovered"
         case .audioRecoveryFailed: "audio.recoveryFailed"
+        case .audioPlaybackDropped: "audio.playbackDropped"
+        case .audioReplayDisabled: "audio.replayDisabled"
         }
     }
 }
@@ -87,6 +109,7 @@ extension EventKind {
         "raw", "engine.start", "engine.stop",
         "audio.configChanged", "audio.recoveryAttempt",
         "audio.recoveryAttemptFailed", "audio.recovered", "audio.recoveryFailed",
+        "audio.playbackDropped", "audio.replayDisabled",
     ]
 }
 
@@ -130,6 +153,10 @@ extension EventKind {
             try container.encode(inputRate, forKey: DataKey("inputRate"))
         case .audioRecoveryFailed(let attempts):
             try container.encode(attempts, forKey: DataKey("attempts"))
+        case .audioPlaybackDropped(let replay):
+            try container.encode(replay, forKey: DataKey("replay"))
+        case .audioReplayDisabled(let afterDrops):
+            try container.encode(afterDrops, forKey: DataKey("afterDrops"))
         }
     }
 
@@ -164,6 +191,12 @@ extension EventKind {
         case "audio.recoveryFailed":
             self = .audioRecoveryFailed(
                 attempts: try data.decode(Int.self, forKey: DataKey("attempts")))
+        case "audio.playbackDropped":
+            self = .audioPlaybackDropped(
+                replay: try data.decode(Bool.self, forKey: DataKey("replay")))
+        case "audio.replayDisabled":
+            self = .audioReplayDisabled(
+                afterDrops: try data.decode(Int.self, forKey: DataKey("afterDrops")))
         default:
             throw DecodingError.dataCorrupted(.init(
                 codingPath: data.codingPath,

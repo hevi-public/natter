@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-18, by Claude (natter#49, commit 2 of the
+> Verified against source: 2026-09-18, by Claude (natter#49, commit 4 of the
 > AirPods route-change fix — branch
 > `claude/issue-49-audio-dies-on-airpods-route-change`)
 
@@ -22,7 +22,27 @@ the H4 order (`INV-H4-apply-order`). `VoiceClient` also owns the single
 (`INV-AUDIORECOVERY-single-writer`): a device/route change is NOTED on the
 policy, and the attempts, the verified verdict, the calibration reset and the
 `.session(.recovered)` cue all follow from the tick that drives it (ADR 0014,
-natter#49). `ClientProjection` folds server
+natter#49). Since commit 4 of the same fix a DROPPED PLAYBACK — a sentence the
+graph purged before a frame of it rendered, which the render counters cannot
+see because they start moving again the moment the graph is back — is fed to
+the same policy through `playbackDropped(wasReplay:)`, and this module also
+builds the two closures `SpeechPipeline` needs for it:
+`Hooks.onPlaybackDropped` (the report, routed through the host's event stream
+so the policy is only ever touched from the one event loop) and
+`playbackReadiness(of:)` (a bounded 2.5 s wait for `outputRenderCount` to move,
+which is what a replay is gated on), with `Hooks.onReplayDisabled` carrying the
+replay circuit breaker's one-per-session trip. All of them are closures rather
+than imports because `NatterSpeech` may not import `NatterAudio`.
+
+That trip is also the client's trust gate. `dropSignalTrusted` starts true and
+is cleared when the breaker opens; while it holds, a drop is recorded AND fed
+to the policy, and once it is cleared a drop is still recorded but drives
+nothing. `reset()` restores it beside the fresh `AudioRecoveryPolicy`. The
+reason is the failure it prevents: on a machine where `.dataPlayedBack` never
+arrives, every sentence reports a drop, and feeding those on would churn the
+ladder to `.failed` for as long as the session lasts — a red capsule and a
+"stop and restart" notice in front of a user whose audio is fine. Evidence
+preserved, action stopped. `ClientProjection` folds server
 envelopes into rows with the same no-observer/revision-counter discipline as
 `NatterConversation.TranscriptLog` (`INV-H7-no-observer`). `ClientStatus`
 composes the single value the app displays from the pieces that can produce
@@ -49,9 +69,11 @@ host actor that DOES need both lives in `NatterComposition` instead of here
 
 ## Events it emits
 
-Since natter#49, the five typed `audio.*` kinds — `.audioConfigChanged`,
+Since natter#49, the seven typed `audio.*` kinds — `.audioConfigChanged`,
 `.audioRecoveryAttempt`, `.audioRecoveryAttemptFailed`, `.audioRecovered`,
-`.audioRecoveryFailed` — as `ClientEffect.record(EventKind)`, which the host hands straight to the
+`.audioRecoveryFailed` and (commit 4) `.audioPlaybackDropped`,
+`.audioReplayDisabled` — as
+`ClientEffect.record(EventKind)`, which the host hands straight to the
 recorder. Everything else is still `.log(String)` prose (the largest single
 concentration of untyped prose in the codebase) that becomes `.raw` once the
 host applies it; this module is where the migration continues.

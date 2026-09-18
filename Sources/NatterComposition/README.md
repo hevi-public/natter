@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-18, by Claude (natter#49, commit 2 of the
+> Verified against source: 2026-09-18, by Claude (natter#49, commit 4 of the
 > AirPods route-change fix — branch
 > `claude/issue-49-audio-dies-on-airpods-route-change`)
 
@@ -42,9 +42,14 @@ both halves meet" property stops being true by construction.
 ## Events it emits
 
 `.engineStart(capability:tts:aecRequested:thinkCueScale:)` and
-`.engineStop`, recorded here; the five `audio.*` kinds (natter#49) are
+`.engineStop`, recorded here; the seven `audio.*` kinds (natter#49) are
 DECIDED by `VoiceClient` and relayed here as `ClientEffect.record(_:)`, which
-`apply(_:)` hands to the same recorder. Plus every `.raw` prose line relayed
+`apply(_:)` hands to the same recorder. The newest of them,
+`audio.playbackDropped`, arrives as `Event.playbackDropped(wasReplay:)`, and
+`audio.replayDisabled` as `Event.replayDisabled(afterDrops:)` — the TTS
+pipeline's playback stage is a detached task, so what it observes reaches
+`VoiceClient` the same way `.spokenEnd` does, through this actor's one event
+stream. Plus every `.raw` prose line relayed
 from `ClientEffect.log`/`ApprovalEffect.log`/`ConversationEffect.log` across
 the whole engine — one fewer since natter#49 made
 `AUDIO CONFIG CHANGED (device/route switch)` a typed kind.

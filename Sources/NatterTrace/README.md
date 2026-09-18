@@ -1,6 +1,6 @@
 # NatterTrace
 
-> Verified against source: 2026-09-18, by Claude (natter#49, commit 2 of the
+> Verified against source: 2026-09-18, by Claude (natter#49, commit 4 of the
 > AirPods route-change fix — branch
 > `claude/issue-49-audio-dies-on-airpods-route-change`)
 
@@ -13,8 +13,16 @@ the `.raw` count is reported by `natter trace stats` and must only go down
 (CONVENTIONS.md §5). Two families exist: **lifecycle** (`engine.start`,
 `engine.stop`, PR 0.3b) and, since natter#49, **audio recovery**
 (`audio.configChanged`, `audio.recoveryAttempt`,
-`audio.recoveryAttemptFailed`, `audio.recovered`, `audio.recoveryFailed` —
-ADR 0014). The recovery family carries the strategy
+`audio.recoveryAttemptFailed`, `audio.recovered`, `audio.recoveryFailed`,
+`audio.playbackDropped`, `audio.replayDisabled` — ADR 0014). The last two
+joined the family in commit 4: `audio.playbackDropped` says a sentence was
+scheduled, nobody cancelled it, and no frame of it rendered, and its `replay`
+field distinguishes the first drop (a replay is coming) from the replay's own
+drop (the sentence is lost); `audio.replayDisabled` is the replay circuit
+breaker opening after `afterDrops` sentences lost in a row, recorded once per
+session because a breaker that disables itself silently is the failure mode
+this whole family exists to remove. The
+recovery family carries the strategy
 that was tried as a plain `String` rather than a `NatterAudio` enum, because
 this module is a shared leaf and importing NatterAudio would make it one no
 longer. `TraceSink`
@@ -52,7 +60,7 @@ one; the one production call site that turns a prose line into a
 `RecordedEvent` is `record(.raw(line))` in
 `NatterComposition/VoiceSession.swift`, and the lifecycle kinds
 (`.engineStart`/`.engineStop`) are recorded from the same file. Since
-natter#49 the four `audio.*` kinds are DECIDED in
+natter#49 the seven `audio.*` kinds are DECIDED in
 `NatterClient/VoiceClient.swift` and reach the recorder as
 `ClientEffect.record(_:)`, which the host applies — the first typed kinds
 produced anywhere but the host itself.

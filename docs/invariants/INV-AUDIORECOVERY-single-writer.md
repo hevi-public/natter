@@ -115,11 +115,84 @@ Since commit 2 of the same fix, the WIRING is pinned too, over a whole
   row and `status == .failed`;
 - a `stop()` during verification spends no further rung.
 
+### The drop signal (commit 4, 2026-09-18)
+
+The counters have a blind spot, and the owner's precise repro is inside it.
+Both are moved by taps that resume the instant the graph is back — the mic tap
+and the mixer — so after an AirPods handover they start advancing again while
+the sentence that was in flight is already gone, purged from the player's
+schedule. The policy would read "both counters moved" and declare
+`.recovered`, correctly by its own rule and wrongly by the user's: the rest of
+that response was silent. (The session was never dead, which is why sending
+another message works — the utterance in flight was lost, not the session.)
+
+So a second kind of evidence now reaches the policy, and it is the only one
+that is about sound rather than about rendering:
+`notePlaybackDropped(now:counters:)`, fed from `PlaybackOutcome.dropped`. It
+adds no new action and cannot start an attempt — the single-writer property is
+untouched, `tick` is still the only place a rung is spent — it only moves the
+state the verdict is computed from:
+
+- idle → settling: a drop nothing else noticed opens an episode of its own.
+- verifying → re-baselined, exactly as a configuration change does: the
+  counters that were about to be accepted as proof have just been contradicted,
+  so the graph proves itself again from here. The attempt is NOT consumed.
+- cooling → settling, on the same budget: a `.recovered` verdict that is
+  contradicted by a silent sentence was wrong, and reopening must not buy a
+  fresh ladder.
+- settling → unchanged. A drop is the consequence of the notification burst,
+  not part of it, so restarting the settle clock would only postpone the
+  attempt already due.
+
+#### The trust gate
+
+The drop signal is recorded without limit and acted on only while it is
+credible. After three sentences are lost in a row the pipeline's replay circuit
+breaker opens (`audio.replayDisabled`, once per session), and that trip clears
+`VoiceClient.dropSignalTrusted`: from then on every drop is still recorded as
+`audio.playbackDropped`, and none of them reaches
+`notePlaybackDropped`. `reset()` restores it beside the fresh
+`AudioRecoveryPolicy`, because a new session gets a new graph and whatever was
+wrong with the last one says nothing about this one.
+
+The trip is never an INPUT to the policy — it is a fact about our confidence in
+the detector, not about the graph — but it is what stops the policy being fed,
+which is the more important half. Without the gate, a machine where
+`.dataPlayedBack` simply never arrives would report a drop for every sentence
+forever, and each one would open or extend an episode: ladder, `.failed`, the
+red capsule and the "stop and restart the session" notice, permanently, in
+front of a user whose audio is working perfectly. That is a worse failure than
+a trace that stops distinguishing "the graph broke" from "our detector is
+broken" — and the trace still says which sentences were silent, and says once,
+loudly, that it no longer trusts itself to know why.
+
+Both halves are pinned by `NatterCompositionTests/AudioRecoveryEpisodeTests`:
+"once the replay breaker has opened, a further drop is still written down but
+no longer drives recovery" (the drop is recorded, no rung is spent, no
+`audio.recoveryFailed`) and "a new session trusts the drop signal again".
+
+What a drop IS rests on `AVAudioPlayerNode.scheduleBuffer`'s
+`.dataPlayedBack` callback failing to arrive within the buffer's duration plus
+a 300 ms grace, while the epoch still holds — not on a guess, and not on
+`isRunning`, which is only allowed to shorten the wait for that callback and
+never to stand in for it. Pinned by four more cases in
+`AudioRecoveryPolicyTests` (a drop opens an episode nothing else noticed; a
+drop during settling does not postpone the attempt; a drop during verification
+withdraws the counters that were about to be called recovery; a drop during
+cooling reopens the episode without a fresh ladder) and, over a whole
+`VoiceSession`, by `AudioRecoveryEpisodeTests`'s "a sentence the graph dropped
+opens a recovery episode of its own, and is replayed rather than counted as
+heard".
+
 ### What no test verifies
 
 That the rebuilt graph really passes audio through AirPods: that is the
 owner's MacBook Air run, and until it happens the fix is a well-tested
-hypothesis (ADR 0014's last consequence). That the live `AVAudioBackend`
+hypothesis (ADR 0014's last consequence). That `.dataPlayedBack` arrives at all
+on a real device — without which every sentence would read as dropped and be
+replayed — is asked by
+`NatterAudioTests/RenderCountersLivenessTests/aRealBufferPlaysThrough`, under
+the same `needsAudio` skip. That the live `AVAudioBackend`
 counters move at all is now ASKED by
 `NatterAudioTests/RenderCountersLivenessTests` — a `needsAudio` test that
 builds a real backend and waits for both counters — but it is `enabled(if:)` a

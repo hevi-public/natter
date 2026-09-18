@@ -1,6 +1,8 @@
 # NatterSupport
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-18, by Claude (natter#49, commit 4 of the
+> AirPods route-change fix — branch
+> `claude/issue-49-audio-dies-on-airpods-route-change`)
 
 ## Purpose
 
@@ -22,8 +24,14 @@ single owner of the Application Support folder name, including the one-time
 
 `AppSupportLocator`, `AnnouncementEcho`, `ApprovalVoiceAnswer`, `CLIError`,
 `EngineClock`/`SystemClock`/`ManualClock`, `Epoch`, `GateFlag`, `LockedBox`,
-`ProcessEnvironment`, `SpokenText`, `TickSource`/`ThreadTickSource`/
-`ManualTickSource`, `TickHandle`, `TraceConfig`.
+`PlaybackOutcome`, `ProcessEnvironment`, `SpokenText`,
+`TickSource`/`ThreadTickSource`/`ManualTickSource`, `TickHandle`,
+`TraceConfig`.
+
+`PlaybackOutcome` (natter#49, 2026-09-18) is here for the same reason `Epoch`
+is: it is the vocabulary of the playback closure `NatterAudio` supplies and
+`NatterSpeech.SpeechPipeline` consumes, and those two modules are siblings that
+may not import each other, so the only place both can name it is this leaf.
 
 ## What it must never depend on
 

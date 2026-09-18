@@ -97,9 +97,18 @@ public protocol AudioBackend: AnyObject, Sendable {
 
     /// Schedules the buffer and waits out its duration in 100 ms steps while
     /// `isCurrent()` holds (the TTS epoch check). Returns when the buffer has
-    /// played through or the epoch moved on — the caller decides what the
-    /// early return means.
-    func play(_ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async
+    /// played through or the epoch moved on.
+    ///
+    /// The return value is what changed in natter#49's fourth commit: waiting
+    /// out a duration says nothing about whether a frame was rendered, and a
+    /// configuration change purges every scheduled buffer while the wait sleeps
+    /// on regardless. `.dropped` is that case, and it is the caller's cue to
+    /// replay the sentence rather than report it spoken — see `PlaybackOutcome`
+    /// (declared in NatterSupport, because `NatterSpeech` must be able to name
+    /// it without importing this module).
+    func play(
+        _ buffer: AVAudioPCMBuffer, whileCurrent isCurrent: @escaping @Sendable () -> Bool
+    ) async -> PlaybackOutcome
 
     /// Stops the player node (the first teardown step; also barge-in's).
     func stopPlayback()

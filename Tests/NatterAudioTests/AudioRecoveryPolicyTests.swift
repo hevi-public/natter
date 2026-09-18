@@ -302,6 +302,91 @@ struct AudioRecoveryPolicyTests {
         #expect(backend.observerRegistrations == 2)
     }
 
+    // MARK: a dropped sentence as evidence (natter#49, 2026-09-18)
+
+    @Test("a dropped sentence opens an episode nothing else noticed")
+    func dropOpensAnEpisode() {
+        var policy = AudioRecoveryPolicy()
+        let clock = ManualClock()
+        // No configuration change at all: the owner's repro is a reply that
+        // goes silent, and the counters are moving happily throughout because
+        // the mic tap and the mixer come back the moment the graph does.
+        let alive = Counters(input: 40, output: 40)
+        #expect(policy.tick(now: clock.now, counters: alive).isEmpty)
+
+        policy.notePlaybackDropped(now: clock.now, counters: alive)
+        #expect(policy.tick(now: clock.now, counters: alive).isEmpty, "a drop settles like any other episode")
+
+        clock.advance(by: AudioRecoveryPolicy.settleSeconds)
+        #expect(policy.tick(now: clock.now, counters: alive) == [.attempt(.restart, attempt: 0)])
+    }
+
+    @Test("a drop during settling does not postpone the attempt it is already waiting for")
+    func dropDoesNotRestartTheSettleClock() {
+        var policy = AudioRecoveryPolicy()
+        let clock = ManualClock()
+        policy.noteConfigChange(now: clock.now, counters: Self.dead)
+
+        // Unlike a configuration change, a drop is not part of the notification
+        // burst the settle window exists to coalesce — it is the consequence of
+        // it — so the clock keeps running.
+        clock.advance(by: AudioRecoveryPolicy.settleSeconds - 0.1)
+        policy.notePlaybackDropped(now: clock.now, counters: Self.dead)
+        clock.advance(by: 0.1)
+
+        #expect(policy.tick(now: clock.now, counters: Self.dead) == [.attempt(.restart, attempt: 0)])
+    }
+
+    @Test("a drop during verification withdraws the counters that were about to be called recovery")
+    func dropDuringVerificationRebaselines() {
+        var policy = AudioRecoveryPolicy()
+        let clock = ManualClock()
+        policy.noteConfigChange(now: clock.now, counters: Self.dead)
+        clock.advance(by: AudioRecoveryPolicy.settleSeconds)
+        #expect(policy.tick(now: clock.now, counters: Self.dead) == [.attempt(.restart, attempt: 0)])
+
+        // The counters move — which, before this commit, was the whole of the
+        // verdict — but a sentence in flight was purged at the same moment, so
+        // the user heard nothing. The drop is the only evidence about SOUND;
+        // it wins, and the graph proves itself again from here.
+        clock.advance(by: 0.2)
+        let moved = Counters(input: 9, output: 9)
+        policy.notePlaybackDropped(now: clock.now, counters: moved)
+        #expect(policy.tick(now: clock.now, counters: moved).isEmpty, "the baseline moved with the drop")
+
+        // Still the SAME attempt: a drop is evidence, not a spent rung.
+        clock.advance(by: 0.1)
+        #expect(policy.tick(now: clock.now, counters: Counters(input: 12, output: 12))
+            == [.recovered(.restart, attempt: 0)])
+    }
+
+    @Test("a drop while cooling reopens the episode without buying a fresh ladder")
+    func dropDuringCoolingReopensTheEpisode() {
+        var policy = AudioRecoveryPolicy()
+        let clock = ManualClock()
+        policy.noteConfigChange(now: clock.now, counters: Self.dead)
+        clock.advance(by: AudioRecoveryPolicy.settleSeconds)
+        #expect(policy.tick(now: clock.now, counters: Self.dead) == [.attempt(.restart, attempt: 0)])
+        clock.advance(by: 0.2)
+        #expect(policy.tick(now: clock.now, counters: Counters(input: 3, output: 3))
+            == [.recovered(.restart, attempt: 0)])
+
+        // The verdict was wrong: the next sentence is silent. Reopen, on the
+        // SAME budget the episode already had — exactly what a configuration
+        // change during cooling does, so our own rebuild cannot buy a fresh
+        // ladder by provoking one. The rung believed to have worked is the one
+        // retried, and the ladder still ends after three.
+        clock.advance(by: 0.3)
+        policy.notePlaybackDropped(now: clock.now, counters: Counters(input: 4, output: 4))
+        clock.advance(by: AudioRecoveryPolicy.settleSeconds)
+        let alive = Counters(input: 4, output: 4)
+        #expect(policy.tick(now: clock.now, counters: alive) == [.attempt(.restart, attempt: 0)])
+
+        // And that retry is still judged by the counters: frozen ones escalate.
+        clock.advance(by: AudioRecoveryPolicy.verifySeconds)
+        #expect(policy.tick(now: clock.now, counters: alive) == [.attempt(.rebuild, attempt: 1)])
+    }
+
     @Test("an injected mic level never moves the render counters")
     func injectedLevelsAreNotRenders() {
         let backend = ScriptedAudioBackend()

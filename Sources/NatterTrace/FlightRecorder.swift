@@ -62,6 +62,13 @@ public final class FlightRecorder: Sendable {
             "audio RECOVERED by \(strategy) on attempt \(attempt) (rate=\(inputRate))"
         case .audioRecoveryFailed(let attempts):
             "audio recovery FAILED after \(attempts) attempts"
+        case .audioPlaybackDropped(let replay):
+            replay
+                ? "audio playback DROPPED again on replay (sentence lost)"
+                : "audio playback DROPPED (nothing rendered; replaying once)"
+        case .audioReplayDisabled(let afterDrops):
+            "audio replay DISABLED after \(afterDrops) sentences lost in a row"
+                + " (drop detection is suspect; reporting only from here)"
         }
     }
 }

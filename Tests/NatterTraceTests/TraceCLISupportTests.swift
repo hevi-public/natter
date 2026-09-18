@@ -104,6 +104,8 @@ struct EventKindNamesTests {
                 strategy: "restart", attempt: 1, error: "the device is gone"),
             .audioRecovered(strategy: "rebuild", attempt: 2, inputRate: 48_000),
             .audioRecoveryFailed(attempts: 3),
+            .audioPlaybackDropped(replay: false),
+            .audioReplayDisabled(afterDrops: 3),
         ]
         #expect(Set(samples.map(\.name)) == Set(EventKind.allKindNames))
     }
