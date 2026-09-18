@@ -158,9 +158,6 @@ jobs:
       # so `.enabled(if:)` skips the needsAudio / needsWindowServer /
       # needsClaudeAuth / needsFoundationModels tests with a reason.
       NATTER_CI: "1"
-      # Full-loop tests attach a JSONLFileSink here when set; uploaded on failure
-      # so a failing run is inspectable with `natter trace timeline` locally.
-      NATTER_TEST_TRACE_DIR: ${{ runner.temp }}/traces
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode 26 if present
@@ -183,6 +180,12 @@ jobs:
         # No tag filter flag exists on this toolchain (see header); skipping is
         # done by the tests' `.enabled(if:)` conditions reading NATTER_CI.
         # --xunit-output gives the artifact step something to upload.
+        # Full-loop tests attach a JSONLFileSink to NATTER_TEST_TRACE_DIR when
+        # set; uploaded on failure so a failing run is inspectable with
+        # `natter trace timeline` locally. Step-level env because the `runner`
+        # context is not available in a job's `env:` block (actionlint).
+        env:
+          NATTER_TEST_TRACE_DIR: ${{ runner.temp }}/traces
         run: |
           mkdir -p "$NATTER_TEST_TRACE_DIR"
           swift test --parallel --xunit-output .build/test-results.xml
