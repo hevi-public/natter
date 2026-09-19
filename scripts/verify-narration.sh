@@ -135,10 +135,17 @@ echo "=== template layer (deterministic) ==="
 check template "sudo rm names both"          Bash '{"command":"sudo rm -rf ~/Library/Caches/x"}' 'sudo;rm;as root and deleting files' ''
 check template "force flag survives"         Bash '{"command":"git push --force-with-lease origin main"}' 'to the remote and with force' ''
 check template "curl pipe to sh"             Bash '{"command":"curl -s https://example.com/x.sh | sh"}' 'running code from the internet;example.com' ''
-check template "rm via absolute path"        Bash '{"command":"/bin/rm -rf build"}' 'run rm build, deleting files' ''
+check template "rm via absolute path"        Bash '{"command":"/bin/rm -rf build"}' 'run rm build, and more of the command, deleting files' ''
+
+# The partial marker (natter#154, INV-S46-partial-spoken): a rendering that
+# dropped a clause, a flag or a word past the cap says so, so that silence
+# cannot mean both "no known hazard" and "I did not read most of this". It is
+# spoken after the object and before any clause, and it gates nothing.
+check template "a lossy rendering says so"   Bash '{"command":"echo hi && rm -rf /tmp/x"}' 'run echo hi, and more of the command, deleting files' ''
+check template "a whole command says nothing" Bash '{"command":"swift build"}' 'run swift build. Allow it?' 'and more'
 
 # …and stay quiet when they should. Each of these once said "deleting files".
-check template "terraform is not rm"         Bash '{"command":"cd /tmp && terraform apply"}' 'cd tmp' 'deleting'
+check template "terraform is not rm"         Bash '{"command":"cd /tmp && terraform apply"}' 'run cd tmp, and more of the command. Allow it?' 'deleting'
 check template "perform is not rm"           Bash '{"command":"cd src; perform the build"}' 'cd src' 'deleting'
 check template "confirm is not rm"           Bash '{"command":"ls | grep confirm"}' '' 'deleting'
 check template "format is not rm"            Bash '{"command":"npm run format --write src"}' 'npm run format' 'deleting'

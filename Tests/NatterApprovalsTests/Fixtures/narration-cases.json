@@ -1,5 +1,5 @@
 {
-  "_comment": "Every `check template …` row of scripts/verify-narration.sh, verbatim: label, tool, the tool's raw input object, and the substrings the lowercased announcement must contain (want) and must not (avoid). The script lowercases both sides; so do these rows. Change a row only together with the script. Since natter#154 (2026-09-19) the rows for a command that raises a clause demand the clause itself: nothing dedups one any more, so a missing clause is a bug in every case rather than in some of them.",
+  "_comment": "Every `check template …` row of scripts/verify-narration.sh, verbatim: label, tool, the tool's raw input object, and the substrings the lowercased announcement must contain (want) and must not (avoid). The script lowercases both sides; so do these rows. Change a row only together with the script. Since natter#154 (2026-09-19) the rows for a command that raises a clause demand the clause itself: nothing dedups one any more, so a missing clause is a bug in every case rather than in some of them. The same change added the partial marker ', and more of the command' (INV-S46-partial-spoken), which speaks whenever a Bash-shaped rendering dropped a clause, a flag or a word past the cap — so most Bash rows below carry it, and the two rows that pin it by name are 'a lossy rendering says so' and 'a whole command says nothing'.",
   "cases": [
     {"label": "sudo rm names both", "tool": "Bash",
      "input": {"command": "sudo rm -rf ~/Library/Caches/x"},
@@ -12,11 +12,18 @@
      "want": ["running code from the internet", "example.com"], "avoid": []},
     {"label": "rm via absolute path", "tool": "Bash",
      "input": {"command": "/bin/rm -rf build"},
-     "want": ["run rm build, deleting files"], "avoid": []},
+     "want": ["run rm build, and more of the command, deleting files"], "avoid": []},
+
+    {"label": "a lossy rendering says so", "tool": "Bash",
+     "input": {"command": "echo hi && rm -rf /tmp/x"},
+     "want": ["run echo hi, and more of the command, deleting files"], "avoid": []},
+    {"label": "a whole command says nothing", "tool": "Bash",
+     "input": {"command": "swift build"},
+     "want": ["run swift build. allow it?"], "avoid": ["and more"]},
 
     {"label": "terraform is not rm", "tool": "Bash",
      "input": {"command": "cd /tmp && terraform apply"},
-     "want": ["cd tmp"], "avoid": ["deleting"]},
+     "want": ["run cd tmp, and more of the command. allow it?"], "avoid": ["deleting"]},
     {"label": "perform is not rm", "tool": "Bash",
      "input": {"command": "cd src; perform the build"},
      "want": ["cd src"], "avoid": ["deleting"]},

@@ -18,6 +18,12 @@ import NatterProtocol
 // already conveyed, and `rm -rf build` therefore announced itself with no
 // warning at all. Every raised clause now speaks, always.
 //
+// The other half of that rule landed the same day: a command whose rendering
+// dropped something says so (`commandIsPartlySpoken`). #154 stopped a RAISED
+// clause being swallowed; the marker stops an UNRAISED one being mistaken for
+// an all-clear, which is the same rule seen from the other side — never let
+// silence imply safety.
+//
 // Still an `extension PermissionAsk` rather than a free-standing
 // `ApprovalPhrasing` type: `PermissionAsk` lives in NatterProtocol (PR 2.1),
 // every call site spells `ask.spokenAnnouncement`, and re-homing the methods
@@ -77,7 +83,17 @@ extension PermissionAsk {
         if phrase != nil, let anchor = spokenAnchor {
             body = "\(spokenLeadIn) \(anchor), \(spoken)"
         }
-        return "The agent wants to \(body)\(riskSuffix(spoken: body)). Allow it?"
+        // INV-S46-partial-spoken: see docs/invariants/INV-S46-partial-spoken.md
+        // The clauses are computed from `body` WITHOUT the marker, and the
+        // marker is inserted between them: a clause the marker could suppress
+        // is the thing #154 has just finished removing, and keeping the marker
+        // out of `riskSuffix`'s input makes "it cannot" structural rather than
+        // a property of the wording. The marker sits after the object and
+        // before the clauses because it qualifies what was just said, not the
+        // risk — "run echo hi, and more of the command, deleting files".
+        let clauses = riskSuffix(spoken: body)
+        let marker = commandIsPartlySpoken ? Self.partialMarker : ""
+        return "The agent wants to \(body)\(marker)\(clauses). Allow it?"
     }
 
     /// mcp__<server>__<tool>. Its name is already a human sentence, which is
@@ -147,6 +163,53 @@ extension PermissionAsk {
             return Self.host(rawArgument)
         default:
             return Self.speakableCommand(rawArgument)
+        }
+    }
+
+    /// Spoken after the object when what we said is not the whole command:
+    /// *"run ls, and more of the command."*
+    ///
+    /// Not a warning, and deliberately not a second danger table. "List every
+    /// dangerous thing" is unbounded and always one entry behind (the reason
+    /// the owner asked for this, 2026-09-19); "was this rendering lossy?" is
+    /// one bit, closed, and answerable from our own tokeniser.
+    ///
+    /// The wording matches `StructuredOperand`'s "and N more", which has
+    /// counted unspoken MCP fields since natter#136: the same idea already
+    /// ships on the other half of the announcement, and two spellings of it
+    /// would sound like two systems. A command has no useful N to count — a
+    /// dropped `--force-with-lease` and a dropped `&& rm -rf /` are one token
+    /// each — so this half says "more" and stops there.
+    static let partialMarker = ", and more of the command"
+
+    // INV-S46-partial-spoken: see docs/invariants/INV-S46-partial-spoken.md
+    /// True when `speakableCommand` left a word of the command unsaid, for the
+    /// tools whose argument IS a command.
+    ///
+    /// Why it exists: silence used to mean both "no known hazard" and "I did
+    /// not read most of this", and nothing in the sentence told the two apart.
+    ///
+    /// The marker is computed from the tokeniser's own bookkeeping — which
+    /// tokens IT dropped — and never from what the argument says, so no
+    /// attacker-supplied string can suppress it (a string CAN forge the words,
+    /// by naming them: `echo and more of the command`. That direction claims
+    /// less comprehension than we have, which is the safe one).
+    ///
+    /// Scope is narrower than `spokenObjectFallback`'s `default:` branch on
+    /// purpose. A query, a glob and a subagent prompt reach that branch too and
+    /// are prose ABOUT an action rather than the action — "more of the command"
+    /// would be false of a `Task` prompt, which is truncated at the word cap
+    /// almost every time. Write/Read/WebFetch and MCP are out for the same
+    /// reason from the other end: their renderings are not `speakableCommand`'s,
+    /// and MCP already counts its own omissions.
+    var commandIsPartlySpoken: Bool {
+        guard !isMCP, !rawArgument.isEmpty, !rawArgumentIsStructured else { return false }
+        switch toolName {
+        case "Read", "NotebookRead", "Write", "Edit", "NotebookEdit", "MultiEdit",
+             "WebFetch", "WebSearch", "Glob", "Grep", "Task", "Agent":
+            return false
+        default:
+            return Self.speakable(rawArgument).isPartial
         }
     }
 
@@ -387,30 +450,84 @@ extension PermissionAsk {
         return items.dropLast().joined(separator: ", ") + " and " + items[items.count - 1]
     }
 
+    /// What a voice can read of a shell command, and whether that is all of it.
+    struct SpeakableCommand: Sendable {
+        let spoken: String
+        /// True when a word of the command did not survive into `spoken` —
+        /// see `PermissionAsk.commandIsPartlySpoken`, the only reader.
+        let isPartial: Bool
+    }
+
     /// A shell command reduced to something a voice can read: the first
     /// clause only, flags dropped, paths collapsed to their last component.
     static func speakableCommand(_ raw: String, words limit: Int = 6) -> String {
-        let firstClause = raw
-            .components(separatedBy: CharacterSet(charactersIn: "|&;\n"))
-            .first ?? raw
-        let spoken = firstClause
-            .split(separator: " ")
-            .map(String.init)
+        speakable(raw, words: limit).spoken
+    }
+
+    /// The same reduction, carrying what it had to leave out.
+    ///
+    /// Three things count as leaving something out, and the boundary is the
+    /// judgement in this function (decided with the owner 2026-09-19,
+    /// natter#154):
+    ///
+    ///   * **A second or later clause.** `echo hi && rm -rf /tmp/x` speaks as
+    ///     "echo hi", and the half that deletes is the half that was cut.
+    ///   * **A flag or a redirection.** Counted even though `ls -la` therefore
+    ///     marks: the trigger was measured to fire on 19 of 25 representative
+    ///     commands and chosen anyway, on the same posture as #154 — guards up
+    ///     first, lowered later on evidence, because the cost of a missing
+    ///     marker is a `--no-preserve-root` nobody heard.
+    ///   * **Truncation past the word cap.**
+    ///
+    /// Two things deliberately do NOT count:
+    ///
+    ///   * **Punctuation-only tokens**, and a later clause that is only
+    ///     punctuation. A `{` or a stray `)` carries no meaning to lose, and a
+    ///     brace group already marks on the clause rule; `ls;` has an empty
+    ///     second clause and nothing was dropped from it.
+    ///   * **Basename collapse.** `/etc/passwd` → "passwd" is a uniform
+    ///     rendering choice and the file is still named. Marking it would fire
+    ///     on essentially every file-touching command, and a marker that is
+    ///     almost always on says nothing at all.
+    static func speakable(_ raw: String, words limit: Int = 6) -> SpeakableCommand {
+        let clauses = raw.components(separatedBy: CharacterSet(charactersIn: "|&;\n"))
+        let firstClause = clauses.first ?? raw
+        let hasWord: (String) -> Bool = { $0.contains(where: { $0.isLetter || $0.isNumber }) }
+        let laterClauseDropped = clauses.dropFirst().contains(where: hasWord)
+        var flagDropped = false
+        var words: [String] = []
+        for token in firstClause.split(separator: " ").map(String.init) {
             // Flags and redirections are noise read aloud — "swift build 2>"
             // is worse than "swift build". The risk markers, not this, are
-            // what keep a meaningful flag like --force in the sentence.
-            .filter { !$0.hasPrefix("-") && !$0.contains(">") && !$0.contains("<") }
+            // what keep a meaningful flag like --force in the sentence; the
+            // partial marker is what says one was there at all.
+            guard !token.hasPrefix("-"), !token.contains(">"), !token.contains("<") else {
+                flagDropped = true
+                continue
+            }
             // Bare shell punctuation — the "{" of a brace group, a stray ")".
             // Nothing here is a word, and each one is read out as one.
-            .filter { $0.contains(where: { $0.isLetter || $0.isNumber }) }
-            .map { token -> String in
-                token.contains("/") ? basename(token) : token
-            }
-            .filter { !$0.isEmpty }
+            guard hasWord(token) else { continue }
+            let word = token.contains("/") ? basename(token) : token
+            if !word.isEmpty { words.append(word) }
+        }
+        let spoken = words
             .prefix(limit)
             .joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: " \"'`"))
-        return spoken.isEmpty ? truncate(raw, limit: 60) : spoken
+        guard !spoken.isEmpty else {
+            // Nothing survived — a command that is all flags or all
+            // punctuation. The raw text is read instead, so the only thing
+            // unsaid is whatever `truncate` cut off the end.
+            let whole = truncate(raw, limit: 60)
+            let flat = raw
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return SpeakableCommand(spoken: whole, isPartial: whole != flat)
+        }
+        return SpeakableCommand(
+            spoken: spoken,
+            isPartial: laterClauseDropped || flagDropped || words.count > limit)
     }
 
     /// Last path component, quotes and trailing slashes stripped. "" in, "" out.
