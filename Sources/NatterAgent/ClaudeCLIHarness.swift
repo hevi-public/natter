@@ -332,7 +332,7 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
                   let toolName = request["tool_name"] as? String
             else { break }
             let input = request["input"] as? [String: Any] ?? [:]
-            let argument = ClaudePermissionRequest.rawArgument(input: input)
+            let argument = ClaudePermissionRequest.rawArgument(input: input, toolName: toolName)
             return .permissionAsk(PermissionAsk(
                 requestID: requestID,
                 toolName: toolName,

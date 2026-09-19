@@ -44,7 +44,7 @@ struct NarrationCase: Sendable, CustomTestStringConvertible {
 func makeAsk(tool: String, inputJSON: String) throws -> PermissionAsk {
     let input = try #require(
         try JSONSerialization.jsonObject(with: Data(inputJSON.utf8)) as? [String: Any])
-    let argument = ClaudePermissionRequest.rawArgument(input: input)
+    let argument = ClaudePermissionRequest.rawArgument(input: input, toolName: tool)
     return PermissionAsk(
         requestID: "preview",
         toolName: tool,

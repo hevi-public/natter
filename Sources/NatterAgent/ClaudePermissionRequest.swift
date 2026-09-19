@@ -1,4 +1,5 @@
 import Foundation
+import NatterProtocol
 
 /// The two reads of a `can_use_tool` request's raw `input` object: which value
 /// the ask is *about*, and the one-line summary shown in the UI.
@@ -18,10 +19,24 @@ public enum ClaudePermissionRequest {
     /// `pattern` and `query` come BEFORE `path` here, unlike `summarize`'s
     /// order: what a Grep is looking FOR is the interesting half, and "search
     /// your files for Sources" names the haystack instead of the needle.
-    public static func rawArgument(input: [String: Any]) -> (text: String, isStructured: Bool) {
-        for key in ["command", "url", "pattern", "query", "file_path", "path", "prompt"] {
-            if let value = input[key] as? String, !value.isEmpty {
-                return (value, false)
+    ///
+    /// The key scan is skipped for an MCP tool, whose whole object always
+    /// comes back structured. Claude Code picks the keys of its own tools;
+    /// an MCP server picks its own, so a `query` there is whatever that
+    /// server means by the word, and matching one key threw the other
+    /// fifteen away — `search_issues {"query": …, "owner": …}` reached the
+    /// phrasing layer as a bare string and could never name what it acts on
+    /// (natter#136, established 2026-09-19 against a captured `can_use_tool`
+    /// request). Naming the operand of an MCP call is
+    /// `NatterApprovals.StructuredOperand`'s job, and it needs the object.
+    public static func rawArgument(
+        input: [String: Any], toolName: String
+    ) -> (text: String, isStructured: Bool) {
+        if PermissionAsk.mcpParts(of: toolName) == nil {
+            for key in ["command", "url", "pattern", "query", "file_path", "path", "prompt"] {
+                if let value = input[key] as? String, !value.isEmpty {
+                    return (value, false)
+                }
             }
         }
         guard !input.isEmpty else { return ("", false) }

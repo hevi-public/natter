@@ -79,15 +79,9 @@ extension PermissionAsk {
     /// why the narrator leaves these alone.
     public var isMCP: Bool { Self.mcpParts(of: toolName) != nil }
 
-    /// ("github", "get me") for "mcp__github__get_me", nil otherwise.
-    ///
-    /// The single place the MCP name shape is asserted — it was spelled out
-    /// in four, which is three chances for them to drift apart.
-    static func mcpParts(of toolName: String) -> (server: String, tool: String)? {
-        let parts = toolName.components(separatedBy: "__")
-        guard parts.count >= 3, parts[0] == "mcp" else { return nil }
-        return (parts[1], parts[2...].joined(separator: " "))
-    }
+    // `mcpParts(of:)` is `PermissionAsk`'s own, in NatterProtocol since
+    // 2026-09-19 (natter#136): NatterAgent must ask the same question when it
+    // reads the argument object, and it may not import this module.
 
     /// The verb, fixed here and never by the narrator. Unknown tools keep the
     /// old "use <name>" shape, which is the honest thing to say when we know

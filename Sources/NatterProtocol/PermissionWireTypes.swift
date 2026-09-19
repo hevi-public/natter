@@ -103,4 +103,19 @@ public struct PermissionAsk: Identifiable, Sendable, Equatable, Codable {
         self.rawArgumentIsStructured = rawArgumentIsStructured
         self.askedAt = askedAt
     }
+
+    /// ("github", "get me") for "mcp__github__get_me", nil otherwise.
+    ///
+    /// The single place the MCP name shape is asserted — it was spelled out
+    /// in four, which is three chances for them to drift apart. It sits here
+    /// rather than beside the phrasing (NatterApprovals, until 2026-09-19)
+    /// because NatterAgent's reading of the `can_use_tool` payload now has to
+    /// ask the same question — an MCP tool's arguments are named by its
+    /// server, so the adapter must not scan them for keys it recognises
+    /// (natter#136) — and a server module may not import a sibling.
+    public static func mcpParts(of toolName: String) -> (server: String, tool: String)? {
+        let parts = toolName.components(separatedBy: "__")
+        guard parts.count >= 3, parts[0] == "mcp" else { return nil }
+        return (parts[1], parts[2...].joined(separator: " "))
+    }
 }

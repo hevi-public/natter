@@ -28,7 +28,7 @@ extension ApprovalNarrationPreview {
         guard let input = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw CLIError("input must be a JSON object, e.g. '{\"command\":\"ls\"}'")
         }
-        let argument = ClaudePermissionRequest.rawArgument(input: input)
+        let argument = ClaudePermissionRequest.rawArgument(input: input, toolName: toolName)
         let ask = PermissionAsk(
             requestID: "preview",
             toolName: toolName,
