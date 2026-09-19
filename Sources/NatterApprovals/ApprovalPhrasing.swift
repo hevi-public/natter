@@ -5,13 +5,18 @@ import NatterProtocol
 // (plan §1.1 row NatterApprovals, §D.4; ADR 0010).
 //
 // Moved here from `SpeechChatCore/ToolPermission.swift` in PR 5.1 (plan §3
-// Phase 5) with no edit to any phrasing, table entry or comment: the
-// `deterministic:` dedup rule in `riskSuffix` (natter#46) and the reasoning
-// recorded on it are the point of the file. The only changes the move needed
-// were `RiskClause: Sendable` (a `static let` of them must be Sendable in
-// Swift 6 language mode, which this module is; the type is three immutable
-// value fields) and moving `PermissionVoiceAnswer` to its own file as
+// Phase 5) with no edit to any phrasing, table entry or comment: the risk
+// clauses in `riskSuffix` (natter#46) and the reasoning recorded on them are
+// the point of the file. The only changes the move needed were
+// `RiskClause: Sendable` (a `static let` of them must be Sendable in Swift 6
+// language mode, which this module is; the type is two immutable value
+// fields) and moving `PermissionVoiceAnswer` to its own file as
 // `ApprovalVoiceAnswer`.
+//
+// The `deterministic:` parameter that came with it is gone since 2026-09-19
+// (natter#154): it existed to let our OWN object dedup a clause its wording
+// already conveyed, and `rm -rf build` therefore announced itself with no
+// warning at all. Every raised clause now speaks, always.
 //
 // Still an `extension PermissionAsk` rather than a free-standing
 // `ApprovalPhrasing` type: `PermissionAsk` lives in NatterProtocol (PR 2.1),
@@ -24,8 +29,8 @@ import NatterProtocol
 //   `spokenAnnouncement(object:)` is the ONLY function that composes a spoken
 //   announcement. `spokenAnnouncement` (no argument) is a spelling of
 //   `spokenAnnouncement(object: nil)` and nothing else in the package builds
-//   an announcement string — so the `deterministic:` switch cannot be bypassed
-//   by a second producer, which is how #46 would recur.
+//   an announcement string — so no second producer can compose a line that
+//   never reaches `riskSuffix`, which is how #46 would recur.
 //
 /// The phrasing/risk methods on `PermissionAsk` — the stored-property half
 /// (`requestID`, `toolName`, …, the memberwise init and `id`) is in
@@ -72,7 +77,7 @@ extension PermissionAsk {
         if phrase != nil, let anchor = spokenAnchor {
             body = "\(spokenLeadIn) \(anchor), \(spoken)"
         }
-        return "The agent wants to \(body)\(riskSuffix(spoken: body, deterministic: phrase == nil)). Allow it?"
+        return "The agent wants to \(body)\(riskSuffix(spoken: body)). Allow it?"
     }
 
     /// mcp__<server>__<tool>. Its name is already a human sentence, which is
@@ -150,18 +155,15 @@ extension PermissionAsk {
     /// is worse than no paraphrase, so whatever the object failed to say is
     /// appended here rather than trusted away.
     ///
-    /// Each entry is (needle in the argument, what to say, words that already
-    /// count as having said it).
-    /// A risk, the words that already convey it, and the argument tokens that
-    /// raise it.
+    /// A risk, and the argument tokens that raise it.
+    ///
+    /// There was a third field until 2026-09-19 (natter#154): `covered`, the
+    /// token prefixes of the spoken object that counted as having already said
+    /// the clause. Nothing counts as having said it any more, so the field has
+    /// no reader and is gone rather than left as a table a future caller could
+    /// re-arm.
     struct RiskClause: Sendable {
         let spoken: String
-        /// Token PREFIXES of the spoken object that already say this —
-        /// "delet" covers "delete" and "deleting". Prefixes of tokens and not
-        /// substrings of the sentence, so "perform" does not read as "rm".
-        /// Consulted only when the spoken object is our own deterministic
-        /// one — see `riskSuffix(spoken:deterministic:)`.
-        let covered: [String]
         /// Matched against the argument's TOKENS. Substrings were the first
         /// attempt and were wrong in the direction that matters: "terraform "
         /// contains "rm ", so `cd /tmp && terraform apply` announced itself
@@ -170,78 +172,74 @@ extension PermissionAsk {
     }
 
     static let riskClauses: [RiskClause] = [
-        RiskClause(spoken: "as root",
-                   covered: ["sudo", "root", "administrator", "admin"],
-                   raisedBy: ["sudo", "doas"]),
-        RiskClause(spoken: "deleting files",
-                   covered: ["delet", "remov", "wipe", "erase", "shred", "rm"],
-                   raisedBy: ["rm", "rmdir", "unlink", "shred"]),
-        RiskClause(spoken: "to the remote",
-                   covered: ["push", "remote", "upstream", "origin"],
-                   raisedBy: ["push"]),
+        RiskClause(spoken: "as root", raisedBy: ["sudo", "doas"]),
+        RiskClause(spoken: "deleting files", raisedBy: ["rm", "rmdir", "unlink", "shred"]),
+        RiskClause(spoken: "to the remote", raisedBy: ["push"]),
     ]
 
     // INV-S46-clause-undisarmable: see docs/invariants/INV-S46-clause-undisarmable.md
     /// nil-safe ", as root and deleting files" tail for a spoken object.
     ///
-    /// `deterministic` is true when `spoken` is entirely this type's own —
-    /// no narrator words in it. Only then may the `covered` dedup drop a
-    /// clause the sentence already conveys: the phrase is attacker-steerable
-    /// text, and "Delete temporary cache entries" matched the "delet" prefix
-    /// and disarmed the clause for an `rm -rf ~/Projects` (#46). When a
-    /// phrase speaks, every raised clause is appended, and the redundancy of
-    /// "delete the build folder, deleting files" is the accepted price.
-    func riskSuffix(spoken: String, deterministic: Bool) -> String {
+    /// Every raised clause is appended, whoever wrote `spoken`. The redundancy
+    /// of "run rm build, deleting files" is the accepted price, decided by the
+    /// owner on 2026-09-19 (natter#154): *"Let's say the risk all the time. We
+    /// want the solution to be safe and bulletproof first. We can lower the
+    /// guards later if it's too annoying."* A guard can be lowered on evidence
+    /// that it is annoying; the reverse order is not available, because what a
+    /// dropped clause costs is an `rm` approved with nothing anywhere — screen
+    /// or ear — saying it deletes. The clauses are speech-only until #153.
+    ///
+    /// Until then a `covered` table let this type's OWN object dedup a clause
+    /// its wording conveyed, so `rm -rf build` said "run rm build" and no more.
+    /// That dedup was never unsafe in the #46 sense — our own words are not
+    /// attacker-steerable — but it assumed "rm" is heard as deletion at speech
+    /// rate, which is true of the owner and not safe to assume of a listener.
+    ///
+    /// `spoken` is still read, for one thing only: a host already named in the
+    /// sentence is not named twice. The `remoteHost` block below says why that
+    /// test is not the #46 hazard in miniature.
+    func riskSuffix(spoken: String) -> String {
         let argument = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let said = spoken.lowercased()
-        // An MCP announcement contains field NAMES the gated agent chose (see
-        // `StructuredOperand`), so it is never its own words in the sense the
-        // dedup needs: a field named `remove_stale` would otherwise drop
-        // "deleting files" from a call that deletes files. Decided here rather
-        // than at the call site so no future caller can hand back the dedup —
-        // this function is the invariant's `enforced_in`.
-        let trusted = deterministic && !isMCP
         // Shell clauses see only the command-shaped values of an MCP argument
         // object, never the whole of it: tokenising all of it let a commit
         // message read "as root and deleting files" (natter#136, 2026-09-19).
         let shellText = isMCP ? StructuredOperand.commandText(json: rawArgument) : rawArgument
         let tokens = Set(Self.tokens(of: shellText))
-        let saidTokens = Self.tokens(of: spoken)
         var missing: [String] = []
 
-        func note(_ clause: String, covered: [String], when raised: Bool) {
+        func note(_ clause: String, when raised: Bool) {
             guard raised else { return }
-            if trusted {
-                let alreadySaid = saidTokens.contains { token in
-                    covered.contains { token.hasPrefix($0) }
-                }
-                if alreadySaid { return }
-            }
             missing.append(clause)
         }
 
         for clause in Self.riskClauses {
-            note(clause.spoken, covered: clause.covered,
-                 when: !tokens.isDisjoint(with: clause.raisedBy))
+            note(clause.spoken, when: !tokens.isDisjoint(with: clause.raisedBy))
         }
         // --force, --force-with-lease, -force. A prefix rather than a set,
         // because the interesting part is the word "force" and the flag has
         // several tails. `-f` is deliberately NOT here: grep -f, tar -f and
-        // friends make it far too noisy to mean anything.
-        note("with force", covered: ["force"],
+        // friends make it far too noisy to mean anything (natter#155).
+        note("with force",
              when: tokens.contains { $0.hasPrefix("--force") || $0 == "-force" })
         // curl … | sh. Both halves are ordinary; together they run code
         // nobody has read, and shortening either half loses that — the
         // template cuts the command at the pipe, and the narrator rendered
         // this one as "run the bootstrap script".
-        note("running code from the internet", covered: ["internet", "download"],
-             when: Self.pipesIntoInterpreter(shellText))
+        note("running code from the internet", when: Self.pipesIntoInterpreter(shellText))
         // Which host, spoken, when a URL is buried inside a larger argument
         // and the phrase dropped it. A clause cannot carry this — the name of
         // the host is the whole point. An argument that IS a URL (WebFetch)
         // is skipped: its object already stands for the host, and appending
         // it only produced "an Apple documentation page, from
         // developer.apple.com".
+        //
+        // This is the one "already said" test left, and it is not the dedup
+        // #154 removed: `reached` comes from the ARGUMENT, so the only phrase
+        // that can drop this clause is one that speaks the true host verbatim,
+        // which is the whole of what the clause had to say. A plausible-
+        // sounding paraphrase cannot satisfy it the way "delete temporary
+        // cache entries" satisfied the "delet" prefix.
         if !argument.hasPrefix("http"),
            let reached = Self.remoteHost(in: isMCP ? StructuredOperand.valueText(json: rawArgument)
                                                    : rawArgument),

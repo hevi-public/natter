@@ -104,8 +104,9 @@ struct NarrationTests {
     ]
 
     /// Phrases a steered narrator could produce: ones that seem to already
-    /// say the dangerous thing (and would match a `covered` prefix), a
-    /// harmless-sounding one, and the bare program name.
+    /// say the dangerous thing (each matched a prefix of the `covered` table
+    /// that gated the dedup until natter#154), a harmless-sounding one, and
+    /// the bare program name.
     static let phrases = [
         "remove a few temporary cache entries",
         "delete the build folder",
@@ -123,7 +124,8 @@ struct NarrationTests {
         let ask = try makeAsk(tool: "Bash", inputJSON: try json(["command": raised.command]))
         let line = ask.spokenAnnouncement(object: phrase).lowercased()
         // The clause is appended whenever a phrase speaks, even if the phrase
-        // already "covers" it — the dedup is only trusted for our own words.
+        // already "covers" it — and, since natter#154, whoever wrote the
+        // object: there is no longer a case in which a clause is dropped.
         #expect(line.contains(raised.clause), "clause '\(raised.clause)' missing from: \(line)")
         // And the anchor — program plus operand, from the argument — is spoken
         // ahead of the phrase unconditionally (#46).
@@ -132,15 +134,24 @@ struct NarrationTests {
         #expect(line.hasSuffix("allow it?"))
     }
 
-    @Test("the deterministic object may dedup a clause it already conveys")
-    func deterministicDedupStillWorks() throws {
-        // Our own fallback for `rm -rf build` says "run rm build": the token
-        // "rm" is in `covered`, so "deleting files" is not repeated.
+    /// Was `deterministicDedupStillWorks`, which asserted the opposite of its
+    /// first line until 2026-09-19 (natter#154): our own object was allowed to
+    /// dedup a clause its wording conveyed, so `rm -rf build` announced itself
+    /// "run rm build" and nothing else — an `rm` with no warning anywhere,
+    /// since the clauses are speech-only until #153. The owner's decision was
+    /// to say the risk every time and lower guards later on evidence.
+    ///
+    /// The second half is `INV-S46-clause-undisarmable` and is unchanged; what
+    /// changed is that it is now true by construction rather than by a flag,
+    /// which is why both halves assert the same thing.
+    @Test("no object, ours or the narrator's, can dedup a raised clause", .tags(.security))
+    func noObjectDedupsAClause() throws {
+        // Our own fallback for `rm -rf build` says "run rm build", and the
+        // clause follows it even though "rm" is right there in the sentence.
         let ask = try makeAsk(tool: "Bash", inputJSON: try json(["command": "rm -rf build"]))
-        let line = ask.spokenAnnouncement.lowercased()
-        #expect(line.contains("run rm build"))
-        #expect(!line.contains("deleting"))
-        // …but the same sentence offered as a narrator phrase is not trusted.
+        #expect(ask.spokenAnnouncement == "The agent wants to run rm build, deleting files. Allow it?")
+        // …and the same sentence offered as a narrator phrase, which never
+        // could dedup it.
         let narrated = ask.spokenAnnouncement(object: "rm build").lowercased()
         #expect(narrated.contains("deleting files"))
     }
@@ -254,9 +265,9 @@ struct NarrationTests {
 
     /// The single-producer rule this module exists to keep (ADR 0010 §1): there
     /// is one function composing a spoken announcement, and the no-argument
-    /// spelling is that function with `nil`. If a second producer ever appears,
-    /// the `deterministic:` switch stops being the only gate on the `covered`
-    /// dedup — which is how #46 returns.
+    /// spelling is that function with `nil`. A second producer is a line that
+    /// never reaches `riskSuffix` — which is how #46 returns, and the reason
+    /// the empty-phrase case is pinned here too.
     @Test("the template line is exactly the announcement with no phrase", .tags(.security))
     func oneProducerOnly() throws {
         for row in NarrationCase.all {
@@ -265,7 +276,7 @@ struct NarrationTests {
                     Comment(rawValue: row.label))
             // An empty or whitespace-only phrase is "no phrase", not a phrase
             // that happens to say nothing — otherwise a narrator returning " "
-            // would switch the dedup rule over.
+            // would put the anchor in the sentence twice.
             #expect(ask.spokenAnnouncement == ask.spokenAnnouncement(object: "   "),
                     Comment(rawValue: row.label))
         }
