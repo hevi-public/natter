@@ -138,7 +138,7 @@ Type-level first, then runtime:
 Runtime properties (names are the `@Test` display names):
 
 1. "a narrator phrase can never disarm a raised clause" — corpus of clause-raising commands × corpus of disarming phrases (including ones containing the `covered` words). Example in §1.9.
-2. "the anchor is spoken whenever a phrase is spoken" — for every non-MCP, non-structured tool input, `spokenAnnouncement(object: anyPhrase)` contains `spokenAnchor`.
+2. "the anchor is spoken whenever a phrase is spoken" — for every non-MCP, non-structured tool input, `spokenAnnouncement(object: anyPhrase)` contains `spokenAnchor`. *(Corrected 2026-09-19, natter#136: an MCP ask has an anchor now — the values its argument object carries — so the test's guard is "wherever an ask HAS an anchor", and MCP rows are inside it rather than skipped. See `INV-S46-anchor-unconditional`.)*
 3. "no path, flag, or redirection is ever spoken" — over all fixture inputs, announcement contains no `/`, no ` -`, no `>`/`|`/`{`.
 4. "time alone never answers an ask" (#81) — park an ask, advance `ManualClock` past `2 × holdWindow` with only ticks; assert still parked, `harness.responses.isEmpty`, hold cues stop at the window with `last: true`.
 5. "a fragment of our own announcement can never be an answer" — every k-word window of the announcement text fed back as a FINAL within the echo window → no decision; note that `"allow it"` is both an affirmative and an announcement fragment, which is why this test exists.

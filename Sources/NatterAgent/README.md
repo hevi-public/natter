@@ -1,6 +1,6 @@
 # NatterAgent
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-19, commit 43de4fa, by Claude (natter#136)
 
 ## Purpose
 
@@ -10,7 +10,9 @@ argv construction, the process lifecycle, `parse(line:into:)` as a pure static
 function over one stream-json line), `HarnessEvent`/`HarnessKind`/
 `HarnessCapabilities`/`HarnessLaunchSpec`, `LineSplitter` (buffering partial
 lines off a pipe), `ClaudePermissionRequest` (the `can_use_tool` payload the
-harness reports), `ChatTitler` (asking the model for a short conversation
+harness reports — since natter#136 `rawArgument(input:toolName:)` skips its
+key scan for an `mcp__*` tool and hands the whole argument object over, because
+an MCP server names its own keys and matching one threw the rest away), `ChatTitler` (asking the model for a short conversation
 title) and `ClaudeOneShot`/`OneShotModel` (single-turn, non-streaming calls —
 `natter narrate`'s on-device-narrator fallback path). This is the module that
 owns the one `restrictionArguments`-style security surface tested outside the
