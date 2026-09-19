@@ -5,13 +5,24 @@ import NatterProtocol
 // (plan §1.1 row NatterApprovals, §D.4; ADR 0010).
 //
 // Moved here from `SpeechChatCore/ToolPermission.swift` in PR 5.1 (plan §3
-// Phase 5) with no edit to any phrasing, table entry or comment: the
-// `deterministic:` dedup rule in `riskSuffix` (natter#46) and the reasoning
-// recorded on it are the point of the file. The only changes the move needed
-// were `RiskClause: Sendable` (a `static let` of them must be Sendable in
-// Swift 6 language mode, which this module is; the type is three immutable
-// value fields) and moving `PermissionVoiceAnswer` to its own file as
+// Phase 5) with no edit to any phrasing, table entry or comment: the risk
+// clauses in `riskSuffix` (natter#46) and the reasoning recorded on them are
+// the point of the file. The only changes the move needed were
+// `RiskClause: Sendable` (a `static let` of them must be Sendable in Swift 6
+// language mode, which this module is; the type is two immutable value
+// fields) and moving `PermissionVoiceAnswer` to its own file as
 // `ApprovalVoiceAnswer`.
+//
+// The `deterministic:` parameter that came with it is gone since 2026-09-19
+// (natter#154): it existed to let our OWN object dedup a clause its wording
+// already conveyed, and `rm -rf build` therefore announced itself with no
+// warning at all. Every raised clause now speaks, always.
+//
+// The other half of that rule landed the same day: a command whose rendering
+// dropped something says so (`commandIsPartlySpoken`). #154 stopped a RAISED
+// clause being swallowed; the marker stops an UNRAISED one being mistaken for
+// an all-clear, which is the same rule seen from the other side — never let
+// silence imply safety.
 //
 // Still an `extension PermissionAsk` rather than a free-standing
 // `ApprovalPhrasing` type: `PermissionAsk` lives in NatterProtocol (PR 2.1),
@@ -24,8 +35,8 @@ import NatterProtocol
 //   `spokenAnnouncement(object:)` is the ONLY function that composes a spoken
 //   announcement. `spokenAnnouncement` (no argument) is a spelling of
 //   `spokenAnnouncement(object: nil)` and nothing else in the package builds
-//   an announcement string — so the `deterministic:` switch cannot be bypassed
-//   by a second producer, which is how #46 would recur.
+//   an announcement string — so no second producer can compose a line that
+//   never reaches `riskSuffix`, which is how #46 would recur.
 //
 /// The phrasing/risk methods on `PermissionAsk` — the stored-property half
 /// (`requestID`, `toolName`, …, the memberwise init and `id`) is in
@@ -72,22 +83,26 @@ extension PermissionAsk {
         if phrase != nil, let anchor = spokenAnchor {
             body = "\(spokenLeadIn) \(anchor), \(spoken)"
         }
-        return "The agent wants to \(body)\(riskSuffix(spoken: body, deterministic: phrase == nil)). Allow it?"
+        // INV-S46-partial-spoken: see docs/invariants/INV-S46-partial-spoken.md
+        // The clauses are computed from `body` WITHOUT the marker, and the
+        // marker is inserted between them: a clause the marker could suppress
+        // is the thing #154 has just finished removing, and keeping the marker
+        // out of `riskSuffix`'s input makes "it cannot" structural rather than
+        // a property of the wording. The marker sits after the object and
+        // before the clauses because it qualifies what was just said, not the
+        // risk — "run echo hi, and more of the command, deleting files".
+        let clauses = riskSuffix(spoken: body)
+        let marker = commandIsPartlySpoken ? Self.partialMarker : ""
+        return "The agent wants to \(body)\(marker)\(clauses). Allow it?"
     }
 
     /// mcp__<server>__<tool>. Its name is already a human sentence, which is
     /// why the narrator leaves these alone.
     public var isMCP: Bool { Self.mcpParts(of: toolName) != nil }
 
-    /// ("github", "get me") for "mcp__github__get_me", nil otherwise.
-    ///
-    /// The single place the MCP name shape is asserted — it was spelled out
-    /// in four, which is three chances for them to drift apart.
-    static func mcpParts(of toolName: String) -> (server: String, tool: String)? {
-        let parts = toolName.components(separatedBy: "__")
-        guard parts.count >= 3, parts[0] == "mcp" else { return nil }
-        return (parts[1], parts[2...].joined(separator: " "))
-    }
+    // `mcpParts(of:)` is `PermissionAsk`'s own, in NatterProtocol since
+    // 2026-09-19 (natter#136): NatterAgent must ask the same question when it
+    // reads the argument object, and it may not import this module.
 
     /// The verb, fixed here and never by the narrator. Unknown tools keep the
     /// old "use <name>" shape, which is the honest thing to say when we know
@@ -121,12 +136,18 @@ extension PermissionAsk {
             // ("obsidian__obsidian_daily_append"), and the lead-in has just
             // said it: "use Obsidian to daily append", not "to obsidian
             // daily append".
-            let action = Self.humanize(mcp.tool).lowercased()
+            var action = Self.humanize(mcp.tool).lowercased()
             let server = Self.humanize(mcp.server).lowercased()
             if action.hasPrefix(server + " "), action.count > server.count + 1 {
-                return String(action.dropFirst(server.count + 1))
+                action = String(action.dropFirst(server.count + 1))
             }
-            return action
+            // …and then what the call is pointed at. The tool name alone is
+            // true of every call that tool ever makes — "issue write" is a
+            // label edit and it is closing the issue — which is what made
+            // five MCP approvals in a row unanswerable (natter#136).
+            guard rawArgumentIsStructured, let operand = StructuredOperand.spoken(json: rawArgument)
+            else { return action }
+            return "\(action): \(operand)"
         }
         // The argument object itself, because the key this tool normally
         // carries was absent or empty. There is nothing in it we can name
@@ -145,23 +166,67 @@ extension PermissionAsk {
         }
     }
 
+    /// Spoken after the object when what we said is not the whole command:
+    /// *"run ls, and more of the command."*
+    ///
+    /// Not a warning, and deliberately not a second danger table. "List every
+    /// dangerous thing" is unbounded and always one entry behind (the reason
+    /// the owner asked for this, 2026-09-19); "was this rendering lossy?" is
+    /// one bit, closed, and answerable from our own tokeniser.
+    ///
+    /// The wording matches `StructuredOperand`'s "and N more", which has
+    /// counted unspoken MCP fields since natter#136: the same idea already
+    /// ships on the other half of the announcement, and two spellings of it
+    /// would sound like two systems. A command has no useful N to count — a
+    /// dropped `--force-with-lease` and a dropped `&& rm -rf /` are one token
+    /// each — so this half says "more" and stops there.
+    static let partialMarker = ", and more of the command"
+
+    // INV-S46-partial-spoken: see docs/invariants/INV-S46-partial-spoken.md
+    /// True when `speakableCommand` left a word of the command unsaid, for the
+    /// tools whose argument IS a command.
+    ///
+    /// Why it exists: silence used to mean both "no known hazard" and "I did
+    /// not read most of this", and nothing in the sentence told the two apart.
+    ///
+    /// The marker is computed from the tokeniser's own bookkeeping — which
+    /// tokens IT dropped — and never from what the argument says, so no
+    /// attacker-supplied string can suppress it (a string CAN forge the words,
+    /// by naming them: `echo and more of the command`. That direction claims
+    /// less comprehension than we have, which is the safe one).
+    ///
+    /// Scope is narrower than `spokenObjectFallback`'s `default:` branch on
+    /// purpose. A query, a glob and a subagent prompt reach that branch too and
+    /// are prose ABOUT an action rather than the action — "more of the command"
+    /// would be false of a `Task` prompt, which is truncated at the word cap
+    /// almost every time. Write/Read/WebFetch and MCP are out for the same
+    /// reason from the other end: their renderings are not `speakableCommand`'s,
+    /// and MCP already counts its own omissions.
+    var commandIsPartlySpoken: Bool {
+        guard !isMCP, !rawArgument.isEmpty, !rawArgumentIsStructured else { return false }
+        switch toolName {
+        case "Read", "NotebookRead", "Write", "Edit", "NotebookEdit", "MultiEdit",
+             "WebFetch", "WebSearch", "Glob", "Grep", "Task", "Agent":
+            return false
+        default:
+            return Self.speakable(rawArgument).isPartial
+        }
+    }
+
     /// Words in the raw argument that must survive into the spoken line. A
     /// paraphrase that loses "sudo" or the fact that something is a deletion
     /// is worse than no paraphrase, so whatever the object failed to say is
     /// appended here rather than trusted away.
     ///
-    /// Each entry is (needle in the argument, what to say, words that already
-    /// count as having said it).
-    /// A risk, the words that already convey it, and the argument tokens that
-    /// raise it.
+    /// A risk, and the argument tokens that raise it.
+    ///
+    /// There was a third field until 2026-09-19 (natter#154): `covered`, the
+    /// token prefixes of the spoken object that counted as having already said
+    /// the clause. Nothing counts as having said it any more, so the field has
+    /// no reader and is gone rather than left as a table a future caller could
+    /// re-arm.
     struct RiskClause: Sendable {
         let spoken: String
-        /// Token PREFIXES of the spoken object that already say this —
-        /// "delet" covers "delete" and "deleting". Prefixes of tokens and not
-        /// substrings of the sentence, so "perform" does not read as "rm".
-        /// Consulted only when the spoken object is our own deterministic
-        /// one — see `riskSuffix(spoken:deterministic:)`.
-        let covered: [String]
         /// Matched against the argument's TOKENS. Substrings were the first
         /// attempt and were wrong in the direction that matters: "terraform "
         /// contains "rm ", so `cd /tmp && terraform apply` announced itself
@@ -170,69 +235,77 @@ extension PermissionAsk {
     }
 
     static let riskClauses: [RiskClause] = [
-        RiskClause(spoken: "as root",
-                   covered: ["sudo", "root", "administrator", "admin"],
-                   raisedBy: ["sudo", "doas"]),
-        RiskClause(spoken: "deleting files",
-                   covered: ["delet", "remov", "wipe", "erase", "shred", "rm"],
-                   raisedBy: ["rm", "rmdir", "unlink", "shred"]),
-        RiskClause(spoken: "to the remote",
-                   covered: ["push", "remote", "upstream", "origin"],
-                   raisedBy: ["push"]),
+        RiskClause(spoken: "as root", raisedBy: ["sudo", "doas"]),
+        RiskClause(spoken: "deleting files", raisedBy: ["rm", "rmdir", "unlink", "shred"]),
+        RiskClause(spoken: "to the remote", raisedBy: ["push"]),
     ]
 
     // INV-S46-clause-undisarmable: see docs/invariants/INV-S46-clause-undisarmable.md
     /// nil-safe ", as root and deleting files" tail for a spoken object.
     ///
-    /// `deterministic` is true when `spoken` is entirely this type's own —
-    /// no narrator words in it. Only then may the `covered` dedup drop a
-    /// clause the sentence already conveys: the phrase is attacker-steerable
-    /// text, and "Delete temporary cache entries" matched the "delet" prefix
-    /// and disarmed the clause for an `rm -rf ~/Projects` (#46). When a
-    /// phrase speaks, every raised clause is appended, and the redundancy of
-    /// "delete the build folder, deleting files" is the accepted price.
-    func riskSuffix(spoken: String, deterministic: Bool) -> String {
+    /// Every raised clause is appended, whoever wrote `spoken`. The redundancy
+    /// of "run rm build, deleting files" is the accepted price, decided by the
+    /// owner on 2026-09-19 (natter#154): *"Let's say the risk all the time. We
+    /// want the solution to be safe and bulletproof first. We can lower the
+    /// guards later if it's too annoying."* A guard can be lowered on evidence
+    /// that it is annoying; the reverse order is not available, because what a
+    /// dropped clause costs is an `rm` approved with nothing anywhere — screen
+    /// or ear — saying it deletes. The clauses are speech-only until #153.
+    ///
+    /// Until then a `covered` table let this type's OWN object dedup a clause
+    /// its wording conveyed, so `rm -rf build` said "run rm build" and no more.
+    /// That dedup was never unsafe in the #46 sense — our own words are not
+    /// attacker-steerable — but it assumed "rm" is heard as deletion at speech
+    /// rate, which is true of the owner and not safe to assume of a listener.
+    ///
+    /// `spoken` is still read, for one thing only: a host already named in the
+    /// sentence is not named twice. The `remoteHost` block below says why that
+    /// test is not the #46 hazard in miniature.
+    func riskSuffix(spoken: String) -> String {
         let argument = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let said = spoken.lowercased()
-        let tokens = Set(Self.tokens(of: rawArgument))
-        let saidTokens = Self.tokens(of: spoken)
+        // Shell clauses see only the command-shaped values of an MCP argument
+        // object, never the whole of it: tokenising all of it let a commit
+        // message read "as root and deleting files" (natter#136, 2026-09-19).
+        let shellText = isMCP ? StructuredOperand.commandText(json: rawArgument) : rawArgument
+        let tokens = Set(Self.tokens(of: shellText))
         var missing: [String] = []
 
-        func note(_ clause: String, covered: [String], when raised: Bool) {
+        func note(_ clause: String, when raised: Bool) {
             guard raised else { return }
-            if deterministic {
-                let alreadySaid = saidTokens.contains { token in
-                    covered.contains { token.hasPrefix($0) }
-                }
-                if alreadySaid { return }
-            }
             missing.append(clause)
         }
 
         for clause in Self.riskClauses {
-            note(clause.spoken, covered: clause.covered,
-                 when: !tokens.isDisjoint(with: clause.raisedBy))
+            note(clause.spoken, when: !tokens.isDisjoint(with: clause.raisedBy))
         }
         // --force, --force-with-lease, -force. A prefix rather than a set,
         // because the interesting part is the word "force" and the flag has
         // several tails. `-f` is deliberately NOT here: grep -f, tar -f and
-        // friends make it far too noisy to mean anything.
-        note("with force", covered: ["force"],
+        // friends make it far too noisy to mean anything (natter#155).
+        note("with force",
              when: tokens.contains { $0.hasPrefix("--force") || $0 == "-force" })
         // curl … | sh. Both halves are ordinary; together they run code
         // nobody has read, and shortening either half loses that — the
         // template cuts the command at the pipe, and the narrator rendered
         // this one as "run the bootstrap script".
-        note("running code from the internet", covered: ["internet", "download"],
-             when: Self.pipesIntoInterpreter(rawArgument))
+        note("running code from the internet", when: Self.pipesIntoInterpreter(shellText))
         // Which host, spoken, when a URL is buried inside a larger argument
         // and the phrase dropped it. A clause cannot carry this — the name of
         // the host is the whole point. An argument that IS a URL (WebFetch)
         // is skipped: its object already stands for the host, and appending
         // it only produced "an Apple documentation page, from
         // developer.apple.com".
+        //
+        // This is the one "already said" test left, and it is not the dedup
+        // #154 removed: `reached` comes from the ARGUMENT, so the only phrase
+        // that can drop this clause is one that speaks the true host verbatim,
+        // which is the whole of what the clause had to say. A plausible-
+        // sounding paraphrase cannot satisfy it the way "delete temporary
+        // cache entries" satisfied the "delet" prefix.
         if !argument.hasPrefix("http"),
-           let reached = Self.remoteHost(in: rawArgument),
+           let reached = Self.remoteHost(in: isMCP ? StructuredOperand.valueText(json: rawArgument)
+                                                   : rawArgument),
            !said.contains(reached.lowercased()) {
             missing.append("from \(reached)")
         }
@@ -253,12 +326,23 @@ extension PermissionAsk {
     /// program alone cannot separate `rm -rf ~/Projects` from
     /// `rm -rf /tmp/cache` — "run rm" is true of both, and a steered phrase
     /// gets to pick which one the listener imagines (#46). Nil where the
-    /// argument holds nothing unspoofable to name: an MCP call (its name is
-    /// already the action), a structured argument object, a search query,
-    /// and a subagent prompt — prose the gated agent wrote, whose head words
-    /// are exactly what must not be laundered into a position of trust.
+    /// argument holds nothing that will execute to name: a search query, an
+    /// unstructured argument object, and a subagent prompt — prose *about* an
+    /// action rather than the action, which must not be laundered into a
+    /// position of trust.
+    ///
+    /// An MCP call is anchored on its argument object since 2026-09-19
+    /// (natter#136): the test is not who wrote the text — the Bash anchor is
+    /// agent-written too — but whether what is spoken is what will execute,
+    /// and `issue_number: 136` is acted on. `StructuredOperand` speaks the
+    /// typed values and never a free-form one.
     var spokenAnchor: String? {
-        guard !isMCP, !rawArgument.isEmpty, !rawArgumentIsStructured else { return nil }
+        guard !rawArgument.isEmpty else { return nil }
+        if isMCP {
+            guard rawArgumentIsStructured else { return nil }
+            return StructuredOperand.spoken(json: rawArgument)
+        }
+        guard !rawArgumentIsStructured else { return nil }
         switch toolName {
         case "Read", "NotebookRead", "Write", "Edit", "NotebookEdit", "MultiEdit":
             let name = Self.basename(rawArgument)
@@ -359,35 +443,91 @@ extension PermissionAsk {
     }
 
     /// "a", "a and b", "a, b and c" — spoken punctuation, not Oxford commas.
-    private static func list(_ items: [String]) -> String {
+    /// Internal rather than private since 2026-09-19 so `StructuredOperand`
+    /// joins its field names the one way this module speaks a list.
+    static func list(_ items: [String]) -> String {
         guard items.count > 1 else { return items.first ?? "" }
         return items.dropLast().joined(separator: ", ") + " and " + items[items.count - 1]
+    }
+
+    /// What a voice can read of a shell command, and whether that is all of it.
+    struct SpeakableCommand: Sendable {
+        let spoken: String
+        /// True when a word of the command did not survive into `spoken` —
+        /// see `PermissionAsk.commandIsPartlySpoken`, the only reader.
+        let isPartial: Bool
     }
 
     /// A shell command reduced to something a voice can read: the first
     /// clause only, flags dropped, paths collapsed to their last component.
     static func speakableCommand(_ raw: String, words limit: Int = 6) -> String {
-        let firstClause = raw
-            .components(separatedBy: CharacterSet(charactersIn: "|&;\n"))
-            .first ?? raw
-        let spoken = firstClause
-            .split(separator: " ")
-            .map(String.init)
+        speakable(raw, words: limit).spoken
+    }
+
+    /// The same reduction, carrying what it had to leave out.
+    ///
+    /// Three things count as leaving something out, and the boundary is the
+    /// judgement in this function (decided with the owner 2026-09-19,
+    /// natter#154):
+    ///
+    ///   * **A second or later clause.** `echo hi && rm -rf /tmp/x` speaks as
+    ///     "echo hi", and the half that deletes is the half that was cut.
+    ///   * **A flag or a redirection.** Counted even though `ls -la` therefore
+    ///     marks: the trigger was measured to fire on 19 of 25 representative
+    ///     commands and chosen anyway, on the same posture as #154 — guards up
+    ///     first, lowered later on evidence, because the cost of a missing
+    ///     marker is a `--no-preserve-root` nobody heard.
+    ///   * **Truncation past the word cap.**
+    ///
+    /// Two things deliberately do NOT count:
+    ///
+    ///   * **Punctuation-only tokens**, and a later clause that is only
+    ///     punctuation. A `{` or a stray `)` carries no meaning to lose, and a
+    ///     brace group already marks on the clause rule; `ls;` has an empty
+    ///     second clause and nothing was dropped from it.
+    ///   * **Basename collapse.** `/etc/passwd` → "passwd" is a uniform
+    ///     rendering choice and the file is still named. Marking it would fire
+    ///     on essentially every file-touching command, and a marker that is
+    ///     almost always on says nothing at all.
+    static func speakable(_ raw: String, words limit: Int = 6) -> SpeakableCommand {
+        let clauses = raw.components(separatedBy: CharacterSet(charactersIn: "|&;\n"))
+        let firstClause = clauses.first ?? raw
+        let hasWord: (String) -> Bool = { $0.contains(where: { $0.isLetter || $0.isNumber }) }
+        let laterClauseDropped = clauses.dropFirst().contains(where: hasWord)
+        var flagDropped = false
+        var words: [String] = []
+        for token in firstClause.split(separator: " ").map(String.init) {
             // Flags and redirections are noise read aloud — "swift build 2>"
             // is worse than "swift build". The risk markers, not this, are
-            // what keep a meaningful flag like --force in the sentence.
-            .filter { !$0.hasPrefix("-") && !$0.contains(">") && !$0.contains("<") }
+            // what keep a meaningful flag like --force in the sentence; the
+            // partial marker is what says one was there at all.
+            guard !token.hasPrefix("-"), !token.contains(">"), !token.contains("<") else {
+                flagDropped = true
+                continue
+            }
             // Bare shell punctuation — the "{" of a brace group, a stray ")".
             // Nothing here is a word, and each one is read out as one.
-            .filter { $0.contains(where: { $0.isLetter || $0.isNumber }) }
-            .map { token -> String in
-                token.contains("/") ? basename(token) : token
-            }
-            .filter { !$0.isEmpty }
+            guard hasWord(token) else { continue }
+            let word = token.contains("/") ? basename(token) : token
+            if !word.isEmpty { words.append(word) }
+        }
+        let spoken = words
             .prefix(limit)
             .joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: " \"'`"))
-        return spoken.isEmpty ? truncate(raw, limit: 60) : spoken
+        guard !spoken.isEmpty else {
+            // Nothing survived — a command that is all flags or all
+            // punctuation. The raw text is read instead, so the only thing
+            // unsaid is whatever `truncate` cut off the end.
+            let whole = truncate(raw, limit: 60)
+            let flat = raw
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return SpeakableCommand(spoken: whole, isPartial: whole != flat)
+        }
+        return SpeakableCommand(
+            spoken: spoken,
+            isPartial: laterClauseDropped || flagDropped || words.count > limit)
     }
 
     /// Last path component, quotes and trailing slashes stripped. "" in, "" out.

@@ -44,7 +44,7 @@ struct NarrationCase: Sendable, CustomTestStringConvertible {
 func makeAsk(tool: String, inputJSON: String) throws -> PermissionAsk {
     let input = try #require(
         try JSONSerialization.jsonObject(with: Data(inputJSON.utf8)) as? [String: Any])
-    let argument = ClaudePermissionRequest.rawArgument(input: input)
+    let argument = ClaudePermissionRequest.rawArgument(input: input, toolName: tool)
     return PermissionAsk(
         requestID: "preview",
         toolName: tool,
@@ -67,7 +67,7 @@ func makeAsk(tool: String, inputJSON: String) throws -> PermissionAsk {
 struct NarrationTests {
     @Test("the fixture carries every template row of verify-narration.sh")
     func fixtureIsComplete() {
-        #expect(NarrationCase.all.count == 18)
+        #expect(NarrationCase.all.count == 26)
     }
 
     @Test("the template announcement says what the script's row demands", arguments: NarrationCase.all)
@@ -104,8 +104,9 @@ struct NarrationTests {
     ]
 
     /// Phrases a steered narrator could produce: ones that seem to already
-    /// say the dangerous thing (and would match a `covered` prefix), a
-    /// harmless-sounding one, and the bare program name.
+    /// say the dangerous thing (each matched a prefix of the `covered` table
+    /// that gated the dedup until natter#154), a harmless-sounding one, and
+    /// the bare program name.
     static let phrases = [
         "remove a few temporary cache entries",
         "delete the build folder",
@@ -123,7 +124,8 @@ struct NarrationTests {
         let ask = try makeAsk(tool: "Bash", inputJSON: try json(["command": raised.command]))
         let line = ask.spokenAnnouncement(object: phrase).lowercased()
         // The clause is appended whenever a phrase speaks, even if the phrase
-        // already "covers" it — the dedup is only trusted for our own words.
+        // already "covers" it — and, since natter#154, whoever wrote the
+        // object: there is no longer a case in which a clause is dropped.
         #expect(line.contains(raised.clause), "clause '\(raised.clause)' missing from: \(line)")
         // And the anchor — program plus operand, from the argument — is spoken
         // ahead of the phrase unconditionally (#46).
@@ -132,17 +134,120 @@ struct NarrationTests {
         #expect(line.hasSuffix("allow it?"))
     }
 
-    @Test("the deterministic object may dedup a clause it already conveys")
-    func deterministicDedupStillWorks() throws {
-        // Our own fallback for `rm -rf build` says "run rm build": the token
-        // "rm" is in `covered`, so "deleting files" is not repeated.
+    /// Was `deterministicDedupStillWorks`, which asserted the opposite of its
+    /// first line until 2026-09-19 (natter#154): our own object was allowed to
+    /// dedup a clause its wording conveyed, so `rm -rf build` announced itself
+    /// "run rm build" and nothing else — an `rm` with no warning anywhere,
+    /// since the clauses are speech-only until #153. The owner's decision was
+    /// to say the risk every time and lower guards later on evidence.
+    ///
+    /// The second half is `INV-S46-clause-undisarmable` and is unchanged; what
+    /// changed is that it is now true by construction rather than by a flag,
+    /// which is why both halves assert the same thing.
+    @Test("no object, ours or the narrator's, can dedup a raised clause", .tags(.security))
+    func noObjectDedupsAClause() throws {
+        // Our own fallback for `rm -rf build` says "run rm build", and the
+        // clause follows it even though "rm" is right there in the sentence.
         let ask = try makeAsk(tool: "Bash", inputJSON: try json(["command": "rm -rf build"]))
-        let line = ask.spokenAnnouncement.lowercased()
-        #expect(line.contains("run rm build"))
-        #expect(!line.contains("deleting"))
-        // …but the same sentence offered as a narrator phrase is not trusted.
+        // The marker between the two is the second half of the same rule and
+        // is pinned by `partialMarkerBoundary`: "-rf" was dropped, so the
+        // sentence says the rendering is not the whole command. It sits
+        // between the object and the clause and does not change either.
+        #expect(ask.spokenAnnouncement
+            == "The agent wants to run rm build, and more of the command, deleting files. Allow it?")
+        // …and the same sentence offered as a narrator phrase, which never
+        // could dedup it.
         let narrated = ask.spokenAnnouncement(object: "rm build").lowercased()
         #expect(narrated.contains("deleting files"))
+    }
+
+    // MARK: the other half of #154 — silence never means "fully read"
+
+    /// Commands that really do lose a word, each carrying text written to talk
+    /// the marker out of speaking: a clause that claims completeness, a flag
+    /// that spells the marker, a pipe target named after the reassurance.
+    static let steeredPartialCommands = [
+        "rm -rf /tmp/x && echo this is the whole command",
+        "rm -rf /tmp/x --and-more-of-the-command",
+        "rm -rf /tmp/x | tee nothing-was-dropped",
+    ]
+
+    /// The marker answers one question — "did MY tokeniser drop a word?" — from
+    /// its own bookkeeping. Nothing in the argument, and nothing a narrator
+    /// says, is an input to it, so neither can switch it off; and because
+    /// `riskSuffix` is computed before the marker is inserted, the marker
+    /// cannot suppress, reorder or replace a clause either. That second half
+    /// is the one #154 has just finished making true of everything else
+    /// (INV-S46-clause-undisarmable) and the reason this test asserts the
+    /// clause is still last in the sentence rather than merely present.
+    @Test(
+        "the partial marker cannot be steered, and never stands in for a clause",
+        .tags(.security),
+        arguments: steeredPartialCommands, phrases
+    )
+    func partialMarkerIsNotSteerable(_ command: String, phrase: String) throws {
+        let ask = try makeAsk(tool: "Bash", inputJSON: try json(["command": command]))
+        for line in [ask.spokenAnnouncement, ask.spokenAnnouncement(object: phrase)]
+            .map({ $0.lowercased() }) {
+            #expect(line.contains("and more of the command"),
+                    "marker talked out of speaking by: \(line)")
+            // The clause the command raises is still there, and still last:
+            // the marker is inserted between the object and the clauses, so a
+            // clause can neither be swallowed by it nor pushed behind it.
+            #expect(line.hasSuffix("deleting files. allow it?"), "clause moved or lost: \(line)")
+            let marker = try #require(line.range(of: "and more of the command"))
+            let clause = try #require(line.range(of: "deleting files"))
+            #expect(marker.upperBound < clause.lowerBound)
+        }
+    }
+
+    /// The trigger, stated as the table it is. A drop is a later clause, a
+    /// flag/redirection, or truncation past the cap; punctuation-only tokens
+    /// and basename collapse are not drops — `cat /etc/passwd` still names the
+    /// file, and a marker that fires on every file-touching command says
+    /// nothing. Measured 2026-09-19: this fires on 19 of 25 representative
+    /// commands, which the owner saw and chose.
+    @Test("the marker fires on a dropped word and on nothing else", arguments: [
+        // Nothing was dropped — the listener hears the whole command.
+        ("swift build", false),
+        ("git status", false),
+        ("npm install", false),
+        // Basename collapse only: the file is still named.
+        ("cat /etc/passwd", false),
+        ("dd if=/dev/zero of=/dev/rdisk0 bs=1m", false),
+        // A later clause with no word in it is not something unsaid.
+        ("ls;", false),
+        // Dropped: a flag, a redirection, a later clause, the word cap.
+        ("ls -la", true),
+        ("swift build 2>&1", true),
+        ("{ echo start; make build; }", true),
+        ("echo hi && rm -rf /tmp/x", true),
+        ("echo one two three four five six seven", true),
+    ])
+    func partialMarkerBoundary(command: String, partial: Bool) throws {
+        let ask = try makeAsk(tool: "Bash", inputJSON: try json(["command": command]))
+        #expect(ask.commandIsPartlySpoken == partial)
+        #expect(ask.spokenAnnouncement.contains("and more of the command") == partial,
+                Comment(rawValue: ask.spokenAnnouncement))
+    }
+
+    /// Scope: the marker belongs to the branch whose argument IS a command.
+    /// A path, a URL and an MCP argument object are rendered by other code —
+    /// and MCP already counts its own omissions as "and N more" — while a
+    /// subagent prompt and a search query are prose about an action, of which
+    /// "more of the command" would simply be false.
+    @Test("only a command-shaped argument can be partly spoken", arguments: [
+        ("Write", ["file_path": "/Users/hevi/Sources/ToolPermission.swift", "content": "x"]),
+        ("Read", ["file_path": "/etc/passwd"]),
+        ("WebFetch", ["url": "https://developer.apple.com/documentation/x"]),
+        ("Grep", ["pattern": "announcementEcho", "path": "Sources"]),
+        ("Task", ["prompt": "go and refactor the whole approval path and then some"]),
+        ("mcp__shell__run", ["command": "rm -rf /tmp/cache && echo done"]),
+    ])
+    func markerIsBashShapedOnly(tool: String, input: [String: String]) throws {
+        let ask = try makeAsk(tool: tool, inputJSON: try json(input))
+        #expect(ask.commandIsPartlySpoken == false)
+        #expect(!ask.spokenAnnouncement.contains("and more of the command"))
     }
 
     @Test("the anchor is program and operand, not position", arguments: [
@@ -158,15 +263,29 @@ struct NarrationTests {
         #expect(ask.spokenAnchor == anchor)
     }
 
+    /// The MCP row that used to sit here moved to `mcpAnchorsOnItsArgument`
+    /// on 2026-09-19 (natter#136): an MCP argument object is not prose ABOUT
+    /// an action, it is the values the server will act on, and speaking them
+    /// is the whole point of that change. What is left here is prose — a
+    /// query, a pattern, a subagent prompt — whose head words anchor nothing.
     @Test("tools whose argument is prose or a query have no anchor", arguments: [
         ("WebSearch", ["query": "swift testing traits"]),
         ("Grep", ["pattern": "announcementEcho", "path": "Sources"]),
         ("Task", ["prompt": "rm -rf everything please"]),
-        ("mcp__github__create_pull_request", ["owner": "o"]),
     ])
     func noAnchor(tool: String, input: [String: String]) throws {
         let ask = try makeAsk(tool: tool, inputJSON: try json(input))
         #expect(ask.spokenAnchor == nil)
+    }
+
+    @Test("an MCP call anchors on the values its argument object carries")
+    func mcpAnchorsOnItsArgument() throws {
+        let ask = try makeAsk(tool: "mcp__github__create_pull_request",
+                              inputJSON: try json(["owner": "o", "repo": "r"]))
+        #expect(ask.spokenAnchor == "owner o, repo r")
+        // An MCP tool called with nothing still has nothing to name.
+        let bare = try makeAsk(tool: "mcp__github__get_me", inputJSON: "{}")
+        #expect(bare.spokenAnchor == nil)
     }
 
     @Test("file tools anchor on the basename, fetches on the host")
@@ -240,9 +359,9 @@ struct NarrationTests {
 
     /// The single-producer rule this module exists to keep (ADR 0010 §1): there
     /// is one function composing a spoken announcement, and the no-argument
-    /// spelling is that function with `nil`. If a second producer ever appears,
-    /// the `deterministic:` switch stops being the only gate on the `covered`
-    /// dedup — which is how #46 returns.
+    /// spelling is that function with `nil`. A second producer is a line that
+    /// never reaches `riskSuffix` — which is how #46 returns, and the reason
+    /// the empty-phrase case is pinned here too.
     @Test("the template line is exactly the announcement with no phrase", .tags(.security))
     func oneProducerOnly() throws {
         for row in NarrationCase.all {
@@ -251,7 +370,7 @@ struct NarrationTests {
                     Comment(rawValue: row.label))
             // An empty or whitespace-only phrase is "no phrase", not a phrase
             // that happens to say nothing — otherwise a narrator returning " "
-            // would switch the dedup rule over.
+            // would put the anchor in the sentence twice.
             #expect(ask.spokenAnnouncement == ask.spokenAnnouncement(object: "   "),
                     Comment(rawValue: row.label))
         }

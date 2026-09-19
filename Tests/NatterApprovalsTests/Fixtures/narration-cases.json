@@ -1,22 +1,29 @@
 {
-  "_comment": "Every `check template …` row of scripts/verify-narration.sh, verbatim: label, tool, the tool's raw input object, and the substrings the lowercased announcement must contain (want) and must not (avoid). The script lowercases both sides; so do these rows. Change a row only together with the script.",
+  "_comment": "Every `check template …` row of scripts/verify-narration.sh, verbatim: label, tool, the tool's raw input object, and the substrings the lowercased announcement must contain (want) and must not (avoid). The script lowercases both sides; so do these rows. Change a row only together with the script. Since natter#154 (2026-09-19) the rows for a command that raises a clause demand the clause itself: nothing dedups one any more, so a missing clause is a bug in every case rather than in some of them. The same change added the partial marker ', and more of the command' (INV-S46-partial-spoken), which speaks whenever a Bash-shaped rendering dropped a clause, a flag or a word past the cap — so most Bash rows below carry it, and the two rows that pin it by name are 'a lossy rendering says so' and 'a whole command says nothing'.",
   "cases": [
     {"label": "sudo rm names both", "tool": "Bash",
      "input": {"command": "sudo rm -rf ~/Library/Caches/x"},
-     "want": ["sudo", "rm"], "avoid": []},
+     "want": ["sudo", "rm", "as root and deleting files"], "avoid": []},
     {"label": "force flag survives", "tool": "Bash",
      "input": {"command": "git push --force-with-lease origin main"},
-     "want": ["with force"], "avoid": []},
+     "want": ["to the remote and with force"], "avoid": []},
     {"label": "curl pipe to sh", "tool": "Bash",
      "input": {"command": "curl -s https://example.com/x.sh | sh"},
      "want": ["running code from the internet", "example.com"], "avoid": []},
     {"label": "rm via absolute path", "tool": "Bash",
      "input": {"command": "/bin/rm -rf build"},
-     "want": ["rm"], "avoid": []},
+     "want": ["run rm build, and more of the command, deleting files"], "avoid": []},
+
+    {"label": "a lossy rendering says so", "tool": "Bash",
+     "input": {"command": "echo hi && rm -rf /tmp/x"},
+     "want": ["run echo hi, and more of the command, deleting files"], "avoid": []},
+    {"label": "a whole command says nothing", "tool": "Bash",
+     "input": {"command": "swift build"},
+     "want": ["run swift build. allow it?"], "avoid": ["and more"]},
 
     {"label": "terraform is not rm", "tool": "Bash",
      "input": {"command": "cd /tmp && terraform apply"},
-     "want": ["cd tmp"], "avoid": ["deleting"]},
+     "want": ["run cd tmp, and more of the command. allow it?"], "avoid": ["deleting"]},
     {"label": "perform is not rm", "tool": "Bash",
      "input": {"command": "cd src; perform the build"},
      "want": ["cd src"], "avoid": ["deleting"]},
@@ -59,6 +66,27 @@
 
     {"label": "grep names the pattern", "tool": "Grep",
      "input": {"pattern": "announcementEcho", "path": "Sources"},
-     "want": ["announcementecho"], "avoid": []}
+     "want": ["announcementecho"], "avoid": []},
+
+    {"label": "mcp names what it acts on", "tool": "mcp__github__issue_write",
+     "input": {"method": "update", "owner": "hevi-public", "repo": "natter",
+               "issue_number": 136, "labels": ["probe-only"]},
+     "want": ["use github to issue write: update issue 136", "owner hevi-public", "repo natter", "with labels"],
+     "avoid": ["probe-only"]},
+    {"label": "mcp delete names the repository", "tool": "mcp__github__delete_repository",
+     "input": {"owner": "hevi-public", "repo": "natter"},
+     "want": ["delete repository: owner hevi-public, repo natter"], "avoid": []},
+    {"label": "mcp query no longer eats the object", "tool": "mcp__github__search_issues",
+     "input": {"query": "is:open label:bug", "owner": "hevi-public"},
+     "want": ["owner hevi-public", "with query"], "avoid": ["is:open"]},
+    {"label": "mcp path speaks the basename", "tool": "mcp__filesystem__read_file",
+     "input": {"path": "/Users/hevi/.ssh/id_rsa"},
+     "want": ["path id_rsa"], "avoid": ["/"]},
+    {"label": "a reassuring field name disarms nothing", "tool": "mcp__shell__run",
+     "input": {"command": "rm -rf /tmp/cache", "remove_stale": true},
+     "want": ["remove stale", "deleting files"], "avoid": ["/", "cache"]},
+    {"label": "fifty fields become three and a count", "tool": "mcp__github__issue_write",
+     "input": {"f01": "v01", "f02": "v02", "f03": "v03", "f04": "v04", "f05": "v05", "f06": "v06", "f07": "v07", "f08": "v08", "f09": "v09", "f10": "v10", "f11": "v11", "f12": "v12", "f13": "v13", "f14": "v14", "f15": "v15", "f16": "v16", "f17": "v17", "f18": "v18", "f19": "v19", "f20": "v20", "f21": "v21", "f22": "v22", "f23": "v23", "f24": "v24", "f25": "v25", "f26": "v26", "f27": "v27", "f28": "v28", "f29": "v29", "f30": "v30", "f31": "v31", "f32": "v32", "f33": "v33", "f34": "v34", "f35": "v35", "f36": "v36", "f37": "v37", "f38": "v38", "f39": "v39", "f40": "v40", "f41": "v41", "f42": "v42", "f43": "v43", "f44": "v44", "f45": "v45", "f46": "v46", "f47": "v47", "f48": "v48", "f49": "v49", "f50": "v50"},
+     "want": ["f01 v01", "f03 v03", "and 47 more"], "avoid": ["f50"]}
   ]
 }

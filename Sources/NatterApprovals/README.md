@@ -1,12 +1,13 @@
 # NatterApprovals
 
-> Verified against source: 2026-09-17, commit 3a06866, by Claude (PR #132)
+> Verified against source: 2026-09-19, commit 957cc49, by Claude (natter#154)
 
 ## Purpose
 
 The tool-permission approval path end to end: announcement phrasing
 (`ApprovalNarrator`, `ApprovalNarrationPreview` — the deterministic template
-and the on-device paraphrase, both `natter narrate` prints), the pending-ask
+and the on-device paraphrase, both `natter narrate` prints; `StructuredOperand`,
+which names what an MCP call acts on from its argument object), the pending-ask
 state machine (`ApprovalQueue`, extracted from `ChatEngine` in PR 5.2 as a
 value type with no clock/actor/harness/audio — since PR #132 no operation
 takes a `now` either; each returns an ordered `[ApprovalEffect]` from its
@@ -17,6 +18,15 @@ than merely true by inspection: **natter#46** — nothing the gated agent
 controls may switch off anything deterministic in an announcement — and
 **natter#81** — no approval decision exists without a human input naming who
 gave it and how (`DecisionInput`/`DecisionSource`).
+
+Both halves of "never let silence imply safety" live in `ApprovalPhrasing`
+since 2026-09-19 (natter#154): every raised risk clause is spoken, whoever
+wrote the object (`INV-S46-clause-undisarmable`), and a rendering that dropped
+a clause, a flag or a word past the cap says *", and more of the command"*
+(`INV-S46-partial-spoken`) — so that the quiet announcement means "I read all
+of this and it raised nothing" and nothing else. The marker is a comprehension
+bit computed from the tokeniser's own bookkeeping; it is not a warning, cannot
+be steered by argument content, and gates no clause.
 
 Classifying an utterance is NOT here. `ApprovalVoiceAnswer.parse` and the
 own-announcement echo window are `NatterSupport`'s (PR 6.3) and the guard that
@@ -55,9 +65,34 @@ the host as `.raw` (`NatterComposition/VoiceSession.swift`).
 
 `Tests/NatterApprovalsTests`: `ApprovalQueueTests` (18 tests, 9 `.security`
 — the #81 properties, the deny-all rules, always-allow persistence across all
-three channels), `NarrationTests` (all 18 rows of
+three channels), `NarrationTests` (all 26 rows of
 `scripts/verify-narration.sh`'s table, plus the #46 risk-clause and anchor
-security tests), `PermissionRuleStoreTests`.
+security tests and the partial-marker ones added with it), `StructuredOperandTests` (the MCP operand of natter#136: no
+free-form value is spoken, a field name can never drop a raised clause, a
+genuine MCP command still raises one, the twelve-word cap, and nothing
+unspeakable or answer-shaped escapes — five of them `.security`),
+`PermissionRuleStoreTests`.
+
+## What an MCP announcement may say
+
+`StructuredOperand` (added 2026-09-19, natter#136) is why an MCP approval
+names its operand: *"use GitHub to issue write: update issue 136, owner
+hevi-public, repo natter, with labels"* rather than *"use GitHub to issue
+write"*, which was true of every call that tool ever made. The rule it rests
+on is not who wrote the text — the Bash anchor is agent-written too — but
+whether what is spoken is what will execute. Typed values are spoken; a
+free-form value gives its field NAME and nothing else; field names are
+bounded, additive and can never remove anything, because `riskSuffix` has no
+dedup left to reach: since natter#154 (2026-09-19) every raised clause is
+appended whoever wrote the spoken object, so the MCP-specific refusal that
+preceded it has nothing left to refuse. Both INV-S46 cards carry the full
+argument and the two residual risks.
+
+Natter is not an MCP client and cannot become one cheaply: a real
+`can_use_tool` request carries only the tool name, a title-cased
+`display_name`, the input object and the permission suggestions — no
+`readOnlyHint`, no `destructiveHint`, no server title (captured from the
+installed CLI, 2026-09-19). The argument object is all there is to name.
 
 ## Open hazards
 

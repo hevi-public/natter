@@ -4,9 +4,13 @@
 ///   - `ApprovalPhrasing.swift` — the `extension PermissionAsk` holding
 ///     `spokenAnnouncement(object:)` (the ONLY producer of a spoken
 ///     announcement), `spokenLeadIn`, `spokenObjectFallback`, `spokenAnchor`,
-///     `commandProgram`, the `RiskClause` table and
-///     `riskSuffix(spoken:deterministic:)` — including the `deterministic:`
-///     dedup rule natter#46 is about, moved byte-identical with its comment.
+///     `commandProgram`, the `RiskClause` table and `riskSuffix(spoken:)` —
+///     the risk clauses natter#46 is about, moved byte-identical with their
+///     comments. The `deterministic:` dedup rule moved with them and was
+///     deleted on 2026-09-19 (natter#154): every raised clause now speaks.
+///     The same change added `commandIsPartlySpoken` and the ", and more of
+///     the command" marker (`INV-S46-partial-spoken`), so that the silence
+///     left when NO clause is raised cannot be heard as "I read all of this".
 ///   - `ApprovalVoiceAnswer.swift` — since PR 6.3 only the two typealiases: the
 ///     word lists, the normaliser, the 4-word limit and the own-announcement
 ///     echo window moved to `NatterSupport` (`ApprovalVoiceAnswer`,

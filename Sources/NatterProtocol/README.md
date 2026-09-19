@@ -1,7 +1,7 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-17, commit 3a06866, by Claude (issue #132,
-> PR #130 review)
+> Verified against source: 2026-09-19, commit 43de4fa, by Claude (natter#136;
+> issue #132 / PR #130 review before it)
 
 ## Purpose
 
@@ -24,6 +24,13 @@ type. `SynchronousInProcessLink` (PR 6.3) is what the in-process app actually
 runs; see ADR 0003's "As implemented" entry and `Transport.swift`'s header.
 Idempotency (`IdempotencyCache`, `Ack.Result.duplicate`) is also gone — see
 `NatterServer/README.md`.
+
+*As implemented 2026-09-19 (natter#136):* `PermissionAsk.mcpParts(of:)` — the
+one place the `mcp__<server>__<tool>` name shape is asserted — moved here from
+the phrasing extension in `NatterApprovals`. Both a server module that reads
+Claude's control protocol (`NatterAgent`) and one that phrases the
+announcement (`NatterApprovals`) have to ask the same question, and they may
+not import each other.
 
 ## Public surface
 
