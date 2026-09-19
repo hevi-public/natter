@@ -158,15 +158,29 @@ struct NarrationTests {
         #expect(ask.spokenAnchor == anchor)
     }
 
+    /// The MCP row that used to sit here moved to `mcpAnchorsOnItsArgument`
+    /// on 2026-09-19 (natter#136): an MCP argument object is not prose ABOUT
+    /// an action, it is the values the server will act on, and speaking them
+    /// is the whole point of that change. What is left here is prose — a
+    /// query, a pattern, a subagent prompt — whose head words anchor nothing.
     @Test("tools whose argument is prose or a query have no anchor", arguments: [
         ("WebSearch", ["query": "swift testing traits"]),
         ("Grep", ["pattern": "announcementEcho", "path": "Sources"]),
         ("Task", ["prompt": "rm -rf everything please"]),
-        ("mcp__github__create_pull_request", ["owner": "o"]),
     ])
     func noAnchor(tool: String, input: [String: String]) throws {
         let ask = try makeAsk(tool: tool, inputJSON: try json(input))
         #expect(ask.spokenAnchor == nil)
+    }
+
+    @Test("an MCP call anchors on the values its argument object carries")
+    func mcpAnchorsOnItsArgument() throws {
+        let ask = try makeAsk(tool: "mcp__github__create_pull_request",
+                              inputJSON: try json(["owner": "o", "repo": "r"]))
+        #expect(ask.spokenAnchor == "owner o, repo r")
+        // An MCP tool called with nothing still has nothing to name.
+        let bare = try makeAsk(tool: "mcp__github__get_me", inputJSON: "{}")
+        #expect(bare.spokenAnchor == nil)
     }
 
     @Test("file tools anchor on the basename, fetches on the host")

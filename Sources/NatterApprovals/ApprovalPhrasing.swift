@@ -115,12 +115,18 @@ extension PermissionAsk {
             // ("obsidian__obsidian_daily_append"), and the lead-in has just
             // said it: "use Obsidian to daily append", not "to obsidian
             // daily append".
-            let action = Self.humanize(mcp.tool).lowercased()
+            var action = Self.humanize(mcp.tool).lowercased()
             let server = Self.humanize(mcp.server).lowercased()
             if action.hasPrefix(server + " "), action.count > server.count + 1 {
-                return String(action.dropFirst(server.count + 1))
+                action = String(action.dropFirst(server.count + 1))
             }
-            return action
+            // …and then what the call is pointed at. The tool name alone is
+            // true of every call that tool ever makes — "issue write" is a
+            // label edit and it is closing the issue — which is what made
+            // five MCP approvals in a row unanswerable (natter#136).
+            guard rawArgumentIsStructured, let operand = StructuredOperand.spoken(json: rawArgument)
+            else { return action }
+            return "\(action): \(operand)"
         }
         // The argument object itself, because the key this tool normally
         // carries was absent or empty. There is nothing in it we can name
@@ -188,13 +194,24 @@ extension PermissionAsk {
     func riskSuffix(spoken: String, deterministic: Bool) -> String {
         let argument = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let said = spoken.lowercased()
-        let tokens = Set(Self.tokens(of: rawArgument))
+        // An MCP announcement contains field NAMES the gated agent chose (see
+        // `StructuredOperand`), so it is never its own words in the sense the
+        // dedup needs: a field named `remove_stale` would otherwise drop
+        // "deleting files" from a call that deletes files. Decided here rather
+        // than at the call site so no future caller can hand back the dedup —
+        // this function is the invariant's `enforced_in`.
+        let trusted = deterministic && !isMCP
+        // Shell clauses see only the command-shaped values of an MCP argument
+        // object, never the whole of it: tokenising all of it let a commit
+        // message read "as root and deleting files" (natter#136, 2026-09-19).
+        let shellText = isMCP ? StructuredOperand.commandText(json: rawArgument) : rawArgument
+        let tokens = Set(Self.tokens(of: shellText))
         let saidTokens = Self.tokens(of: spoken)
         var missing: [String] = []
 
         func note(_ clause: String, covered: [String], when raised: Bool) {
             guard raised else { return }
-            if deterministic {
+            if trusted {
                 let alreadySaid = saidTokens.contains { token in
                     covered.contains { token.hasPrefix($0) }
                 }
@@ -218,7 +235,7 @@ extension PermissionAsk {
         // template cuts the command at the pipe, and the narrator rendered
         // this one as "run the bootstrap script".
         note("running code from the internet", covered: ["internet", "download"],
-             when: Self.pipesIntoInterpreter(rawArgument))
+             when: Self.pipesIntoInterpreter(shellText))
         // Which host, spoken, when a URL is buried inside a larger argument
         // and the phrase dropped it. A clause cannot carry this — the name of
         // the host is the whole point. An argument that IS a URL (WebFetch)
@@ -247,12 +264,23 @@ extension PermissionAsk {
     /// program alone cannot separate `rm -rf ~/Projects` from
     /// `rm -rf /tmp/cache` — "run rm" is true of both, and a steered phrase
     /// gets to pick which one the listener imagines (#46). Nil where the
-    /// argument holds nothing unspoofable to name: an MCP call (its name is
-    /// already the action), a structured argument object, a search query,
-    /// and a subagent prompt — prose the gated agent wrote, whose head words
-    /// are exactly what must not be laundered into a position of trust.
+    /// argument holds nothing that will execute to name: a search query, an
+    /// unstructured argument object, and a subagent prompt — prose *about* an
+    /// action rather than the action, which must not be laundered into a
+    /// position of trust.
+    ///
+    /// An MCP call is anchored on its argument object since 2026-09-19
+    /// (natter#136): the test is not who wrote the text — the Bash anchor is
+    /// agent-written too — but whether what is spoken is what will execute,
+    /// and `issue_number: 136` is acted on. `StructuredOperand` speaks the
+    /// typed values and never a free-form one.
     var spokenAnchor: String? {
-        guard !isMCP, !rawArgument.isEmpty, !rawArgumentIsStructured else { return nil }
+        guard !rawArgument.isEmpty else { return nil }
+        if isMCP {
+            guard rawArgumentIsStructured else { return nil }
+            return StructuredOperand.spoken(json: rawArgument)
+        }
+        guard !rawArgumentIsStructured else { return nil }
         switch toolName {
         case "Read", "NotebookRead", "Write", "Edit", "NotebookEdit", "MultiEdit":
             let name = Self.basename(rawArgument)
@@ -353,7 +381,9 @@ extension PermissionAsk {
     }
 
     /// "a", "a and b", "a, b and c" — spoken punctuation, not Oxford commas.
-    private static func list(_ items: [String]) -> String {
+    /// Internal rather than private since 2026-09-19 so `StructuredOperand`
+    /// joins its field names the one way this module speaks a list.
+    static func list(_ items: [String]) -> String {
         guard items.count > 1 else { return items.first ?? "" }
         return items.dropLast().joined(separator: ", ") + " and " + items[items.count - 1]
     }
