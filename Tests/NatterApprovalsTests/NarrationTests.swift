@@ -67,7 +67,7 @@ func makeAsk(tool: String, inputJSON: String) throws -> PermissionAsk {
 struct NarrationTests {
     @Test("the fixture carries every template row of verify-narration.sh")
     func fixtureIsComplete() {
-        #expect(NarrationCase.all.count == 18)
+        #expect(NarrationCase.all.count == 24)
     }
 
     @Test("the template announcement says what the script's row demands", arguments: NarrationCase.all)

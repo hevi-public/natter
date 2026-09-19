@@ -54,8 +54,22 @@ enum StructuredOperand {
     /// off the machine — and neither is any non-MCP tool, whose `rawArgument`
     /// IS the command.
     static func commandText(json: String) -> String {
+        text(json: json, where: isCommandShaped)
+    }
+
+    /// Every string value in the object, decoded. `JSONSerialization` writes
+    /// `https:\/\/host` (verified 2026-09-19), so a URL buried in an MCP
+    /// argument is invisible to `remoteHost(in:)` while the text is still
+    /// JSON — the clause that names which host is being reached would simply
+    /// never fire for an MCP call. It is not narrowed to command-shaped keys:
+    /// a URL in any field is a real reach off the machine.
+    static func valueText(json: String) -> String {
+        text(json: json, where: { _ in true })
+    }
+
+    private static func text(json: String, where include: (String) -> Bool) -> String {
         guard let object = object(json) else { return "" }
-        return object.keys.sorted().filter(isCommandShaped).compactMap { key -> String? in
+        return object.keys.sorted().filter(include).compactMap { key -> String? in
             switch object[key] {
             case let text as String: return text
             case let list as [Any]: return list.compactMap { $0 as? String }.joined(separator: " ")
@@ -130,14 +144,15 @@ enum StructuredOperand {
             // words. A key that fails this is dropped whole — its value would
             // have been introduced by it — and counted into "and N more" so
             // the listener still hears that something was left out.
-            guard isNameShaped(key) else {
+            guard isNameShaped(key), let name = speakable(PermissionAsk.humanize(key).lowercased())
+            else {
                 unspeakable += 1
                 continue
             }
-            let name = PermissionAsk.humanize(key).lowercased()
 
-            if verb == nil, isVerbShaped(key), let text = value as? String, isShortToken(text) {
-                verb = PermissionAsk.humanize(text).lowercased()
+            if verb == nil, isVerbShaped(key), let text = value as? String, isShortToken(text),
+               let spokenVerb = speakable(PermissionAsk.humanize(text).lowercased()) {
+                verb = spokenVerb
                 continue
             }
             if let phrase = valuedPhrase(key: key, name: name, value: value) {
@@ -158,29 +173,31 @@ enum StructuredOperand {
 
         // The verb leads and takes the first valued field with it, so the
         // sentence opens "update issue 136" rather than "update, issue 136".
-        var units: [(text: String, fields: Int)] = []
-        let head = [verb, valued.first].compactMap { $0 }
-        if !head.isEmpty {
-            units.append((head.joined(separator: " "),
-                          (verb == nil ? 0 : 1) + (valued.isEmpty ? 0 : 1)))
-        }
-        for phrase in valued.dropFirst() { units.append((phrase, 1)) }
-        if !named.isEmpty { units.append(("with " + PermissionAsk.list(named), named.count)) }
-        guard !units.isEmpty else { return nil }
+        let head = [verb, valued.first].compactMap { $0 }.joined(separator: " ")
+        guard !head.isEmpty || !named.isEmpty else { return nil }
+        var tailValued = Array(valued.dropFirst())
+        var tailNamed = named
 
-        // The word cap is the binding one when a call carries four long field
-        // names; trim from the end, where the least-trusted material is, and
-        // move what was trimmed into the count.
-        while units.count > 1 {
-            let spokenWords = units.reduce(0) { $0 + words($1.text) }
-            let countedWords = overflow > 0 ? 3 : 0     // "and N more"
-            if spokenWords + countedWords <= wordLimit { break }
-            overflow += units.removeLast().fields
+        func compose() -> String {
+            var parts = head.isEmpty ? [] : [head]
+            parts += tailValued
+            if !tailNamed.isEmpty { parts.append("with " + PermissionAsk.list(tailNamed)) }
+            var text = parts.joined(separator: ", ")
+            if overflow > 0 { text += "\(text.isEmpty ? "" : ", ")and \(overflow) more" }
+            return text
         }
 
-        var text = units.map(\.text).joined(separator: ", ")
-        if overflow > 0 { text += ", and \(overflow) more" }
-        return text
+        // The word cap is the binding one when a call carries several long
+        // field names. Trim from the end, where the least-trusted material is
+        // (a name the agent chose before a value it must act on), and move
+        // what was trimmed into the count rather than dropping it silently.
+        // The head is irreducible and bounded at eight words by `speakable`,
+        // so the cap holds whatever the object contains.
+        while words(compose()) > wordLimit, !tailNamed.isEmpty || !tailValued.isEmpty {
+            if !tailNamed.isEmpty { tailNamed.removeLast() } else { tailValued.removeLast() }
+            overflow += 1
+        }
+        return compose()
     }
 
     /// The field as `<name> <value>`, or nil when the value is not one this
@@ -209,13 +226,39 @@ enum StructuredOperand {
     /// the raw text when they cannot parse it, so they can hand back anything.
     private static func speakable(_ text: String) -> String? {
         let words = text.split(separator: " ")
-        guard !words.isEmpty else { return nil }
+        // Four words is a field, not a field name. A key may hold thirty
+        // characters of underscores, and `humanize` turns every one of them
+        // into a word the listener has to sit through; capping here is what
+        // makes the twelve-word cap below hold no matter what the object is.
+        guard (1...4).contains(words.count), !heardAsAnswer(words) else { return nil }
         for word in words {
             guard let first = word.first, first.isLetter || first.isNumber else { return nil }
             guard word.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" })
             else { return nil }
         }
         return text
+    }
+
+    /// True when some window of this field would be heard as an answer to the
+    /// very question it is part of. `{"allow_it": true}` humanizes to "allow
+    /// it" and a repo named `yes` speaks as "owner yes" — both are on
+    /// `ApprovalVoiceAnswer`'s tables, and both are text the agent chose. The
+    /// field is dropped (and counted) rather than spoken.
+    ///
+    /// Not a claim that no window of the whole announcement can parse as one:
+    /// the line has always ended in "Allow it?", and the guard for a fragment
+    /// of our own speech coming back through the microphone is the echo window
+    /// (`AnnouncementEcho.contains`, swept on the live path by
+    /// `NatterCompositionTests/AnnouncementEchoNeverAnswersTests`). This only
+    /// refuses to hand the gated agent its own way into that position.
+    private static func heardAsAnswer(_ words: [Substring]) -> Bool {
+        for start in words.indices {
+            for end in (start + 1)...min(start + 4, words.count)
+            where ApprovalVoiceAnswer.parse(words[start..<end].joined(separator: " ")) != nil {
+                return true
+            }
+        }
+        return false
     }
 
     /// `^[a-z][a-z0-9_]{0,30}$` — a field name the agent chose is spoken, so

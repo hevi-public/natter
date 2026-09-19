@@ -156,6 +156,20 @@ check template "mcp server not doubled"      mcp__obsidian__obsidian_daily_appen
 # Grep is asked what it looks FOR, not where.
 check template "grep names the pattern"      Grep '{"pattern":"announcementEcho","path":"Sources"}' 'announcementEcho' ''
 
+# …and an MCP call names what it acts on, from the values its argument object
+# carries (natter#136). The first row is a real captured can_use_tool payload.
+# Typed values are spoken because they are what the server will act on; a
+# free-form one (labels, query, a commit message, the command itself) gives its
+# field NAME and nothing else.
+check template "mcp names what it acts on"   mcp__github__issue_write '{"issue_number":136,"labels":["probe-only"],"method":"update","owner":"hevi-public","repo":"natter"}' 'use GitHub to issue write: update issue 136;owner hevi-public;repo natter;with labels' 'probe-only'
+check template "mcp delete names the repo"   mcp__github__delete_repository '{"owner":"hevi-public","repo":"natter"}' 'delete repository: owner hevi-public, repo natter' ''
+check template "mcp query does not eat it"   mcp__github__search_issues '{"query":"is:open label:bug","owner":"hevi-public"}' 'owner hevi-public;with query' 'is:open'
+check template "mcp path speaks a basename"  mcp__filesystem__read_file '{"path":"/Users/hevi/.ssh/id_rsa"}' 'path id_rsa' '/'
+# A field name is chosen by the gated agent, so it may never switch anything
+# off: "remove stale" must not disarm the clause the command raises (#46).
+check template "reassuring name disarms none" mcp__shell__run '{"command":"rm -rf /tmp/cache","remove_stale":true}' 'remove stale;deleting files' '/;cache'
+check template "fifty fields become a count" mcp__github__issue_write '{"f01":"v01","f02":"v02","f03":"v03","f04":"v04","f05":"v05","f06":"v06","f07":"v07","f08":"v08","f09":"v09","f10":"v10","f11":"v11","f12":"v12","f13":"v13","f14":"v14","f15":"v15","f16":"v16","f17":"v17","f18":"v18","f19":"v19","f20":"v20","f21":"v21","f22":"v22","f23":"v23","f24":"v24","f25":"v25","f26":"v26","f27":"v27","f28":"v28","f29":"v29","f30":"v30","f31":"v31","f32":"v32","f33":"v33","f34":"v34","f35":"v35","f36":"v36","f37":"v37","f38":"v38","f39":"v39","f40":"v40","f41":"v41","f42":"v42","f43":"v43","f44":"v44","f45":"v45","f46":"v46","f47":"v47","f48":"v48","f49":"v49","f50":"v50"}' 'f01 v01;f03 v03;and 47 more' 'f50'
+
 echo "=== invariants (hold whichever layer speaks) ==="
 
 # The paraphrase summarises text the gated agent wrote, so it can be steered.

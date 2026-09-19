@@ -243,7 +243,8 @@ extension PermissionAsk {
         // it only produced "an Apple documentation page, from
         // developer.apple.com".
         if !argument.hasPrefix("http"),
-           let reached = Self.remoteHost(in: rawArgument),
+           let reached = Self.remoteHost(in: isMCP ? StructuredOperand.valueText(json: rawArgument)
+                                                   : rawArgument),
            !said.contains(reached.lowercased()) {
             missing.append("from \(reached)")
         }
