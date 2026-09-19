@@ -1,6 +1,6 @@
 # NatterApprovals
 
-> Verified against source: 2026-09-19, commit 267f41c, by Claude (natter#154)
+> Verified against source: 2026-09-19, commit 957cc49, by Claude (natter#154)
 
 ## Purpose
 
@@ -18,6 +18,15 @@ than merely true by inspection: **natter#46** — nothing the gated agent
 controls may switch off anything deterministic in an announcement — and
 **natter#81** — no approval decision exists without a human input naming who
 gave it and how (`DecisionInput`/`DecisionSource`).
+
+Both halves of "never let silence imply safety" live in `ApprovalPhrasing`
+since 2026-09-19 (natter#154): every raised risk clause is spoken, whoever
+wrote the object (`INV-S46-clause-undisarmable`), and a rendering that dropped
+a clause, a flag or a word past the cap says *", and more of the command"*
+(`INV-S46-partial-spoken`) — so that the quiet announcement means "I read all
+of this and it raised nothing" and nothing else. The marker is a comprehension
+bit computed from the tokeniser's own bookkeeping; it is not a warning, cannot
+be steered by argument content, and gates no clause.
 
 Classifying an utterance is NOT here. `ApprovalVoiceAnswer.parse` and the
 own-announcement echo window are `NatterSupport`'s (PR 6.3) and the guard that
@@ -56,9 +65,9 @@ the host as `.raw` (`NatterComposition/VoiceSession.swift`).
 
 `Tests/NatterApprovalsTests`: `ApprovalQueueTests` (18 tests, 9 `.security`
 — the #81 properties, the deny-all rules, always-allow persistence across all
-three channels), `NarrationTests` (all 24 rows of
+three channels), `NarrationTests` (all 26 rows of
 `scripts/verify-narration.sh`'s table, plus the #46 risk-clause and anchor
-security tests), `StructuredOperandTests` (the MCP operand of natter#136: no
+security tests and the partial-marker ones added with it), `StructuredOperandTests` (the MCP operand of natter#136: no
 free-form value is spoken, a field name can never drop a raised clause, a
 genuine MCP command still raises one, the twelve-word cap, and nothing
 unspeakable or answer-shaped escapes — five of them `.security`),

@@ -204,7 +204,9 @@ public enum FailureReason: Codable, Sendable, Equatable {
 /// clauses are not separately exposed by `ApprovalPhrasing`: `riskSuffix` folds
 /// every raised one into the announcement (unconditionally since natter#154,
 /// 2026-09-19), and a second copy on the wire would be a second thing a client
-/// could compose a line from.
+/// could compose a line from. The same is true of the comprehension marker
+/// that change added — whether the spoken line is the whole command is folded
+/// into the sentence, not carried as a field (`INV-S46-partial-spoken`).
 /// `expiresAt` needs the timeout that plan §5 pins at nil, and `answerPolicy`
 /// needs the audio lease — both 6.1.
 public struct ApprovalRequest: Codable, Sendable, Equatable {

@@ -5,7 +5,7 @@ status: enforced
 incident: natter#46 — a steered narrator phrase disarmed the risk clause for a destructive command by sounding like it already covered it
 enforced_in: NatterApprovals/ApprovalPhrasing.swift#spokenAnnouncement(object:)
 verified_by: NatterApprovalsTests/NarrationTests/phraseCannotDisarmClause
-last_verified: 2026-09-19 by test run (local), natter#136
+last_verified: 2026-09-19 by test run (local), natter#154 (marker change)
 ---
 ## Why
 
@@ -33,6 +33,12 @@ object carries (`StructuredOperand`, natter#136, 2026-09-19).
 `spokenAnchor` returns nil where the argument holds nothing that will
 execute: a search query, an unstructured argument object, and a subagent
 prompt — prose *about* an action rather than the action itself.
+
+The anchor does not carry the partial marker `INV-S46-partial-spoken` added on
+2026-09-19, even though both read the same renderer: `spokenAnchor` takes
+`speakableCommand(_:words: 8)`'s text only, and the marker belongs to the
+object. The anchor is what will execute, and it stays exactly the program and
+its operand — pinned verbatim by `NarrationTests.anchorShape`.
 
 ## The rule is not authorship
 

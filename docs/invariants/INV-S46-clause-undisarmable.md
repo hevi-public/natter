@@ -60,3 +60,14 @@ speaks", and both are asserted from the same table of raised commands crossed
 with disarming-looking phrases. `noObjectDedupsAClause` (was
 `deterministicDedupStillWorks`, rewritten 2026-09-19) pins the half that used
 to be the exception.
+
+## The other half, same day
+
+This card is about a clause that IS raised never being dropped. Its mirror
+image — silence where no clause was raised never being heard as "I read all of
+this" — is `INV-S46-partial-spoken`, added later on 2026-09-19 from the owner's
+change request on the same PR: a rendering that dropped a clause, a flag or a
+word past the cap now says *", and more of the command"*. The two are one rule
+seen from two sides, and the marker deliberately cannot reach this one:
+`riskSuffix(spoken:)` is computed from the announcement body BEFORE the marker
+is inserted, so no clause decision has the marker as an input.
