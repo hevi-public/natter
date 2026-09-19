@@ -1,6 +1,6 @@
 # NatterApprovals
 
-> Verified against source: 2026-09-19, commit 43de4fa, by Claude (natter#136)
+> Verified against source: 2026-09-19, commit 267f41c, by Claude (natter#154)
 
 ## Purpose
 
@@ -73,8 +73,10 @@ write"*, which was true of every call that tool ever made. The rule it rests
 on is not who wrote the text — the Bash anchor is agent-written too — but
 whether what is spoken is what will execute. Typed values are spoken; a
 free-form value gives its field NAME and nothing else; field names are
-bounded, additive and can never remove anything, because `riskSuffix` refuses
-the `covered` dedup for every MCP ask. Both INV-S46 cards carry the full
+bounded, additive and can never remove anything, because `riskSuffix` has no
+dedup left to reach: since natter#154 (2026-09-19) every raised clause is
+appended whoever wrote the spoken object, so the MCP-specific refusal that
+preceded it has nothing left to refuse. Both INV-S46 cards carry the full
 argument and the two residual risks.
 
 Natter is not an MCP client and cannot become one cheaply: a real

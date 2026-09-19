@@ -202,8 +202,9 @@ public enum FailureReason: Codable, Sendable, Equatable {
 ///
 /// §1.5's `riskClauses`, `expiresAt` and `answerPolicy` are absent. The risk
 /// clauses are not separately exposed by `ApprovalPhrasing`: `riskSuffix` folds
-/// them into the announcement under the `deterministic:` dedup rule, and a second
-/// copy on the wire would be a second thing a client could compose a line from.
+/// every raised one into the announcement (unconditionally since natter#154,
+/// 2026-09-19), and a second copy on the wire would be a second thing a client
+/// could compose a line from.
 /// `expiresAt` needs the timeout that plan §5 pins at nil, and `answerPolicy`
 /// needs the audio lease — both 6.1.
 public struct ApprovalRequest: Codable, Sendable, Equatable {

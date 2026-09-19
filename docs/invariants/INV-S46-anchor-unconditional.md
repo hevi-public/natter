@@ -64,9 +64,10 @@ a field is how the operand stays honest about what it did not say:
 - a field whose spoken form would be heard as an answer (`allow_it`, a repo
   named `yes`) is dropped and counted, so the gated agent is not handed the
   affirmative table;
-- and, above all, a field name can never *remove* anything: `riskSuffix`
-  refuses the `covered` dedup for every MCP ask, so `remove_stale` cannot
-  drop "deleting files" (see `INV-S46-clause-undisarmable`).
+- and, above all, a field name can never *remove* anything: `riskSuffix` has
+  had no dedup to reach since natter#154 (2026-09-19), so `remove_stale`
+  cannot drop "deleting files" (see `INV-S46-clause-undisarmable`, which
+  records what replaced the MCP-specific refusal that preceded it).
 
 `StructuredOperandTests` asserts each of these; five of its tests are tagged
 `.security`.

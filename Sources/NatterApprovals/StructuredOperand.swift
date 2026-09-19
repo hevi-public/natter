@@ -23,9 +23,11 @@ import NatterProtocol
 //     so the agent can add a key the server ignores —
 //     `{"only_a_harmless_label_change": true}` — purely to put words in the
 //     sentence. Bounded here (at most three, snake_case only, humanized) and
-//     never able to remove anything: `riskSuffix` refuses the `covered` dedup
-//     for every MCP ask, so a field named `remove_stale` cannot drop
-//     "deleting files" (INV-S46-clause-undisarmable).
+//     never able to remove anything: `riskSuffix` has no dedup at all since
+//     2026-09-19 (natter#154), so a field named `remove_stale` cannot drop
+//     "deleting files" (INV-S46-clause-undisarmable). Until then the refusal
+//     was MCP-specific (`trusted = deterministic && !isMCP`); now there is
+//     nothing to refuse.
 //
 // A free-form value is never spoken. Prose, arrays, objects and booleans
 // contribute their field NAME and nothing else, which is what keeps a commit

@@ -13,7 +13,7 @@ Cards are created one module at a time as the enforcing code moves into its `Nat
 | G2 | The event loop's `handle()` never gains an `await` | enforced | [INV-G2-handle-await-free.md](INV-G2-handle-await-free.md) |
 | G3 | `stopInternal()` stays await-free | enforced | [INV-G3-stop-await-free.md](INV-G3-stop-await-free.md) |
 | S46-anchor-unconditional | The deterministic anchor is spoken ahead of any narrator phrase, unconditionally | enforced | [INV-S46-anchor-unconditional.md](INV-S46-anchor-unconditional.md) |
-| S46-clause-undisarmable | A narrator phrase can never disarm a raised risk clause | enforced | [INV-S46-clause-undisarmable.md](INV-S46-clause-undisarmable.md) |
+| S46-clause-undisarmable | A raised risk clause is always spoken — nothing, ours or the narrator's, can disarm one | enforced | [INV-S46-clause-undisarmable.md](INV-S46-clause-undisarmable.md) |
 | S81-no-decision-without-input | No approval decision exists without a human input naming who gave it and how | enforced | [INV-S81-no-decision-without-input.md](INV-S81-no-decision-without-input.md) |
 | MICGATE-single-writer | `MicGatePolicy.refresh` is the single writer of the mic gate's open/shut state | enforced | [INV-MICGATE-single-writer.md](INV-MICGATE-single-writer.md) |
 | EPOCH-double-check | The TTS pipeline re-checks the epoch after wav conversion, not only before it | enforced | [INV-EPOCH-double-check.md](INV-EPOCH-double-check.md) |
