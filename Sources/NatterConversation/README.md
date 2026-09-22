@@ -1,6 +1,6 @@
 # NatterConversation
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103)
 
 ## Purpose
 
@@ -13,6 +13,17 @@ trade ADR 0009 makes. `ConversationState` holds the transcript
 (`TranscriptLog`, `INV-H7-no-observer`), the turn in flight, and speech
 facts (`SpeechFacts`). `TranscriptLog` was moved verbatim out of
 `SpeechChatCore/UIBridge.swift` in PR 5.3.
+
+*As implemented 2026-09-22 (natter#103, ADR 0014):* the transcript holds one
+assistant row per content block. `ConversationState.appendReplyText`, reached
+only from the reducer's `.delta` case, is the one thing that opens an
+assistant row, and only for non-empty text; every block end the reducer acts
+on (in turn, live speech epoch) seals it, and so does every notice append
+(`appendNotice` seals first), send, turn end, barge-in and stop — so an open
+assistant row is always the transcript's last row. `replyStarted` (formerly
+`turnsAppended`) is the once-per-exchange `sent → streaming` flag and no
+longer implies a row; `replyTurnIDs` lets a continuation withdraw every reply
+row of the exchange.
 
 ## Public surface
 
@@ -43,11 +54,18 @@ effects go out over the wire (`NatterProtocol.ServerMessage`), pinned by
 transition table as parameterised rows, including
 `denyAllPrecedesTheInterrupt`), `ConversationEffectTests` (the G2 structural
 property — no effect kind requires an await), `ConversationWireTests` (the
-`ServerMessage` sequence per transition-table row, golden-pinned).
+`ServerMessage` sequence per transition-table row, golden-pinned),
+`ConversationBlockSealTests` (natter#103: rows open on text only, seal at
+every block end inside the epoch guard, tool notices land between the
+bubbles of a split reply, and an open assistant row is always the last row).
 
 ## Open hazards
 
 Carded in `docs/invariants/`: `INV-G2-handle-await-free` and
 `INV-G3-stop-await-free` (the effect vocabulary this reducer's host relies
 on), `INV-H7-no-observer` (`TranscriptLog`), `INV-DENYALL-before-interrupt`
-(`ConversationReducer.bargeIn`). See `docs/invariants/INDEX.md`.
+(`ConversationReducer.bargeIn`), `INV-TRANSCRIPT-one-producer-per-row`
+(since natter#103 the reducer's `.delta` case, through
+`ConversationState.appendReplyText`, is the sole producer of assistant rows,
+and every seal is carried by the wire message emitted where it happens). See
+`docs/invariants/INDEX.md`.

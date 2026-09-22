@@ -60,3 +60,4 @@ A superseded ADR is never edited or deleted; its `status` changes to `superseded
 | [0011](0011-config-split-device-vs-conversation.md) | Config split: per-device `ClientAudioConfig` vs per-conversation `ConversationConfig` | accepted | 2026-09-12 |
 | [0012](0012-host-actor-lives-in-the-composition-layer.md) | The event loop's host actor lives in the composition layer, not in NatterClient | accepted | 2026-09-13 |
 | [0013](0013-build-stamp-and-update-app-exception.md) | Build identity lives in the bundle's Info.plist; `update-app.sh` is the sanctioned exception to hand-running `make-app.sh` | accepted | 2026-09-18 |
+| [0014](0014-one-assistant-row-per-content-block.md) | One assistant row per content block, sealed at every block end | proposed | 2026-09-22 |
