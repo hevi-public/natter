@@ -6,6 +6,12 @@ architecture/modules.json (plan §1.2, verification design §3.1).
 Runs before `swift build` in the gate because it takes about a second and a
 wrong edge should fail before a three-minute build does. Python stdlib only.
 
+Since 2026-09-22 it also reads the `import` lines under each target's
+directory (rule 7), because the declared edges alone could not see
+NatterTestSupport importing NatterAudio without declaring it — an import the
+native build had linked since PR 3.1 (2026-09-13) and Swift Build, which links
+each test target on its own, failed to link (found 2026-09-22).
+
 Exit 0 with a one-line summary when every rule holds; otherwise prints one
 line per violation and exits 1.
 """
@@ -13,6 +19,7 @@ line per violation and exits 1.
 import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -28,6 +35,12 @@ ENV_READ_ALLOWED = {
     os.path.join("Sources", "NatterSupport", "TraceConfig.swift"),
     os.path.join("Sources", "NatterSupport", "ProcessEnvironment.swift"),
 }
+# `import X`, `@testable import X`, `internal import X`, `import struct X.Y`.
+IMPORT = re.compile(
+    r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
+    r"(?:(?:public|package|internal|fileprivate|private)\s+)?"
+    r"import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?"
+    r"(\w+)")
 
 
 def dump_package():
@@ -95,6 +108,51 @@ def find_cycle(edges):
                 path.pop()
                 stack.pop()
     return None
+
+
+def target_dir(target):
+    """A target's source directory: its `path:`, else SwiftPM's default."""
+    if target.get("path"):
+        return os.path.join(ROOT, target["path"])
+    parent = "Tests" if target["type"] == "test" else "Sources"
+    return os.path.join(ROOT, parent, target["name"])
+
+
+def reachable(name, edges):
+    """Every target `name` depends on, directly or through another target."""
+    seen, stack = set(), list(edges.get(name, []))
+    while stack:
+        dep = stack.pop()
+        if dep not in seen:
+            seen.add(dep)
+            stack.extend(edges.get(dep, []))
+    return seen
+
+
+def unreachable_imports(targets, edges):
+    """(file:line, target, module) for each import of a package target that
+    the importing target does not depend on even transitively. Transitive is
+    the bar, not direct: it is what a backend that links each target on its
+    own (Swift Build) needs. Whether an import should also be a direct,
+    modules.json-listed edge is a policy question, raised 2026-09-22 when this
+    rule was added, not a link failure."""
+    hits = []
+    for target in targets:
+        name = target["name"]
+        allowed = reachable(name, edges) | {name}
+        for dirpath, dirnames, files in os.walk(target_dir(target)):
+            dirnames.sort()
+            for file in sorted(files):
+                if not file.endswith(".swift"):
+                    continue
+                path = os.path.join(dirpath, file)
+                with open(path, encoding="utf-8") as handle:
+                    for number, line in enumerate(handle, 1):
+                        match = IMPORT.match(line)
+                        if match and match.group(1) in edges and match.group(1) not in allowed:
+                            rel = os.path.relpath(path, ROOT)
+                            hits.append((f"{rel}:{number}", name, match.group(1)))
+    return hits
 
 
 def env_reads_outside_support():
@@ -216,6 +274,15 @@ def main():
             f"{hit} reads {ENV_READ}; only Sources/NatterSupport/TraceConfig.swift "
             f"and an executable's main may")
 
+    # 7. Every import of a package target is a declared dependency, at least
+    #    transitively. Rule 1 checks only what Package.swift declares; an
+    #    import it does not declare is an edge this check would never see.
+    for hit, name, module in unreachable_imports(targets, edges):
+        problems.append(
+            f"{hit} imports {module}, which {name} does not depend on even "
+            f"transitively; declare {name} → {module} in Package.swift (and "
+            f"architecture/modules.json) in this PR and say why in the PR body")
+
     if problems:
         for problem in problems:
             print(f"ARCHITECTURE: {problem}")
@@ -227,7 +294,8 @@ def main():
     edge_count = sum(len(d) for d in edges.values())
     print(
         f"architecture OK: {len(targets)} targets ({natter} Natter*, {tests} test), "
-        f"{edge_count} edges all allowed, no cycles, {len(legacy_v5)} legacy Swift 5 targets remain")
+        f"{edge_count} edges all allowed, no cycles, every package import declared, "
+        f"{len(legacy_v5)} legacy Swift 5 targets remain")
     return 0
 
 
