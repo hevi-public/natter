@@ -14,10 +14,11 @@ lizard cannot see Swift computed properties, including SwiftUI `var body`
 no measured function covers. Decided 2026-09-22 to report that rather than
 work around it.
 
-Files measured: Swift under Sources/ and Python under scripts/. Tests/ is
-left out on purpose — a test growing longer is how coverage grows, and a
-WORSE row there would ask for a reason nobody needs; security tests have a
-check of their own.
+Files measured: Swift under Sources/ and Python under scripts/, except the
+scripts' own tests (scripts/test-*.py). Tests are left out on purpose — a
+test growing longer is how coverage grows, and a WORSE row there would ask
+for a reason nobody needs; security tests have a check of their own. A file
+the change adds or deletes is one summary line, not a row per function.
 """
 
 import json
@@ -106,8 +107,9 @@ MEASURED = (("Sources/", ".swift"), ("scripts/", ".py"))
 
 
 def is_measured(path):
-    return path is not None and any(
-        path.startswith(prefix) and path.endswith(suffix) for prefix, suffix in MEASURED)
+    if path is None or os.path.basename(path).startswith("test-"):
+        return False
+    return any(path.startswith(prefix) and path.endswith(suffix) for prefix, suffix in MEASURED)
 
 
 def functions(path, text):
@@ -213,38 +215,68 @@ def ratchet(ref):
 
 # ------------------------------------------------------------------- report
 
+def whole_file(path, text):
+    """Summary of a file added or deleted outright."""
+    fns, _, _ = functions(path, text)
+    largest = max(fns.values(), key=lambda f: f[3], default=None)
+    return dict(file=path, functions=len(fns), lines=len(text.splitlines()),
+                max_ccn=largest[3] if largest else 0, max_function=largest[0] if largest else None)
+
+
+def unmeasured_lines(path, old_text, new_text):
+    """Lines lizard puts in no function, before and after (natter#162)."""
+    counts = []
+    for text in (old_text, new_text):
+        if text is None:
+            counts.append(None)
+            continue
+        _, nloc, inside = functions(path, text)
+        counts.append(nloc - inside)
+    if not any(counts):
+        return None
+    return dict(file=path, lines=counts)
+
+
+def modules_without_test_changes(touched, head):
+    """Modules whose Sources/ changed while their own test target did not.
+    Modules with no test target of their own are left out."""
+    code = sorted({p.split("/")[1] for p in touched
+                   if p.startswith("Sources/") and p.endswith(".swift")})
+    targets = {p.split("/")[1] for p in
+               git("ls-tree", "-r", "--name-only", head, "--", "Tests").splitlines()}
+    return [m for m in code if f"{m}Tests" in targets
+            and not any(p.startswith(f"Tests/{m}Tests/") for p in touched)]
+
+
 def measure(base, head):
     base = merge_base(base, head)
     files = changed_files(base, head)
-    rows, lengths, unmeasured = [], [], []
-    for status, old, new in files:
+    report = dict(base=base, head=git("rev-parse", head).strip(), rows=[], lengths=[],
+                  unmeasured=[], added_files=[], deleted_files=[])
+    for _, old, new in files:
         if not (is_measured(old) or is_measured(new)):
             continue
-        path = new or old
         old_text, new_text = read(base, old), read(head, new)
-        rows.extend(function_rows(path, old_text, new_text))
-        lengths.append(dict(file=path,
-                            lines=[len(old_text.splitlines()) if old_text is not None else None,
-                                   len(new_text.splitlines()) if new_text is not None else None]))
-        if path.endswith(".swift"):
-            _, old_nloc, old_in = functions(path, old_text)
-            _, new_nloc, new_in = functions(path, new_text)
-            if old_nloc - old_in or new_nloc - new_in:
-                unmeasured.append(dict(file=path, lines=[old_nloc - old_in if old_text else None,
-                                                         new_nloc - new_in if new_text else None]))
+        if old_text is None:
+            report["added_files"].append(whole_file(new, new_text))
+            continue
+        if new_text is None:
+            report["deleted_files"].append(whole_file(old, old_text))
+            continue
+        report["rows"].extend(function_rows(new, old_text, new_text))
+        report["lengths"].append(dict(file=new, lines=[len(old_text.splitlines()),
+                                                       len(new_text.splitlines())]))
+        if new.endswith(".swift"):
+            unmeasured = unmeasured_lines(new, old_text, new_text)
+            if unmeasured:
+                report["unmeasured"].append(unmeasured)
     touched = {p for _, o, n in files for p in (o, n) if p}
-    code_modules = sorted({p.split("/")[1] for p in touched
-                           if p.startswith("Sources/") and p.endswith(".swift")})
-    test_targets = {p.split("/")[1] for p in git("ls-tree", "-r", "--name-only", head, "--",
-                                                  "Tests").splitlines()}
-    untested = [m for m in code_modules if f"{m}Tests" in test_targets
-                and not any(p.startswith(f"Tests/{m}Tests/") for p in touched)]
     order = {"WORSE": 0, "new": 1, "better": 2, "removed": 3}
-    rows.sort(key=lambda r: (order[r["verdict"]], r["file"], r["line"] or 0))
-    return dict(base=base, head=git("rev-parse", head).strip(), rows=rows, lengths=lengths,
-                unmeasured=unmeasured, diff=diff_size(base, head),
-                modules_without_test_changes=untested,
-                ratchet=dict(base=ratchet(base), head=ratchet(head)))
+    report["rows"].sort(key=lambda r: (order[r["verdict"]], r["file"], r["line"] or 0))
+    report["diff"] = diff_size(base, head)
+    report["modules_without_test_changes"] = modules_without_test_changes(touched, head)
+    report["ratchet"] = dict(base=ratchet(base), head=ratchet(head))
+    return report
 
 
 def arrow(pair):
@@ -273,12 +305,19 @@ def render(report):
             out.append(f"| `{r['function']}` | {where} | {arrow(r['nloc'])} | "
                        f"{arrow(r['ccn'])} | {r['verdict']} |")
     else:
-        out.append("No measured function changed (Swift under Sources/, Python under scripts/).")
+        out.append("No function in an existing measured file changed "
+                   "(Swift under Sources/, Python under scripts/).")
     worse = [r for r in rows if r["verdict"] == "WORSE"]
     if worse:
         out += ["", f"**{len(worse)} WORSE row(s).** Each needs a reason in the PR body's "
                 "`## Quality deltas` table, on a row naming the function and its file "
                 "(CONVENTIONS §3; checked by `scripts/check-pr-body.py`)."]
+    for label, key in (("New files", "added_files"), ("Deleted files", "deleted_files")):
+        if report[key]:
+            out += ["", f"{label}: " + "; ".join(
+                f"{f['file']} ({f['lines']} lines, {f['functions']} functions"
+                + (f", most complex `{f['max_function']}` CCN {f['max_ccn']}" if f["max_function"] else "")
+                + ")" for f in report[key])]
     if report["unmeasured"]:
         out += ["", "Lines lizard does not attribute to any function — computed properties, "
                 "SwiftUI `body`s, declarations (natter#162); changes there show in no row above:"]
