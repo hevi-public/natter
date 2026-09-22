@@ -86,6 +86,83 @@ struct SubscriptionTests {
             .harness(.turnDone(isError: false, message: nil), speech: fixture.quiet), now: now)
     }
 
+    // MARK: scripts as steps (natter#103)
+    //
+    // A script is a list of steps rather than one function so a test can stop
+    // between any two of them — to compare the fold with the server after every
+    // event, or to cut a snapshot mid-reply.
+
+    /// One thing that happens to the server: a harness event, a client message, or
+    /// a host action.
+    private typealias Step = (ServerFixture) -> Void
+
+    /// The utterance that opens an exchange, through `receive` as a client sends it.
+    private static func send(_ text: String, exchangeID: ExchangeID) -> Step {
+        { fixture in
+            _ = fixture.server.receive(
+                fixture.envelope(fixture.utterance(text, exchangeID: exchangeID)),
+                speech: fixture.quiet, now: ServerFixture.t0)
+        }
+    }
+
+    /// One harness event through the reducer — and, as `VoiceSession.applyApproval`
+    /// does, the two host effects that touch the transcript applied after it, in
+    /// the order returned: `.openTurn` → `markReplyStarted`, `.notice` →
+    /// `postNotice`. No other returned effect writes a row or the wire.
+    private static func harness(_ event: HarnessEvent) -> Step {
+        { fixture in
+            let rest = fixture.server.handle(
+                .harness(event, speech: fixture.quiet), now: ServerFixture.t0)
+            for effect in rest {
+                switch effect {
+                case .approval(.openTurn):
+                    fixture.server.markReplyStarted(now: ServerFixture.t0)
+                case .approval(.notice(let text)):
+                    fixture.server.postNotice(text, now: ServerFixture.t0)
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// #103's exact shape: a sentence, a tool call (with its own block end), a
+    /// second sentence. Nine steps; the tool's block end is the sixth.
+    private static func splitReply(exchangeID: ExchangeID) -> [Step] {
+        [
+            send("read the notes", exchangeID: exchangeID),
+            harness(.ready(session: "s-1", model: "m-1")),
+            harness(.delta("Let me read the notes file.")),
+            harness(.blockDone),
+            harness(.toolUse(name: "Read")),
+            harness(.blockDone),
+            harness(.delta("It says the kettle gets descaled every Tuesday.")),
+            harness(.blockDone),
+            harness(.turnDone(isError: false, message: nil)),
+        ]
+    }
+
+    private func runSplitReply(_ fixture: ServerFixture, exchangeID: ExchangeID) {
+        for step in Self.splitReply(exchangeID: exchangeID) { step(fixture) }
+    }
+
+    /// A reply cut by a continuation after its first bubble was sealed and its
+    /// second one opened: the withdrawal must take both bubbles and the user row.
+    private static func continuationAfterASeal(exchangeID: ExchangeID) -> [Step] {
+        [
+            send("read the notes", exchangeID: exchangeID),
+            harness(.ready(session: "s-1", model: "m-1")),
+            harness(.delta("Let me read the notes file.")),
+            harness(.blockDone),
+            harness(.toolUse(name: "Read")),
+            harness(.delta("It says")),
+            { fixture in
+                _ = fixture.server.handle(
+                    .continuation(cause: "speech", restoringSegments: 1), now: ServerFixture.t0)
+            },
+        ]
+    }
+
     @Test("a subscriber inside the ring is caught up with exactly (cursor, latest]")
     func replayFromCursor() {
         let fixture = ServerFixture()
@@ -161,6 +238,44 @@ struct SubscriptionTests {
         #expect(replayed.state.transcript[2].text == "[Bash…]")
         #expect(replayed.state.stateCore?.phase == .idle)
         #expect(replayed.state.stateCore?.harness?.resolvedModel == "m-1")
+    }
+
+    /// §B.5's equivalence for the fold's BEHAVIOUR after a snapshot, not only its
+    /// `State` at the snapshot: a client that caught up by snapshot mid-reply and
+    /// then folded the live stream holds exactly what a client that replayed every
+    /// event holds. The spec's cut (after the tool's block end) is one of the cut
+    /// points; every other one is tried too, because the interesting ones are the
+    /// cuts inside an open bubble (the snapshot must adopt it, #103) and, in the
+    /// continuation script, before a withdrawal (the snapshot must derive the
+    /// exchange's rows, or the withdrawal removes nothing).
+    @Test("a subscriber that arrives by snapshot mid-reply ends up where a replaying one does")
+    func midReplySnapshotSubscriberConverges() {
+        let scripts: [(name: String, steps: (ExchangeID) -> [Step])] = [
+            ("split reply", Self.splitReply(exchangeID:)),
+            ("continuation after a seal", Self.continuationAfterASeal(exchangeID:)),
+        ]
+        for script in scripts {
+            let count = script.steps(ExchangeID()).count
+            for cut in 1..<count {
+                let fixture = ServerFixture()
+                let (_, everything) = fixture.subscribeDirect(cursor: Seq(rawValue: 0))
+                let steps = script.steps(ExchangeID())
+                for step in steps[..<cut] { step(fixture) }
+
+                var mid = Projection(from: fixture.server.snapshot(at: ServerFixture.t0))
+                let (_, late) = fixture.subscribeDirect(cursor: mid.cursor)
+                for step in steps[cut...] { step(fixture) }
+                for envelope in late.collected { mid.apply(envelope) }
+
+                var full = Projection()
+                for envelope in everything.collected { full.apply(envelope) }
+                #expect(mid.state == full.state, "\(script.name), snapshot after step \(cut)")
+                #expect(mid.cursor == full.cursor, "\(script.name), snapshot after step \(cut)")
+                #expect(full.state.transcript
+                    == fixture.server.snapshot(at: ServerFixture.t0).transcript,
+                    "\(script.name): the replaying fold is the server's transcript")
+            }
+        }
     }
 
     @Test("an envelope at or before the cursor is dropped, so an overlap is not applied twice")

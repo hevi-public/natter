@@ -93,17 +93,44 @@ public struct Projection: Sendable {
     public init() {}
 
     /// Catch up wholesale (§B.5: "clients apply a snapshot by replacing state
-    /// wholesale"). The exchange in flight is not re-derived yet: a snapshot taken
-    /// mid-reply leaves `openIndex` nil, so the deltas that follow it open a second
-    /// row beside the server's partial one (unreachable in the in-process app,
-    /// which subscribes once, at rest; a reconnecting remote client would see it —
-    /// #103's follow-up commit adopts the trailing open row instead).
+    /// wholesale"), then re-derive the exchange in flight from the rows alone —
+    /// the snapshot carries no bookkeeping, and needs none (#103).
+    ///
+    /// The open row: a trailing assistant row that is not complete, in every
+    /// phase. The exchange indices (`userIndex`: the last user row;
+    /// `replyIndices`: every assistant row after it): only in `.working` and
+    /// `.awaitingApproval`, the two phases an `exchangeWithdrawn` can follow.
+    /// Without this, the deltas after a mid-reply snapshot would open a second row
+    /// beside the server's partial one, and a withdrawal would remove nothing.
     public init(from snapshot: ConversationSnapshot) {
         state.transcript = snapshot.transcript
         state.pendingApprovals = snapshot.pendingApprovals
         state.stateCore = snapshot.stateCore
         cursor = snapshot.seq
         rowIDs = snapshot.transcript.map { _ in UUID() }
+
+        // A snapshot says which row is open by construction: since #103 every
+        // non-assistant append seals first, so an open assistant row is always the
+        // LAST row. Adopt it — in EVERY phase, because a `.failed` snapshot (the
+        // harness died mid-reply) still holds a row the stop's `.done(.interrupted)`
+        // must seal — so the deltas that follow a mid-reply snapshot continue that
+        // row rather than opening a second one beside the server's. The exchange
+        // indices are derived only in the two phases a withdrawal can follow. (The
+        // in-process app never subscribes mid-reply; a reconnecting remote client
+        // would. A restored chat can never reach here with an open row:
+        // `VoiceSession.normalizeRestored` completes every restored row first.)
+        if let last = state.transcript.indices.last,
+           state.transcript[last].role == .assistant, !state.transcript[last].isComplete {
+            openIndex = last
+        }
+        let phase = snapshot.stateCore.phase
+        if phase == .working || phase == .awaitingApproval,
+           let user = state.transcript.lastIndex(where: { $0.role == .user }) {
+            userIndex = user
+            replyIndices = state.transcript.indices.filter {
+                $0 > user && state.transcript[$0].role == .assistant
+            }
+        }
     }
 
     /// Seeds the fold with rows a client already holds and the identities it

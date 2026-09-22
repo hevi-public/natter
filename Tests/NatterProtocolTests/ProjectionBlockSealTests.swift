@@ -104,6 +104,80 @@ struct ProjectionBlockSealTests {
         #expect(change.contains(.transcript) && change.contains(.rows))
     }
 
+    /// A snapshot as the server would build it: a conversation id, a cursor, the
+    /// rows, and a phase — nothing about which row is open, because nothing needs
+    /// to say (an open assistant row is always the last row, #103).
+    private func snapshot(
+        _ rows: [TranscriptEntry], phase: ConversationPhase, seq: UInt64
+    ) -> ConversationSnapshot {
+        ConversationSnapshot(
+            conversationID: Self.conversationID, seq: Seq(rawValue: seq), transcript: rows,
+            pendingApprovals: [],
+            stateCore: StateCore(
+                phase: phase, queueDepth: phase == .idle ? 0 : 1, pendingApprovals: 0,
+                harness: nil),
+            at: Self.t0)
+    }
+
+    @Test("a snapshot taken mid-reply adopts its open row, so the reply continues in it")
+    func midReplySnapshotAdoptsItsOpenRow() {
+        var projection = Projection(from: snapshot([
+            TranscriptEntry(role: .user, text: "read the notes", isComplete: true),
+            TranscriptEntry(role: .assistant, text: "Let me look.", isComplete: true),
+            TranscriptEntry(role: .notice, text: "[Read…]", isComplete: true),
+            TranscriptEntry(role: .assistant, text: "It says", isComplete: false),
+        ], phase: .working, seq: 10))
+        let noticeID = projection.rowIDs[2]
+
+        #expect(projection.apply(envelope(11, delta(" the kettle.", block: 2))) == [.transcript],
+                "the delta continues the adopted row; it opens nothing")
+        #expect(projection.state.transcript.count == 4)
+        #expect(projection.state.transcript[3].text == "It says the kettle.")
+
+        #expect(projection.apply(envelope(12, blockDone(2))) == [.transcript])
+        #expect(projection.state.transcript[3].isComplete)
+
+        // The derived exchange: the last user row and every assistant row after it
+        // (rows 0, 1 and 3) come out; the notice between the bubbles stays, with
+        // the identity it had.
+        #expect(projection.apply(envelope(13, .exchangeWithdrawn(
+            Self.exchangeID, reason: .continuation))) == [.transcript, .rows])
+        #expect(projection.state.transcript.map(\.role) == [.notice])
+        #expect(projection.state.transcript.first?.text == "[Read…]")
+        #expect(projection.rowIDs == [noticeID])
+    }
+
+    @Test("a snapshot of a conversation at rest derives no exchange to withdraw")
+    func restingSnapshotDerivesNoExchange() {
+        let rows = [
+            TranscriptEntry(role: .user, text: "what time is it", isComplete: true),
+            TranscriptEntry(role: .assistant, text: "Half past four.", isComplete: true),
+        ]
+        var projection = Projection(from: snapshot(rows, phase: .idle, seq: 5))
+        let before = projection.state
+        #expect(projection.apply(envelope(6, .exchangeWithdrawn(
+            Self.exchangeID, reason: .continuation))) == [])
+        #expect(projection.state == before)
+        // And nothing was adopted as open: the next text opens a row of its own.
+        #expect(projection.apply(envelope(7, delta("More."))) == [.transcript, .rows])
+        #expect(projection.state.transcript.count == 3)
+    }
+
+    @Test("a failed snapshot still has an open row that the stop seals")
+    func failedSnapshotRowIsSealedByTheStop() {
+        var projection = Projection(from: snapshot([
+            TranscriptEntry(role: .user, text: "read the notes", isComplete: true),
+            TranscriptEntry(role: .assistant, text: "half", isComplete: false),
+        ], phase: .failed, seq: 8))
+        #expect(projection.apply(envelope(9, turn(.done(.interrupted)))) == [.transcript])
+        #expect(projection.state.transcript[1].isComplete)
+        // `.failed` is not a phase a withdrawal follows, so no exchange indices were
+        // derived: a synthetic withdrawal finds nothing to remove.
+        #expect(projection.apply(envelope(10, .exchangeWithdrawn(
+            Self.exchangeID, reason: .continuation))) == [])
+        #expect(projection.state.transcript.map(\.role) == [.user, .assistant])
+    }
+
     @Test("the counters move exactly when the transcript does across a seal")
     func countersMoveWithTheTranscript() {
         var projection = apply([accepted, turn(.streaming)])
