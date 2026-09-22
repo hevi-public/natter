@@ -30,3 +30,19 @@ Hevi's formulation (2026-08-31): **every change should leave the code a little b
 - `CONVENTIONS.md` §3 carries the norm and the PR-body requirement so agents can reason about it, not just hit it.
 - `lizard` is a dev-loop dependency (not installed on the development Mac as of 2026-09-12; `pip install lizard`).
 - The review stage, not the gate, is where quality is discussed; Hevi stays the final approver through branch protection.
+
+## Amended 2026-09-22 (owner, with Claude)
+
+**How it came up.** While fixing natter#160, the quality-delta table had to be counted by hand: `scripts/quality-delta.sh` had never been written, and lizard was not installed anywhere. The dev loop's review stage, which Decision 3 relies on, is being retired (natter#159), so nothing would have run the report even if it existed. The owner asked for quality gates.
+
+**What changed:**
+- **The report exists and runs in CI.** `scripts/quality-delta.sh` (logic in `scripts/lib/quality_delta.py`) implements Decision 2. It runs in a separate, Linux-only workflow (`.github/workflows/quality.yml`) on every PR event, and posts one PR comment that it updates in place. Lizard is pinned at 1.24.0 there. The report still always exits 0.
+- **Decision 3 is now a check for one fact.** A WORSE row with no reason in the PR body's `## Quality deltas` table fails the PR (`scripts/check-pr-body.py`). Before, it only defaulted a reviewer to `QUESTION`. This fits Decision 1: whether a reason was *written* is true or false. Whether the reason is *good* stays conversational, with the reviewer and the owner.
+- **Two security rules became checks** under the same reasoning, both true/false facts about the PR body:
+  - A changed, removed or untagged `.security` test must be named in a `## Security tests` section (CONVENTIONS §6).
+  - A diff touching the approval path must answer all 13 questions of `docs/SECURITY-REVIEW-CHECKLIST.md` (CONVENTIONS §7). That document's `paths` block is now the single list of what counts as the approval path.
+- **The `.raw` trace-event count stays report-only.** The owner decided against gating it. A count taken from the source is easy to dodge by folding a new line into an existing call, and while the conversion is paused a gate would almost never fire. The work towards typed events is natter#163.
+
+**What the measurement cannot see.** Lizard 1.24.0's Swift reader does not attribute computed properties to any function, and that includes every SwiftUI `var body`: 33% of `Sources/` NLOC falls outside every measured function (measured 2026-09-22). A source rewrite that fixes this in memory was tested and rejected by the owner, because it measures a transformed text rather than the code. The report instead lists, per touched file, the lines no function covers. natter#162 is choosing a measure that sees them.
+
+**Consequence changed:** lizard is no longer only a dev-loop dependency. CI installs it pinned, and it is installed on the development Mac as of 2026-09-22.
