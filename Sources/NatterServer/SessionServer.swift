@@ -587,20 +587,16 @@ public final class SessionServer {
     /// CLIENT (6.2): the "your turn" cue has fired (or a barge-in disarmed it).
     public func clearEndOfSpeechCue() { state.endOfSpeechCuePending = false }
 
-    /// The `ApprovalEffect.openTurn` the host applies: opens the exchange's turn
-    /// pair if the reply has produced anything.
-    ///
-    /// Tells the subscribers too, since PR 6.3 — the same `turnState(.streaming)`
-    /// the reducer's own `openTurns` helper emits, for the same reason (§D.2: "the
-    /// turn has produced something"). Before the cutover this accessor appended a
-    /// row to the server's transcript that no client was ever told about, which a
-    /// client deriving its view from the wire would simply not have.
-    public func openTurns(now: Date) {
-        guard !state.turnsAppended else { return }
-        state.openTurns()
-        guard let exchangeID = state.currentExchangeID else { return }
-        broadcast(.turnState(TurnStateChange(
-            exchangeID: exchangeID, state: .streaming, at: now)), now: now)
+    /// The `ApprovalEffect.openTurn` the host applies: says `sent → streaming` if
+    /// this exchange has not produced anything yet, so an approval notice never
+    /// lands under a turn the wire still calls `sent`. Appends NO row since #103:
+    /// assistant rows open on text only, and the reducer's delta case is their one
+    /// producer (INV-TRANSCRIPT). Before #103 this appended an empty assistant row,
+    /// which is the empty bubble above an auto-allow line that PR #112 removed.
+    public func markReplyStarted(now: Date) {
+        guard state.markReplyStarted(), let exchangeID = state.currentExchangeID else { return }
+        broadcast(.turnState(TurnStateChange(exchangeID: exchangeID, state: .streaming, at: now)),
+                  now: now)
     }
 
     // INV-TRANSCRIPT-one-producer-per-row: see docs/invariants/INV-TRANSCRIPT-one-producer-per-row.md
@@ -615,7 +611,9 @@ public final class SessionServer {
     /// `handle` was still running and the host appended the row afterwards, so the
     /// two copies of the transcript disagreed about the ORDER of a notice and the
     /// assistant row above it (found by the strict comparison the cutover enabled,
-    /// not by reasoning).
+    /// not by reasoning). Since #103 the append seals the open assistant row first
+    /// (`ConversationState.appendNotice`), and the `notice` broadcast is that seal's
+    /// wire form too.
     public func postNotice(_ text: String, now: Date) {
         state.appendNotice(text)
         broadcast(.notice(Notice(exchangeID: state.currentExchangeID, kind: .info, text: text)),
@@ -658,16 +656,19 @@ public final class SessionServer {
     /// app's mirror and its store record are built from), and a completion that
     /// never reached the wire would have the app persist its last assistant turn as
     /// unfinished — the drift `ChatEngine.stop()`'s field-capture comment is about.
-    /// An open assistant row implies a live exchange (every other path completes it
-    /// first), so `.done(.interrupted)` is the honest rendering: the user ended the
-    /// session mid-turn.
+    /// A live exchange (`currentExchangeID != nil`) is the honest condition: since
+    /// #103 the open assistant row is nil between blocks and during a tool call, so
+    /// it no longer implies anything about the exchange. The seal is a no-op when
+    /// nothing is open, and the client's seal on `.done` is too. So
+    /// `.done(.interrupted)` is the honest rendering: the user ended the session
+    /// mid-turn.
     public func closeTurnAtStop(now: Date) {
         let exchangeID = state.currentExchangeID
-        let hadOpenRow = state.currentAssistantTurnID != nil
         state.markAssistantTurnComplete()
         state.inTurn = false
         state.currentExchangeID = nil
-        guard hadOpenRow, let exchangeID else { return }
+        state.replyTurnIDs.removeAll()
+        guard let exchangeID else { return }
         broadcast(.turnState(TurnStateChange(
             exchangeID: exchangeID, state: .done(.interrupted), at: now)), now: now)
     }

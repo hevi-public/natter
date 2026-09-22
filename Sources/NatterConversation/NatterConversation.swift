@@ -7,11 +7,12 @@
 ///   - `TranscriptLog.swift` — moved from `SpeechChatCore/UIBridge.swift` with
 ///     the H7 no-observer rule and its reasoning.
 ///   - `ConversationState.swift` — the transcript, the turn in flight
-///     (`inTurn`, `turnEpoch`, the two sentence counters, `turnsAppended`, the
-///     two current turn ids, `pendingInterruptAcks`), the hosted
+///     (`inTurn`, `turnEpoch`, the two sentence counters, `replyStarted`, the
+///     two current turn ids, `replyTurnIDs`, `pendingInterruptAcks`), the hosted
 ///     `ApprovalQueue`, and the harness's own facts (`claudeSessionID`,
-///     `activeModel`); plus the transcript operations `openTurns`,
-///     `markAssistantTurnComplete`, `appendNotice`, `withdrawExchange`.
+///     `activeModel`); plus the transcript operations `markReplyStarted`,
+///     `appendReplyText`, `markAssistantTurnComplete`, `appendNotice`,
+///     `withdrawExchange` (one assistant row per content block since natter#103).
 ///   - `ConversationReducer.swift` — `ConversationEvent`, `ConversationEffect`
 ///     and the reduce: every claude case of the engine's event loop, the server
 ///     halves of send / barge-in / continuation, and the approval delegations.

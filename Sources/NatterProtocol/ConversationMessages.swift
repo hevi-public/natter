@@ -32,6 +32,7 @@ public enum TurnState: Codable, Sendable, Equatable {
     /// Handed to the agent, nothing produced yet.
     case sent
     /// The agent has produced something for this exchange — text or tool use.
+    /// It opens no transcript row (#103).
     case streaming
     /// A tool is waiting for the user; the agent's turn is parked.
     case awaitingApproval
@@ -85,13 +86,15 @@ public struct TurnStateChange: Codable, Sendable, Equatable {
     }
 }
 
-/// Reply text, append-only per exchange (§B.5). Carried even for a turn the
-/// user has already cancelled: the text was really produced, and whether to
-/// SPEAK it is the client's decision, taken with its own speech epoch — which is
-/// why the reducer emits this one before its epoch guard.
+/// Reply text, append-only per exchange and per row: text after a
+/// `replyBlockDone` opens a new assistant row (#103) (§B.5). Carried even for a
+/// turn the user has already cancelled: the text was really produced, and
+/// whether to SPEAK it is the client's decision, taken with its own speech epoch
+/// — which is why the reducer emits this one before its epoch guard.
 public struct ReplyDelta: Codable, Sendable, Equatable {
     public let exchangeID: ExchangeID
-    /// Which content block; `replyBlockDone` closes it.
+    /// Which content block; `replyBlockDone` closes it — and seals the row it was
+    /// written into.
     public let blockIndex: Int
     public let text: String
 
@@ -305,6 +308,12 @@ public enum ServerMessage: Codable, Sendable, Equatable {
     case exchangeWithdrawn(ExchangeID, reason: WithdrawReason)
     case turnState(TurnStateChange)
     case replyDelta(ReplyDelta)
+    /// Block `blockIndex` ended, and the assistant row it was written into is
+    /// sealed: the client marks it complete and the next `replyDelta` opens a
+    /// fresh row (#103). Unlike `replyDelta` this is emitted only inside the
+    /// reducer's speech-epoch guard, because it carries a transcript mutation
+    /// that must happen on both sides or on neither (the seal sits inside that
+    /// guard by the 2026-09-01 decision on PR #112).
     case replyBlockDone(ExchangeID, blockIndex: Int)
     case toolActivity(ToolActivity)
     case approvalRequested(ApprovalRequest)

@@ -1568,7 +1568,7 @@ public actor VoiceSession {
             case .cue(let cue):
                 client.playApprovalCue(Self.earcon(for: cue))
             case .openTurn:
-                server.openTurns(now: clock.now)
+                server.markReplyStarted(now: clock.now)
             case .notice(let text):
                 appendNotice(text)
             case .log(let line):

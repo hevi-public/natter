@@ -138,21 +138,26 @@ struct ClientProjectionTests {
         #expect(view.turns == restored, "same rows, same ids")
     }
 
-    @Test("a withdrawn exchange takes exactly its own two rows out")
+    @Test("a withdrawn exchange takes its user row and every reply bubble out, and leaves the notice between them")
     func withdrawalRemovesThePair() {
         let view = ClientProjection()
         view.apply(envelope(1, .exchangeAccepted(ExchangeAccepted(
             exchangeID: Self.exchangeID, input: "what time", queuePosition: 0,
             acceptedAt: Self.t0))))
-        view.apply(envelope(2, .turnState(TurnStateChange(
-            exchangeID: Self.exchangeID, state: .streaming, at: Self.t0))))
-        view.apply(envelope(3, .toolActivity(ToolActivity(
+        view.apply(envelope(2, .replyDelta(ReplyDelta(
+            exchangeID: Self.exchangeID, blockIndex: 0, text: "Let me check."))))
+        view.apply(envelope(3, .replyBlockDone(Self.exchangeID, blockIndex: 0)))
+        view.apply(envelope(4, .toolActivity(ToolActivity(
             exchangeID: Self.exchangeID, toolName: "Bash", friendlyName: "Bash",
             phase: .started))))
-        // user, assistant, notice — and the notice sits BETWEEN the pair, which is
-        // why the removal is by index with its id rather than by truncation.
+        view.apply(envelope(5, .replyDelta(ReplyDelta(
+            exchangeID: Self.exchangeID, blockIndex: 2, text: "Found it."))))
+        // user, assistant, notice, assistant (natter#103: one bubble per content
+        // block) — and the notice sits BETWEEN the bubbles, which is why the removal
+        // is by index with its id rather than by truncation.
+        #expect(view.turns.map(\.role) == [.user, .assistant, .notice, .assistant])
         let noticeID = view.turns[2].id
-        view.apply(envelope(4, .exchangeWithdrawn(Self.exchangeID, reason: .continuation)))
+        view.apply(envelope(6, .exchangeWithdrawn(Self.exchangeID, reason: .continuation)))
         #expect(view.turns.map(\.role) == [.notice])
         #expect(view.turns[0].id == noticeID, "the row that stayed kept its identity")
     }
@@ -173,22 +178,33 @@ struct ClientProjectionTests {
             exchangeID: Self.exchangeID, state: .sent, at: Self.t0))))
         #expect(view.transcriptRevision == 1)
         #expect(view.structureRevision == 1)
-        // Opening the assistant row is structure; its text is not.
+        // `.streaming` opens nothing (natter#103): a phase, not a row.
         view.apply(envelope(3, .turnState(TurnStateChange(
             exchangeID: Self.exchangeID, state: .streaming, at: Self.t0))))
-        #expect(view.structureRevision == 2)
+        #expect(view.transcriptRevision == 1)
+        #expect(view.structureRevision == 1)
+        // The first non-empty delta opens the assistant row: structure and text.
         view.apply(envelope(4, .replyDelta(ReplyDelta(
             exchangeID: Self.exchangeID, blockIndex: 0, text: "a"))))
+        #expect(view.transcriptRevision == 2)
+        #expect(view.structureRevision == 2)
+        view.apply(envelope(5, .replyDelta(ReplyDelta(
+            exchangeID: Self.exchangeID, blockIndex: 0, text: "b"))))
         #expect(view.transcriptRevision == 3)
         #expect(view.structureRevision == 2, "text growth is not structure")
-        // Completion once, idempotently — a second `.done` must not bump, or the host
-        // would publish a frame for nothing (`TranscriptLog.markComplete`'s rule).
-        view.apply(envelope(5, .turnState(TurnStateChange(
+        // The seal is a text-side change (`isComplete`), once, idempotently — a
+        // second `replyBlockDone` must not bump, or the host would publish a frame
+        // for nothing (`TranscriptLog.markComplete`'s rule).
+        view.apply(envelope(6, .replyBlockDone(Self.exchangeID, blockIndex: 0)))
+        #expect(view.transcriptRevision == 4)
+        #expect(view.structureRevision == 2)
+        view.apply(envelope(7, .replyBlockDone(Self.exchangeID, blockIndex: 0)))
+        #expect(view.transcriptRevision == 4)
+        // And `.done` finds the row already sealed.
+        view.apply(envelope(8, .turnState(TurnStateChange(
             exchangeID: Self.exchangeID, state: .done(.ok), at: Self.t0))))
-        let afterDone = view.transcriptRevision
-        view.apply(envelope(6, .turnState(TurnStateChange(
-            exchangeID: Self.exchangeID, state: .done(.ok), at: Self.t0))))
-        #expect(view.transcriptRevision == afterDone)
+        #expect(view.transcriptRevision == 4)
+        #expect(view.structureRevision == 2)
     }
 
     @Test("an envelope at or before the cursor is dropped, so a replay cannot duplicate a row")
