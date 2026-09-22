@@ -270,10 +270,12 @@ private func approvalDecision(forKey key: String) -> PermissionDecision? {
 
 // MARK: - terminal renderer
 
-/// Diff-renders `VoiceSession.transcript` / `partialText` into the same output
-/// the pre-refactor CLI produced: a `you:` line and a streaming `claude:` line
-/// per turn, `[tool…]` markers inline, `[interrupted]`/`[continuing]` notices
-/// on their own lines, and a \r-rewritten partial line while listening.
+/// Diff-renders `VoiceSession.transcript` / `partialText` into the output the
+/// pre-refactor CLI produced — except that since #103 a reply split by a tool
+/// call is several bubbles: a `you:` line and a streaming `claude:` line per
+/// assistant bubble, `[tool…]` markers on their own line between the bubbles
+/// they split, `[interrupted]`/`[continuing]` notices on their own lines, and
+/// a \r-rewritten partial line while listening.
 @MainActor
 private final class TerminalChatRenderer {
     private var knownTurns: Set<UUID> = []
@@ -281,7 +283,7 @@ private final class TerminalChatRenderer {
     private var completedTurns: Set<UUID> = []
     private var printedUserTurns: Set<UUID> = []
     /// True while the cursor sits at the end of an unterminated line
-    /// (streaming claude text, a tool marker, or a partial transcript).
+    /// (streaming claude text, or a partial transcript).
     private var midLine = false
 
     func render(_ turns: [ChatTurn]) {
@@ -344,14 +346,7 @@ private final class TerminalChatRenderer {
         case .notice:
             flushPendingUser(before: index, in: turns)
             endLine()
-            if turn.text.hasSuffix("…]") {
-                // Tool marker: the reply keeps streaming on the same line.
-                print("\(turn.text) ", terminator: "")
-                fflush(stdout)
-                midLine = true
-            } else {
-                print(turn.text)
-            }
+            print(turn.text)
         }
     }
 
