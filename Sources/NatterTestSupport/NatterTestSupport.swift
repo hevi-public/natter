@@ -28,6 +28,9 @@
 /// `ScriptedAudioBackend` / `ScriptedSynthesizer` (script-driven backends),
 /// `DecisionTrace` (recorder → golden text), `TraceInvariants`,
 /// `LegacyTraceParser` (`docs/traces/*.log` → a script) and `GoldenFile`.
+/// `ScriptedAudioBackend` conforms to NatterAudio's `AudioBackend`; that
+/// dependency was imported here from PR 3.1 but declared only on 2026-09-22
+/// (architecture/modules.json).
 /// `TraceReplayer` — the part that builds a `ChatEngine` — deliberately lives
 /// in `Tests/NatterReplayTests` instead: it needs `@testable import
 /// NatterComposition` for the internal `PipelineBackends` seam and the host's
