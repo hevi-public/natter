@@ -240,6 +240,148 @@ struct SubscriptionTests {
         #expect(replayed.state.stateCore?.harness?.resolvedModel == "m-1")
     }
 
+    @Test("Projection(from: snapshot) == Projection(replaying: history) for a reply split by a tool call")
+    func snapshotEqualsReplayForASplitReply() {
+        let fixture = ServerFixture()
+        let (_, collector) = fixture.subscribeDirect(cursor: Seq(rawValue: 0))
+        runSplitReply(fixture, exchangeID: ExchangeID())
+
+        var replayed = Projection()
+        for envelope in collector.collected { replayed.apply(envelope) }
+        let fromSnapshot = Projection(from: fixture.server.snapshot(at: ServerFixture.t0))
+
+        #expect(replayed.state == fromSnapshot.state)
+        #expect(replayed.cursor == fromSnapshot.cursor)
+        let rows = replayed.state.transcript
+        #expect(rows.map(\.role) == [.user, .assistant, .notice, .assistant])
+        #expect(rows[1].text == "Let me read the notes file." && rows[1].isComplete)
+        #expect(rows[2].text == "[Read…]")
+        #expect(rows[3].text == "It says the kettle gets descaled every Tuesday."
+            && rows[3].isComplete)
+    }
+
+    /// INV-TRANSCRIPT-one-producer-per-row, both halves: after EVERY step — a
+    /// reducer event or a host action (`postNotice`, `markReplyStarted`,
+    /// `closeTurnAtStop`) — the wire replayed from the start folds to exactly the
+    /// server's own transcript, `isComplete` included. A row mutated without its
+    /// message, or a seal on one side only, fails at the step that did it.
+    @Test("the fold agrees with the server's transcript after every event")
+    func foldAgreesAfterEveryEvent() {
+        typealias Row = TranscriptEntry
+        let exchangeID = ExchangeID()
+        let opening: [Step] = [
+            Self.send("read the notes", exchangeID: exchangeID),
+            Self.harness(.ready(session: "s-1", model: "m-1")),
+        ]
+        let bargeIn: Step = { fixture in
+            _ = fixture.server.receive(
+                fixture.envelope(.interrupt(Interrupt(
+                    conversationID: ServerFixture.conversationID,
+                    reason: .bargeIn(cause: "manual")))),
+                speech: fixture.quiet, now: ServerFixture.t0)
+        }
+        let continuation: Step = { fixture in
+            _ = fixture.server.handle(
+                .continuation(cause: "speech", restoringSegments: 1), now: ServerFixture.t0)
+        }
+        let stop: Step = { fixture in fixture.server.closeTurnAtStop(now: ServerFixture.t0) }
+
+        let user = Row(role: .user, text: "read the notes", isComplete: true)
+        let scripts: [(name: String, alwaysAllowed: Set<String>, steps: [Step], expected: [Row])] = [
+            ("split reply", [], Self.splitReply(exchangeID: exchangeID), [
+                user,
+                Row(role: .assistant, text: "Let me read the notes file.", isComplete: true),
+                Row(role: .notice, text: "[Read…]", isComplete: true),
+                Row(role: .assistant, text: "It says the kettle gets descaled every Tuesday.",
+                    isComplete: true),
+            ]),
+            ("tool-first", [], opening + [
+                Self.harness(.toolUse(name: "Read")),
+                Self.harness(.blockDone),
+                Self.harness(.delta("It says Tuesday.")),
+                Self.harness(.blockDone),
+                Self.harness(.turnDone(isError: false, message: nil)),
+            ], [
+                user,
+                Row(role: .notice, text: "[Read…]", isComplete: true),
+                Row(role: .assistant, text: "It says Tuesday.", isComplete: true),
+            ]),
+            // The host half: `.openTurn` → `markReplyStarted`, `.notice` →
+            // `postNotice`, applied by `harness(_:)` exactly as the engine does.
+            ("auto-allow", ["Bash"], opening + [
+                Self.harness(.delta("Let me list it.")),
+                Self.harness(.blockDone),
+                Self.harness(.toolUse(name: "Bash")),
+                Self.harness(.permissionAsk(PermissionAsk(
+                    requestID: "req-1", toolName: "Bash", displayName: "Bash",
+                    inputSummary: "ls", rawArgument: "ls", askedAt: ServerFixture.t0))),
+                Self.harness(.delta("Two files.")),
+                Self.harness(.turnDone(isError: false, message: nil)),
+            ], [
+                user,
+                Row(role: .assistant, text: "Let me list it.", isComplete: true),
+                Row(role: .notice, text: "[Bash…]", isComplete: true),
+                Row(role: .notice, text: "[Bash — allowed automatically]", isComplete: true),
+                Row(role: .assistant, text: "Two files.", isComplete: true),
+            ]),
+            ("barge-in after a seal", [], opening + [
+                Self.harness(.delta("Let me look.")),
+                Self.harness(.blockDone),
+                Self.harness(.toolUse(name: "Read")),
+                bargeIn,
+            ], [
+                user,
+                Row(role: .assistant, text: "Let me look.", isComplete: true),
+                Row(role: .notice, text: "[Read…]", isComplete: true),
+                Row(role: .notice, text: "[interrupted]", isComplete: true),
+            ]),
+            ("continuation after a seal", [], Self.continuationAfterASeal(exchangeID: exchangeID), [
+                Row(role: .notice, text: "[Read…]", isComplete: true),
+            ]),
+            ("error mid-block", [], opening + [
+                Self.harness(.delta("Let me")),
+                Self.harness(.turnDone(isError: true, message: "boom")),
+            ], [
+                user,
+                Row(role: .assistant, text: "Let me", isComplete: true),
+                Row(role: .notice, text: "claude error: boom", isComplete: true),
+            ]),
+            ("stop between blocks", [], opening + [
+                Self.harness(.delta("Let me look.")),
+                Self.harness(.blockDone),
+                stop,
+            ], [
+                user,
+                Row(role: .assistant, text: "Let me look.", isComplete: true),
+            ]),
+        ]
+
+        for script in scripts {
+            let fixture = ServerFixture(alwaysAllowed: script.alwaysAllowed)
+            let (_, collector) = fixture.subscribeDirect(cursor: Seq(rawValue: 0))
+            for (index, step) in script.steps.enumerated() {
+                step(fixture)
+                var replayed = Projection()
+                for envelope in collector.collected { replayed.apply(envelope) }
+                #expect(replayed.state.transcript
+                    == fixture.server.snapshot(at: ServerFixture.t0).transcript,
+                    "\(script.name), after step \(index)")
+            }
+            #expect(fixture.server.snapshot(at: ServerFixture.t0).transcript == script.expected,
+                    "\(script.name): the server's own rows")
+            if script.name == "stop between blocks" {
+                // A stop with an exchange live and NO row open still ends the
+                // exchange on the wire (since #103 the row is nil between blocks).
+                let last = collector.collected.last
+                guard case .turnState(let change) = last?.body else {
+                    Issue.record("the last envelope must be a turnState, got \(String(describing: last))")
+                    continue
+                }
+                #expect(change.state == .done(.interrupted))
+            }
+        }
+    }
+
     /// §B.5's equivalence for the fold's BEHAVIOUR after a snapshot, not only its
     /// `State` at the snapshot: a client that caught up by snapshot mid-reply and
     /// then folded the live stream holds exactly what a client that replayed every
