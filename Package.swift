@@ -250,7 +250,12 @@ let package = Package(
         // Depends on NatterAgent and NatterSpeech since PR 0.6 so its fakes
         // (ScriptedHarness, ScriptedSpeechSource) can conform to the protocols
         // they stand in for; NatterCues since PR 1.2 for RecordingCuePlayer.
-        natterTarget("NatterTestSupport", dependencies: shared + ["NatterAgent", "NatterSpeech", "NatterCues"]),
+        // NatterAudio declared 2026-09-24 for the replay harness's
+        // ScriptedAudioBackend, which had imported it undeclared since PR 3.1:
+        // the native build links one combined test bundle and hid the gap; the
+        // Swift Build backend links per test target and NatterUtteranceTests
+        // failed to link (modules.json has the full note).
+        natterTarget("NatterTestSupport", dependencies: shared + ["NatterAgent", "NatterSpeech", "NatterCues", "NatterAudio"]),
 
         // Characterization tests (plan Phase 0.1): pin today's pure functions
         // in SpeechChatCore and what is now NatterApp before anything moves. The
