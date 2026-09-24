@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import NatterAppModel
 
 /// THE STANDING FIX for the freeze family — active in every run mode.
 ///
@@ -29,7 +30,7 @@ import Foundation
 /// is starved. The waker is therefore load-bearing for display, not just an
 /// experiment — do not delete it.
 @MainActor
-final class EventLoopWaker {
+final class EventLoopWaker: EventLoopWaking {
     /// Subtype marking OUR synthetic events, so the receive counter never
     /// counts anything else.
     static let wakerEventSubtype: Int16 = 0x5741  // "WA"

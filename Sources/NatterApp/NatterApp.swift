@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import NatterAppModel
 
 /// App delegate whose sole job is cleanup at quit: stop the live engine
 /// (which shuts down the persistent `claude -p` and TTS worker subprocesses)
@@ -63,7 +64,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct NatterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = AppModel()
+    // The AppKit/MediaPlayer halves AppModel drives but, as a library since
+    // ADR 0016, may not import itself.
+    @StateObject private var model = AppModel(stemControl: StemControl(), waker: EventLoopWaker())
 
     init() {
         // Running via `swift run`, this executable has no bundle/Info.plist

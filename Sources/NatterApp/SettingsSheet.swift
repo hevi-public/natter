@@ -3,6 +3,7 @@ import SwiftUI
 import NatterApprovals
 import NatterComposition
 import NatterProtocol
+import NatterAppModel
 
 /// A form over a local draft of `ChatConfig`. Nothing is applied to the
 /// running engine until the user taps Apply, which hands the draft back to

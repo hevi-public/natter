@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-24, commit 924c27d + branch `claude/gpui-host-protocol`, by Claude (ADR 0015)
+> Verified against source: 2026-09-24, branch `claude/natter-app-model`, by Claude (ADR 0016)
 
 ## Purpose
 
@@ -58,10 +58,11 @@ with the server"), a stopped and restarted engine resuming the agent session
 its first start began (`VoiceSessionRestartResumeTests`, natter#165), `stop()`
 with an ask still parked refusing it to the harness and recording no decision
 (`StopRefusesParkedAskTests`, ADR 0015 — the property `NatterHost` relies on
-when its frontend goes away), and
-`AppModel`'s half of the same
-(`AppModelApprovalRecordingTests`); also `InProcessCompositionTests`,
-`ConfigSplitTests`, `ModelCatalogTests`. `Tests/NatterReplayTests` drives
+when its frontend goes away); also `InProcessCompositionTests`.
+`AppModel`'s half of the approval seam (`AppModelApprovalRecordingTests`),
+`ConfigSplitTests` and `ModelCatalogTests` moved to `Tests/NatterAppModelTests`
+with `AppModel` in ADR 0016, which is also when this target stopped depending
+on the `NatterApp` executable. `Tests/NatterReplayTests` drives
 the SAME `VoiceSession` through `TraceReplayer` for the golden-pinned
 scenario suite (`ReplayScenarioTests`, `LegacyTraceReplayTests`) and is
 where the G2/G3/epoch invariants get their integration-level proof.

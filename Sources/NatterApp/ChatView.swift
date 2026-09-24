@@ -4,6 +4,7 @@ import NatterClient
 import NatterComposition
 import NatterProtocol
 import UniformTypeIdentifiers
+import NatterAppModel
 
 /// The chat detail view: title header, transcript, pending-approval card,
 /// status capsule and controls. Composed from the per-concern files split

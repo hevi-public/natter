@@ -1,7 +1,7 @@
 import Foundation
 import NatterAgent
 import Testing
-@testable import NatterApp
+@testable import NatterAppModel
 import NatterApprovals
 @testable import NatterComposition
 import NatterProtocol

@@ -9,6 +9,7 @@
   "_comment_8_2_rename": "PR 8.2: `SpeechChatApp` is `NatterApp` (executable product `Natter`) and `speechtest` is `natter` (product `natter`, binary .build/<config>/natter) — no edge changed, only the names. Three of the four legacyV5 targets came off the list in the same change: NatterApp because the new name matches the swift6Required glob and the flip cost zero errors, TranscriptViewKit and LayoutLoopProbe because the flip cost zero diagnostics at all. `natter` alone remains v5 — under .v6 it raises three SendingRisksDataRace errors in live AVFoundation/Speech callback code (ClassicSTT.swift:86/96, Chat.swift:114) plus a mutable stored property on a Sendable delegate (TTS.swift:95), none fixable without a Mutex box or an unsafe opt-out, and none testable on a Mac with no audio. Its lowercase name does not match Natter*, so the ratchet is satisfied by the legacyV5 entry rather than by an exception.",
   "_comment_0015_NatterHost": "ADR 0015: `NatterHost` is a third executable — one VoiceSession, headless, driven over a pair of pipes by the Rust/GPUI frontend under gpui/ and by scripts/verify-host.sh. Its edges are the subset of `natter`'s it needs (NatterComposition for VoiceSession/ChatConfig/PipelineBackends, NatterApprovals for PermissionRuleStore and the card's friendlyName, NatterSpeech for TTSEngine, NatterClient for ClientViewState, NatterSupport for CLIError) plus NatterHostProtocol. An executable may depend on NatterComposition, so no rule changes. In unsafeFlagsAllowed for the same Info.plist embedding the CLI has.",
   "_comment_0015_NatterHostProtocol": "ADR 0015: the device-local host protocol between NatterHost and a frontend in another process. NatterProtocol only, for the value types its payloads reuse (ChatStatus, ChatTurn, MicMode, …), so the host protocol and the wire share one JSON dialect. It is NOT the wire: it carries audio-holder facts ADR 0001 keeps off the wire, and no server or client module may import it.",
+  "_comment_0016_NatterAppModel": "ADR 0016 (amends ADR 0012 and PR 8.1's comment above): `AppModel`, ChatStore's mapping, AppPreferences/PreferencesStore and ModelCatalog moved out of the NatterApp executable into this library, so NatterHost can host the same model the SwiftUI app does. It depends on NatterComposition, which PR 8.1 reserved for executables and their tests; the amendment is that the app layer may be a library too, with the same rule one level up — only executables (NatterApp, and NatterHost from ADR 0016's follow-up) and NatterAppModelTests may depend on it. Its edges are exactly the ones AppModel's files already imported inside NatterApp, plus NatterSupport for AppSupportLocator.",
   "allowed": {
     "NatterSupport": [],
     "NatterProtocol": ["NatterSupport"],
@@ -32,18 +33,19 @@
     "NatterComposition": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterApprovals", "NatterConversation", "NatterServer", "NatterClient", "NatterCues", "NatterSpeech"],
     "natter": ["NatterComposition", "NatterProtocol", "NatterApprovals", "NatterSupport", "NatterSpeech", "NatterTrace"],
     "TranscriptViewKit": [],
-    "NatterApp": ["NatterComposition", "NatterProtocol", "NatterClient", "NatterApprovals", "NatterAgent", "NatterSpeech", "NatterPersistence", "TranscriptViewKit"],
+    "NatterApp": ["NatterComposition", "NatterProtocol", "NatterClient", "NatterApprovals", "NatterAgent", "NatterSpeech", "NatterPersistence", "TranscriptViewKit", "NatterAppModel"],
     "LayoutLoopProbe": ["TranscriptViewKit"],
     "NatterHostProtocol": ["NatterProtocol"],
-    "NatterHost": ["NatterComposition", "NatterHostProtocol", "NatterProtocol", "NatterClient", "NatterApprovals", "NatterSpeech", "NatterSupport"]
+    "NatterHost": ["NatterComposition", "NatterHostProtocol", "NatterProtocol", "NatterClient", "NatterApprovals", "NatterSpeech", "NatterSupport"],
+    "NatterAppModel": ["NatterSupport", "NatterProtocol", "NatterComposition", "NatterClient", "NatterApprovals", "NatterAgent", "NatterSpeech", "NatterPersistence"]
   },
   "swift6Required": "Natter*",
   "legacyV5": ["natter"],
   "testSupport": "NatterTestSupport",
   "unsafeFlagsAllowed": ["natter", "NatterApp", "NatterHost"],
   "testExtra": {
-    "_comment_NatterCompositionTests": "PR 8.1: `NatterCharacterizationTests` renamed with the module it is about. Still the only test target allowed to depend on an executable (`NatterApp`, `SpeechChatApp` until 8.2), for the AppModel half of the approval-recording tests; the rest is a whole `VoiceSession` over null backends and a ScriptedHarness, which needs the backend-protocol modules and the trace/support leaves, plus NatterApprovals/NatterClient/NatterProtocol now that the façade's typealiases are gone.",
-    "NatterCompositionTests": ["NatterComposition", "NatterApp", "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals", "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport"],
+    "_comment_NatterCompositionTests": "PR 8.1: `NatterCharacterizationTests` renamed with the module it is about. Still the only test target allowed to depend on an executable (`NatterApp`, `SpeechChatApp` until 8.2), for the AppModel half of the approval-recording tests; the rest is a whole `VoiceSession` over null backends and a ScriptedHarness, which needs the backend-protocol modules and the trace/support leaves, plus NatterApprovals/NatterClient/NatterProtocol now that the façade's typealiases are gone. ADR 0016 (2026-09-24): no longer depends on NatterApp — the AppModel suites moved to NatterAppModelTests with the code, so no test target depends on an executable any more.",
+    "NatterCompositionTests": ["NatterComposition", "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals", "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport"],
     "NatterAgentTests": ["NatterProtocol"],
     "_comment_NatterSupportTests": "PR 6.3: NatterProtocol for PermissionDecision — ApprovalVoiceAnswerTests moved here with the classifier and pins which decision each answer maps to. NatterProtocol imports NatterSupport itself.",
     "NatterSupportTests": ["NatterProtocol"],
@@ -61,6 +63,8 @@
     "NatterCuesTests": ["NatterSupport"],
     "NatterReplayTests": ["NatterComposition", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterApprovals", "NatterCues"],
     "_comment_NatterHostProtocolTests": "ADR 0015: NatterProtocol for ChatTurn/ChatStatus/PermissionDecision, which the host protocol's payloads are built from; NatterHostProtocol imports it itself.",
-    "NatterHostProtocolTests": ["NatterProtocol"]
+    "NatterHostProtocolTests": ["NatterProtocol"],
+    "_comment_NatterAppModelTests": "ADR 0016: AppModelApprovalRecordingTests and AppSnapshotTests.swift moved here from NatterCompositionTests with the code they test. @testable into a library rather than an executable, which retires the one exception NatterCompositionTests carried. The extra modules are the ones those files already imported.",
+    "NatterAppModelTests": ["NatterComposition", "NatterApprovals", "NatterAgent", "NatterClient", "NatterPersistence", "NatterProtocol", "NatterSpeech"]
   }
 }

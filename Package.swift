@@ -189,6 +189,7 @@ let package = Package(
             dependencies: [
                 "NatterComposition", "NatterProtocol", "NatterClient", "NatterApprovals",
                 "NatterAgent", "NatterSpeech", "NatterPersistence", "TranscriptViewKit",
+                "NatterAppModel",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
@@ -282,6 +283,15 @@ let package = Package(
         // frontend in another process (ADR 0015). NatterProtocol only, for the
         // value types its payloads reuse — never the wire itself.
         natterTarget("NatterHostProtocol", dependencies: ["NatterProtocol"]),
+        // app layer: `AppModel` and its stores, out of the NatterApp executable
+        // since ADR 0016 so that `NatterHost` can host the same model the SwiftUI
+        // app does. No UI framework; the app's AppKit/MediaPlayer halves are
+        // handed in (`AppModelHooks.swift`). Like NatterComposition, only
+        // executables and their tests may depend on it.
+        natterTarget("NatterAppModel", dependencies: [
+            "NatterSupport", "NatterProtocol", "NatterComposition", "NatterClient",
+            "NatterApprovals", "NatterAgent", "NatterSpeech", "NatterPersistence",
+        ]),
 
         // Characterization tests (plan Phase 0.1): pin today's pure functions
         // in SpeechChatCore and what is now NatterApp before anything moves. The
@@ -541,10 +551,26 @@ let package = Package(
         // testExtra). `resources:` dropped in PR 5.1: narration-cases.json was the
         // only fixture this target had, and it moved to NatterApprovalsTests with
         // NarrationTests.swift.
+        // NatterAppModel (ADR 0016): `AppModel`'s half of the approval-recording
+        // seam (`AppModelApprovalRecordingTests`) and the app-side pure functions
+        // over persisted data (`AppSnapshotTests.swift`'s suites), both moved here
+        // from NatterCompositionTests with the code — which retires the one test
+        // target that depended on an executable.
+        .testTarget(
+            name: "NatterAppModelTests",
+            dependencies: [
+                "NatterAppModel", "NatterComposition", "NatterApprovals", "NatterAgent",
+                "NatterClient", "NatterPersistence", "NatterProtocol", "NatterSpeech",
+                "NatterTestSupport",
+            ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         .testTarget(
             name: "NatterCompositionTests",
             dependencies: [
-                "NatterComposition", "NatterApp", "NatterTestSupport",
+                "NatterComposition", "NatterTestSupport",
                 "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals",
                 "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport",
             ],
