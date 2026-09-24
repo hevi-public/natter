@@ -7,20 +7,22 @@ import Testing
 
 /// What the reducer says on the wire, pinned (PR 5.4).
 ///
-/// Nothing consumes `ConversationEffect.emit` yet — `ChatEngine.apply` ignores it
-/// — so a golden is the only thing that can notice when the sequence changes. It
-/// is the same transition table as `ConversationTransitionTests`, rendered as the
-/// `ServerMessage`s each row produces, so the two cannot drift: a row added there
-/// appears here on the next run, and a changed emission is a diff with an
-/// explanation owed (CONVENTIONS.md §6).
+/// `ConversationEffect.emit` is consumed: `SessionServer.publish` stamps and
+/// broadcasts it since PR 6.1 and `Projection` folds it since PR 6.3 (verified
+/// 2026-09-22), so the golden pins the reducer's half of a sequence a client now
+/// derives its transcript from. It is the same transition table as
+/// `ConversationTransitionTests`, rendered as the `ServerMessage`s each row
+/// produces, so the two cannot drift: a row added there appears here on the next
+/// run, and a changed emission is a diff with an explanation owed (CONVENTIONS.md §6).
 ///
 /// The messages carry no `Seq` and no envelope: the server stamps those when it
 /// exists (6.1, §B.2/§B.5). What this pins is the ORDER and the CONTENT.
 ///
 /// What it does NOT show, since PR 6.3: the wire messages the HOST produces while
-/// applying this list — the approval queue's `.openTurn` and `.notice` effects, which
-/// `SessionServer` turns into `turnState(.streaming)` and `notice(…)` as it appends
-/// them. The rule is one producer per transcript row, emitting where it appends (see
+/// applying this list — the approval queue's `.openTurn` and `.notice` effects.
+/// `SessionServer` says `turnState(.streaming)` on `.openTurn` (no row, since
+/// natter#103) and appends+broadcasts `notice(…)` on `.notice`. The rule is one
+/// producer per transcript row, emitting where it appends (see
 /// `SessionServer.postNotice`), and these goldens render one side of it. So the
 /// approval rows below end with `turnState`/`stateCore` and the "[Bash — allowed
 /// once]" line arrives a moment later, under the assistant row it belongs to — which
@@ -120,6 +122,29 @@ struct ConversationWireTests {
             return false
         })
         #expect(effects.contains { $0.kind == .replyText } == false, "and it is not spoken")
+    }
+
+    @Test("a block end the speech epoch has left behind is not on the wire either")
+    func staleBlockEndIsNotEmitted() {
+        // Unlike a delta (text is text, whoever is listening), a block end carries
+        // the row seal (natter#103), and the seal happens on both sides or on
+        // neither — so the wire form stays inside the epoch guard with it.
+        var state = ConversationTransitionTests.state(after: ConversationTransitionTests.sent)
+        _ = ConversationTransitionTests.reduce(
+            &state, .harness(.delta("still wanted"), speech: ConversationTransitionTests.live))
+        let moved = SpeechFacts(epoch: ConversationTransitionTests.live.epoch + 1, speaking: false)
+        let stale = ConversationTransitionTests.reduce(&state, .harness(.blockDone, speech: moved))
+        #expect(stale.contains { effect in
+            if case .emit(.replyBlockDone) = effect { return true }
+            return false
+        } == false)
+        let next = ConversationTransitionTests.reduce(
+            &state, .harness(.delta("more"), speech: ConversationTransitionTests.live))
+        let blockIndices = next.compactMap { effect -> Int? in
+            guard case .emit(.replyDelta(let delta)) = effect else { return nil }
+            return delta.blockIndex
+        }
+        #expect(blockIndices == [0], "the block the client knows is still open")
     }
 
     @Test("a withdrawn exchange is never followed by another message about it")

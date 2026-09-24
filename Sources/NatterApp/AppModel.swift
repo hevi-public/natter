@@ -516,10 +516,15 @@ final class AppModel: ObservableObject {
     /// title the chat already has and is never surfaced to the user.
     ///
     /// Called from the transcript sinks on every update, so the guards do the
-    /// real work — only the first COMPLETE assistant reply in a chat that
-    /// still carries a fallback name actually spawns anything. That is also
-    /// what upgrades chats saved before titling existed: they stay truncated
-    /// until the next reply lands in them.
+    /// real work — only a chat that still carries a fallback name and has a
+    /// complete, non-empty assistant bubble spawns anything. Since #103 that is
+    /// the first sealed bubble, which for a tool-using reply is its opening
+    /// sentence (accepted 2026-09-01). Later calls, including
+    /// `settleConversation`'s, are blocked by `.generated`/`titlingFailed`;
+    /// `Conversation.titlingSlice` says which paths its join does and does not
+    /// help (manual Regenerate only, plus a restored chat whose titling failed
+    /// in an earlier run). That is also what upgrades chats saved before
+    /// titling existed: they stay truncated until the next reply lands in them.
     ///
     /// `force` is the explicit "Regenerate Name" gesture — the only thing
     /// allowed to overwrite a name the user typed.

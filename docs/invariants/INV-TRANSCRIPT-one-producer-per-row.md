@@ -5,7 +5,7 @@ status: enforced
 incident: before PR 6.3, the reducer emitted an approval notice while `handle` was still running and the host appended the transcript row afterwards, so the two copies of the transcript disagreed about the ORDER of a notice relative to the assistant row above it — found by the strict client/server divergence check, not by reasoning
 enforced_in: NatterServer/SessionServer.swift#postNotice(_:now:)
 verified_by: NatterConversationTests/ConversationWireTests/wireSequencePerRow
-last_verified: 2026-09-13 by test run (local)
+last_verified: 2026-09-22 by test run (local), natter#103
 ---
 ## Why
 
@@ -26,4 +26,17 @@ approval-phrasing side). `ConversationWireTests.wireSequencePerRow` pins the
 reducer's half — the `ServerMessage` sequence every transition-table row
 produces, rendered as a golden so a changed emission is a diff with an
 explanation owed (CONVENTIONS.md §6); `SessionServer`'s half (the host side)
-has no unit test of its own yet, which this card states rather than hides.
+has had a unit test of its own since natter#103 — see the next paragraph.
+
+Since #103 (2026-09-22): assistant rows have one producer,
+`ConversationState.appendReplyText`, reached only from the reducer's
+`.delta` case (the host's `markReplyStarted` appends nothing); and a row's
+*completion* is a row mutation under the same rule — every seal is carried
+by the message emitted where it happens (`replyBlockDone` inside the
+reducer's epoch guard, `toolActivity`/`notice` from the append that sealed,
+`turnState(.done)`, `exchangeAccepted`). The host half now has a unit test:
+`NatterServerTests/SubscriptionTests` "the fold agrees with the server's
+transcript after every event" (`foldAgreesAfterEveryEvent`) drives
+`postNotice` and `markReplyStarted` and compares a replayed fold with the
+server's transcript after every step.
+The decision and its rejected alternatives are ADR 0014.

@@ -148,6 +148,54 @@ struct HeadlessEngineTypedTurnTests {
         #expect(final.transcript.map(\.text) == ["what time is it"])
         #expect(!lines(sink).contains { $0.hasPrefix("app projection mismatch") })
     }
+
+    /// natter#103 end to end: the real engine, server, wire and client fold, with
+    /// the DEBUG strict check (`app projection mismatch`) comparing the fold with
+    /// the server's own transcript on every published frame. The reply is the
+    /// shape a real CLI stream has — the text block's stop BEFORE the tool_use
+    /// starts, and the tool block's own stop after it.
+    @Test("a reply split by a tool call is two bubbles with the tool line between, and the wire agrees with the server")
+    func splitReplyIsTwoBubbles() async throws {
+        let sink = InMemorySink()
+        let harness = ScriptedHarness { _, turn in
+            (turn == 0 ? [.ready(session: "scripted-session", model: "scripted-model")] : [])
+                + [.delta("I'll read the notes file."), .blockDone,
+                   .toolUse(name: "Read"), .blockDone,
+                   .delta("It says the kettle gets descaled every Tuesday."), .blockDone,
+                   .turnDone(isError: false, message: nil)]
+        }
+        let backends = PipelineBackends(
+            microphoneAuthorization: {},
+            provisionsLocalVoices: false,
+            speechSource: { _ in NullSpeechSource() },
+            audio: { NullAudioBackend() },
+            harness: { _ in harness },
+            synthesizer: { _ in NullSynthesizer(secondsPerWord: 0, silentDuration: 0.05) }
+        )
+        var config = ChatConfig()
+        config.auditoryCues = false
+        let engine = VoiceSession(
+            config: config, clock: ManualClock(), tickSource: ManualTickSource(),
+            backends: backends, traceSinks: [sink]
+        )
+        await engine.start()
+        engine.sendText("read notes")
+        await waitUntil(10) { lines(sink).contains { $0.hasPrefix("clde turnDone err=false") } }
+        await engine.drain()
+
+        let final = await engine.stop()
+        let recorded = lines(sink)
+        #expect(recorded.contains { $0.hasPrefix("clde turnDone err=false") },
+                "the scripted turn must have finished: \(recorded)")
+        #expect(final.transcript.map(\.role) == [.user, .assistant, .notice, .assistant])
+        #expect(final.transcript.map(\.text) == [
+            "read notes", "I'll read the notes file.", "[Read…]",
+            "It says the kettle gets descaled every Tuesday.",
+        ])
+        #expect(final.transcript.allSatisfy { $0.isComplete })
+        #expect(!recorded.contains { $0.contains("app projection mismatch") },
+                "the client's fold must match the server's transcript on every frame")
+    }
 }
 
 /// The composition function (PR 6.4): one call, a correctly paired engine and view

@@ -1,6 +1,6 @@
 # NatterPersistence
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103)
 
 ## Purpose
 
@@ -41,7 +41,11 @@ to the caller, not as recorder lines.
 `JSONFileStoreLoadToleranceTests` (missing/corrupt file behaviour),
 `JSONFileStoreEncoderGoldenTests` (byte-level golden pinning the encoder
 settings), `ConversationCodableTests`, `ConversationConfigRecordTests`,
-`LegacyConversationsFileTests` (pre-ADR-0011 key layout decodes unchanged).
+`LegacyConversationsFileTests` (pre-ADR-0011 key layout decodes unchanged),
+`ConversationTitlingSliceTests` (natter#103: `titlingSlice` joins the first
+reply's complete bubbles, skipping notices — which changes the title only for
+manual Regenerate Name; the automatic trigger fires on the first sealed
+bubble, accepted 2026-09-01, ADR 0014).
 
 ## Open hazards
 

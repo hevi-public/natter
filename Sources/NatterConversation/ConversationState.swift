@@ -109,16 +109,24 @@ public struct ConversationState: Sendable {
     /// flag after 6.2; it is reset here because the send is what arms it.
     public var endOfSpeechCuePending = false
 
-    /// Has this exchange's turn pair been opened? (See `openTurns()`.)
-    public var turnsAppended = false
+    /// Has this exchange's reply produced anything — text, a tool use, an approval
+    /// notice, or an error — i.e. has §D.2's `sent → streaming` been said? Once per
+    /// exchange; reset at send. It does NOT mean an assistant row exists (since #103
+    /// a row exists only once there is text): see `currentAssistantTurnID`.
+    public var replyStarted = false
 
-    /// The user's bubble for the exchange in flight, so a continuation can
-    /// withdraw it.
+    /// The user's bubble for the exchange in flight, so a continuation can withdraw it.
     public var currentUserTurnID: UUID?
 
-    /// The assistant's bubble for the exchange in flight, nil until the reply
-    /// actually produces something.
+    /// The assistant row deltas land in: nil before the reply's first text and
+    /// BETWEEN content blocks — a block end seals the row (#103), and the next
+    /// text opens a fresh one below whatever landed in between (a tool notice).
     public var currentAssistantTurnID: UUID?
+
+    /// Every assistant row this exchange's reply opened, oldest first, so a
+    /// continuation can withdraw all of them (`withdrawExchange`). Reset at send
+    /// and cleared when the exchange ends (turnDone, barge-in, stop).
+    public var replyTurnIDs: [UUID] = []
 
     /// The exchange in flight — §D.2's input→output pair, client-generated and
     /// carried by every wire message about this turn (PR 5.4). nil between turns.
@@ -127,9 +135,11 @@ public struct ConversationState: Sendable {
     /// `ExchangeID`-keyed `TranscriptEntry` is §1.4's change, not this one's.
     public var currentExchangeID: ExchangeID?
 
-    /// Which content block the reply is on: 0 until the first `blockDone`, then
-    /// 1, and so on. Only the wire reads it (`ReplyDelta.blockIndex`,
-    /// `replyBlockDone`) — the client's chunker works on the text alone.
+    /// Which content block the reply is on: 0 until the first block end the
+    /// reducer acts on (in turn, live epoch), then 1, and so on. Counts every
+    /// block type the harness reports (thinking and tool_use included), so it is
+    /// NOT a row number. Only the wire reads it (`ReplyDelta.blockIndex`,
+    /// `replyBlockDone`).
     public var replyBlockIndex = 0
 
     /// Interrupt acks still expected from the agent — every `interrupt()` we
@@ -211,38 +221,66 @@ public struct ConversationState: Sendable {
     // `appendNotice`, and `continueUtterance`'s transcript half) in PR 5.3. They
     // are `mutating func`s on the state rather than reducer effects because they
     // change conversation state, and an effect is something only the host can
-    // do.
+    // do. Reshaped for natter#103 (one assistant row per content block): the
+    // "open the pair" operation became `markReplyStarted` (a flag, no row) plus
+    // `appendReplyText` (the row, on text only).
 
-    /// Appends the empty assistant turn the first time the reply produces
-    /// output, so a turn that never answers (cancelled by a continuation)
-    /// leaves no empty bubble. (`ChatEngine.appendTurnsIfNeeded`; the name is
-    /// plural because the user's half is appended at send.)
-    public mutating func openTurns() {
-        guard !turnsAppended else { return }
-        turnsAppended = true
-        let assistantID = UUID()
-        currentAssistantTurnID = assistantID
-        transcript.append(ChatTurn(id: assistantID, role: .assistant, text: "", isComplete: false))
+    /// Flips `replyStarted`; true exactly once per exchange. The reducer and
+    /// `SessionServer.markReplyStarted` both emit `turnState(.streaming)` on the
+    /// flip and nowhere else, which is what keeps that message once-per-exchange.
+    public mutating func markReplyStarted() -> Bool {
+        guard !replyStarted else { return false }
+        replyStarted = true
+        return true
     }
 
+    /// The ONLY thing that opens an assistant row (INV-TRANSCRIPT: one producer;
+    /// the wire form is the `replyDelta` the reducer emits beside this call).
+    /// Empty text opens nothing — the same rule as `TranscriptLog.appendText` and
+    /// the client fold, or the server would hold an empty row the wire never
+    /// described.
+    public mutating func appendReplyText(_ text: String) {
+        guard !text.isEmpty else { return }
+        let id: UUID
+        if let open = currentAssistantTurnID {
+            id = open
+        } else {
+            id = UUID()
+            currentAssistantTurnID = id
+            replyTurnIDs.append(id)
+            transcript.append(ChatTurn(id: id, role: .assistant, text: "", isComplete: false))
+        }
+        transcript.appendText(text, to: id)
+    }
+
+    /// The seal: the open assistant row (if any) is complete and no longer the
+    /// row deltas land in. Idempotent (`TranscriptLog.markComplete`). Reached from
+    /// every block end, every notice append, send, turn end, barge-in and stop —
+    /// so an open assistant row is always the transcript's LAST row.
     public mutating func markAssistantTurnComplete() {
         if let id = currentAssistantTurnID { transcript.markComplete(id: id) }
         currentAssistantTurnID = nil
     }
 
+    /// Seals first, then appends: nothing lands under an open bubble. Every notice
+    /// the reducer or the host (`SessionServer.postNotice`) appends goes through
+    /// here, which is what puts the `[Read…]` line BETWEEN the two halves of a
+    /// split reply (#103).
     public mutating func appendNotice(_ text: String) {
+        markAssistantTurnComplete()
         transcript.append(ChatTurn(id: UUID(), role: .notice, text: text, isComplete: true))
     }
 
-    /// Invisible repair for a continuation: since no reply audio was heard
-    /// (`isContinuation` guarantees it), both the cancelled send's bubble AND
-    /// the partial reply bubble come out — the merged re-send replaces them
-    /// wholesale. §D.2's `exchangeWithdrawn`, one exchange at a time.
+    /// Invisible repair for a continuation: since no reply audio was heard, the
+    /// cancelled send's bubble AND every reply bubble (one per content block since
+    /// #103) come out — the merged re-send replaces them wholesale. Notices between
+    /// them (tool activity) stay, as before. §D.2's `exchangeWithdrawn`.
     public mutating func withdrawExchange() {
         if let id = currentUserTurnID { transcript.remove(id: id) }
         currentUserTurnID = nil
-        if let id = currentAssistantTurnID { transcript.remove(id: id) }
+        for id in replyTurnIDs { transcript.remove(id: id) }
+        replyTurnIDs.removeAll()
         currentAssistantTurnID = nil
-        turnsAppended = false
+        replyStarted = false
     }
 }

@@ -1,7 +1,6 @@
 # NatterServer
 
-> Verified against source: 2026-09-17, commit 3a06866, by Claude (issue #132,
-> PR #130 review)
+> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103)
 
 ## Purpose
 
@@ -12,6 +11,16 @@ inside the ring buffer (`ReplayBuffer`), with a snapshot fallback outside
 its window. `SessionServer.postNotice` is the one place a HOST-appended
 transcript row (as opposed to one the reducer appends itself) goes through
 — `INV-TRANSCRIPT-one-producer-per-row`.
+
+*As implemented 2026-09-22 (natter#103, ADR 0014):* `openTurns(now:)` became
+`markReplyStarted(now:)` — the host's `ApprovalEffect.openTurn` now only says
+`turnState(.streaming)` if the exchange has not produced anything yet and
+appends NO row (assistant rows open on text only, in the reducer).
+`postNotice`'s append seals the open assistant row first, so its `notice`
+broadcast is that seal's wire form too. `closeTurnAtStop` broadcasts
+`turnState(.done(.interrupted))` for any live exchange (it used to require an
+open assistant row, which since #103 is nil between blocks and during a tool
+call).
 
 *As implemented 2026-09-17 (owner review of PR #130 in issue #132,
 natter#TBD):* removed as unreachable with today's single in-process client —
@@ -41,17 +50,22 @@ never the server importing the client's fold.
 
 No typed `EventKind` of its own; broadcasts `ServerMessage`s
 (`NatterProtocol`) to subscribers and appends host-produced transcript
-notices via `postNotice`.
+notices via `postNotice`; `markReplyStarted` (was `openTurns`) broadcasts the
+host's `turnState(.streaming)` beside it and appends nothing.
 
 ## Tests that cover it
 
 `Tests/NatterServerTests`: `LeaseTableTests` (claim, refuse, takeover, reclaim,
 and reclaiming after natural expiry), `ReplayBufferTests`,
 `SessionServerRoutingTests`, `SpokenDecisionTests` (a spoken decision from a
-non-holder — `.security`), `SubscriptionTests` (in `ReplayAndSnapshotTests.swift`,
-against the `.direct` sink), plus `ReplayAndSnapshotTests` itself (the
-`Projection(from: snapshot) == Projection(replaying: history)` equivalence and
-idempotent replay).
+non-holder — `.security`), and in `ReplayAndSnapshotTests.swift`
+`ReplayBufferTests` plus `SubscriptionTests` (against the `.direct` sink: the
+`Projection(from: snapshot) == Projection(replaying: history)` equivalence,
+idempotent replay, and since natter#103 "…for a reply split by a tool call",
+"the fold agrees with the server's transcript after every event" — split
+reply, tool-first, auto-allow through `markReplyStarted`/`postNotice`,
+barge-in, continuation, error and stop — and "a subscriber that arrives by
+snapshot mid-reply ends up where a replaying one does").
 
 ## Open hazards
 

@@ -1,6 +1,6 @@
 # NatterApprovals
 
-> Verified against source: 2026-09-19, commit 957cc49, by Claude (natter#154)
+> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103)
 
 ## Purpose
 
@@ -65,8 +65,9 @@ the host as `.raw` (`NatterComposition/VoiceSession.swift`).
 
 `Tests/NatterApprovalsTests`: `ApprovalQueueTests` (18 tests, 9 `.security`
 — the #81 properties, the deny-all rules, always-allow persistence across all
-three channels), `NarrationTests` (all 26 rows of
-`scripts/verify-narration.sh`'s table, plus the #46 risk-clause and anchor
+three channels), `NarrationTests` (all 26 `template` rows of
+`scripts/verify-narration.sh`'s table — the script has 35 rows in all:
+those 26 plus 9 `invariant` rows, 2 of which need the on-device narrator — plus the #46 risk-clause and anchor
 security tests and the partial-marker ones added with it), `StructuredOperandTests` (the MCP operand of natter#136: no
 free-form value is spoken, a field name can never drop a raised clause, a
 genuine MCP command still raises one, the twelve-word cap, and nothing

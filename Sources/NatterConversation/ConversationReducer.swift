@@ -143,13 +143,10 @@ public enum ConversationEffect: Sendable, Equatable {
     /// One sequenced conversation message for every subscribed client
     /// (`NatterProtocol.ServerMessage`, PR 5.4).
     ///
-    /// Nothing consumes these yet — `ChatEngine.apply` ignores them — and that is
-    /// deliberate rather than unfinished: the engine already holds the transcript
-    /// and the snapshot the reducer maintains, so folding these into
-    /// `TranscriptLog`/`UISnapshot` would make a SECOND writer of state that has
-    /// one, which is a behaviour change dressed as a no-op. 6.1 stamps them with
-    /// a `Seq` and puts them on the transport, and 6.2's client reduces its own
-    /// view from them. Until then what holds the sequence honest is a golden per
+    /// Consumed since PR 6.1: `SessionServer.publish` stamps each one with a `Seq`
+    /// and broadcasts it to every subscriber, and since PR 6.3 `Projection` folds
+    /// them into the client's own transcript (verified in `SessionServer.swift#publish`,
+    /// 2026-09-22). What holds the sequence honest is still a golden per
     /// transition-table row (`Tests/NatterConversationTests/Goldens/`).
     case emit(ServerMessage)
 
@@ -225,8 +222,9 @@ public enum ConversationReducer {
 
         case .delta(let text):
             guard state.inTurn else { return [] }
-            var effects = openTurns(&state, now: now)
-            if let id = state.currentAssistantTurnID { state.transcript.appendText(text, to: id) }
+            var effects = markReplyStarted(&state, now: now)
+            // The single producer of assistant rows; opens one only for non-empty text.
+            state.appendReplyText(text)
             if let exchangeID = state.currentExchangeID {
                 // BEFORE the epoch guard: the text was really produced, and
                 // whether to SPEAK it is the client's call, taken with its own
@@ -240,21 +238,27 @@ public enum ConversationReducer {
             return effects + [.replyText(text)]
 
         case .blockDone:
-            guard state.inTurn else { return [] }
+            // The seal sits inside BOTH guards (decision on #112, 2026-09-01), and so
+            // does its wire form: `replyBlockDone` is what tells the client to seal,
+            // so it must go out exactly when the server seals — or the two copies of
+            // the transcript disagree about `isComplete` (INV-TRANSCRIPT).
+            guard state.inTurn, speech.epoch == state.turnEpoch else { return [] }
             var effects: [ConversationEffect] = []
             if let exchangeID = state.currentExchangeID {
                 effects.append(.emit(.replyBlockDone(exchangeID, blockIndex: state.replyBlockIndex)))
             }
             state.replyBlockIndex += 1
-            guard speech.epoch == state.turnEpoch else { return effects }
+            state.markAssistantTurnComplete()
             return effects + [.replyFlush]
 
         case .toolUse(let name):
             guard state.inTurn else { return [] }
-            var effects = openTurns(&state, now: now)
+            var effects = markReplyStarted(&state, now: now)
             // The transcript notice is the pre-wire rendering of `toolActivity`;
             // §1.4 turns it into a `TranscriptEntry(.toolActivity)` the client
             // composes, which is why there is no `.notice` emitted beside it.
+            // `appendNotice` seals the open row first, so the line lands between
+            // the two halves of a split reply.
             state.appendNotice("[\(name)…]")
             if let exchangeID = state.currentExchangeID {
                 effects.append(.emit(.toolActivity(ToolActivity(
@@ -310,10 +314,9 @@ public enum ConversationReducer {
         var notice: String?
         if state.inTurn {
             if isError {
-                effects += openTurns(&state, now: now)
-                state.markAssistantTurnComplete()
+                effects += markReplyStarted(&state, now: now)   // wire-identical `.streaming`; no row
                 notice = "claude error: \(message ?? "(turn aborted)")"
-                state.appendNotice(notice!)
+                state.appendNotice(notice!)                      // seals, then appends
             } else {
                 if speech.epoch == state.turnEpoch { effects.append(.replyFlush) }
                 state.markAssistantTurnComplete()
@@ -321,6 +324,9 @@ public enum ConversationReducer {
         }
         state.inTurn = false
         state.currentExchangeID = nil
+        // The exchange is over: a later continuation must not silently remove
+        // finished bubbles (the fold forgets its indices on `.done` the same way).
+        state.replyTurnIDs.removeAll()
         effects.append(.replyDiscard)
         if let exchangeID {
             effects.append(.emit(.turnState(TurnStateChange(
@@ -441,17 +447,15 @@ public enum ConversationReducer {
             askedAt: ask.askedAt)
     }
 
-    /// Opens the exchange's turn pair, and says so on the wire the first time:
-    /// §D.2's `sent → streaming` is exactly "the turn has produced something",
-    /// which is what `turnsAppended` has always meant (first delta OR first tool).
-    private static func openTurns(
+    /// Says `sent → streaming` on the wire the first time this exchange produces
+    /// anything (first text, first tool use, or an error before either) — §D.2's
+    /// "the turn has produced something". Appends NO row: since #103 assistant rows
+    /// open on text only (`ConversationState.appendReplyText`).
+    private static func markReplyStarted(
         _ state: inout ConversationState, now: Date
     ) -> [ConversationEffect] {
-        guard !state.turnsAppended else { return [] }
-        state.openTurns()
-        guard let exchangeID = state.currentExchangeID else { return [] }
-        return [.emit(.turnState(TurnStateChange(
-            exchangeID: exchangeID, state: .streaming, at: now)))]
+        guard state.markReplyStarted(), let exchangeID = state.currentExchangeID else { return [] }
+        return [.emit(.turnState(TurnStateChange(exchangeID: exchangeID, state: .streaming, at: now)))]
     }
 
     // MARK: the user
@@ -468,8 +472,11 @@ public enum ConversationReducer {
         state.turnSentenceCount = 0
         state.turnAudioFinishedCount = 0
         state.endOfSpeechCuePending = true
-        state.turnsAppended = false
-        state.currentAssistantTurnID = nil
+        state.replyStarted = false
+        state.replyTurnIDs.removeAll()
+        // A row still open here would be one the client never interrupted; seal it so
+        // the user row never lands under an open bubble (an open row is always last).
+        state.markAssistantTurnComplete()
         // The user's bubble appears the moment the send happens; a continuation
         // that cancels this send removes it again.
         let userID = UUID()
@@ -505,7 +512,8 @@ public enum ConversationReducer {
             state.inTurn = false
         }
         state.currentExchangeID = nil
-        state.markAssistantTurnComplete()
+        state.replyTurnIDs.removeAll()
+        // `appendNotice` seals the open row before the line lands (#103).
         state.appendNotice("[interrupted]")
         if let exchangeID {
             effects.append(.emit(.turnState(TurnStateChange(

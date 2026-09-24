@@ -188,10 +188,12 @@ public enum ApprovalEffect: Sendable, Equatable {
     case speak(line: String, type: SpeechType)
     /// Play an earcon, subject to the caller's `auditoryCues` setting.
     case cue(ApprovalCue)
-    /// Open a transcript turn pair if the conversation has none
-    /// (`ChatEngine.appendTurnsIfNeeded`). A separate effect because the
-    /// deny-all path deliberately does NOT do this and the other two do —
-    /// folding it into `.notice` would have silently changed one of them.
+    /// Mark the exchange's reply as started (§D.2 `sent → streaming`) if it is not
+    /// yet — the host's `SessionServer.markReplyStarted` — so the notice that
+    /// follows never lands under a turn the wire still calls `sent`. It appends no
+    /// transcript row (since #103 assistant rows open on text only). A separate
+    /// effect because the deny-all path deliberately does NOT do this and the
+    /// other two do — folding it into `.notice` would have silently changed one.
     case openTurn
     /// Append a visible notice line to the transcript.
     case notice(String)

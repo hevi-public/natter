@@ -5,6 +5,10 @@ import Foundation
 // PR 6.1. A pure reducer from sequenced `ServerMessage`s to the three things a
 // client displays: the transcript, the asks parked on the user, and the
 // conversation's own phase. §B.7's mapping table, as code.
+// Rows: a user row per `exchangeAccepted`, an assistant row per content block
+// (opened by the first non-empty `replyDelta`, sealed by `replyBlockDone`/
+// `toolActivity`/`notice`/`turnState(.done)`), a notice row per
+// `toolActivity`/`notice` — #103.
 //
 // It lives in NatterProtocol rather than NatterClient for two reasons, one of
 // them a test:
@@ -75,28 +79,58 @@ public struct Projection: Sendable {
     /// it (which is the restore case — the snapshot is those very rows coming back).
     public private(set) var rowIDs: [UUID] = []
 
-    /// Where the exchange in flight keeps its two transcript rows. Indices and
-    /// not ids because the wire carries no transcript row id — `TranscriptEntry`'s
-    /// doc says why — and the rows are append-only until the exchange is
-    /// withdrawn, which is the only thing that removes any.
+    /// The exchange in flight, as indices (the wire carries no row id — see
+    /// `TranscriptEntry`): its user row, every assistant row its reply has opened
+    /// (one per content block since #103, oldest first), and the one deltas land
+    /// in — nil before the first text and between blocks. Rows are append-only
+    /// until the exchange is withdrawn, which is the only thing that removes any.
+    /// `userIndex`/`replyIndices` are cleared when the exchange ends (`.done`):
+    /// the reducer emits `exchangeWithdrawn` only for a live exchange.
     private var userIndex: Int?
-    private var assistantIndex: Int?
-    private var exchange: ExchangeID?
+    private var replyIndices: [Int] = []
+    private var openIndex: Int?
 
     public init() {}
 
     /// Catch up wholesale (§B.5: "clients apply a snapshot by replacing state
-    /// wholesale"). The exchange in flight is not re-derived: a snapshot says
-    /// nothing about which transcript row the next delta appends to, so the first
-    /// `turnState(.streaming)` after it opens a fresh row — which is also what a
-    /// client that reconnects mid-reply wants, the partial row being already in
-    /// the snapshot's transcript.
+    /// wholesale"), then re-derive the exchange in flight from the rows alone —
+    /// the snapshot carries no bookkeeping, and needs none (#103).
+    ///
+    /// The open row: a trailing assistant row that is not complete, in every
+    /// phase. The exchange indices (`userIndex`: the last user row;
+    /// `replyIndices`: every assistant row after it): only in `.working` and
+    /// `.awaitingApproval`, the two phases an `exchangeWithdrawn` can follow.
+    /// Without this, the deltas after a mid-reply snapshot would open a second row
+    /// beside the server's partial one, and a withdrawal would remove nothing.
     public init(from snapshot: ConversationSnapshot) {
         state.transcript = snapshot.transcript
         state.pendingApprovals = snapshot.pendingApprovals
         state.stateCore = snapshot.stateCore
         cursor = snapshot.seq
         rowIDs = snapshot.transcript.map { _ in UUID() }
+
+        // A snapshot says which row is open by construction: since #103 every
+        // non-assistant append seals first, so an open assistant row is always the
+        // LAST row. Adopt it — in EVERY phase, because a `.failed` snapshot (the
+        // harness died mid-reply) still holds a row the stop's `.done(.interrupted)`
+        // must seal — so the deltas that follow a mid-reply snapshot continue that
+        // row rather than opening a second one beside the server's. The exchange
+        // indices are derived only in the two phases a withdrawal can follow. (The
+        // in-process app never subscribes mid-reply; a reconnecting remote client
+        // would. A restored chat can never reach here with an open row:
+        // `VoiceSession.normalizeRestored` completes every restored row first.)
+        if let last = state.transcript.indices.last,
+           state.transcript[last].role == .assistant, !state.transcript[last].isComplete {
+            openIndex = last
+        }
+        let phase = snapshot.stateCore.phase
+        if phase == .working || phase == .awaitingApproval,
+           let user = state.transcript.lastIndex(where: { $0.role == .user }) {
+            userIndex = user
+            replyIndices = state.transcript.indices.filter {
+                $0 > user && state.transcript[$0].role == .assistant
+            }
+        }
     }
 
     /// Seeds the fold with rows a client already holds and the identities it
@@ -147,59 +181,80 @@ public struct Projection: Sendable {
             return change
 
         case .exchangeAccepted(let accepted):
-            exchange = accepted.exchangeID
-            assistantIndex = nil
+            // Mirrors the reducer's `send`: seal whatever was open (a no-op on every
+            // reachable path), then the user row; the reply bookkeeping starts empty.
+            var change = seal()
+            replyIndices = []
             appendRow(TranscriptEntry(role: .user, text: accepted.input, isComplete: true))
             userIndex = state.transcript.count - 1
-            return [.transcript, .rows]
+            change.formUnion([.transcript, .rows])
+            return change
 
         case .turnState(let change):
             switch change.state {
             case .streaming:
-                // `sent → streaming` is emitted by the server exactly where it
-                // opens the assistant row (first delta or first tool use), and
-                // again when the last parked ask is answered — the guard is the
-                // wire's form of `turnsAppended`.
-                guard assistantIndex == nil else { return [] }
-                appendRow(TranscriptEntry(role: .assistant, text: "", isComplete: false))
-                assistantIndex = state.transcript.count - 1
-                return [.transcript, .rows]
+                // A phase, not a row: since #103 assistant rows open on the first
+                // non-empty `replyDelta` (the server opens them on text and nowhere
+                // else), and `.streaming` is also re-emitted after an approval is
+                // answered, where opening a row would invent one the server lacks.
+                return []
             case .done:
-                return markAssistantComplete()
+                // The exchange is over: seal, and forget its rows the way the server
+                // forgets `replyTurnIDs`. No `exchangeWithdrawn` can follow a `.done`
+                // (the reducer emits it only for a live exchange), so a synthetic one
+                // removes nothing. The server's `currentUserTurnID` surviving turnDone
+                // is a pre-existing divergence with no wire form; it is not mirrored.
+                let sealed = seal()
+                userIndex = nil
+                replyIndices = []
+                return sealed
             case .queued, .sent, .awaitingApproval:
                 return []
             }
 
         case .replyDelta(let delta):
-            guard let index = assistantIndex, !delta.text.isEmpty else { return [] }
-            state.transcript[index].text += delta.text
-            return [.transcript]
+            guard !delta.text.isEmpty else { return [] }   // same predicate as the server
+            if let index = openIndex {
+                state.transcript[index].text += delta.text
+                return [.transcript]
+            }
+            appendRow(TranscriptEntry(role: .assistant, text: delta.text, isComplete: false))
+            let index = state.transcript.count - 1
+            openIndex = index
+            replyIndices.append(index)
+            return [.transcript, .rows]
 
         case .replyBlockDone:
-            return []
+            // The seal (#103): the server marks its open row complete at this exact
+            // point, inside its epoch guard, and emits this only then.
+            return seal()
 
         case .toolActivity(let activity):
+            var change = seal()
             appendRow(
                 TranscriptEntry(role: .notice, text: "[\(activity.toolName)…]", isComplete: true))
-            return [.transcript, .rows]
+            change.formUnion([.transcript, .rows])
+            return change
 
         case .notice(let notice):
+            var change = seal()
             appendRow(TranscriptEntry(role: .notice, text: notice.text, isComplete: true))
-            return [.transcript, .rows]
+            change.formUnion([.transcript, .rows])
+            return change
 
         case .exchangeWithdrawn:
-            // Both rows come out: no reply audio was heard, so the merged re-send
-            // replaces the pair wholesale. Highest index first, so the lower one
-            // is still where it was — and each id leaves with its row, so a notice
-            // BETWEEN them (a tool activity line) keeps the identity it had.
-            let removing = [userIndex, assistantIndex].compactMap { $0 }.sorted(by: >)
+            // The user row and EVERY reply bubble come out (no reply audio was heard,
+            // so the merged re-send replaces them wholesale); highest index first so
+            // the lower ones are still where they were, each id leaving with its row,
+            // so a notice BETWEEN bubbles keeps the identity it had.
+            let removing = ([userIndex].compactMap { $0 } + replyIndices).sorted(by: >)
             for index in removing {
                 state.transcript.remove(at: index)
                 rowIDs.remove(at: index)
             }
             userIndex = nil
-            assistantIndex = nil
-            exchange = nil
+            replyIndices = []
+            openIndex = nil
             return removing.isEmpty ? [] : [.transcript, .rows]
 
         case .approvalRequested(let request):
@@ -251,11 +306,13 @@ public struct Projection: Sendable {
         return state.pendingApprovals.count == before ? [] : [.approvals]
     }
 
-    /// Idempotent, like `TranscriptLog.markComplete`: a second completion must not
-    /// report a change, or the client would publish a frame for nothing.
-    private mutating func markAssistantComplete() -> Change {
-        guard let index = assistantIndex else { return [] }
-        assistantIndex = nil
+    /// The seal (#103): the open assistant row, if any, is complete and no longer
+    /// the row deltas land in. Idempotent, like `TranscriptLog.markComplete`: a
+    /// second completion must not report a change, or the client would publish a
+    /// frame for nothing.
+    private mutating func seal() -> Change {
+        guard let index = openIndex else { return [] }
+        openIndex = nil
         guard !state.transcript[index].isComplete else { return [] }
         state.transcript[index].isComplete = true
         return [.transcript]

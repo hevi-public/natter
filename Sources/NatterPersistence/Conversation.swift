@@ -96,22 +96,38 @@ public struct Conversation: Identifiable, Codable, Equatable, Sendable {
     public var nameSource: TitleSource { titleSource ?? .fallback }
 
     /// The opening exchange to summarize, or nil when there is nothing to
-    /// summarize yet. The single definition of "is this chat nameable",
-    /// shared by the automatic trigger and the Regenerate command.
+    /// summarize yet. The single definition of "is this chat nameable", shared by
+    /// the automatic trigger and the Regenerate command.
     ///
-    /// The assistant turn must be COMPLETE: mid-stream it holds one clause of
-    /// a sentence, which names nothing. Empty completed turns (a reply barged
-    /// in on before its first word) are skipped rather than accepted.
+    /// Since #103 one reply is several complete assistant rows (one per content
+    /// block, with tool notices between). The slice starts at the first complete,
+    /// non-empty assistant row and joins every complete assistant row up to the
+    /// next user row with a blank line, skipping notices, incomplete rows and
+    /// empty ones (a reply barged in on before its first word).
+    ///
+    /// Honest about the timing (decided 2026-09-01 on PR #112): the automatic
+    /// trigger (`AppModel.regenerateTitle`, non-forced, from the transcript sink)
+    /// runs on every publish and fires as soon as this is non-nil — the FIRST
+    /// sealed bubble, before the tool call — and is then blocked for good by
+    /// `.generated` or `titlingFailed`, including from `settleConversation`. So a
+    /// tool-using first reply is titled from its opening sentence plus the user's
+    /// message, and the join changes the result ONLY for the manual Regenerate
+    /// Name gesture (`force: true`) and the incidental case of a restored chat
+    /// whose automatic titling failed in a previous app run.
     public var titlingSlice: (user: String, assistant: String)? {
         guard let user = turns.first(where: { $0.role == .user })?.text
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-            !user.isEmpty
+            .trimmingCharacters(in: .whitespacesAndNewlines), !user.isEmpty
         else { return nil }
-        guard let assistant = turns.first(where: {
+        guard let start = turns.firstIndex(where: {
             $0.role == .assistant && $0.isComplete
                 && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        })?.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        else { return nil }
+        }) else { return nil }
+        let assistant = turns[start...]
+            .prefix(while: { $0.role != .user })
+            .filter { $0.role == .assistant && $0.isComplete }
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
         return (user, assistant)
     }
 

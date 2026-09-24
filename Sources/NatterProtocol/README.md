@@ -1,7 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-19, commit 43de4fa, by Claude (natter#136;
-> issue #132 / PR #130 review before it)
+> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103)
 
 ## Purpose
 
@@ -31,6 +30,14 @@ the phrasing extension in `NatterApprovals`. Both a server module that reads
 Claude's control protocol (`NatterAgent`) and one that phrases the
 announcement (`NatterApprovals`) have to ask the same question, and they may
 not import each other.
+
+*As implemented 2026-09-22 (natter#103, ADR 0014):* `Projection` folds one
+assistant row per content block — opened by the first non-empty `replyDelta`,
+sealed by `replyBlockDone`/`toolActivity`/`notice`/`turnState(.done)`/
+`exchangeAccepted`; `turnState(.streaming)` opens nothing — and derives the
+open row and the exchange in flight from a snapshot's rows. No message, field
+or fixture changed; `replyBlockDone` gained that meaning and is emitted only
+inside the reducer's speech-epoch guard.
 
 ## Public surface
 
@@ -69,7 +76,10 @@ identity newtype (`IdentityNewtypeTests`, `ChatTurnCodableTests`,
 `EngineFailureCodableTests`, `ChatStatusCodableTests`/`ChatStatusPredicateTests`,
 `BargeInModeCodableTests`, `CapabilityLevelCodableTests`, `MicModeCodableTests`,
 `SpeechTypeCodableTests`, `InstallProgressCodableTests`,
-`ConversationMessagesCodableTests`), `SeqOrderingTests`, plus the wire-golden
+`ConversationMessagesCodableTests`), `SeqOrderingTests`,
+`ProjectionBlockSealTests` (natter#103: the fold's per-block rows, seals,
+mid-reply and failed snapshots, and a withdrawal after `.done` removing
+nothing), plus the wire-golden
 tests in `NatterServerTests`/`NatterClientTests` that round-trip every
 envelope through `SynchronousInProcessLink`.
 

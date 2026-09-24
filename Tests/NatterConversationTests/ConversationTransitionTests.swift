@@ -220,7 +220,8 @@ struct ConversationTransitionTests {
         #expect(state.transcript.structureRevision > structureBefore)
         #expect(state.currentUserTurnID == nil)
         #expect(state.currentAssistantTurnID == nil)
-        #expect(state.turnsAppended == false)
+        #expect(state.replyStarted == false)
+        #expect(state.replyTurnIDs.isEmpty)
         #expect(state.pendingInterruptAcks == 1)
     }
 
@@ -247,8 +248,11 @@ struct ConversationTransitionTests {
             .filter { $0.kind != .emit }.isEmpty)
         #expect(state.transcript.turns.last?.text == "unwanted",
                 "the text was really said; only the audio is unwanted")
-        #expect(Self.reduce(&state, .harness(.blockDone, speech: moved))
-            .filter { $0.kind != .emit }.isEmpty)
+        // A block end the epoch has left behind is dropped whole, `.emit` included:
+        // it carries the seal, which must happen on both sides or on neither
+        // (natter#103; `ConversationBlockSealTests`).
+        #expect(Self.reduce(&state, .harness(.blockDone, speech: moved)) == [])
+        #expect(state.transcript.turns.last?.isComplete == false, "a stale block end does not seal")
         // A turnDone still ends the turn — it just has nothing left to speak.
         #expect(Self.reduce(&state, .harness(.turnDone(isError: false, message: nil), speech: moved))
             .filter { $0.kind != .emit }.map(\.kind) == [.replyDiscard, .turnEnded, .status])

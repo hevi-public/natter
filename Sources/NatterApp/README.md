@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103)
 
 ## Purpose
 
@@ -50,7 +50,8 @@ None directly; it is the top of the app-layer stack, holding the composed
 `Tests/NatterCompositionTests`: `AppModelApprovalRecordingTests` (the
 `AppModel` half of approval recording — this is the one test target allowed
 to depend on an executable, `modules.json`'s `testExtra`),
-`AppPreferencesAudioTests`, `AppSnapshotTests`, `LegacyRecordMeaningTests`.
+`AppPreferencesAudioTests`, `LegacyRecordMeaningTests` (both in
+`AppSnapshotTests.swift`, which has no suite of that name).
 
 ## Open hazards
 
