@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-24, commit 924c27d, by Claude (EventLoopWaker attribution corrected)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43; rebased 2026-09-26 onto natter#178's EventLoopWaker correction)
 
 ## Purpose
 
@@ -14,7 +14,12 @@ imported from the module that declares it: `NatterProtocol` (wire types),
 `InProcessComposition`). `AppModel` is the app's own state machine —
 776 → 661 lines once `EngineLifecycleCoordinator` (PR 7.1) took the FIFO
 lifecycle chain out of it entirely, and it now holds no lifecycle state of
-its own. `EventLoopWaker.swift` is the freeze family's medicine. In the
+its own. The one lifecycle-shaped property on it, `stopPhase` (natter#43,
+ADR 0015), is a `@Published` display mirror of the coordinator's `StopPhase`,
+written only by the coordinator's callback. `ControlsBar` reads it: the Stop
+button shows a disabled "Stopping…" from the tap until the stop is confirmed,
+and every control that needs a running session treats `.stopping`/`.timedOut`
+as not running. `EventLoopWaker.swift` is the freeze family's medicine. In the
 field, queued MainActor jobs starved for 12–54 s while the main thread sat
 parked in `_DPSBlockUntilNextEventMatchingListInMode`, and only real input
 woke it (`docs/archive/DEBUGGING-HANDOFF.md`, rounds 5–14). So while a
@@ -59,14 +64,20 @@ glob catches it anyway).
 
 ## Events it emits
 
-None directly; it is the top of the app-layer stack, holding the composed
-`VoiceSession` and reading its recorder, not writing to it itself.
+None into the flight recorder; it is the top of the app-layer stack, holding
+the composed `VoiceSession` and reading its recorder, not writing to it
+itself. One line goes to the unified log instead: a Stop not confirmed within
+the coordinator's deadline (`Logger` subsystem `local.natter.app`, category
+`lifecycle`), because the wedged engine is the one holding the recorder
+(ADR 0015).
 
 ## Tests that cover it
 
 `Tests/NatterCompositionTests`: `AppModelApprovalRecordingTests` (the
 `AppModel` half of approval recording — this is the one test target allowed
 to depend on an executable, `modules.json`'s `testExtra`),
+`AppModelStopPhaseTests` (natter#43: `stop()` publishes `.stopping` before
+it returns, and the confirmed stop clears it),
 `AppPreferencesAudioTests`, `LegacyRecordMeaningTests` (both in
 `AppSnapshotTests.swift`, which has no suite of that name).
 

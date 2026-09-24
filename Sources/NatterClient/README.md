@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-17, commit 3a06866, by Claude (PR #132)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43)
 
 ## Purpose
 
@@ -23,12 +23,17 @@ it. `EngineLifecycleCoordinator` is the app's engine-lifecycle state
 machine — the FIFO chain, `chainGeneration`, `swapEpoch`, `desiredRunning`,
 `carriedSpeech` — extracted from `AppModel` in PR 7.1, driven by a fake
 engine in tests that can park inside `stop()` for as long as a test likes.
+Since natter#43 (ADR 0015) it also owns `StopPhase`, the Stop gesture's
+acknowledgement: `.stopping` from inside `stop()` until the op that ran the
+engine's `stop()` returns, `.timedOut` if an independent 3s deadline racer
+gets there first (the op is never abandoned). A repeated Stop while
+`.stopping`, with no Start in between, is ignored.
 
 ## Public surface
 
 `VoiceClient`, `ClientEffect`, `TurnFacts`, `ConversationViewModel`,
 `ClientViewState`, `ClientProjection`, `ClientStatus`, `ClientPhase`,
-`ViewStatePublisher`, `EngineLifecycleCoordinator`, `LifecycleEngine`,
+`ViewStatePublisher`, `EngineLifecycleCoordinator`, `StopPhase`, `LifecycleEngine`,
 `LifecycleFinalState`, `ClientAudioConfig`, `ClientBackends`.
 
 ## What it must never depend on
@@ -53,8 +58,11 @@ once the host applies them.
 `ClientProjectionTests` (H7's revision counters, the strict divergence
 report), `ClientStatusCompositionTests`, `ViewStatePublisherTests`
 (emit-only-when-dirty, monotone `seq`), `InProcessLinkTests`,
-`EngineLifecycle*Tests` (five files: accepted-delta, carried-speech,
-run-intent, serialization, termination). `VoiceClient` itself has no test
+`EngineLifecycle*Tests` (six suites, all in
+`EngineLifecycleCoordinatorTests.swift`: accepted-delta, carried-speech,
+run-intent, serialization, termination, and `EngineLifecycleStopPhaseTests`
+for natter#43 — synchronous `.stopping`, ignored repeat taps, the timeout
+path against a hand-fired deadline). `VoiceClient` itself has no test
 target of its own — its interception order is exercised end to end by
 `NatterReplayTests/ReplayScenarioTests` (`backchannelIgnored`, `speechBargeIn`
 and the rest of that suite).

@@ -1824,6 +1824,8 @@ with `ps -o lstart -p $(pgrep -x SpeechChat)` vs your build time — historical 
 
 1. Stop button edge: `isRunning` flips back only when the `.idle` frame drains — a fast
    Stop-then-click-again calls `stop()` twice instead of toggling; the third click starts.
+   *Superseded 2026-09-24 by natter#43 / ADR 0015: the second click now lands on a disabled
+   "Stopping…" button and the engine is stopped once. Text above left as signed off.*
 2. VM `status`/`micOpen` lag one MainActor drain everywhere (talk-button tint, status capsule).
    `micGate` — the audio-thread ground truth — is unaffected.
 3. GUI/CLI streaming text becomes chunkier under load (coalescing); content identical.
