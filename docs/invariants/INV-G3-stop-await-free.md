@@ -5,7 +5,7 @@ status: enforced
 incident: an async stop leaves a window where callers cannot tell whether teardown has actually completed — actor-refactor hazard ledger, Part C (paired with R5, H5)
 enforced_in: NatterComposition/VoiceSession.swift#stopInternal()
 verified_by: NatterCompositionTests/HeadlessEngineTests/typedTurnStages
-last_verified: 2026-09-17 by test run (local)
+last_verified: 2026-09-24 by test run (local), natter#181
 ---
 ## Why
 

@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-24, commit 924c27d + branch `claude/gpui-host-protocol`, by Claude (ADR 0015)
+> Verified against source: 2026-09-24, branch `claude/teardown-deny-all-recorded` on `claude/gpui-host-protocol` @ e22fa27, by Claude (natter#181)
 
 ## Purpose
 
@@ -43,7 +43,11 @@ both halves meet" property stops being true by construction.
 `.engineStop` — the only two typed `EventKind` cases that exist today
 (`VoiceSession.swift:453` and `:979`) — plus every `.raw` prose line relayed from
 `ClientEffect.log`/`ApprovalEffect.log`/`ConversationEffect.log` across the
-whole engine.
+whole engine. `.engineStop` opens the teardown rather than closing the trace:
+the recorder is closed as `stopInternal`'s last step, so what the teardown
+itself logs (today only `perm deny-all (engine stop) n=N`, when an ask was
+parked) follows it. Before natter#181 (2026-09-24) the recorder closed right
+after `.engineStop` and those lines were lost.
 
 ## Tests that cover it
 
@@ -56,9 +60,10 @@ standing rule (`AlwaysAllowPersistsTests`), the spoken-answer authority rule
 a tool call is two bubbles with the tool line between, and the wire agrees
 with the server"), a stopped and restarted engine resuming the agent session
 its first start began (`VoiceSessionRestartResumeTests`, natter#165), `stop()`
-with an ask still parked refusing it to the harness and recording no decision
-(`StopRefusesParkedAskTests`, ADR 0015 — the property `NatterHost` relies on
-when its frontend goes away), and
+with an ask still parked refusing it to the harness, recording no decision,
+and recording the refusal in the trace after `engine.stop`
+(`StopRefusesParkedAskTests`, ADR 0015 and natter#181 — the property
+`NatterHost` relies on when its frontend goes away), and
 `AppModel`'s half of the same
 (`AppModelApprovalRecordingTests`); also `InProcessCompositionTests`,
 `ConfigSplitTests`, `ModelCatalogTests`. `Tests/NatterReplayTests` drives

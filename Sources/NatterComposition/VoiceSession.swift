@@ -983,8 +983,6 @@ public actor VoiceSession {
             ProcessInfo.processInfo.endActivity(activityToken)
             self.activityToken = nil
         }
-        recorder?.close()
-        recorder = nil
         running = false
         generation &+= 1
         // The epoch bump, the playback stop, the graph stop (tap removal and the
@@ -1039,6 +1037,12 @@ public actor VoiceSession {
         // Everything the teardown just said, into the client's view, so the transcript
         // `stop()` returns is the settled one.
         drainLink()
+        // Closed last, not beside the tick: the teardown's own lines (the
+        // `perm deny-all (engine stop)` above) went into a closed recorder and
+        // were lost until 2026-09-24 (natter#181, `StopRefusesParkedAskTests`).
+        // Before the waiters below, so whoever a stop wakes reads a finished trace.
+        recorder?.close()
+        recorder = nil
         // The event loop is gone, so no sentinel will ever be handled: resume
         // whoever is waiting rather than leave a replay hung on a stopped
         // engine. Ordering is still honest — the queue is finished.
