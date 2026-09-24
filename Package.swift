@@ -181,9 +181,13 @@ let package = Package(
         // are NOT errors here, unlike every `Natter*` library: three remain, all
         // in `EventLoopWaker.swift`'s watchdog thread (MainActor-isolated `NSApp`
         // and `postEvent` reached from a `Thread` body), and that thread is
-        // issue #31/#32's medicine — fixing it means reasoning about what may
-        // run off the main actor mid-freeze, not adding an annotation. Left as
-        // warnings on purpose so the next person sees them.
+        // the freeze family's medicine (MainActor jobs starving while the main
+        // thread is parked waiting for input; `docs/archive/DEBUGGING-HANDOFF.md`
+        // rounds 5–14) — fixing it means reasoning about what may run off the
+        // main actor mid-freeze, not adding an annotation. Left as warnings on
+        // purpose so the next person sees them. (Until 2026-09-24 this said
+        // "issue #31/#32's medicine"; #31/#32 was the layout-loop crash, a
+        // different bug — see `Sources/NatterApp/README.md`.)
         .executableTarget(
             name: "NatterApp",
             dependencies: [

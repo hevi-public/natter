@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-24, commit 452277e, by Claude (natter#166)
+> Verified against source: 2026-09-24, commit 924c27d, by Claude (EventLoopWaker attribution corrected)
 
 ## Purpose
 
@@ -14,11 +14,28 @@ imported from the module that declares it: `NatterProtocol` (wire types),
 `InProcessComposition`). `AppModel` is the app's own state machine —
 776 → 661 lines once `EngineLifecycleCoordinator` (PR 7.1) took the FIFO
 lifecycle chain out of it entirely, and it now holds no lifecycle state of
-its own. `EventLoopWaker.swift` is issue #31/#32's medicine: a watchdog
-thread that can post events onto a frozen main run loop, which is why
-warnings are NOT treated as errors for this target alone — three remain
-there on purpose, in code that reasons about what may run off the main
-actor mid-freeze.
+its own. `EventLoopWaker.swift` is the freeze family's medicine. In the
+field, queued MainActor jobs starved for 12–54 s while the main thread sat
+parked in `_DPSBlockUntilNextEventMatchingListInMode`, and only real input
+woke it (`docs/archive/DEBUGGING-HANDOFF.md`, rounds 5–14). So while a
+conversation runs, a watchdog thread posts a synthetic application-defined
+`NSEvent` and a WindowServer-routed `CGEvent` 4×/s. The event pump kept
+dequeuing those mid-freeze, so they also carry the UI rescue path:
+`KeyMonitor.swift` calls `drainLatest()` on each one (verified in
+`EventLoopWaker.swift` and `KeyMonitor.swift`, 2026-09-24). That thread
+body is why warnings are NOT treated as errors for this target alone —
+three remain there on purpose, in code that reasons about what may run off
+the main actor mid-freeze.
+
+*Corrected 2026-09-24:* this paragraph used to call the waker "issue
+#31/#32's medicine". #31 was a different bug: a runaway SwiftUI layout
+loop that crashed the app (`NSException` → `EXC_BREAKPOINT`), fixed in PR
+#32 (2026-08-29) by deferring the transcript's `@State` writes out of
+AppKit's layout pass — the code that now lives in `TranscriptViewKit`. The
+waker is older (commit 2b853f8, 2026-08-25). The two meet in one place
+only: #32 moved the follow scroll onto the main queue, which the waker
+drains during a freeze (the "trade" comment in
+`TranscriptViewKit/TranscriptView.swift`).
 
 ## Public surface
 
