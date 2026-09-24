@@ -15,8 +15,9 @@ import NatterProtocol
 // §B.1 asked for (`MessageID` → cached `Ack`) was removed 2026-09-17 (owner
 // review of PR #130, natter#TBD) as unreachable — nothing in this package ever
 // re-sends an envelope, so `Ack.Result.duplicate` never fired outside its own
-// tests. `MessageID` stays on `ClientEnvelope` as identity, and `.rejected`
-// stays as the vehicle for ADR 0010 §3's refusal.
+// tests (the case itself lingered in `Envelopes.swift` until 2026-09-24).
+// `MessageID` stays on `ClientEnvelope` as identity, and `.rejected` stays as
+// the vehicle for ADR 0010 §3's refusal.
 //
 // THREE things about its shape, all deliberate:
 //

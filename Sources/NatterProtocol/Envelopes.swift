@@ -64,12 +64,13 @@ public struct ServerEnvelope: Codable, Sendable, Equatable {
 /// the client cannot explain is indistinguishable from a bug: the spoken-answer
 /// rule (ADR 0010 §3) refuses through here, and "your phone is not holding the
 /// microphone" is the only useful thing to say about it.
+///
+/// There is no `.duplicate`: the server keeps no idempotency cache (removed
+/// 2026-09-17, see `SessionServer.swift`'s header; its return is #137), so a
+/// re-sent envelope is executed again.
 public struct Ack: Codable, Sendable, Equatable {
     public enum Result: Codable, Sendable, Equatable {
         case accepted
-        /// The same `MessageID` arrived before; the cached result is replayed and
-        /// nothing is executed again.
-        case duplicate
         case rejected(Notice)
     }
 
