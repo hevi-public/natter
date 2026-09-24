@@ -5,7 +5,7 @@ status: enforced
 incident: before PR 6.3, the reducer emitted an approval notice while `handle` was still running and the host appended the transcript row afterwards, so the two copies of the transcript disagreed about the ORDER of a notice relative to the assistant row above it — found by the strict client/server divergence check, not by reasoning
 enforced_in: NatterServer/SessionServer.swift#postNotice(_:now:)
 verified_by: NatterConversationTests/ConversationWireTests/wireSequencePerRow
-last_verified: 2026-09-22 by test run (local), natter#103
+last_verified: 2026-09-24 by test run (local), natter#167
 ---
 ## Why
 
@@ -40,3 +40,11 @@ transcript after every event" (`foldAgreesAfterEveryEvent`) drives
 `postNotice` and `markReplyStarted` and compares a replayed fold with the
 server's transcript after every step.
 The decision and its rejected alternatives are ADR 0014.
+
+Since natter#167 (2026-09-24), a tool row's TEXT is produced once as well. The
+reducer computes the approval describer's line (`PermissionAsk.writtenDescription`)
+and carries it on `toolActivity` as `summary`. Server and fold both append
+`ToolActivity.transcriptText`, one spelling of `[<summary>…]`. The fold cannot
+import NatterApprovals, and re-deriving the text there would make it a second
+producer of that row's content. `foldAgreesAfterEveryEvent` now includes an MCP
+call's described line among its scripts.

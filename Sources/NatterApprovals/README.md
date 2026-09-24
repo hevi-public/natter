@@ -1,6 +1,6 @@
 # NatterApprovals
 
-> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167)
 
 ## Purpose
 
@@ -72,6 +72,9 @@ security tests and the partial-marker ones added with it), `StructuredOperandTes
 free-form value is spoken, a field name can never drop a raised clause, a
 genuine MCP command still raises one, the twelve-word cap, and nothing
 unspeakable or answer-shaped escapes — five of them `.security`),
+`ToolLineDescriptionTests` (natter#167: the transcript's tool line is the
+spoken template's own words for every narration row, and a call with no ask is
+described exactly as its ask would be — three of them `.security`),
 `PermissionRuleStoreTests`.
 
 ## What an MCP announcement may say
@@ -94,6 +97,20 @@ Natter is not an MCP client and cannot become one cheaply: a real
 `display_name`, the input object and the permission suggestions — no
 `readOnlyHint`, no `destructiveHint`, no server title (captured from the
 installed CLI, 2026-09-19). The argument object is all there is to name.
+
+## The same words on screen (natter#167)
+
+Since 2026-09-24 the transcript's tool line is this module's description of the
+call, not the bare tool name. `description(object:)` is the one composer:
+`spokenAnnouncement(object:)` wraps it for the ear, and `writtenDescription`
+(no phrase, ever) is the line. The static
+`writtenDescription(toolName:rawArgument:rawArgumentIsStructured:)` serves
+`NatterConversation`'s reducer, which has the call's argument but no ask. So
+what the transcript says a call did is word for word what the deterministic
+announcement said, risk clauses and partial marker included, and the two
+cannot drift. `ToolLineDescriptionTests` pins that for every narration fixture
+row (`.security`). The move was checked byte-identical over all 26 rows with
+`natter narrate`.
 
 ## Open hazards
 

@@ -226,6 +226,8 @@ public enum ConversationPhase: String, Codable, Sendable {
 }
 ```
 
+*As implemented at natter#167 (2026-09-24): `ToolActivity` also carries `summary`, the approval describer's own words for the call (`PermissionAsk.writtenDescription`, NatterApprovals), computed once by the reducer. The transcript row is `[<summary>…]`, spelled by `ToolActivity.transcriptText` for both the server and the fold; the fold cannot import the describer, so it copies rather than derives. `.finished(ok)` is still absent (no harness event reports it).*
+
 What is deliberately *not* on the wire: `listening`, `speaking`, `micOpen`, `partialText`, `bargeIn`. Those are facts about the device holding audio. The audio holder reports them via `audioState` and the server relays them as `audioHolderState` so a phone can show "the Mac is speaking", but they are not conversation state and are never persisted or replayed.
 
 ### B.5 Cursors, replay, snapshots
@@ -347,7 +349,7 @@ Legend: **S** server-side, **C** client-side, **S/C** straddles (resolution in t
 | `.tick` 1796–2020 | `VoiceClient.tick(now)`: watchdog, `MicPolicy.refresh`, `VoiceGate.recalibrate`, heartbeat record, `CueScheduler.tick`, `EndpointArbiter.evaluate` → maybe `utterance` | C | order preserved |
 | `.forceSend`/`.micPress`/`.micRelease`/`.micToggle`/`.setBargeIn`/`.manualInterrupt` 2022–2060 | NatterClient gestures | C | `manualInterrupt` → `interrupt(.bargeIn(.manual))` |
 | `.userText` 2062–2084 | NatterClient: typed approval answer → `approvalDecision(via: .typed)`; else `utterance(source: .typed)` | C | any client may type |
-| `.claudeToolUse` 2095–2099 | `Conversation` → `toolActivity` | S | renders as "[Bash…]" in the CLI renderer, as an activity line in the app (#59) |
+| `.claudeToolUse` 2095–2099 | `Conversation` → `toolActivity` | S | renders as "[Bash…]" in the CLI renderer, as an activity line in the app (#59). *Since natter#167 (2026-09-24) the line is the approval describer's (`[run git status…]`), and the harness reports the call from the CLI's per-block `assistant` line, the first that carries its input.* |
 | `.permissionAsk` 2101–2121 | `Conversation` + `ApprovalPolicy.evaluate` → auto-allow (`approvalResolved(via: .policy)` + notice) or enqueue → `approvalRequested` | S | the `.approval(.requested)` cue and "announce only the first" rule are client-side reactions to the queue |
 | `.permissionCancelled`/`.permissionDecision` 2123–2141 | `Conversation` | S | stale ids ignored, as today |
 | `.claudeDelta`/`.claudeBlockDone` 2143–2151, 2086–2093 | `Conversation` appends to transcript and emits `replyDelta`/`replyBlockDone` | S | |

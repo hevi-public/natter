@@ -1,6 +1,6 @@
 # NatterAgent
 
-> Verified against source: 2026-09-19, commit 43de4fa, by Claude (natter#136)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167)
 
 ## Purpose
 
@@ -17,6 +17,16 @@ title) and `ClaudeOneShot`/`OneShotModel` (single-turn, non-streaming calls —
 `natter narrate`'s on-device-narrator fallback path). This is the module that
 owns the one `restrictionArguments`-style security surface tested outside the
 approval path proper: the launch-spec → argv golden.
+
+*As implemented 2026-09-24 (natter#167):* `HarnessEvent.toolUse` carries the
+call's argument, read with the ask's own `ClaudePermissionRequest.rawArgument`,
+and `parse` takes it from the CLI's per-block `assistant` line, not from
+`content_block_start`, whose `input` is always `{}`. A captured CLI 2.1.267 stream
+(2026-09-24, the call denied, nothing run) put that line after the text block's
+stop and before both the tool block's stop and the `can_use_tool` request, which
+carried the identical input. A subagent's line (`parent_tool_use_id` set) is
+skipped. The capture's lines are the `assistant-*.json` and
+`can-use-tool-same-call.json` fixtures.
 
 ## Public surface
 
@@ -43,7 +53,8 @@ module produces, not by this module itself.
 ## Tests that cover it
 
 `Tests/NatterAgentTests`: `ClaudeCLIHarnessParseTests` (the moved `parse(line:)`
-fixtures), `RestrictionArgumentsTests` (the security goldens),
+fixtures; since natter#167 also that a tool call's line and its ask read the
+same argument), `RestrictionArgumentsTests` (the security goldens),
 `LaunchArgumentsTests` (launch-spec → argv), `LineSplitterTests`,
 `HarnessLifecycleTests` (process lifecycle against a stand-in subprocess),
 `ChatTitlerTests`.
