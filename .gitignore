@@ -7,3 +7,6 @@ dist/
 
 # scripts/verify-permission.sh scratch file
 permission-probe.tmp
+
+# Rust/GPUI frontend (ADR 0015)
+gpui/target/
