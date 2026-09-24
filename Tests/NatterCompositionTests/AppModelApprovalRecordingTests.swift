@@ -20,25 +20,22 @@ import NatterProtocol
 /// `onApprovalResolved` — is already covered end to end, over a real (headless)
 /// pipeline, by `AlwaysAllowPersistsTests` in this target. This suite is
 /// AppModel's own: it drives `AppModel` directly through `@testable import`,
-/// with `PermissionRuleStore` pointed at a temp file so it never touches the
-/// developer's real Application Support data, and it never starts the engine
+/// with all three of its stores pointed into a temp folder (`TempAppSupport`)
+/// so it never touches the developer's real Application Support data (until
+/// 2026-09-24 only the permission store was, so every run loaded the real chat
+/// list and could write it back; noted in natter PR #176) — and it never starts the engine
 /// (constructing one over `PipelineBackends.live` touches no hardware or
 /// process until `start()` is called — see `InProcessComposition.make`), so
 /// this suite is hermetic and needs no audio.
 struct AppModelApprovalRecordingTests {
-    /// Each test gets its own temp file and its own `AppModel` built over it —
+    /// Each test gets its own temp folder and its own `AppModel` built over it —
     /// `PermissionRuleStore(fileURL:)` is the same test-only seam
     /// `PermissionRuleStoreTests` (NatterApprovalsTests) uses.
     @MainActor
     private func withModel(
         _ body: @MainActor (AppModel, PermissionRuleStore) async -> Void
     ) async {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("natter-appmodel-rules-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = PermissionRuleStore(fileURL: url)
-        let model = AppModel(permissions: store)
-        await body(model, store)
+        await TempAppSupport().withModel(body)
     }
 
     private func ask(_ requestID: String, tool: String, argument: String = "x") -> PermissionAsk {
