@@ -101,8 +101,8 @@ struct ConversationMessagesCodableTests {
              json: #"{"replyBlockDone":{"_0":{"rawValue":"22222222-2222-4222-8222-222222222222"},"blockIndex":1}}"#),
         Case(message: .toolActivity(ToolActivity(
             exchangeID: exchangeID, toolName: "Bash", friendlyName: "a shell command",
-            phase: .started)),
-            json: #"{"toolActivity":{"_0":{"exchangeID":{"rawValue":"22222222-2222-4222-8222-222222222222"},"friendlyName":"a shell command","phase":"started","toolName":"Bash"}}}"#),
+            summary: "run ls Sources", phase: .started)),
+            json: #"{"toolActivity":{"_0":{"exchangeID":{"rawValue":"22222222-2222-4222-8222-222222222222"},"friendlyName":"a shell command","phase":"started","summary":"run ls Sources","toolName":"Bash"}}}"#),
         Case(message: .approvalRequested(ApprovalRequest(
             id: approvalID, conversationID: conversationID, exchangeID: exchangeID,
             toolName: "Bash", friendlyName: "a shell command", summary: "ls",

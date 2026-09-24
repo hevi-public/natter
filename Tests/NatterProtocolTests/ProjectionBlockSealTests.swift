@@ -46,9 +46,13 @@ struct ProjectionBlockSealTests {
         .replyBlockDone(Self.exchangeID, blockIndex: block)
     }
 
+    /// The summary is what the reducer computes for the same call; the fold only
+    /// ever copies it (natter#167).
     private func tool(_ name: String) -> ServerMessage {
-        .toolActivity(ToolActivity(
-            exchangeID: Self.exchangeID, toolName: name, friendlyName: name, phase: .started))
+        let summary = name == "Read" ? "read notes.md" : "run ls Sources"
+        return .toolActivity(ToolActivity(
+            exchangeID: Self.exchangeID, toolName: name, friendlyName: name,
+            summary: summary, phase: .started))
     }
 
     @Test("a split reply folds to two bubbles with the tool line between them")
@@ -63,7 +67,7 @@ struct ProjectionBlockSealTests {
         let rows = projection.state.transcript
         #expect(rows.map(\.role) == [.user, .assistant, .notice, .assistant])
         #expect(rows[1].text == "Let me read the notes file." && rows[1].isComplete)
-        #expect(rows[2].text == "[Read…]")
+        #expect(rows[2].text == "[read notes.md…]")
         #expect(rows[3].text == "It says the kettle gets descaled every Tuesday." && rows[3].isComplete)
     }
 
@@ -124,7 +128,7 @@ struct ProjectionBlockSealTests {
         var projection = Projection(from: snapshot([
             TranscriptEntry(role: .user, text: "read the notes", isComplete: true),
             TranscriptEntry(role: .assistant, text: "Let me look.", isComplete: true),
-            TranscriptEntry(role: .notice, text: "[Read…]", isComplete: true),
+            TranscriptEntry(role: .notice, text: "[read notes.md…]", isComplete: true),
             TranscriptEntry(role: .assistant, text: "It says", isComplete: false),
         ], phase: .working, seq: 10))
         let noticeID = projection.rowIDs[2]
@@ -143,7 +147,7 @@ struct ProjectionBlockSealTests {
         #expect(projection.apply(envelope(13, .exchangeWithdrawn(
             Self.exchangeID, reason: .continuation))) == [.transcript, .rows])
         #expect(projection.state.transcript.map(\.role) == [.notice])
-        #expect(projection.state.transcript.first?.text == "[Read…]")
+        #expect(projection.state.transcript.first?.text == "[read notes.md…]")
         #expect(projection.rowIDs == [noticeID])
     }
 

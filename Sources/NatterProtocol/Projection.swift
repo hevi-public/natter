@@ -232,7 +232,7 @@ public struct Projection: Sendable {
         case .toolActivity(let activity):
             var change = seal()
             appendRow(
-                TranscriptEntry(role: .notice, text: "[\(activity.toolName)…]", isComplete: true))
+                TranscriptEntry(role: .notice, text: activity.transcriptText, isComplete: true))
             change.formUnion([.transcript, .rows])
             return change
 

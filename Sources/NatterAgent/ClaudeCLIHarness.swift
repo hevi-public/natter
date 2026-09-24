@@ -316,15 +316,15 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
                 // so its trailing sentence gets spoken without waiting for
                 // the whole turn.
                 return .blockDone
-            case "content_block_start":
-                if let block = event["content_block"] as? [String: Any],
-                   block["type"] as? String == "tool_use",
-                   let name = block["name"] as? String {
-                    return .toolUse(name: name)
-                }
             default:
+                // `content_block_start` of a tool_use block is NOT the tool
+                // line any more (natter#167): its `input` is always `{}`,
+                // because the input streams afterwards as `input_json_delta`.
+                // The `assistant` case below carries it whole.
                 break
             }
+        case "assistant":
+            return toolUse(inAssistant: json)
         case "control_request":
             guard let request = json["request"] as? [String: Any],
                   request["subtype"] as? String == "can_use_tool",
@@ -357,6 +357,41 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
             break
         }
         return nil
+    }
+
+    /// The tool call an `assistant` line carries, with its complete input.
+    ///
+    /// Established against CLI 2.1.267 on 2026-09-24 (a captured
+    /// `--include-partial-messages` stream, the call denied, nothing run):
+    /// the CLI writes one `assistant` line per content block, and a tool_use
+    /// block's line carries the finished `input`. It arrives after the
+    /// block's last `input_json_delta` and before both its
+    /// `content_block_stop` and the `can_use_tool` request for the same call,
+    /// whose `input` was the identical object. So the line still lands
+    /// between the two halves of a split reply and above the approval
+    /// notices. The fixture `assistant-tool-use.json` is that capture's line.
+    ///
+    /// A line with `parent_tool_use_id` set is a subagent's own call, and is
+    /// skipped so this change adds no rows the transcript did not have.
+    /// Whether the CLI ever streamed a subagent's `content_block_start` (the
+    /// old source) was not checked, so "did not have" is a hypothesis; the
+    /// capture had no subagent.
+    ///
+    /// The first tool_use block only, because `parse` yields at most one
+    /// event per line and the capture put one block on each line. A CLI that
+    /// batched blocks onto one line would lose the later calls' lines here
+    /// (not their approvals, which arrive as their own requests).
+    private static func toolUse(inAssistant json: [String: Any]) -> HarnessEvent? {
+        guard json["parent_tool_use_id"] as? String == nil,
+              let message = json["message"] as? [String: Any],
+              let content = message["content"] as? [[String: Any]],
+              let block = content.first(where: { $0["type"] as? String == "tool_use" }),
+              let name = block["name"] as? String
+        else { return nil }
+        let input = block["input"] as? [String: Any] ?? [:]
+        let argument = ClaudePermissionRequest.rawArgument(input: input, toolName: name)
+        return .toolUse(
+            name: name, rawArgument: argument.text, rawArgumentIsStructured: argument.isStructured)
     }
 
     public func send(_ text: String) {

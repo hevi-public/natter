@@ -38,7 +38,7 @@ struct ClientProjectionTests {
             exchangeID: Self.exchangeID, blockIndex: 0, text: "half past four."))))
         view.apply(envelope(6, .toolActivity(ToolActivity(
             exchangeID: Self.exchangeID, toolName: "Bash", friendlyName: "a shell command",
-            phase: .started))))
+            summary: "run ls Sources", phase: .started))))
         view.apply(envelope(7, .turnState(TurnStateChange(
             exchangeID: Self.exchangeID, state: .done(.ok), at: Self.t0))))
     }
@@ -47,7 +47,7 @@ struct ClientProjectionTests {
         [
             ChatTurn(id: UUID(), role: .user, text: "what time is it", isComplete: true),
             ChatTurn(id: UUID(), role: .assistant, text: "It is half past four.", isComplete: true),
-            ChatTurn(id: UUID(), role: .notice, text: "[Bash…]", isComplete: true),
+            ChatTurn(id: UUID(), role: .notice, text: "[run ls Sources…]", isComplete: true),
         ]
     }
 
@@ -149,7 +149,7 @@ struct ClientProjectionTests {
         view.apply(envelope(3, .replyBlockDone(Self.exchangeID, blockIndex: 0)))
         view.apply(envelope(4, .toolActivity(ToolActivity(
             exchangeID: Self.exchangeID, toolName: "Bash", friendlyName: "Bash",
-            phase: .started))))
+            summary: "run ls Sources", phase: .started))))
         view.apply(envelope(5, .replyDelta(ReplyDelta(
             exchangeID: Self.exchangeID, blockIndex: 2, text: "Found it."))))
         // user, assistant, notice, assistant (natter#103: one bubble per content

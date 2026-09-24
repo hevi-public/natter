@@ -105,8 +105,8 @@ public struct ReplyDelta: Codable, Sendable, Equatable {
     }
 }
 
-/// A tool the agent ran, for the transcript entry today's engine writes as
-/// `[Bash…]`.
+/// A tool the agent ran, for the transcript entry the reducer writes as
+/// `[run git status…]` (the bare `[Bash…]` until natter#167).
 public struct ToolActivity: Codable, Sendable, Equatable {
     /// `.finished(ok:)` from §B.4 is absent on purpose: no `HarnessEvent` reports
     /// a tool finishing, so a case for it would be a claim about a harness that
@@ -118,14 +118,34 @@ public struct ToolActivity: Codable, Sendable, Equatable {
     public let exchangeID: ExchangeID
     public let toolName: String
     public let friendlyName: String
+    /// What the call does, in the approval announcement's own words
+    /// (`PermissionAsk.writtenDescription` in NatterApprovals): *"run git
+    /// status"*. Computed once, by the reducer, and carried here because this
+    /// module cannot see the describer, and a fold that re-derived it would
+    /// be a second producer of the row (natter#167, 2026-09-24).
+    public let summary: String
     public let phase: Phase
 
-    public init(exchangeID: ExchangeID, toolName: String, friendlyName: String, phase: Phase) {
+    public init(
+        exchangeID: ExchangeID, toolName: String, friendlyName: String, summary: String,
+        phase: Phase
+    ) {
         self.exchangeID = exchangeID
         self.toolName = toolName
         self.friendlyName = friendlyName
+        self.summary = summary
         self.phase = phase
     }
+
+    /// The transcript row for this activity — `[run git status…]`. The server
+    /// appends it and the client fold appends it, both through this one
+    /// spelling, so the two copies cannot disagree about the brackets
+    /// (INV-TRANSCRIPT-one-producer-per-row).
+    public var transcriptText: String { Self.transcriptText(summary: summary) }
+
+    /// The spelling itself. The reducer appends from this directly, because it
+    /// writes the row even when there is no exchange to emit an activity for.
+    public static func transcriptText(summary: String) -> String { "[\(summary)…]" }
 }
 
 /// A line for the user that is not the agent talking: an error, an interruption,

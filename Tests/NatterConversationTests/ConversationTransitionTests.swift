@@ -87,7 +87,7 @@ struct ConversationTransitionTests {
             given: sent, when: .harness(.ready(session: "s-1", model: "m-1"), speech: live),
             effects: [], inTurn: true),
         Row(description: "streaming --toolStarted--> streaming: a notice, no effect",
-            given: streaming, when: .harness(.toolUse(name: "Bash"), speech: live),
+            given: streaming, when: .harness(.toolUse(name: "Bash", rawArgument: "ls Sources", rawArgumentIsStructured: false), speech: live),
             effects: [], inTurn: true),
         Row(description: "streaming --blockDone--> streaming: the buffer is flushed",
             given: streaming, when: .harness(.blockDone, speech: live),

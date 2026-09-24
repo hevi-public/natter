@@ -67,7 +67,7 @@ struct ReplayMachineryTests {
             .harness(0.5, .ready(session: "s", model: "m")),
             .harness(0.6, .delta("text")),
             .harness(0.7, .blockDone),
-            .harness(0.8, .toolUse(name: "Bash")),
+            .harness(0.8, .toolUse(name: "Bash", rawArgument: "ls Sources", rawArgumentIsStructured: false)),
             .harness(0.9, .permissionAsk(ask)),
             .harness(1.0, .permissionCancelled(requestID: "ask-1")),
             .harness(1.1, .turnDone(isError: false, message: nil)),

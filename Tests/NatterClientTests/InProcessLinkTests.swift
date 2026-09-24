@@ -41,7 +41,7 @@ struct InProcessLinkTests {
         .replyBlockDone(exchangeID, blockIndex: 1),
         .toolActivity(ToolActivity(
             exchangeID: exchangeID, toolName: "Bash", friendlyName: "a shell command",
-            phase: .started)),
+            summary: "run ls Sources", phase: .started)),
         .approvalRequested(ApprovalRequest(
             id: approvalID, conversationID: conversationID, exchangeID: exchangeID,
             toolName: "Bash", friendlyName: "a shell command", summary: "ls",

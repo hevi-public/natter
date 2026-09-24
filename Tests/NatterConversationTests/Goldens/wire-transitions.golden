@@ -88,6 +88,7 @@
       },
       "friendlyName" : "Bash",
       "phase" : "started",
+      "summary" : "run ls Sources",
       "toolName" : "Bash"
     }
   }

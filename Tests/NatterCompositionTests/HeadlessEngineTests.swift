@@ -152,15 +152,16 @@ struct HeadlessEngineTypedTurnTests {
     /// natter#103 end to end: the real engine, server, wire and client fold, with
     /// the DEBUG strict check (`app projection mismatch`) comparing the fold with
     /// the server's own transcript on every published frame. The reply is the
-    /// shape a real CLI stream has — the text block's stop BEFORE the tool_use
-    /// starts, and the tool block's own stop after it.
+    /// shape a real CLI stream has — the text block's stop BEFORE the tool
+    /// call (since natter#167 its `assistant` line, which carries the input),
+    /// and the tool block's own stop after it.
     @Test("a reply split by a tool call is two bubbles with the tool line between, and the wire agrees with the server")
     func splitReplyIsTwoBubbles() async throws {
         let sink = InMemorySink()
         let harness = ScriptedHarness { _, turn in
             (turn == 0 ? [.ready(session: "scripted-session", model: "scripted-model")] : [])
                 + [.delta("I'll read the notes file."), .blockDone,
-                   .toolUse(name: "Read"), .blockDone,
+                   .toolUse(name: "Read", rawArgument: "/Users/hevi/notes.md", rawArgumentIsStructured: false), .blockDone,
                    .delta("It says the kettle gets descaled every Tuesday."), .blockDone,
                    .turnDone(isError: false, message: nil)]
         }
@@ -189,7 +190,7 @@ struct HeadlessEngineTypedTurnTests {
                 "the scripted turn must have finished: \(recorded)")
         #expect(final.transcript.map(\.role) == [.user, .assistant, .notice, .assistant])
         #expect(final.transcript.map(\.text) == [
-            "read notes", "I'll read the notes file.", "[Read…]",
+            "read notes", "I'll read the notes file.", "[read notes.md…]",
             "It says the kettle gets descaled every Tuesday.",
         ])
         #expect(final.transcript.allSatisfy { $0.isComplete })

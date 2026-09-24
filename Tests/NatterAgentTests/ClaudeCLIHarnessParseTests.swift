@@ -45,12 +45,45 @@ struct ClaudeCLIHarnessParseTests {
         }
     }
 
-    @Test("a tool_use content_block_start becomes .toolUse with the tool name")
-    func toolUseStart() throws {
-        guard case .toolUse(let name)? = try parse("tool-use-start") else {
-            Issue.record("expected .toolUse"); return
-        }
+    /// Its `input` is always `{}` — the input streams afterwards — so a line
+    /// built here could only ever name the tool (natter#167).
+    @Test("a tool_use content_block_start yields nothing: its input has not streamed yet")
+    func toolUseStartIgnored() throws {
+        #expect(try parse("tool-use-start") == nil)
+    }
+
+    /// `assistant-tool-use.json` is a real line from CLI 2.1.267, captured
+    /// 2026-09-24 (the call was denied; nothing ran).
+    @Test("an assistant line's tool_use block becomes .toolUse with the finished input")
+    func assistantToolUse() throws {
+        guard case .toolUse(let name, let raw, let structured)? = try parse("assistant-tool-use")
+        else { Issue.record("expected .toolUse"); return }
         #expect(name == "Bash")
+        #expect(raw == "ls -la /tmp/natter-capture-nonexistent")
+        #expect(!structured)
+    }
+
+    /// The transcript line and the approval must describe one call from the
+    /// same fields, or they can say different things about it. Both lines are
+    /// from the same captured call.
+    @Test("the tool line reads the same argument as the approval for the same call")
+    func toolUseAndAskAgree() throws {
+        guard case .toolUse(let name, let raw, let structured)? = try parse("assistant-tool-use"),
+              case .permissionAsk(let ask)? = try parse("can-use-tool-same-call")
+        else { Issue.record("expected .toolUse and .permissionAsk"); return }
+        #expect(name == ask.toolName)
+        #expect(raw == ask.rawArgument)
+        #expect(structured == ask.rawArgumentIsStructured)
+    }
+
+    @Test("a subagent's own tool call yields nothing")
+    func subagentToolUseIgnored() throws {
+        #expect(try parse("assistant-tool-use-subagent") == nil)
+    }
+
+    @Test("an assistant line with only text yields nothing; the deltas carried it")
+    func assistantTextIgnored() throws {
+        #expect(try parse("assistant-text") == nil)
     }
 
     @Test("a can_use_tool control_request becomes .permissionAsk carrying the raw argument")

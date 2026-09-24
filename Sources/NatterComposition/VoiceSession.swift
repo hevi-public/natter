@@ -327,7 +327,7 @@ public actor VoiceSession {
         case claudeReady(session: String, model: String?)
         case claudeDelta(String)
         case claudeBlockDone
-        case claudeToolUse(name: String)
+        case claudeToolUse(name: String, rawArgument: String, rawArgumentIsStructured: Bool)
         case permissionAsk(PermissionAsk)
         case permissionCancelled(requestID: String)
         case permissionDecision(requestID: String, decision: PermissionDecision)
@@ -495,7 +495,7 @@ public actor VoiceSession {
             log("clde ready \(session.prefix(8)) model=\(model ?? "?")")
         case .claudeBlockDone:
             log("clde blockDone")
-        case .claudeToolUse(let name):
+        case .claudeToolUse(let name, _, _):
             log("clde tool \(name)")
         case .permissionAsk(let ask):
             log("perm ASK \(ask.toolName) [\(ask.requestID.prefix(8))] \(String(ask.inputSummary.prefix(60)))")
@@ -903,7 +903,9 @@ public actor VoiceSession {
                     eventBuilder.yield(.claudeReady(session: session, model: model))
                 case .delta(let text): eventBuilder.yield(.claudeDelta(text))
                 case .blockDone: eventBuilder.yield(.claudeBlockDone)
-                case .toolUse(let name): eventBuilder.yield(.claudeToolUse(name: name))
+                case .toolUse(let name, let raw, let structured):
+                    eventBuilder.yield(.claudeToolUse(
+                        name: name, rawArgument: raw, rawArgumentIsStructured: structured))
                 case .permissionAsk(let ask): eventBuilder.yield(.permissionAsk(ask))
                 case .permissionCancelled(let requestID): eventBuilder.yield(.permissionCancelled(requestID: requestID))
                 case .turnDone(let isError, let message): eventBuilder.yield(.claudeTurnDone(isError: isError, message: message))
@@ -1190,8 +1192,10 @@ public actor VoiceSession {
         case .claudeBlockDone:
             conversationEvent(.harness(.blockDone, speech: speechFacts))
 
-        case .claudeToolUse(let name):
-            conversationEvent(.harness(.toolUse(name: name), speech: speechFacts))
+        case .claudeToolUse(let name, let raw, let structured):
+            conversationEvent(.harness(
+                .toolUse(name: name, rawArgument: raw, rawArgumentIsStructured: structured),
+                speech: speechFacts))
 
         case .permissionAsk(let ask):
             conversationEvent(.harness(.permissionAsk(ask), speech: speechFacts))

@@ -21,7 +21,11 @@ public enum HarnessEvent: Sendable {
     case ready(session: String, model: String?)
     case delta(String)
     case blockDone
-    case toolUse(name: String)
+    /// The agent called a tool, with the argument read the way a
+    /// `permissionAsk`'s is (`ClaudePermissionRequest.rawArgument`), so the
+    /// transcript line and the approval describe the call from the same
+    /// fields (natter#167).
+    case toolUse(name: String, rawArgument: String, rawArgumentIsStructured: Bool)
     /// A tool needs the user's permission. The subprocess PARKS the turn
     /// until `respond(permission:...)` answers — verified: an ask held
     /// for 20s then allowed still ran the tool in the same turn.
