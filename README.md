@@ -54,6 +54,9 @@ depend on, and what tests cover it.
 | `natter` | The CLI executable |
 | `NatterHost` | The engine, headless, driven over pipes by a second frontend (ADR 0015) |
 
+Outside the Swift package, `gpui/` is a second frontend in Rust + GPUI that drives
+`NatterHost` (ADR 0015); `gpui/README.md` has how to run and test it.
+
 ## Running the probes
 
 Four drive a real `claude` subprocess end to end and read their verdict off

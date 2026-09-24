@@ -1,0 +1,20 @@
+[package]
+name = "natter-gpui"
+version = "0.1.0"
+edition = "2024"
+description = "A Rust/GPUI window over natter's Swift engine, driven through NatterHost (ADR 0015)"
+publish = false
+
+[dependencies]
+# Pinned exactly: GPUI is pre-1.0 and gpui-kit moves with weekly gpui-pre
+# snapshots of zed, so a caret range would change the UI toolkit under us.
+gpui-kit = "=0.6.6"
+natter-host-proto = { path = "../natter-host-proto" }
+futures = "0.3"
+serde_json = "1"
+
+[dev-dependencies]
+# test-support: headless windows, real click/key dispatch and element queries
+# (`gpui_kit::test`), plus Metal screenshots for examples/snapshots.rs.
+gpui-kit = { version = "=0.6.6", features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
