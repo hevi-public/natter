@@ -62,3 +62,4 @@ A superseded ADR is never edited or deleted; its `status` changes to `superseded
 | [0013](0013-build-stamp-and-update-app-exception.md) | Build identity lives in the bundle's Info.plist; `update-app.sh` is the sanctioned exception to hand-running `make-app.sh` | accepted | 2026-09-18 |
 | [0014](0014-one-assistant-row-per-content-block.md) | One assistant row per content block, sealed at every block end | proposed | 2026-09-22 |
 | [0015](0015-second-frontend-over-stdio-host-protocol.md) | A second frontend drives the engine through a device-local host protocol over anonymous pipes | proposed | 2026-09-24 |
+| [0016](0016-app-model-is-a-library.md) | The app's state machine is a library, `NatterAppModel`; amends 0012's "only executables may depend on NatterComposition" | proposed | 2026-09-24 |
