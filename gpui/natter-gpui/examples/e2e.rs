@@ -9,7 +9,9 @@
 //! 2. Type a question, click Send; wait for a completed assistant row.
 //! 3. Ask for a file write; wait for the approval card; click Deny; wait for
 //!    the turn to finish; check the file does not exist.
-//! 4. Shut down; check the host process exits.
+//! 4. New Chat; wait for the new, empty conversation's view. Click the first
+//!    conversation in the sidebar; wait for its transcript to come back.
+//! 5. Shut down; check the host process exits.
 //!
 //! Screenshots of each step go to <screenshot-dir>. Exit status 0 = all held.
 
@@ -211,7 +213,30 @@ fn main() {
     }
     run.say("denied command did not run");
 
-    // 4. Quit: the host owns the shutdown and must be gone within its 3 s.
+    // 4. The sidebar: a new conversation, then back to the first.
+    let first = run
+        .cx
+        .update(|cx| run.view.read(cx).sidebar().and_then(|s| s.selected_id.clone()));
+    let Some(first) = first else {
+        run.fail("no conversation selected")
+    };
+    run.act(|window, cx| window.click("new-chat", cx));
+    run.wait("new conversation shown", Duration::from_secs(20), |v| {
+        v.sidebar()
+            .is_some_and(|s| s.conversations.len() == 2 && s.selected_id.as_deref() != Some(first.as_str()))
+            && !v.swapping()
+            && v.rows().is_empty()
+    });
+    run.shoot("5-new-chat");
+    let first_row = gpui_kit::SharedString::from(format!("conversation-{first}"));
+    run.act(|window, cx| window.click(first_row, cx));
+    run.wait("first conversation back", Duration::from_secs(20), |v| {
+        v.frame().and_then(|f| f.conversation_id.as_deref()) == Some(first.as_str())
+            && v.rows().iter().any(|r| r.text.contains("Paris"))
+    });
+    run.shoot("6-switched-back");
+
+    // 5. Quit: the host owns the shutdown and must be gone within its 3 s.
     run.cx
         .update(|cx| run.view.update(cx, |view, _| view.shut_down_engine()));
     run.wait("engine exited", Duration::from_secs(5), |v| v.engine_gone().is_some());

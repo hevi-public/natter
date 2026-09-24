@@ -13,9 +13,28 @@ use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
 use natter_gpui::chat::ChatView;
 use natter_gpui::host::{HostEvent, HostLink};
 use natter_host_proto::{
-    ApprovalCard, BargeInMode, ChatStatus, ChatTurn, EngineFailure, FailureKind, HostHello, HostMessage, MicMode, Role,
-    TranscriptPatch, ViewFrame,
+    ApprovalCard, BargeInMode, ChatStatus, ChatTurn, ConversationSummary, EngineFailure, FailureKind, HostHello,
+    HostMessage, MicMode, Role, Sidebar, TranscriptPatch, ViewFrame,
 };
+
+const SELECTED: &str = "D1D1D1D1-2222-4333-8444-555555555555";
+
+fn sidebar() -> Sidebar {
+    let row = |id: &str, title: &str, titling: bool| ConversationSummary {
+        id: id.into(),
+        title: title.into(),
+        updated_at: now(),
+        titling,
+    };
+    Sidebar {
+        conversations: vec![
+            row(SELECTED, "Build folder cleanup", false),
+            row("E2E2E2E2-6666-4777-8888-999999999999", "", true),
+            row("F3F3F3F3-6666-4777-8888-999999999999", "Kokoro voice settings", false),
+        ],
+        selected_id: Some(SELECTED.into()),
+    }
+}
 
 fn turn(n: u32, role: Role, text: &str, is_complete: bool) -> ChatTurn {
     ChatTurn {
@@ -47,6 +66,7 @@ fn frame(seq: u64, status: ChatStatus) -> ViewFrame {
         claude_session_id: Some("5f2c1e7a".into()),
         approvals: vec![],
         transcript: None,
+        conversation_id: Some(SELECTED.into()),
     }
 }
 
@@ -134,10 +154,13 @@ fn main() {
     events
         .unbounded_send(HostEvent::Message(HostMessage::Hello {
             hello: HostHello {
-                protocol_version: 1,
+                protocol_version: natter_host_proto::PROTOCOL_VERSION,
                 host_pid: 4242,
             },
         }))
+        .unwrap();
+    events
+        .unbounded_send(HostEvent::Message(HostMessage::Sidebar { sidebar: sidebar() }))
         .unwrap();
 
     for (name, frame) in scenes() {

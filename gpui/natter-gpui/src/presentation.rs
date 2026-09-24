@@ -134,6 +134,7 @@ mod tests {
             claude_session_id: None,
             approvals: vec![],
             transcript: None,
+            conversation_id: None,
         }
     }
 

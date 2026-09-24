@@ -1,9 +1,11 @@
-//! The one window: a conversation driven through `NatterHost`.
+//! The one window: the conversation list and the selected conversation,
+//! driven through `NatterHost`.
 //!
 //! It holds no conversation state of its own. Everything drawn comes from the
-//! newest `ViewFrame` and the transcript its patches built (`ViewMirror`), and
-//! every button sends a `HostCommand`. Layout follows the SwiftUI `ChatView`
-//! top to bottom: transcript, approval card, partial speech, status, controls.
+//! newest `Sidebar`, the newest `ViewFrame` and the transcript its patches
+//! built (`ViewMirror`), and every button sends a `HostCommand`. Layout
+//! follows the SwiftUI app: the sidebar on the left; on the right, top to
+//! bottom, transcript, approval card, partial speech, status, controls.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -19,8 +21,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use natter_host_proto::{
-    Applied, ApprovalCard, ChatTurn, HostCommand, HostMessage, PROTOCOL_VERSION, PermissionDecision, Role, ViewFrame,
-    ViewMirror,
+    Applied, ApprovalCard, ChatTurn, HostCommand, HostMessage, PROTOCOL_VERSION, PermissionDecision, Role, Sidebar,
+    ViewFrame, ViewMirror,
 };
 
 use crate::ToggleBargeIn;
@@ -48,6 +50,7 @@ struct LagStats {
 pub struct ChatView {
     host: HostLink,
     mirror: ViewMirror,
+    sidebar: Option<Sidebar>,
     connection: Connection,
     scroller: Entity<MessageScrollerState>,
     input: Entity<InputState>,
@@ -101,6 +104,7 @@ impl ChatView {
         Self {
             host,
             mirror: ViewMirror::default(),
+            sidebar: None,
             connection: Connection::Starting,
             scroller,
             input,
@@ -121,6 +125,20 @@ impl ChatView {
 
     pub fn rows(&self) -> &[ChatTurn] {
         self.mirror.rows()
+    }
+
+    pub fn sidebar(&self) -> Option<&Sidebar> {
+        self.sidebar.as_ref()
+    }
+
+    /// The sidebar has moved to a conversation whose view has not arrived yet:
+    /// its engine is being built (`AppModel.select`). The SwiftUI app shows a
+    /// spinner in the detail pane for the same stretch.
+    pub fn swapping(&self) -> bool {
+        let Some(selected) = self.sidebar.as_ref().and_then(|s| s.selected_id.as_ref()) else {
+            return false;
+        };
+        self.mirror.frame().and_then(|f| f.conversation_id.as_ref()) != Some(selected)
     }
 
     /// What quitting does: ask the host to stop and close its pipe.
@@ -149,6 +167,7 @@ impl ChatView {
                 };
             }
             HostEvent::Message(HostMessage::View { frame }) => self.apply(frame, cx),
+            HostEvent::Message(HostMessage::Sidebar { sidebar }) => self.sidebar = Some(sidebar),
             HostEvent::Message(HostMessage::Exited { exit }) => {
                 self.connection = Connection::Gone(format!("the engine process exited ({:?})", exit.reason));
             }
@@ -511,6 +530,71 @@ impl ChatView {
     }
 }
 
+impl ChatView {
+    fn render_sidebar(&self, sidebar: &Sidebar, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (panel, border, accent, accent_text, muted) = (
+            theme.sidebar,
+            theme.sidebar_border,
+            theme.sidebar_accent,
+            theme.sidebar_accent_foreground,
+            theme.muted_foreground,
+        );
+        let rows: Vec<_> = sidebar
+            .conversations
+            .iter()
+            .map(|conversation| {
+                let selected = sidebar.selected_id.as_deref() == Some(conversation.id.as_str());
+                let id = conversation.id.clone();
+                div()
+                    .id(SharedString::from(format!("conversation-{}", conversation.id)))
+                    .test_support()
+                    .mx_2()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_sm()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .when(selected, |row| row.bg(accent).text_color(accent_text))
+                    .when(!selected, |row| row.hover(|style| style.bg(accent.opacity(0.5))))
+                    .when(conversation.titling, |row| row.text_color(muted))
+                    .child(if conversation.titling {
+                        "Naming…".to_string()
+                    } else {
+                        conversation.title.clone()
+                    })
+                    .on_click(cx.listener(move |this, _, _, _| this.host.send(HostCommand::Select { id: id.clone() })))
+            })
+            .collect();
+        v_flex()
+            .w(px(220.))
+            .h_full()
+            .flex_none()
+            .bg(panel)
+            .border_r_1()
+            .border_color(border)
+            .child(
+                h_flex().px_3().py_2().child(
+                    Button::new("new-chat")
+                        .label("New Chat")
+                        .on_click(cx.listener(|this, _, _, _| this.host.send(HostCommand::NewConversation {}))),
+                ),
+            )
+            .child(
+                v_flex()
+                    .id("conversations")
+                    .flex_1()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+            .into_any_element()
+    }
+}
+
 fn render_row(turn: ChatTurn, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let text = if turn.role == Role::Assistant && !turn.is_complete {
@@ -566,17 +650,33 @@ impl Render for ChatView {
         let theme = cx.theme();
         let (background, foreground, danger) = (theme.background, theme.foreground, theme.danger);
 
-        let mut root = v_flex()
-            .size_full()
-            .bg(background)
-            .text_color(foreground)
-            .track_focus(&self.focus)
-            .key_context("NatterChat")
-            .on_key_down(cx.listener(Self::on_key_down))
-            .on_key_up(cx.listener(Self::on_key_up))
-            .on_action(cx.listener(Self::toggle_barge_in))
-            .child(self.render_header(cx))
-            .child(self.render_transcript(cx));
+        let sidebar = self.sidebar.clone().map(|sidebar| self.render_sidebar(&sidebar, cx));
+        let mut root = v_flex().flex_1().h_full().min_w_0().child(self.render_header(cx));
+        if self.swapping() {
+            // No frame of the old conversation under the new selection: the
+            // detail pane waits for the new engine's first frame.
+            let muted = cx.theme().muted_foreground;
+            root = root.child(
+                div()
+                    .id("opening")
+                    .test_support()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(muted)
+                    .child("Opening…"),
+            );
+            return h_flex()
+                .size_full()
+                .bg(background)
+                .text_color(foreground)
+                .track_focus(&self.focus)
+                .key_context("NatterChat")
+                .children(sidebar)
+                .child(root);
+        }
+        root = root.child(self.render_transcript(cx));
 
         if let Connection::Gone(reason) = &self.connection {
             root = root.child(
@@ -610,6 +710,16 @@ impl Render for ChatView {
                 .child(self.render_status(&frame, cx))
                 .child(self.render_controls(&frame, cx));
         }
-        root
+        h_flex()
+            .size_full()
+            .bg(background)
+            .text_color(foreground)
+            .track_focus(&self.focus)
+            .key_context("NatterChat")
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::on_key_up))
+            .on_action(cx.listener(Self::toggle_barge_in))
+            .children(sidebar)
+            .child(root)
     }
 }
