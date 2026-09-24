@@ -1,6 +1,6 @@
 # NatterServer
 
-> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103)
+> Verified against source: 2026-09-24, commit c4c722b, by Claude (natter#165)
 
 ## Purpose
 
@@ -11,6 +11,16 @@ inside the ring buffer (`ReplayBuffer`), with a snapshot fallback outside
 its window. `SessionServer.postNotice` is the one place a HOST-appended
 transcript row (as opposed to one the reducer appends itself) goes through
 — `INV-TRANSCRIPT-one-producer-per-row`.
+
+*As implemented 2026-09-24 (natter#165):* `launchHarness()` picks the agent
+session each launch resumes — the id the harness last reported
+(`claudeSessionID`, set by its `ready` event), else the `resumeSessionID`
+the server was built with — and hands it to the factory, whose type is now
+`(_ resumeSessionID: String?) throws -> any AgentHarness`. Before, the host's
+factory captured its construction-time id, so a Stop then Start of a chat
+begun in this app run relaunched `claude` with no `--resume` and got a fresh
+session. Every relaunch (Stop/Start, Start after the agent died or a start
+failed) goes through this one call.
 
 *As implemented 2026-09-22 (natter#103, ADR 0014):* `openTurns(now:)` became
 `markReplyStarted(now:)` — the host's `ApprovalEffect.openTurn` now only says
@@ -57,8 +67,9 @@ host's `turnState(.streaming)` beside it and appends nothing.
 
 `Tests/NatterServerTests`: `LeaseTableTests` (claim, refuse, takeover, reclaim,
 and reclaiming after natural expiry), `ReplayBufferTests`,
-`SessionServerRoutingTests`, `SpokenDecisionTests` (a spoken decision from a
-non-holder — `.security`), and in `ReplayAndSnapshotTests.swift`
+`SessionServerRoutingTests`, `HarnessLaunchResumeTests` (which session a
+launch and a relaunch resume, natter#165), `SpokenDecisionTests` (a spoken
+decision from a non-holder — `.security`), and in `ReplayAndSnapshotTests.swift`
 `ReplayBufferTests` plus `SubscriptionTests` (against the `.direct` sink: the
 `Projection(from: snapshot) == Projection(replaying: history)` equivalence,
 idempotent replay, and since natter#103 "…for a reply split by a tool call",

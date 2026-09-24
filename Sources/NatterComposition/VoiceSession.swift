@@ -238,13 +238,21 @@ public actor VoiceSession {
             restoredTranscript: Self.normalizeRestored(restoredTranscript))
         // The harness factory, not a harness: `startPipeline` asks the server to
         // launch one (and `stopInternal` to shut it down), so the server owns the
-        // agent session for the whole of its life (§1.4).
+        // agent session for the whole of its life (§1.4). `config.resumeSessionID`
+        // only seeds the server; which session a launch resumes is the server's call,
+        // made at each launch, so a restart of this engine resumes the session its
+        // first start began (natter#165) — see `SessionServer.launchHarness`.
         self.server = SessionServer(
             conversation: ConversationState(
                 restoredTranscript: Self.normalizeRestored(restoredTranscript),
                 alwaysAllowedTools: config.alwaysAllowedTools
             ),
-            harnessFactory: { try backends.harness(config) }
+            resumeSessionID: config.resumeSessionID,
+            harnessFactory: { resumeSessionID in
+                var launch = config
+                launch.resumeSessionID = resumeSessionID
+                return try backends.harness(launch)
+            }
         )
     }
 
@@ -853,7 +861,8 @@ public actor VoiceSession {
 
         // The server owns the agent session since PR 6.1; this is still the same
         // `backends.harness(config)` call, made through the factory it was handed
-        // in `init`, in the same position.
+        // in `init`, in the same position — with the resume id the server picks at
+        // launch time rather than the one `config` was built with (natter#165).
         let harnessEvents = try await staged(.workspaceUnreadable) { try server.launchHarness() }
         // One client, one microphone: claim the audio lease here, with a TTL
         // longer than any session (see `SessionServer.Options.audioLeaseTTL`), so

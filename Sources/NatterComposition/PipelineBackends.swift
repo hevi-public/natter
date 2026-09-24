@@ -27,8 +27,10 @@ private let claudeHarnessFactory = ClaudeCLIHarnessFactory()
 /// two halves, which is exactly what this target is for.
 ///
 /// `harness` takes the whole `ChatConfig` (the launch spec is built from the
-/// per-conversation half plus the seed `resumeSessionID`); the client factories take
-/// `ClientAudioConfig`, and the forwarding accessors below hand them that half.
+/// per-conversation half plus `resumeSessionID`, which `VoiceSession` overwrites at
+/// every launch with the id `SessionServer.launchHarness` picked — natter#165); the
+/// client factories take `ClientAudioConfig`, and the forwarding accessors below
+/// hand them that half.
 ///
 /// Stored properties are internal on purpose: tests (`@testable`) assemble
 /// their own mix (null audio + `ScriptedHarness`), product code picks one of

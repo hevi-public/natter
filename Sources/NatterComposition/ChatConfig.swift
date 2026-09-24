@@ -49,7 +49,9 @@ public struct ChatConfig: Sendable, Equatable {
     /// Resume an existing agent session. Seed only, and not config: the
     /// conversation's own `claudeSessionID` is the canonical source, and
     /// `AppModel` fills this in from the authoritative final state at every
-    /// construction site.
+    /// construction site. It seeds the session's server, which resumes it only
+    /// until the harness reports an id of its own; a restart of the same session
+    /// resumes that live id instead (`SessionServer.launchHarness`, natter#165).
     public var resumeSessionID: String?
     /// Tools the user has already chosen "always allow" for. Seed only — the
     /// engine keeps its own copy and grows it during the session; the rule store

@@ -87,6 +87,10 @@ public final class SessionServer {
         var nextSeq: UInt64 = 1
         var ring: ReplayBuffer
         var harness: (any AgentHarness)?
+        /// The agent session this conversation had before this server existed (a
+        /// restored conversation's stored id), resumed by a launch only until the
+        /// harness reports one of its own — see `launchHarness`.
+        var seedSessionID: String?
     }
 
     /// A client attached to a conversation's event stream, with its own cursor.
@@ -135,7 +139,7 @@ public final class SessionServer {
     }
 
     private let options: Options
-    private let harnessFactory: @Sendable () throws -> any AgentHarness
+    private let harnessFactory: @Sendable (_ resumeSessionID: String?) throws -> any AgentHarness
     private var conversations: [ConversationID: Hosted] = [:]
     private var subscribers: [SubscriberID: Subscriber] = [:]
     private var leases = LeaseTable()
@@ -149,16 +153,21 @@ public final class SessionServer {
     /// which has one; every method below takes a `ConversationID` anyway.
     public let primaryConversationID: ConversationID
 
+    /// `resumeSessionID` is the agent session a restored conversation already has
+    /// (nil for a new one). `harnessFactory` is handed, at every launch, the id that
+    /// launch must resume — see `launchHarness` for which one that is.
     public init(
         conversation: ConversationState,
-        harnessFactory: @escaping @Sendable () throws -> any AgentHarness,
+        resumeSessionID: String? = nil,
+        harnessFactory: @escaping @Sendable (_ resumeSessionID: String?) throws -> any AgentHarness,
         options: Options = Options()
     ) {
         self.options = options
         self.harnessFactory = harnessFactory
         primaryConversationID = conversation.id
         conversations[conversation.id] = Hosted(
-            state: conversation, ring: ReplayBuffer(capacity: options.replayCapacity))
+            state: conversation, ring: ReplayBuffer(capacity: options.replayCapacity),
+            seedSessionID: resumeSessionID)
     }
 
     // MARK: - the conversation, as the host still reads it
@@ -545,8 +554,18 @@ public final class SessionServer {
     /// → `HarnessSession` owned per conversation — the thing that becomes
     /// plural"); the pump stays where it was, so the events still reach one serial
     /// loop in the order they arrived.
+    ///
+    /// Every launch resumes the conversation's agent session: the id the harness
+    /// last reported (`claudeSessionID`, set by its `ready` event) if there is one,
+    /// otherwise the id this server was seeded with. The id is read HERE, at launch,
+    /// rather than fixed when the factory was built, because the host relaunches on
+    /// the same server — Stop then Start, or Start after the agent died — and a
+    /// conversation begun this run only learns its id from its first launch. Fixing
+    /// it at construction handed every relaunch of such a conversation `nil`, i.e. a
+    /// fresh session (natter#165).
     public func launchHarness() throws -> AsyncStream<HarnessEvent> {
-        let harness = try harnessFactory()
+        let hosted = conversations[primaryConversationID]!
+        let harness = try harnessFactory(hosted.state.claudeSessionID ?? hosted.seedSessionID)
         conversations[primaryConversationID]!.harness = harness
         return harness.events
     }
