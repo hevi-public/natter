@@ -326,7 +326,7 @@ struct SettingsSheet: View {
     private var capabilityFootnote: String {
         switch draft.capability {
         case .readOnly:
-            return "Claude can read files in the workspace but cannot change anything or run commands."
+            return "Claude asks before every edit, shell command, or other action that needs permission — nothing is pre-approved."
         case .editWorkspace:
             return "Claude can edit files inside the workspace folder. Shell commands and everything outside stay blocked."
         case .fullAgent:

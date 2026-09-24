@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103)
+> Verified against source: 2026-09-24, commit 452277e, by Claude (natter#166)
 
 ## Purpose
 

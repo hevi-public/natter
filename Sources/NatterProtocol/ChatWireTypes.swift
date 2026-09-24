@@ -100,8 +100,15 @@ public enum BargeInMode: String, Sendable, Codable, CaseIterable, Identifiable {
 /// Claude Code's own permission engine via the launch arguments — never by
 /// trusting the model.
 public enum CapabilityLevel: String, Sendable, Codable, CaseIterable, Identifiable {
-    /// Anything needing permission (edits, shell, web) is auto-denied;
-    /// read-only tools work inside the workspace only. (claude -p default)
+    /// Nothing is pre-granted: every permission-needing tool call (edits,
+    /// shell, web) is routed to the user as an approval prompt over
+    /// `--permission-prompt-tool stdio` (`ClaudeCLIHarness.restrictionArguments`)
+    /// instead of the `claude -p` default of auto-denying it. Displayed as
+    /// "Ask for everything" (`displayName`), which names that behaviour; the
+    /// raw value stays `"read-only"` because it is persisted in saved
+    /// conversations and passed as `--capability read-only` — renamed
+    /// 2026-09-24, natter#166 (the level's behaviour did not change, only
+    /// what it is called).
     case readOnly = "read-only"
     /// File edits inside the workspace are auto-approved; shell still denied.
     case editWorkspace = "edit"
@@ -112,7 +119,7 @@ public enum CapabilityLevel: String, Sendable, Codable, CaseIterable, Identifiab
 
     public var displayName: String {
         switch self {
-        case .readOnly: return "Read-only"
+        case .readOnly: return "Ask for everything"
         case .editWorkspace: return "Edit workspace"
         case .fullAgent: return "Full agent"
         }

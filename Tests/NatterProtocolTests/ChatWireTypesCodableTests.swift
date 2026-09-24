@@ -50,6 +50,17 @@ struct CapabilityLevelCodableTests {
     func rawValuesPinned(level: CapabilityLevel, expected: String) {
         #expect(level.rawValue == expected)
     }
+
+    /// natter#166: the level was renamed "Ask for everything" in `displayName`
+    /// (the UI-facing name), but the wire/persisted spelling must not move —
+    /// saved conversations hold `"capability":"read-only"` and scripts pass
+    /// `--capability read-only`.
+    @Test("the literal wire string \"read-only\" still decodes to this level")
+    func readOnlyLiteralStillDecodes() throws {
+        let level = try JSONDecoder().decode(CapabilityLevel.self, from: Data(#""read-only""#.utf8))
+        #expect(level == .readOnly)
+        #expect(level.displayName == "Ask for everything")
+    }
 }
 
 /// `InstallProgress` and `EngineFailure` (PR 7.5): the typed payloads that
