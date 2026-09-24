@@ -29,6 +29,14 @@ Today:
   byte-identical vocabulary to keep in step with a fixture — an `EventKind`
   case is the probes' API now (CONVENTIONS.md §5).
 
+- `Tests/NatterHostProtocolTests/Fixtures/host-protocol/*.json` — one file per
+  `HostMessage`/`HostCommand` case (ADR 0015). Unlike the rows above these are
+  read through `#filePath`, not `Bundle.module`, because they are also the
+  contract with a reader outside SwiftPM: `gpui/natter-host-proto`'s cargo
+  tests decode the same files. Regenerated like the replay goldens
+  (`NATTER_UPDATE_GOLDENS=1 swift test`); a regenerated fixture is a protocol
+  change and the PR says so.
+
 When a fixture is needed by more than one target (protocol goldens, replay
 captures), move it to a small `NatterFixtures` resource library rather than
 copying it.
