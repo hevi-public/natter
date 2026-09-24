@@ -33,7 +33,7 @@ struct ServerFixture {
         server = SessionServer(
             conversation: ConversationState(
                 id: Self.conversationID, alwaysAllowedTools: alwaysAllowed),
-            harnessFactory: { harness },
+            harnessFactory: { _ in harness },
             options: SessionServer.Options(replayCapacity: replyCapacity))
     }
 

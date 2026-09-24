@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103)
+> Verified against source: 2026-09-24, commit c4c722b, by Claude (natter#165)
 
 ## Purpose
 
@@ -41,7 +41,7 @@ both halves meet" property stops being true by construction.
 
 `.engineStart(capability:tts:aecRequested:thinkCueScale:)` and
 `.engineStop` — the only two typed `EventKind` cases that exist today
-(`VoiceSession.swift:445` and `:970`) — plus every `.raw` prose line relayed from
+(`VoiceSession.swift:453` and `:979`) — plus every `.raw` prose line relayed from
 `ClientEffect.log`/`ApprovalEffect.log`/`ConversationEffect.log` across the
 whole engine.
 
@@ -54,7 +54,9 @@ standing rule (`AlwaysAllowPersistsTests`), the spoken-answer authority rule
 (`SpokenAnswerAuthorityTests`, ADR 0010 §3), a headless turn end to end
 (`HeadlessEngineTypedTurnTests`, including since natter#103 "a reply split by
 a tool call is two bubbles with the tool line between, and the wire agrees
-with the server"), and `AppModel`'s half of the same
+with the server"), a stopped and restarted engine resuming the agent session
+its first start began (`VoiceSessionRestartResumeTests`, natter#165), and
+`AppModel`'s half of the same
 (`AppModelApprovalRecordingTests`); also `InProcessCompositionTests`,
 `ConfigSplitTests`, `ModelCatalogTests`. `Tests/NatterReplayTests` drives
 the SAME `VoiceSession` through `TraceReplayer` for the golden-pinned
