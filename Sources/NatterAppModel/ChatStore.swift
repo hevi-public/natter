@@ -18,13 +18,13 @@ import NatterProtocol
 // because it is where it already was.
 
 /// Declaration: NatterPersistence/Conversation.swift.
-typealias Conversation = NatterPersistence.Conversation
+public typealias Conversation = NatterPersistence.Conversation
 /// Declaration: NatterPersistence/Conversation.swift.
-typealias TitleSource = NatterPersistence.TitleSource
+public typealias TitleSource = NatterPersistence.TitleSource
 /// Declaration: NatterPersistence/ConversationRecord.swift. The name this record
 /// carried while it was a hand-copied mirror of `ChatConfig`; ~10 call sites and
 /// the characterization tests spell it, and the shape on disk is the same.
-typealias ConversationConfigSnapshot = NatterPersistence.ConversationConfigRecord
+public typealias ConversationConfigSnapshot = NatterPersistence.ConversationConfigRecord
 
 extension ConversationConfigRecord {
     /// The per-conversation half of a `ChatConfig`, for storing on a record.

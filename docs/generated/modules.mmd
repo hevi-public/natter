@@ -6,6 +6,8 @@ graph LR
     NatterAgent["NatterAgent"]
     NatterAgentTests["NatterAgentTests"]
     NatterApp["NatterApp"]
+    NatterAppModel["NatterAppModel"]
+    NatterAppModelTests["NatterAppModelTests"]
     NatterApprovals["NatterApprovals"]
     NatterApprovalsTests["NatterApprovalsTests"]
     NatterAudio["NatterAudio"]
@@ -57,6 +59,24 @@ graph LR
     NatterApp --> NatterSpeech
     NatterApp --> NatterPersistence
     NatterApp --> TranscriptViewKit
+    NatterApp --> NatterAppModel
+    NatterAppModel --> NatterSupport
+    NatterAppModel --> NatterProtocol
+    NatterAppModel --> NatterComposition
+    NatterAppModel --> NatterClient
+    NatterAppModel --> NatterApprovals
+    NatterAppModel --> NatterAgent
+    NatterAppModel --> NatterSpeech
+    NatterAppModel --> NatterPersistence
+    NatterAppModelTests -.-> NatterAppModel
+    NatterAppModelTests -.-> NatterComposition
+    NatterAppModelTests -.-> NatterApprovals
+    NatterAppModelTests -.-> NatterAgent
+    NatterAppModelTests -.-> NatterClient
+    NatterAppModelTests -.-> NatterPersistence
+    NatterAppModelTests -.-> NatterProtocol
+    NatterAppModelTests -.-> NatterSpeech
+    NatterAppModelTests -.-> NatterTestSupport
     NatterApprovals --> NatterSupport
     NatterApprovals --> NatterProtocol
     NatterApprovals --> NatterTrace
@@ -94,7 +114,6 @@ graph LR
     NatterComposition --> NatterCues
     NatterComposition --> NatterSpeech
     NatterCompositionTests -.-> NatterComposition
-    NatterCompositionTests -.-> NatterApp
     NatterCompositionTests -.-> NatterTestSupport
     NatterCompositionTests -.-> NatterAudio
     NatterCompositionTests -.-> NatterSpeech
@@ -202,6 +221,7 @@ graph LR
     class LayoutLoopProbe v6
     class NatterAgent v6
     class NatterApp v6
+    class NatterAppModel v6
     class NatterApprovals v6
     class NatterAudio v6
     class NatterClient v6
@@ -222,6 +242,7 @@ graph LR
     class TranscriptViewKit v6
     class natter v5
     style NatterAgentTests stroke-dasharray: 5 5
+    style NatterAppModelTests stroke-dasharray: 5 5
     style NatterApprovalsTests stroke-dasharray: 5 5
     style NatterAudioTests stroke-dasharray: 5 5
     style NatterClientTests stroke-dasharray: 5 5

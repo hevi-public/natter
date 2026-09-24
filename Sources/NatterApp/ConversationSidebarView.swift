@@ -1,5 +1,6 @@
 import SwiftUI
 import NatterProtocol
+import NatterAppModel
 
 // ConversationSidebarView + ConversationRow (plan §3 PR 7.3 — moved verbatim
 // from ChatView.swift: both were already their own independent views).

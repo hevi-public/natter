@@ -50,6 +50,7 @@ depend on, and what tests cover it.
 | `NatterComposition` | The one place a server object and a client object coexist (`VoiceSession`) |
 | `NatterTestSupport` | Fakes and replay machinery shared by test targets only |
 | `NatterHostProtocol` | The device-local protocol a frontend in another process speaks to `NatterHost` (ADR 0015) |
+| `NatterAppModel` | The app's state machine (`AppModel`, stores, model catalog), no UI framework (ADR 0016) |
 | `NatterApp` | The SwiftUI app |
 | `natter` | The CLI executable |
 | `NatterHost` | The engine, headless, driven over pipes by a second frontend (ADR 0015) |

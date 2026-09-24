@@ -8,14 +8,14 @@ import Foundation
 /// nothing in --help, and an invalid --model errors without listing valid
 /// ones — so the tiers themselves have to live here.) What an alias resolved
 /// to is read back from the session's init event; see `ClientViewState.activeModel`.
-enum ModelCatalog {
-    struct Choice: Identifiable, Hashable {
+public enum ModelCatalog {
+    public struct Choice: Identifiable, Hashable, Sendable {
         /// Exactly what is handed to `claude --model`.
-        let id: String
-        let name: String
+        public let id: String
+        public let name: String
     }
 
-    static let all: [Choice] = [
+    public static let all: [Choice] = [
         Choice(id: "fable", name: "Fable"),
         Choice(id: "opus", name: "Opus"),
         Choice(id: "sonnet", name: "Sonnet"),
@@ -24,15 +24,15 @@ enum ModelCatalog {
 
     /// What "Default" maps to until the user chooses otherwise, and the
     /// landing place for a stored value this build cannot make sense of.
-    static let fallbackDefault = "sonnet"
+    public static let fallbackDefault = "sonnet"
 
-    static func isKnown(_ id: String) -> Bool {
+    public static func isKnown(_ id: String) -> Bool {
         all.contains { $0.id == id }
     }
 
     /// Display name, falling back to the raw value so an unrecognized one
     /// stays legible instead of rendering as nothing.
-    static func name(for id: String) -> String {
+    public static func name(for id: String) -> String {
         all.first { $0.id == id }?.name ?? id
     }
 
@@ -43,7 +43,7 @@ enum ModelCatalog {
     /// as the second component, which covers generations that do not exist yet.
     /// nil — including for a value that maps to nothing — means "follow the
     /// default", which is the right landing place for a model we cannot offer.
-    static func normalized(_ id: String?) -> String? {
+    public static func normalized(_ id: String?) -> String? {
         guard let id, !id.isEmpty else { return nil }
         if isKnown(id) { return id }
         let parts = id.split(separator: "-")
@@ -56,7 +56,7 @@ enum ModelCatalog {
     /// Menu title for the chat picker. There is no separate "Default" row —
     /// the row that IS the default carries the marker, so the default model
     /// never appears twice.
-    static func menuTitle(for choice: Choice, default defaultModel: String) -> String {
+    public static func menuTitle(for choice: Choice, default defaultModel: String) -> String {
         choice.id == defaultModel ? "\(choice.name) (Default)" : choice.name
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import MediaPlayer
+import NatterAppModel
 
 /// Routes system media remote commands to the mic toggle while a push-to-talk
 /// or toggle conversation is running.
@@ -16,7 +17,7 @@ import MediaPlayer
 /// Only activated for mic modes that use it; open-mic conversations never
 /// touch the media session.
 @MainActor
-final class StemControl {
+final class StemControl: StemControlling {
     private var active = false
 
     func activate(onToggle: @escaping @MainActor () -> Void) {

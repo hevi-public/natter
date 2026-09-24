@@ -1,5 +1,6 @@
 import SwiftUI
 import NatterProtocol
+import NatterAppModel
 
 // QuickConfigBar (plan §3 PR 7.3) — moved verbatim from ChatView.swift as an
 // extension: reads `model`/`viewModel` plus ChatView's own

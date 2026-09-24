@@ -12,14 +12,14 @@ import NatterProtocol
 /// engine and creates a new one, resuming the claude session (if any) and
 /// pre-populating the transcript from what was persisted.
 @MainActor
-final class AppModel: ObservableObject {
-    @Published private(set) var conversations: [Conversation] = []
-    @Published private(set) var selectedConversationID: UUID?
-    @Published private(set) var engine: VoiceSession?
+public final class AppModel: ObservableObject {
+    @Published public private(set) var conversations: [Conversation] = []
+    @Published public private(set) var selectedConversationID: UUID?
+    @Published public private(set) var engine: VoiceSession?
     /// The engine's MainActor mirror — the only thing views observe. Always
     /// assigned in the same synchronous stretch as `engine`; the pair must
     /// never be updated independently. (G8)
-    @Published private(set) var viewModel: ConversationViewModel?
+    @Published public private(set) var viewModel: ConversationViewModel?
 
     /// True while a chat-name field holds focus (a sidebar row, or the
     /// in-chat title header). Purely a UI signal — the only such state on
@@ -28,7 +28,7 @@ final class AppModel: ObservableObject {
     /// everything through the model because it outlives engine swaps.
     /// Without it, a Space typed into a rename field is eaten by the talk
     /// key / Send Now shortcut instead of reaching the field. (handleSpaceKey)
-    @Published var isRenamingChat = false
+    @Published public var isRenamingChat = false
 
     /// Base config used for brand-new conversations and as the settings
     /// sheet's starting point; conversations with their own `configSnapshot`
@@ -41,7 +41,7 @@ final class AppModel: ObservableObject {
     /// config of its own. PR 8.1 expected it to go with the façade and it did not:
     /// `ChatConfig` is a real composition type (NatterComposition), not a re-export,
     /// and this property is still what seeds the first engine of a launch.
-    @Published private(set) var config: ChatConfig
+    @Published public private(set) var config: ChatConfig
 
     private let store: ChatStore
     /// Standing "always allow" rules and the decision history behind the
@@ -49,22 +49,28 @@ final class AppModel: ObservableObject {
     /// Injectable (PR 7.6) so a test can point it at a temp file instead of
     /// the real Application Support one; every real caller gets today's
     /// default by leaving the `init` parameter unset.
-    let permissions: PermissionRuleStore
+    public let permissions: PermissionRuleStore
     /// App-level preferences — which model "Default" maps to. Published so
     /// the model pickers re-render when it changes; `preferencesStore` owns
     /// the on-disk copy.
-    @Published private(set) var preferences: AppPreferences
+    @Published public private(set) var preferences: AppPreferences
     private let preferencesStore: PreferencesStore
     private var transcriptSink: AnyCancellable?
     private var sessionIDSink: AnyCancellable?
     /// AirPods stem / media-key routing for gated mic modes. Activated while
-    /// the engine runs with a non-open mic mode, released otherwise.
-    private let stemControl = StemControl()
+    /// the engine runs with a non-open mic mode, released otherwise. The app's
+    /// `StemControl` since ADR 0016 moved this type out of the app; none in a
+    /// process without MediaPlayer (`AppModelHooks.swift`).
+    private let stemControl: any StemControlling
     /// Keeps the suppressed event loop turning while a conversation runs (see
     /// EventLoopWaker). Carrier for the UI rescue path (ChatView drains the
     /// snapshot mirror on each waker event) — do NOT delete until the freeze
-    /// family is cured at the OS level.
-    private let waker = EventLoopWaker()
+    /// family is cured at the OS level. Handed in by the app since ADR 0016;
+    /// none in a process without an AppKit event loop.
+    private let waker: any EventLoopWaking
+    /// The devices every engine this model builds runs over: `.live` in the
+    /// app, `.headless` for `NatterHost --headless` and its probe (ADR 0016).
+    private let backends: PipelineBackends
     /// Mic mode of the config the live engine was built with (VoiceSession
     /// doesn't expose its config).
     private(set) var currentMicMode: MicMode = .open
@@ -86,7 +92,7 @@ final class AppModel: ObservableObject {
     /// show a "Naming…" placeholder while it is: without one, clearing a name
     /// puts the old truncation back on screen for the ~3s the call takes and
     /// then swaps it, which reads as a glitch rather than as work in progress.
-    @Published private(set) var titlingInFlight: Set<UUID> = []
+    @Published public private(set) var titlingInFlight: Set<UUID> = []
 
     /// Chats whose titler failed this session. The trigger sites fire on every
     /// transcript update, so without this a titler that fails FAST (claude
@@ -117,7 +123,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Conversations for display, most recently updated first.
-    var sortedConversations: [Conversation] {
+    public var sortedConversations: [Conversation] {
         conversations.sorted { $0.updatedAt > $1.updatedAt }
     }
 
@@ -132,7 +138,7 @@ final class AppModel: ObservableObject {
     /// record: a record may still carry audio keys (they are preserved so a veto
     /// is a small revert) and reading them would resurrect whatever that one
     /// conversation was last saved with.
-    var effectiveConfig: ChatConfig {
+    public var effectiveConfig: ChatConfig {
         var cfg = config
         cfg.audio = preferences.audioConfig
         if let record = selectedConversation?.configSnapshot {
@@ -142,13 +148,25 @@ final class AppModel: ObservableObject {
     }
 
     /// The selected conversation record, or nil when nothing is selected.
-    var selectedConversation: Conversation? {
+    public var selectedConversation: Conversation? {
         guard let id = selectedConversationID else { return nil }
         return conversations.first { $0.id == id }
     }
 
-    init(config: ChatConfig = ChatConfig(), permissions: PermissionRuleStore? = nil) {
+    /// `stemControl` and `waker` are the app's AppKit/MediaPlayer halves
+    /// (`AppModelHooks.swift`); nil gives the no-op ones. Optional rather than
+    /// defaulted for the same reason as `permissions` below.
+    public init(
+        config: ChatConfig = ChatConfig(),
+        permissions: PermissionRuleStore? = nil,
+        backends: PipelineBackends = .live,
+        stemControl: (any StemControlling)? = nil,
+        waker: (any EventLoopWaking)? = nil
+    ) {
         self.config = config
+        self.backends = backends
+        self.stemControl = stemControl ?? NoStemControl()
+        self.waker = waker ?? NoEventLoopWaker()
         // `permissions: PermissionRuleStore = PermissionRuleStore()` as the
         // parameter's own default cannot be written here: default-argument
         // expressions are evaluated outside this init's @MainActor isolation,
@@ -188,6 +206,7 @@ final class AppModel: ObservableObject {
         let initialConfig = engineConfig(for: initial, base: config)
         let (newEngine, newVM) = InProcessComposition.make(
             config: initialConfig, restoredTranscript: initial.turns,
+            backends: backends,
             onApprovalResolved: approvalRecorder()
         )
         engine = newEngine
@@ -203,14 +222,18 @@ final class AppModel: ObservableObject {
 
     // MARK: - Engine lifecycle
 
-    func start() {
+    public func start() {
         guard engine != nil, !lifecycle.isTerminating else { return }
         if currentMicMode != .open {
             stemControl.activate { [weak self] in self?.engine?.micToggle() }
         }
         // Waker delivery stats land in the engine's flight recorder so the
         // freeze forensics stay on one timeline.
-        waker.onStats = { line in
+        // `[weak self]` on the OUTER closure too: the waker is this model's, so
+        // a strong capture here was a model → waker → closure → model cycle.
+        // Surfaced by warnings-as-errors when the file moved into a Natter*
+        // library (ADR 0016); NatterApp compiled it with the warning allowed.
+        waker.onStats = { [weak self] line in
             Task { @MainActor [weak self] in self?.engine?.noteExternal(line) }
         }
         waker.start()
@@ -224,11 +247,11 @@ final class AppModel: ObservableObject {
     }
 
     /// ChatView's event monitor proves waker-event delivery through here.
-    func noteWakerReceived() {
+    public func noteWakerReceived() {
         waker.noteReceived()
     }
 
-    func stop() {
+    public func stop() {
         waker.stop()
         stemControl.deactivate()
         let convoID = selectedConversationID   // captured at gesture time
@@ -247,12 +270,12 @@ final class AppModel: ObservableObject {
     }
 
     /// Synchronous, idempotent store flush — callable from any termination path.
-    func flushStoreNow() {
+    public func flushStoreNow() {
         store.saveNow(conversations)
     }
 
     /// Stops the non-engine machinery synchronously (both are sync APIs).
-    func stopAncillary() {
+    public func stopAncillary() {
         waker.stop()
         stemControl.deactivate()
     }
@@ -261,7 +284,7 @@ final class AppModel: ObservableObject {
     /// finishes its teardown first), stops the live engine, settles its final
     /// state into the store record, then drains the whole chain. (G7, F9 — both
     /// in the coordinator's `shutdownForTermination`.)
-    func shutdownForTermination() async {
+    public func shutdownForTermination() async {
         let convoID = selectedConversationID
         await lifecycle.shutdownForTermination(stopping: engine) { [weak self] final in
             guard let self, let convoID else { return }
@@ -274,7 +297,7 @@ final class AppModel: ObservableObject {
     /// then the per-device half lands in preferences (ADR 0011), the new config
     /// becomes the global base (used by new conversations), and the
     /// per-conversation half is applied to the selected conversation.
-    func apply(config newConfig: ChatConfig, defaultModel: String) {
+    public func apply(config newConfig: ChatConfig, defaultModel: String) {
         // Read BEFORE anything is written: `effectiveConfig`'s audio half comes
         // from preferences, so saving the new audio settings first would make the
         // comparison below compare the draft against itself and never rebuild.
@@ -316,12 +339,12 @@ final class AppModel: ObservableObject {
     /// selection (field bug). `setBargeIn` writes the config synchronously
     /// and the engine follows, so this is correct in both states — and it is
     /// what the mic-mode / model / capability pickers already read.
-    var currentBargeIn: BargeInMode { effectiveConfig.bargeIn }
+    public var currentBargeIn: BargeInMode { effectiveConfig.bargeIn }
 
     /// ⌘B / menu: straight to off and back, skipping `.speechOnly` — the
     /// picker in the controls row is right there for the middle setting, and
     /// the shortcut exists for the moment the room gets loud mid-reply.
-    func toggleBargeIn() {
+    public func toggleBargeIn() {
         setBargeIn(currentBargeIn == .off ? .full : .off)
     }
 
@@ -330,7 +353,7 @@ final class AppModel: ObservableObject {
     /// restart, and no lost speech. Everything else costs an engine swap —
     /// which is precisely the experience issue #18 asked us to avoid for the
     /// setting you reach for when the room suddenly gets noisy.
-    func setBargeIn(_ mode: BargeInMode) {
+    public func setBargeIn(_ mode: BargeInMode) {
         config.bargeIn = mode                     // the base new chats inherit
         engine?.setBargeIn(mode)
         // Per-device since ADR 0011: it lands in preferences, not on the
@@ -349,7 +372,7 @@ final class AppModel: ObservableObject {
     /// now applies to every conversation rather than only this one — but it still
     /// costs an engine rebuild, because the mode is wired into the audio graph and
     /// the gate at construction.
-    func setMicMode(_ mode: MicMode) {
+    public func setMicMode(_ mode: MicMode) {
         guard preferences.audioConfig.micMode != mode else { return }
         preferences.audio = {
             var audio = preferences.audioConfig
@@ -364,7 +387,7 @@ final class AppModel: ObservableObject {
     /// `newConfig`, preserving the selected conversation's session/transcript
     /// and restarting the engine if it was running. Leaves the global base
     /// config untouched — used by the per-chat quick selectors.
-    func applyToSelectedChat(_ newConfig: ChatConfig) {
+    public func applyToSelectedChat(_ newConfig: ChatConfig) {
         guard let id = selectedConversationID,
               conversations.contains(where: { $0.id == id }) else {
             return
@@ -405,6 +428,7 @@ final class AppModel: ObservableObject {
                     config: self.engineReadyConfig(cfg),
                     restoredTranscript: convo.turns,
                     restoredPendingSpeech: carriedSpeech,
+                    backends: self.backends,
                     onApprovalResolved: self.approvalRecorder()
                 )
                 self.engine = newEngine
@@ -435,7 +459,7 @@ final class AppModel: ObservableObject {
     /// `.decided` report instead makes all three channels identical — and means
     /// a decision for an ask the engine has already dropped (a double click, a
     /// card the CLI withdrew) is no longer recorded as though it had happened.
-    func decide(_ ask: PermissionAsk, _ decision: PermissionDecision) {
+    public func decide(_ ask: PermissionAsk, _ decision: PermissionDecision) {
         engine?.decidePermission(requestID: ask.requestID, decision)
     }
 
@@ -461,7 +485,7 @@ final class AppModel: ObservableObject {
 
     /// Drops a standing rule. Engines already running keep their in-session
     /// copy — the settings UI says so rather than forcing an engine swap.
-    func revokeAlwaysAllow(_ toolName: String) {
+    public func revokeAlwaysAllow(_ toolName: String) {
         permissions.revoke(toolName)
     }
 
@@ -473,7 +497,7 @@ final class AppModel: ObservableObject {
     /// seeded from the SELECTED chat's config, so an Apply made while a chat
     /// is pinned to one model would otherwise leak that pin into every
     /// conversation created afterwards.
-    func newConversation() {
+    public func newConversation() {
         var base = config
         base.model = nil
         let convo = Conversation(
@@ -495,7 +519,7 @@ final class AppModel: ObservableObject {
     ///
     /// Single entry point for every rename path (sidebar, in-chat header,
     /// and the voice "rename this chat to X" follow-up in issue #11).
-    func rename(_ id: UUID, to newTitle: String) {
+    public func rename(_ id: UUID, to newTitle: String) {
         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         updateConversation(id) { convo in
             if trimmed.isEmpty {
@@ -528,7 +552,7 @@ final class AppModel: ObservableObject {
     ///
     /// `force` is the explicit "Regenerate Name" gesture — the only thing
     /// allowed to overwrite a name the user typed.
-    func regenerateTitle(_ id: UUID, force: Bool = false) {
+    public func regenerateTitle(_ id: UUID, force: Bool = false) {
         if force { titlingFailed.remove(id) }
         guard !titlingInFlight.contains(id), !titlingFailed.contains(id),
               let convo = conversations.first(where: { $0.id == id }),
@@ -565,12 +589,12 @@ final class AppModel: ObservableObject {
 
     /// True while a titler is running for this chat. The name on screen is
     /// about to be replaced, so the views say so instead of showing it.
-    func isTitling(_ id: UUID) -> Bool { titlingInFlight.contains(id) }
+    public func isTitling(_ id: UUID) -> Bool { titlingInFlight.contains(id) }
 
     /// Selects a conversation (or clears the selection when `id` is `nil` or
     /// unknown), discarding the old engine and creating a new one resumed
     /// from the conversation's stored session id and transcript.
-    func select(_ id: UUID?) {
+    public func select(_ id: UUID?) {
         guard id != selectedConversationID else { return }
         // ---- SYNCHRONOUS PHASE ----
         transcriptSink?.cancel()
@@ -617,6 +641,7 @@ final class AppModel: ObservableObject {
                     config: engineConfig,
                     restoredTranscript: convo.turns,
                     restoredPendingSpeech: nil,
+                    backends: self.backends,
                     onApprovalResolved: self.approvalRecorder()
                 )
                 self.engine = newEngine
@@ -648,7 +673,7 @@ final class AppModel: ObservableObject {
 
     /// Deletes a conversation, stopping its engine first if it's the
     /// selected one, then falls back to another conversation if available.
-    func delete(_ id: UUID) {
+    public func delete(_ id: UUID) {
         if id == selectedConversationID {
             transcriptSink?.cancel()
             sessionIDSink?.cancel()

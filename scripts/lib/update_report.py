@@ -225,8 +225,8 @@ def newest_conversation(path):
     """The conversation Natter will reopen after a quit, or None.
 
     AppModel selects the newest `updatedAt` at launch and the on-screen
-    selection is NOT persisted (Sources/NatterApp/AppModel.swift, verified
-    2026-09-18) — so this is what WILL come back, and the confirmation must not
+    selection is NOT persisted (Sources/NatterAppModel/AppModel.swift since
+    ADR 0016, NatterApp/ before; verified 2026-09-18) — so this is what WILL come back, and the confirmation must not
     claim to know what was actually on screen. JSONFileStore pins `.iso8601`,
     so a lexicographic max over the strings is the chronological one.
 

@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-24, commit 452277e, by Claude (natter#166)
+> Verified against source: 2026-09-24, branch `claude/natter-app-model`, by Claude (ADR 0016)
 
 ## Purpose
 
@@ -20,22 +20,29 @@ warnings are NOT treated as errors for this target alone — three remain
 there on purpose, in code that reasons about what may run off the main
 actor mid-freeze.
 
+*Since ADR 0016 (2026-09-24):* `AppModel`, the `ChatStore` mapping,
+`AppPreferences`/`PreferencesStore` and `ModelCatalog` live in the
+`NatterAppModel` library, so `NatterHost` can host the same model. What is
+left here is SwiftUI and the two pieces of AppKit/MediaPlayer machinery the
+model drives but may not import: `StemControl` (`StemControlling`) and
+`EventLoopWaker` (`EventLoopWaking`), handed to `AppModel` at its one
+construction site in `NatterApp.swift`.
+
 ## Public surface
 
 Not a library — nothing here is `public`. The internally-significant types:
-`AppModel`, `ChatStore` extension (mapping a persisted record onto
-`ChatConfig`, using `ModelCatalog` and `TTSEngine`), `AppPreferences`,
-`ModelCatalog`, `EventLoopWaker`, `KeyMonitor`, plus the view hierarchy
+`EventLoopWaker`, `StemControl`, `KeyMonitor`, plus the view hierarchy
 (`ChatView`, `TranscriptView` — composing `TranscriptViewKit`'s shared
 modifier stack since PR 7.3 — `ApprovalCardView`, `ConversationSidebarView`,
 `SettingsSheet`, `ControlsBar`, `QuickConfigBar`, `StatusCapsule`,
-`StemControl`, `ChatTitleHeader`, `EmptyConversationView`).
+`ChatTitleHeader`, `EmptyConversationView`). `AppModel` and the rest of the
+app's state machine are `NatterAppModel`'s since ADR 0016.
 
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
-`NatterAgent`, `NatterSpeech`, `NatterPersistence`, `TranscriptViewKit`
-(`architecture/modules.json`). It is one of only two targets allowed
+`NatterAgent`, `NatterSpeech`, `NatterPersistence`, `TranscriptViewKit`,
+`NatterAppModel` (`architecture/modules.json`). It is one of only two targets allowed
 `unsafeFlags` (the Info.plist embedding for TCC prompts) and the only
 non-`Natter*`-named target required to be Swift 6 regardless (the naming
 glob catches it anyway).
@@ -47,11 +54,13 @@ None directly; it is the top of the app-layer stack, holding the composed
 
 ## Tests that cover it
 
-`Tests/NatterCompositionTests`: `AppModelApprovalRecordingTests` (the
-`AppModel` half of approval recording — this is the one test target allowed
-to depend on an executable, `modules.json`'s `testExtra`),
-`AppPreferencesAudioTests`, `LegacyRecordMeaningTests` (both in
-`AppSnapshotTests.swift`, which has no suite of that name).
+Nothing tests the views directly. What used to be tested here through
+`@testable import NatterApp` — `AppModelApprovalRecordingTests`,
+`AppPreferencesAudioTests`, `LegacyRecordMeaningTests`, `ModelCatalogTests`,
+`ConfigSplitTests` — moved to `Tests/NatterAppModelTests` with `AppModel`
+(ADR 0016), and no test target depends on this executable any more.
+`scripts/verify-layout-loop.sh` still covers `TranscriptViewKit`'s shared
+modifier stack through `LayoutLoopProbe`.
 
 ## Open hazards
 
