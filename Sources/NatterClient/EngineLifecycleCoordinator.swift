@@ -21,6 +21,9 @@ import Foundation
 // stay fast-bounded), R4 (restart intent is the last gesture, re-read at op time,
 // with a `.failed` veto), R6 (`carriedSpeech` must not outlive its selection),
 // R7 (quit racing a mid-flight swap) — `docs/archive/actor-refactor-spec.md` Part C.
+// Since natter#43 it also holds the Stop gesture's acknowledgement (`StopPhase`),
+// because this is the only place that knows synchronously that a stop was asked for
+// and asynchronously when it returned (ADR 0015).
 //
 // The whole thing shrinks to `shutdownForTermination` once the client subscribes to
 // conversations instead of swapping engines (plan §1.4, §B.7).
@@ -49,6 +52,27 @@ public protocol LifecycleEngine: AnyObject, Sendable {
     associatedtype FinalState: LifecycleFinalState
     func beginStart() async
     func stop() async -> FinalState
+}
+
+// MARK: - Stop phase
+
+/// Where a Stop gesture is between the tap and the engine confirming it (natter#43).
+///
+/// It exists because the view model's `status` is not an acknowledgement: it only
+/// turns `.idle` once the engine's `stop()` has run on its actor behind every earlier
+/// chain op and its terminal frame has drained to the MainActor. Until then the
+/// button looked exactly as it did before the tap. This is the state the app shows
+/// in that window, written synchronously at gesture time. See ADR 0015.
+public enum StopPhase: Sendable, Equatable {
+    /// No stop in flight: the view model's `status` is the whole truth.
+    case none
+    /// A Stop gesture landed and its teardown has not returned yet. The app shows
+    /// "Stopping…" and a repeated Stop is ignored.
+    case stopping
+    /// The teardown outlived `stopDeadline`. The user's intent (stopped) is shown
+    /// instead of the stale mirror; the stop op is still queued, and the phase goes
+    /// back to `.none` if it ever returns or when the next Start gesture lands.
+    case timedOut
 }
 
 // MARK: - The coordinator
@@ -90,7 +114,34 @@ public final class EngineLifecycleCoordinator<Engine: LifecycleEngine> {
     /// re-config and auto-send in open mic. (review F2/P5)
     private var carriedSpeech: (conversationID: UUID, text: String)?
 
-    public init() {}
+    /// The acknowledgement of the last Stop gesture (natter#43). Written synchronously
+    /// by `stop`, cleared by the op that confirms it, by its deadline racer, or by a
+    /// Start gesture. `onStopPhaseChange` hears every change.
+    public private(set) var stopPhase: StopPhase = .none {
+        didSet { if stopPhase != oldValue { onStopPhaseChange?(stopPhase) } }
+    }
+    /// Identifies the stop whose op and deadline racer may still move `stopPhase`; a
+    /// newer Stop gesture makes an older one's late arrivals no-ops.
+    private var stopToken = 0
+    /// How long a Stop may stay unconfirmed before the app shows it as stopped. The
+    /// same 3s budget the quit path gives a wedging teardown (G7).
+    public let stopDeadline: Duration
+    /// The deadline racer's wait. A seam so a test decides when the deadline passes.
+    private let sleep: @Sendable (Duration) async -> Void
+
+    /// The app mirrors `stopPhase` into what its views observe.
+    public var onStopPhaseChange: (@MainActor (StopPhase) -> Void)?
+    /// A stop outlived `stopDeadline`. The engine's own recorder cannot take this
+    /// line — the wedged teardown is the thing holding it — so the app records it.
+    public var onStopTimedOut: (@MainActor (Duration) -> Void)?
+
+    public init(
+        stopDeadline: Duration = .seconds(3),
+        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    ) {
+        self.stopDeadline = stopDeadline
+        self.sleep = sleep
+    }
 
     /// Quit in progress. Read by the app so a Start gesture arriving after Cmd+Q does
     /// not even light up its side-cars (the waker, the AirPods stem).
@@ -138,6 +189,10 @@ public final class EngineLifecycleCoordinator<Engine: LifecycleEngine> {
     /// in an engine-owned task and never wedges the chain. (review P2/P3)
     public func start(engine resolveEngine: @escaping @MainActor () -> Engine?) {
         desiredRunning = true
+        // A Start after a timed-out stop is the user moving on: stop overriding the
+        // mirror. (A Start during `.stopping` leaves it: that stop is still the head
+        // of the chain, and this start queues behind it.)
+        if stopPhase == .timedOut { stopPhase = .none }
         enqueueLifecycle { [weak self] in
             guard let self, self.desiredRunning, !self.terminating,
                   let engine = resolveEngine() else { return }
@@ -154,13 +209,50 @@ public final class EngineLifecycleCoordinator<Engine: LifecycleEngine> {
     /// engine survives and may be restarted, so cancelling would orphan future
     /// updates — safe because `stop()`'s field-capture order makes the final
     /// transcript identical to the mirror's terminal frame. (review P6)
+    ///
+    /// `stopPhase` goes to `.stopping` before this returns, so the app can acknowledge
+    /// the tap in the same MainActor stretch (natter#43). A second Stop while that
+    /// stop is still unconfirmed, with no Start in between, is ignored: it would only
+    /// queue a second `stop()` of the same engine. This replaces accepted delta
+    /// E.2.1, where the second click did exactly that (ADR 0015). A Start in between
+    /// changed the intent, so a Stop after it is a real gesture and goes through.
+    ///
+    /// The deadline racer is a second, independent unstructured task, never a task
+    /// group or a timeout around the op: a wedged teardown ignores cancellation, and
+    /// the op must stay in the chain until it really returns, so FIFO still holds for
+    /// whatever is queued behind it (R2's shape, as on the quit path).
     public func stop(_ engine: Engine?, settle: @escaping @MainActor (Final) -> Void) {
+        if stopPhase == .stopping, !desiredRunning { return }   // repeat tap (natter#43)
         desiredRunning = false   // gesture intent: any queued start op skips (review P3)
         guard let engine else { return }
-        enqueueLifecycle {
+        stopToken += 1
+        let token = stopToken
+        stopPhase = .stopping
+        enqueueLifecycle { [weak self] in
             let final = await engine.stop()
             settle(final)
+            self?.stopConfirmed(token)
         }
+        let deadline = stopDeadline
+        let sleep = self.sleep
+        Task { @MainActor [weak self] in
+            await sleep(deadline)
+            self?.stopDeadlinePassed(token)
+        }
+    }
+
+    /// The op returned: whatever the phase says, the mirror is now the truth.
+    private func stopConfirmed(_ token: Int) {
+        guard token == stopToken else { return }
+        stopPhase = .none
+    }
+
+    /// Single-shot with `stopConfirmed`: whichever of the two arrives first while the
+    /// phase is still `.stopping` for this token decides it.
+    private func stopDeadlinePassed(_ token: Int) {
+        guard token == stopToken, stopPhase == .stopping else { return }
+        stopPhase = .timedOut
+        onStopTimedOut?(stopDeadline)
     }
 
     // MARK: Same-conversation swap (config change)

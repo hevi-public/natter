@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import os
 import NatterPersistence
 import NatterAgent
 import NatterApprovals
@@ -81,6 +82,17 @@ final class AppModel: ObservableObject {
     /// app-shaped halves (which record a final state settles into, how a
     /// replacement engine is built) as closures.
     private let lifecycle = EngineLifecycleCoordinator<VoiceSession>()
+
+    /// The Stop button's acknowledgement (natter#43): `.stopping` from the tap until
+    /// the engine's `stop()` returns, `.timedOut` if that outlives the coordinator's
+    /// deadline. A display mirror of `lifecycle.stopPhase` and written only by it —
+    /// the state itself is the coordinator's (ADR 0015).
+    @Published private(set) var stopPhase: StopPhase = .none
+
+    /// Where a stop that outlived its deadline is recorded. Not the flight recorder:
+    /// the engine that owns it is the one wedged in teardown, and it closes its
+    /// recorder before touching the audio graph, so the line would have nowhere to go.
+    private static let lifecycleLog = Logger(subsystem: "local.natter.app", category: "lifecycle")
 
     /// Chats with a titler running right now. Published because the views
     /// show a "Naming…" placeholder while it is: without one, clearing a name
@@ -199,6 +211,12 @@ final class AppModel: ObservableObject {
         isRestoring = false
 
         store.scheduleSave(conversations)
+
+        lifecycle.onStopPhaseChange = { [weak self] phase in self?.stopPhase = phase }
+        lifecycle.onStopTimedOut = { deadline in
+            Self.lifecycleLog.error(
+                "stop not confirmed after \(deadline, privacy: .public); showing stopped, teardown still queued")
+        }
     }
 
     // MARK: - Engine lifecycle

@@ -609,23 +609,24 @@ struct EngineLifecycleTerminationTests {
 /// the engine's event handling. Named here so the ledger stays complete.
 @MainActor
 struct EngineLifecycleAcceptedDeltaTests {
-    @Test("E.2.1 a fast second Stop click stops again instead of toggling; the third starts")
+    // E.2.1 as signed off was "a fast second Stop click stops again instead of
+    // toggling; the third starts". natter#43 replaced it (ADR 0015): the second click
+    // lands on a "Stopping…" button and is ignored, so the engine is stopped once.
+    @Test("E.2.1 (superseded by natter#43) a fast second Stop click is ignored; the next click starts")
     func stopButtonEdge() async {
         let journal = Journal()
         let coordinator = EngineLifecycleCoordinator<FakeLifecycleEngine>()
         let engine = FakeLifecycleEngine("e", journal: journal, blockStop: true)
 
-        // The button reads the mirror, which still says running until the `.idle`
-        // frame drains — so the second click is another Stop, not a Start.
         coordinator.stop(engine) { _ in }
         await pumpChain()
         coordinator.stop(engine) { _ in }
         engine.releaseStop()
         await coordinator.quiesceForTesting()
-        #expect(engine.stopCount == 2)
+        #expect(engine.stopCount == 1)
         #expect(engine.startCount == 0)
 
-        coordinator.start { engine }   // third click: the mirror has caught up
+        coordinator.start { engine }   // next click: the stop is confirmed, the button reads Start
         await coordinator.quiesceForTesting()
         #expect(engine.startCount == 1)
     }
@@ -715,6 +716,186 @@ struct EngineLifecycleAcceptedDeltaTests {
 
         #expect(engine.startCount == 0)
         #expect(journal.lines == ["e stop-begin", "e stop-end"])
+        #expect(!coordinator.runIntentForTesting)
+    }
+}
+
+// MARK: - Stop acknowledgement (natter#43)
+
+/// A deadline the test fires by hand, standing in for the coordinator's `Task.sleep`.
+/// Every racer that is waiting when `fire()` is called wakes.
+@MainActor
+final class ManualDeadline {
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var requested: [Duration] = []
+
+    func wait(_ duration: Duration) async {
+        requested.append(duration)
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func fire() {
+        let pending = waiters
+        waiters.removeAll()
+        for waiter in pending { waiter.resume() }
+    }
+
+    nonisolated var sleep: @Sendable (Duration) async -> Void {
+        { [self] duration in await self.wait(duration) }
+    }
+}
+
+/// The Stop gesture is acknowledged in the same MainActor stretch as the tap, not
+/// when the engine's teardown returns; a repeat tap in that window does nothing; a
+/// teardown that never returns is shown as stopped after the deadline and recorded.
+/// The fake engine parks inside `stop()` for as long as a test likes — the window
+/// the button used to look dead in.
+@MainActor
+struct EngineLifecycleStopPhaseTests {
+    @Test("a Stop gesture reads as stopping before it returns, and clears when the engine's stop returns")
+    func stoppingIsSynchronous() async {
+        let journal = Journal()
+        let deadline = ManualDeadline()
+        let coordinator = EngineLifecycleCoordinator<FakeLifecycleEngine>(sleep: deadline.sleep)
+        let engine = FakeLifecycleEngine("e", journal: journal, blockStop: true)
+        var phases: [StopPhase] = []
+        coordinator.onStopPhaseChange = { phases.append($0) }
+
+        coordinator.stop(engine) { journal.note("settle \($0.tag)") }
+        // No await between the gesture and this read: the acknowledgement does not
+        // wait for the chain, the engine's actor or a snapshot drain.
+        #expect(coordinator.stopPhase == .stopping)
+        #expect(phases == [.stopping])
+
+        await pumpChain()
+        #expect(engine.isParkedInStop)
+        #expect(coordinator.stopPhase == .stopping)   // still unconfirmed while parked
+
+        engine.releaseStop()
+        await coordinator.quiesceForTesting()
+        #expect(coordinator.stopPhase == .none)
+        #expect(phases == [.stopping, .none])
+        #expect(journal.lines == ["e stop-begin", "e stop-end", "settle e"])
+    }
+
+    @Test("repeated Stop taps while a stop is unconfirmed stop the engine once")
+    func repeatTapsAreIgnored() async {
+        let journal = Journal()
+        let coordinator = EngineLifecycleCoordinator<FakeLifecycleEngine>(sleep: ManualDeadline().sleep)
+        let engine = FakeLifecycleEngine("e", journal: journal, blockStop: true)
+        var settles = 0
+
+        coordinator.stop(engine) { _ in settles += 1 }
+        coordinator.stop(engine) { _ in settles += 1 }   // same stretch as the first
+        await pumpChain()
+        coordinator.stop(engine) { _ in settles += 1 }   // while parked in stop()
+        coordinator.stop(engine) { _ in settles += 1 }
+        engine.releaseStop()
+        await coordinator.quiesceForTesting()
+
+        #expect(engine.stopCount == 1)
+        #expect(settles == 1)
+        #expect(coordinator.stopPhase == .none)
+    }
+
+    @Test("a Stop after a Start in the stopping window is a real gesture and goes through")
+    func stopAfterStartIsHonoured() async {
+        let journal = Journal()
+        let coordinator = EngineLifecycleCoordinator<FakeLifecycleEngine>(sleep: ManualDeadline().sleep)
+        let engine = FakeLifecycleEngine("e", journal: journal, blockStop: true)
+
+        coordinator.stop(engine) { _ in }
+        await pumpChain()
+        // The UI disables the button in this window; the coordinator must still keep
+        // last-gesture semantics for any caller that is not the button.
+        coordinator.start { engine }
+        coordinator.stop(engine) { _ in }
+        engine.releaseStop()
+        await coordinator.quiesceForTesting()
+
+        #expect(engine.stopCount == 2)
+        #expect(engine.startCount == 0)   // the Stop was last: the queued start skips
+        #expect(!coordinator.runIntentForTesting)
+        #expect(coordinator.stopPhase == .none)
+    }
+
+    @Test("a teardown that outlives the deadline is shown as stopped and recorded once")
+    func hungTeardownTimesOut() async {
+        let journal = Journal()
+        let deadline = ManualDeadline()
+        let coordinator = EngineLifecycleCoordinator<FakeLifecycleEngine>(
+            stopDeadline: .seconds(3), sleep: deadline.sleep)
+        let engine = FakeLifecycleEngine("e", journal: journal, blockStop: true)
+        var timeouts: [Duration] = []
+        coordinator.onStopTimedOut = { timeouts.append($0) }
+
+        coordinator.stop(engine) { journal.note("settle \($0.tag)") }
+        await pumpChain()
+        #expect(deadline.requested == [.seconds(3)])
+
+        deadline.fire()               // the engine is still parked in stop()
+        await pumpChain()
+        #expect(engine.isParkedInStop)
+        #expect(coordinator.stopPhase == .timedOut)
+        #expect(timeouts == [.seconds(3)])
+        #expect(journal.lines == ["e stop-begin"])   // nothing settled from a guess
+
+        // The op was never abandoned: when the teardown finally returns, it settles
+        // and the override goes, without a second timeout record.
+        engine.releaseStop()
+        await coordinator.quiesceForTesting()
+        #expect(journal.lines == ["e stop-begin", "e stop-end", "settle e"])
+        #expect(coordinator.stopPhase == .none)
+        #expect(timeouts.count == 1)
+    }
+
+    @Test("a stop confirmed before its deadline is never reported as timed out")
+    func confirmedStopIgnoresItsDeadline() async {
+        let deadline = ManualDeadline()
+        let coordinator = EngineLifecycleCoordinator<FakeLifecycleEngine>(sleep: deadline.sleep)
+        let engine = FakeLifecycleEngine("e", journal: Journal())
+        var timeouts = 0
+        coordinator.onStopTimedOut = { _ in timeouts += 1 }
+
+        coordinator.stop(engine) { _ in }
+        await coordinator.quiesceForTesting()
+        #expect(coordinator.stopPhase == .none)
+
+        deadline.fire()
+        await pumpChain()
+        #expect(coordinator.stopPhase == .none)
+        #expect(timeouts == 0)
+    }
+
+    @Test("a Start after a timed-out stop clears the override and still waits for the stop")
+    func startAfterTimeoutQueuesBehindTheStop() async {
+        let journal = Journal()
+        let deadline = ManualDeadline()
+        let coordinator = EngineLifecycleCoordinator<FakeLifecycleEngine>(sleep: deadline.sleep)
+        let engine = FakeLifecycleEngine("e", journal: journal, blockStop: true)
+
+        coordinator.stop(engine) { _ in }
+        await pumpChain()
+        deadline.fire()
+        await pumpChain()
+        #expect(coordinator.stopPhase == .timedOut)
+
+        coordinator.start { engine }
+        #expect(coordinator.stopPhase == .none)
+        await pumpChain()
+        #expect(engine.startCount == 0)   // FIFO: never starts over a wedged teardown
+
+        engine.releaseStop()
+        await coordinator.quiesceForTesting()
+        #expect(journal.lines == ["e stop-begin", "e stop-end", "e start"])
+        #expect(coordinator.stopPhase == .none)
+    }
+
+    @Test("a Stop with no engine to stop is not acknowledged as stopping")
+    func stopWithoutAnEngineStaysNone() {
+        let coordinator = EngineLifecycleCoordinator<FakeLifecycleEngine>(sleep: ManualDeadline().sleep)
+        coordinator.stop(nil) { _ in }
+        #expect(coordinator.stopPhase == .none)
         #expect(!coordinator.runIntentForTesting)
     }
 }
