@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160)
 
 ## Purpose
 
@@ -56,8 +56,10 @@ modifier stack since PR 7.3 — `ApprovalCardView`, `ConversationSidebarView`,
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
-`NatterAgent`, `NatterSpeech`, `NatterPersistence`, `TranscriptViewKit`
-(`architecture/modules.json`). It is one of only two targets allowed
+`NatterAgent`, `NatterSpeech`, `NatterPersistence`, `TranscriptViewKit`, and
+since 2026-09-24 `NatterSupport` (`architecture/modules.json`), which
+`AppPreferences.swift` and `ChatStore.swift` always imported but reached only
+transitively until every import had to be a direct edge. It is one of only two targets allowed
 `unsafeFlags` (the Info.plist embedding for TCC prompts) and the only
 non-`Natter*`-named target required to be Swift 6 regardless (the naming
 glob catches it anyway).
