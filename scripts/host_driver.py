@@ -11,6 +11,13 @@
         `exited(inputClosed)` -> exit 0. The trace is what shows the ask was
         refused (verify-host.sh reads it); this only drives.
 
+    host_driver.py sidebar <NatterHost> [host args...]
+        hello -> a sidebar with one conversation, selected -> newConversation
+        -> a second one, selected, and a view of it -> select the first ->
+        a view of the first -> shutdown. Then the host is started AGAIN on
+        the same stores and must list both conversations (the store flush at
+        shutdown). No claude turn: nothing is started.
+
 Anonymous pipes only (subprocess), never a FIFO: the same rule a frontend
 follows, since any process of this user could write to a named one. Every
 line the host writes is appended to $HOST_FRAMES. The transcript is mirrored
@@ -28,6 +35,7 @@ import time
 SCENARIO = sys.argv[1]
 HOST_ARGS = sys.argv[2:]
 FRAMES = os.environ.get("HOST_FRAMES", os.devnull)
+PROTOCOL_VERSION = 2
 START_TIMEOUT = float(os.environ.get("NATTER_START_TIMEOUT", "60"))
 REPLY_TIMEOUT = float(os.environ.get("NATTER_REPLY_TIMEOUT", "90"))
 EXIT_TIMEOUT = 5.0
@@ -39,7 +47,7 @@ MESSAGES = {
 }
 
 started = time.time()
-proc = subprocess.Popen(HOST_ARGS, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+proc = None
 lines: "queue.Queue[dict | None]" = queue.Queue()
 
 
@@ -47,7 +55,7 @@ def say(text):
     print(f"[driver] t+{time.time() - started:5.1f}s {text}", flush=True)
 
 
-def pump():
+def pump(proc, lines):
     with open(FRAMES, "a", encoding="utf-8") as log:
         for raw in proc.stdout:
             log.write(raw.decode("utf-8", "replace"))
@@ -59,9 +67,21 @@ def pump():
     lines.put(None)
 
 
-threading.Thread(target=pump, daemon=True).start()
 transcript: list = []
 last_view: dict = {}
+sidebar: dict = {}
+
+
+def launch():
+    """Starts a host; resets what is mirrored from the previous one."""
+    global proc, lines, transcript, last_view, sidebar
+    proc = subprocess.Popen(HOST_ARGS, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+    lines = queue.Queue()
+    transcript, last_view, sidebar = [], {}, {}
+    threading.Thread(target=pump, args=(proc, lines), daemon=True).start()
+
+
+launch()
 
 
 def send(command):
@@ -77,7 +97,7 @@ def fail(text):
 
 def await_message(predicate, timeout, what):
     """Consume host messages until `predicate(message)` holds."""
-    global transcript, last_view
+    global transcript, last_view, sidebar
     deadline = time.time() + timeout
     while True:
         remaining = deadline - time.time()
@@ -97,6 +117,8 @@ def await_message(predicate, timeout, what):
                     fail(f"patch from {patch['from']} has no base ({len(transcript)} rows)")
                 transcript = transcript[: patch["from"]] + patch["rows"]
             last_view = frame
+        if "sidebar" in message:
+            sidebar = message["sidebar"]["_0"]
         if predicate(message):
             return message
 
@@ -109,12 +131,67 @@ def failed(message):
     return status_is(message, "failed")
 
 
-hello = await_message(lambda m: "hello" in m, 10, "hello")
-if hello["hello"]["_0"]["protocolVersion"] != 1:
-    fail(f"unexpected protocol version {hello}")
-say(f"hello from pid {hello['hello']['_0']['hostPID']}")
-await_message(lambda m: "view" in m, 5, "seed view")
-say("seed view received")
+def greet():
+    hello = await_message(lambda m: "hello" in m, 10, "hello")
+    if hello["hello"]["_0"]["protocolVersion"] != PROTOCOL_VERSION:
+        fail(f"unexpected protocol version {hello}")
+    say(f"hello from pid {hello['hello']['_0']['hostPID']}")
+    await_message(lambda m: "view" in m, 5, "seed view")
+    say("seed view received")
+
+
+def finish(expected_reason):
+    exited = await_message(lambda m: "exited" in m, EXIT_TIMEOUT, "exited")
+    reason = exited["exited"]["_0"]["reason"]
+    if reason != expected_reason:
+        fail(f"exited with reason {reason}, wanted {expected_reason}")
+    try:
+        code = proc.wait(timeout=EXIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        fail("host still running after exited")
+    say(f"exited({reason}), process status {code}")
+    if code != 0:
+        fail(f"host exited with status {code}")
+
+
+def until(condition, timeout, what):
+    """Like await_message, for a condition on the mirrored state, which may
+    already hold: the sidebar arrives before the seed view, so waiting for the
+    NEXT message would miss it."""
+    if not condition():
+        await_message(lambda m: condition(), timeout, what)
+
+
+def showing(conversation_id):
+    return lambda: last_view.get("conversationID") == conversation_id
+
+
+greet()
+
+if SCENARIO == "sidebar":
+    until(lambda: len(sidebar.get("conversations", [])) == 1 and sidebar.get("selectedID"), 5,
+          "a sidebar with one selected conversation")
+    first = sidebar["selectedID"]
+    say(f"one conversation, {first[:8]} selected")
+    send({"newConversation": {}})
+    until(lambda: len(sidebar.get("conversations", [])) == 2 and sidebar.get("selectedID") != first, 10,
+          "a second conversation, selected")
+    second = sidebar["selectedID"]
+    until(showing(second), 10, "a view of the new conversation")
+    say(f"new conversation {second[:8]} selected and shown")
+    send({"select": {"id": first}})
+    until(showing(first), 10, "a view of the first conversation again")
+    say("switched back")
+    send({"shutdown": {}})
+    finish("shutdown")
+    launch()
+    greet()
+    until(lambda: {c["id"] for c in sidebar.get("conversations", [])} == {first, second}, 10,
+          "both conversations after a relaunch")
+    say("relaunched host lists both conversations")
+    send({"shutdown": {}})
+    finish("shutdown")
+    sys.exit(0)
 
 send({"start": {}})
 started_view = await_message(lambda m: status_is(m, "listening") or failed(m), START_TIMEOUT, "listening")
@@ -149,13 +226,5 @@ elif SCENARIO == "eof":
 else:
     fail(f"unknown scenario {SCENARIO}")
 
-exited = await_message(lambda m: "exited" in m, EXIT_TIMEOUT, "exited")
-reason = exited["exited"]["_0"]["reason"]
-if reason != expected_reason:
-    fail(f"exited with reason {reason}, wanted {expected_reason}")
-try:
-    code = proc.wait(timeout=EXIT_TIMEOUT)
-except subprocess.TimeoutExpired:
-    fail("host still running after exited")
-say(f"exited({reason}), process status {code}")
-sys.exit(0 if code == 0 else 1)
+finish(expected_reason)
+sys.exit(0)

@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-17, commit 3a06866, by Claude (PR #132)
+> Verified against source: 2026-09-17, commit 3a06866, by Claude (PR #132); the public-surface note below re-verified 2026-09-24 on branch `claude/gpui-sidebar` (ADR 0015)
 
 ## Purpose
 
@@ -30,6 +30,11 @@ engine in tests that can park inside `stop()` for as long as a test likes.
 `ClientViewState`, `ClientProjection`, `ClientStatus`, `ClientPhase`,
 `ViewStatePublisher`, `EngineLifecycleCoordinator`, `LifecycleEngine`,
 `LifecycleFinalState`, `ClientAudioConfig`, `ClientBackends`.
+
+Since 2026-09-24, `ConversationViewModel.lastAppliedSeq` and
+`lastAppliedEmittedAt` are publicly readable (not published). They are the
+stamps of the newest frame applied, which `NatterHost` orders its own view
+frames by and measures lag from (ADR 0015).
 
 ## What it must never depend on
 

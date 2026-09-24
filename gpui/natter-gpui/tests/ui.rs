@@ -11,8 +11,8 @@ use gpui_kit::{AppContext as _, InputEvent as _, KeyUpEvent, Keystroke, TestAppC
 use natter_gpui::chat::ChatView;
 use natter_gpui::host::{HostEvent, HostLink};
 use natter_host_proto::{
-    ApprovalCard, BargeInMode, ChatStatus, ChatTurn, HostCommand, HostMessage, MicMode, PermissionDecision, Role,
-    TranscriptPatch, ViewFrame,
+    ApprovalCard, BargeInMode, ChatStatus, ChatTurn, ConversationSummary, HostCommand, HostMessage, MicMode,
+    PermissionDecision, Role, Sidebar, TranscriptPatch, ViewFrame,
 };
 
 struct Harness {
@@ -48,6 +48,15 @@ impl Harness {
             .unwrap();
     }
 
+    fn show_sidebar(&self, sidebar: Sidebar, cx: &mut TestAppContext) {
+        self.events
+            .unbounded_send(HostEvent::Message(HostMessage::Sidebar { sidebar }))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(self.window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    }
+
     fn sent(&self) -> Vec<HostCommand> {
         self.commands.try_iter().flatten().collect()
     }
@@ -67,6 +76,7 @@ fn frame(seq: u64, status: ChatStatus, mic_mode: MicMode) -> ViewFrame {
         claude_session_id: None,
         approvals: vec![],
         transcript: None,
+        conversation_id: None,
     }
 }
 
@@ -205,4 +215,77 @@ fn interrupt_is_only_offered_while_there_is_something_to_interrupt(cx: &mut Test
     cx.update_window(ui.window.into(), |_, window, cx| window.click("interrupt", cx))
         .unwrap();
     assert_eq!(ui.sent(), vec![HostCommand::Interrupt {}]);
+}
+
+const CHAT_A: &str = "D1D1D1D1-2222-4333-8444-555555555555";
+const CHAT_B: &str = "E2E2E2E2-6666-4777-8888-999999999999";
+
+fn sidebar(selected: &str) -> Sidebar {
+    let row = |id: &str, title: &str| ConversationSummary {
+        id: id.into(),
+        title: title.into(),
+        updated_at: 0.0,
+        titling: false,
+    };
+    Sidebar {
+        conversations: vec![row(CHAT_A, "Build folder"), row(CHAT_B, "New Chat")],
+        selected_id: Some(selected.into()),
+    }
+}
+
+fn frame_of(conversation: &str, engine_gen: u64) -> ViewFrame {
+    let mut f = frame(1, ChatStatus::Idle {}, MicMode::Open);
+    f.engine_gen = engine_gen;
+    f.conversation_id = Some(conversation.into());
+    f
+}
+
+#[gpui_kit::test]
+fn new_chat_asks_the_host_for_one(cx: &mut TestAppContext) {
+    let ui = Harness::open(cx);
+    ui.show_sidebar(sidebar(CHAT_A), cx);
+    ui.show(frame_of(CHAT_A, 1), cx);
+    cx.update_window(ui.window.into(), |_, window, cx| window.click("new-chat", cx))
+        .unwrap();
+    assert_eq!(ui.sent(), vec![HostCommand::NewConversation {}]);
+}
+
+#[gpui_kit::test]
+fn clicking_a_conversation_selects_it(cx: &mut TestAppContext) {
+    let ui = Harness::open(cx);
+    ui.show_sidebar(sidebar(CHAT_A), cx);
+    ui.show(frame_of(CHAT_A, 1), cx);
+    cx.update_window(ui.window.into(), |_, window, cx| {
+        window.click(gpui_kit::SharedString::from(format!("conversation-{CHAT_B}")), cx)
+    })
+    .unwrap();
+    assert_eq!(ui.sent(), vec![HostCommand::Select { id: CHAT_B.into() }]);
+}
+
+/// The selection moves before the new engine's first frame: until it arrives,
+/// the detail pane must not show the old conversation under the new name.
+#[gpui_kit::test]
+fn a_swap_in_flight_shows_opening_until_the_new_view_arrives(cx: &mut TestAppContext) {
+    let ui = Harness::open(cx);
+    ui.show_sidebar(sidebar(CHAT_A), cx);
+    ui.show(frame_of(CHAT_A, 1), cx);
+    cx.update_window(ui.window.into(), |_, window, _| {
+        assert!(window.try_find("opening").is_none());
+    })
+    .unwrap();
+    ui.show_sidebar(sidebar(CHAT_B), cx);
+    cx.update_window(ui.window.into(), |_, window, _| {
+        assert!(window.try_find("opening").is_some(), "old view under the new selection");
+        assert!(
+            window.try_find("start-stop").is_none(),
+            "no controls for a conversation not yet built"
+        );
+    })
+    .unwrap();
+    ui.show(frame_of(CHAT_B, 2), cx);
+    cx.update_window(ui.window.into(), |_, window, _| {
+        assert!(window.try_find("opening").is_none());
+        assert!(window.try_find("start-stop").is_some());
+    })
+    .unwrap();
 }

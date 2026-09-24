@@ -1,15 +1,19 @@
 # NatterHostProtocol
 
-> Verified against source: 2026-09-24, branch `claude/gpui-host-protocol` (ADR 0015), by Claude
+> Verified against source: 2026-09-24, branch `claude/gpui-sidebar` (ADR 0015, ADR 0016), by Claude
 
 ## Purpose
 
 The device-local protocol between `NatterHost` and a frontend in another
 process: the Rust/GPUI app under `gpui/`, and `scripts/host_driver.py`. It is
 one JSON value per line over the host's stdin and stdout pipes.
-`HostMessage` goes out (`hello`, `view`, `exited`); `HostCommand` comes in (the
-SwiftUI app's controls plus `resync` and `shutdown`). ADR 0015 is the
-reasoning.
+`HostMessage` goes out (`hello`, `view`, `sidebar`, `exited`); `HostCommand`
+comes in (the SwiftUI app's controls, `newConversation`, `select`, `resync`
+and `shutdown`). ADR 0015 is the reasoning.
+
+`HostProtocolVersion` is 2 since the host began serving `AppModel`. Version 2
+added `sidebar`, `newConversation`/`select` and `ViewFrame.conversationID`. A
+version-1 frontend cannot decode `sidebar`.
 
 This is **not** the wire. It carries audio-holder facts (mic open, partial
 transcript) that ADR 0001 keeps off `NatterProtocol`, so it never goes on a
@@ -22,7 +26,7 @@ newest-wins dropping of frames safe.
 ## Public surface
 
 - `HostMessage`, `HostHello`, `ViewFrame`, `ApprovalCard`, `TranscriptPatch`,
-  `HostExit`
+  `Sidebar`, `ConversationSummary`, `HostExit`
 - `HostCommand`
 - `HostCodec` (`WireCodec`'s settings, line-framed)
 - `ViewFrameComposer`

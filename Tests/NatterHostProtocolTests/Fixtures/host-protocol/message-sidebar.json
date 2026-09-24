@@ -1,0 +1,21 @@
+{
+  "sidebar" : {
+    "_0" : {
+      "conversations" : [
+        {
+          "id" : "D1D1D1D1-2222-4333-8444-555555555555",
+          "title" : "What's in /tmp?",
+          "titling" : false,
+          "updatedAt" : 1000000.25
+        },
+        {
+          "id" : "E2E2E2E2-6666-4777-8888-999999999999",
+          "title" : "New Chat",
+          "titling" : true,
+          "updatedAt" : 999940.25
+        }
+      ],
+      "selectedID" : "D1D1D1D1-2222-4333-8444-555555555555"
+    }
+  }
+}

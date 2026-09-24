@@ -36,7 +36,7 @@
     "NatterApp": ["NatterComposition", "NatterProtocol", "NatterClient", "NatterApprovals", "NatterAgent", "NatterSpeech", "NatterPersistence", "TranscriptViewKit", "NatterAppModel"],
     "LayoutLoopProbe": ["TranscriptViewKit"],
     "NatterHostProtocol": ["NatterProtocol"],
-    "NatterHost": ["NatterComposition", "NatterHostProtocol", "NatterProtocol", "NatterClient", "NatterApprovals", "NatterSpeech", "NatterSupport"],
+    "NatterHost": ["NatterComposition", "NatterHostProtocol", "NatterProtocol", "NatterClient", "NatterApprovals", "NatterSpeech", "NatterSupport", "NatterAppModel"],
     "NatterAppModel": ["NatterSupport", "NatterProtocol", "NatterComposition", "NatterClient", "NatterApprovals", "NatterAgent", "NatterSpeech", "NatterPersistence"]
   },
   "swift6Required": "Natter*",

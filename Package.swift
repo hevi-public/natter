@@ -215,7 +215,7 @@ let package = Package(
             name: "NatterHost",
             dependencies: [
                 "NatterComposition", "NatterHostProtocol", "NatterProtocol", "NatterClient",
-                "NatterApprovals", "NatterSpeech", "NatterSupport",
+                "NatterApprovals", "NatterSpeech", "NatterSupport", "NatterAppModel",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6),

@@ -64,7 +64,11 @@ public final class ConversationViewModel: ObservableObject {
     /// lines are stamped in near-real-time.
     public var diagnostics: ((String) -> Void)?
 
-    private var lastAppliedSeq: UInt64
+    /// The `seq` and emit time of the newest frame applied: what a mirror of
+    /// this mirror (`NatterHost`'s view frames, ADR 0015) orders by and measures
+    /// lag from. Readable, not published — the frame's own fields publish.
+    public private(set) var lastAppliedSeq: UInt64
+    public private(set) var lastAppliedEmittedAt: Date
     private var staleSkips = 0
     /// Oldest transcript apply not yet confirmed by a SwiftUI update pass:
     /// (revision, when first applied, emit→apply lag of that first apply).
@@ -103,6 +107,7 @@ public final class ConversationViewModel: ObservableObject {
         pendingApprovals = seed.pendingApprovals
         pendingSpeechText = seed.pendingSpeechText
         lastAppliedSeq = seed.seq
+        lastAppliedEmittedAt = seed.emittedAt
     }
 
     /// Called once by `InProcessComposition.make()`. Starts the MainActor pump. The pump
@@ -162,6 +167,7 @@ public final class ConversationViewModel: ObservableObject {
         // Lag is only meaningful for a frame that is genuinely new to us.
         let isNewFrame = s.seq > lastAppliedSeq
         lastAppliedSeq = s.seq
+        lastAppliedEmittedAt = s.emittedAt
         let age = Date().timeIntervalSince(s.emittedAt)
         // Real-time Outcome-B/C evidence: the rescue is MOVING the mirror
         // while the pump is parked. Without this line a fully-working rescue

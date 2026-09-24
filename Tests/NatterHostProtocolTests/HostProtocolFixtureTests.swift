@@ -55,6 +55,8 @@ struct HostProtocolFixtureTests {
         id: UUID(uuidString: "CCCCCCCC-5555-4666-8777-888888888888")!,
         role: .assistant, text: "Three files.", isComplete: false)
     static let card = ApprovalCard(requestID: "req-1", title: "Bash", summary: "ls -la /tmp")
+    static let conversationA = UUID(uuidString: "D1D1D1D1-2222-4333-8444-555555555555")!
+    static let conversationB = UUID(uuidString: "E2E2E2E2-6666-4777-8888-999999999999")!
 
     static func frame(
         _ status: ChatStatus,
@@ -63,13 +65,14 @@ struct HostProtocolFixtureTests {
         partialText: String = "",
         approvals: [ApprovalCard] = [],
         activeModel: String? = nil,
-        claudeSessionID: String? = nil
+        claudeSessionID: String? = nil,
+        conversationID: UUID? = nil
     ) -> HostMessage {
         .view(ViewFrame(
             engineGen: 1, seq: seq, emittedAt: t0, status: status,
             partialText: partialText, micOpen: true, micMode: .pushToTalk, bargeIn: .full,
             activeModel: activeModel, claudeSessionID: claudeSessionID,
-            approvals: approvals, transcript: transcript))
+            approvals: approvals, transcript: transcript, conversationID: conversationID))
     }
 
     static let messages: [(name: String, value: HostMessage)] = [
@@ -80,7 +83,8 @@ struct HostProtocolFixtureTests {
             partialText: "and also the logs",
             approvals: [card],
             activeModel: "claude-sonnet-5",
-            claudeSessionID: "5f2c1e7a-session")),
+            claudeSessionID: "5f2c1e7a-session",
+            conversationID: conversationA)),
         ("view-thinking-unchanged", frame(.thinking, seq: 8)),
         ("view-tail-patch", frame(
             .speaking, seq: 9, transcript: TranscriptPatch(from: 2, rows: [assistantTurn]))),
@@ -90,6 +94,13 @@ struct HostProtocolFixtureTests {
             .installing(InstallProgress(stage: .step, message: "Installing mlx-audio")), seq: 2)),
         ("view-failed", frame(
             .failed(EngineFailure(kind: .harnessDied, message: "claude exited with status 1")), seq: 11)),
+        ("sidebar", .sidebar(Sidebar(
+            conversations: [
+                ConversationSummary(id: conversationA, title: "What's in /tmp?", updatedAt: t0, titling: false),
+                ConversationSummary(id: conversationB, title: "New Chat", updatedAt: t0 - 60, titling: true),
+            ],
+            selectedID: conversationA))),
+        ("sidebar-nothing-selected", .sidebar(Sidebar(conversations: [], selectedID: nil))),
     ] + HostExit.Reason.allCases.map { ("exited-\($0.rawValue)", .exited(HostExit(reason: $0))) }
 
     static let commands: [(name: String, value: HostCommand)] = [
@@ -104,23 +115,26 @@ struct HostProtocolFixtureTests {
         ("set-barge-in", .setBargeIn(mode: .speechOnly)),
         ("decide", .decide(requestID: "req-1", decision: .allowAlways)),
         ("resync", .resync),
+        ("new-conversation", .newConversation),
+        ("select", .select(id: conversationB)),
         ("shutdown", .shutdown),
     ]
 
     // MARK: exhaustiveness
 
-    enum MessageKind: CaseIterable { case hello, view, exited }
+    enum MessageKind: CaseIterable { case hello, view, sidebar, exited }
     static func kind(_ message: HostMessage) -> MessageKind {
         switch message {
         case .hello: return .hello
         case .view: return .view
+        case .sidebar: return .sidebar
         case .exited: return .exited
         }
     }
 
     enum CommandKind: CaseIterable {
         case start, stop, sendText, sendNow, micPress, micRelease, micToggle
-        case interrupt, setBargeIn, decide, resync, shutdown
+        case interrupt, setBargeIn, decide, resync, newConversation, select, shutdown
     }
     static func kind(_ command: HostCommand) -> CommandKind {
         switch command {
@@ -135,6 +149,8 @@ struct HostProtocolFixtureTests {
         case .setBargeIn: return .setBargeIn
         case .decide: return .decide
         case .resync: return .resync
+        case .newConversation: return .newConversation
+        case .select: return .select
         case .shutdown: return .shutdown
         }
     }

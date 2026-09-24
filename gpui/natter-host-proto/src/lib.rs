@@ -23,7 +23,7 @@
 use serde::{Deserialize, Serialize};
 
 /// `HostProtocolVersion.current` on the Swift side.
-pub const PROTOCOL_VERSION: i64 = 1;
+pub const PROTOCOL_VERSION: i64 = 2;
 
 // MARK: host → frontend
 
@@ -37,6 +37,10 @@ pub enum HostMessage {
     View {
         #[serde(rename = "_0")]
         frame: ViewFrame,
+    },
+    Sidebar {
+        #[serde(rename = "_0")]
+        sidebar: Sidebar,
     },
     Exited {
         #[serde(rename = "_0")]
@@ -70,6 +74,28 @@ pub struct ViewFrame {
     pub approvals: Vec<ApprovalCard>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript: Option<TranscriptPatch>,
+    /// Which conversation this view is of; a sidebar already showing another
+    /// selection means the swap to it is still in flight.
+    #[serde(rename = "conversationID", default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+}
+
+/// The conversation list, most recently updated first, and the selection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sidebar {
+    pub conversations: Vec<ConversationSummary>,
+    #[serde(rename = "selectedID", default, skip_serializing_if = "Option::is_none")]
+    pub selected_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConversationSummary {
+    pub id: String,
+    pub title: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: f64,
+    /// A title is being generated ("Naming…").
+    pub titling: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -259,6 +285,10 @@ pub enum HostCommand {
         decision: PermissionDecision,
     },
     Resync {},
+    NewConversation {},
+    Select {
+        id: String,
+    },
     Shutdown {},
 }
 
@@ -362,6 +392,7 @@ mod tests {
             claude_session_id: None,
             approvals: vec![],
             transcript: patch,
+            conversation_id: None,
         }
     }
 

@@ -20,11 +20,14 @@
 #          2026-09-24). It is pinned instead by
 #          NatterCompositionTests/StopRefusesParkedAskTests; this probe shows the
 #          host reaches that `stop()` on EOF.
+#   sidebar  (since the host serves AppModel, ADR 0016) a new conversation,
+#          switching back, and a relaunch on the same stores listing both. No
+#          claude turn is needed.
 #
 # scripts/host_driver.py drives the host through anonymous pipes; the verdict
 # is read from the typed JSONL trace and the host's own `exited` message.
 #
-# Usage: scripts/verify-host.sh [reply|eof|all]      (default: all)
+# Usage: scripts/verify-host.sh [reply|eof|sidebar|all]      (default: all)
 # Exit:  0 = every check held; 1 = otherwise.
 
 set -uo pipefail
@@ -84,6 +87,12 @@ if [ "$WHICH" = eof ] || [ "$WHICH" = all ]; then
   frames_say "exited(inputClosed)" '[.[] | select(.exited._0.reason == "inputClosed")] | length'
   if [ -e "$WORK/permission-probe.tmp" ]; then echo "  tool did not run           RAN"; V=1
   else echo "  tool did not run           ok"; fi
+fi
+
+if [ "$WHICH" = sidebar ] || [ "$WHICH" = all ]; then
+  run sidebar
+  frames_say "two conversations listed" '[.[] | select((.sidebar._0.conversations // []) | length == 2)] | length'
+  frames_say "exited(shutdown)"         '[.[] | select(.exited._0.reason == "shutdown")] | length'
 fi
 
 echo

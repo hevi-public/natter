@@ -10,8 +10,12 @@ import NatterProtocol
 
 /// Bumped on any change a frontend built against the previous version could
 /// not decode or would misread. Sent first, in `hello`.
+///
+/// 2 (2026-09-24, ADR 0016's follow-up): the host serves `AppModel`, so the
+/// `sidebar` message, `newConversation`/`select` and `ViewFrame.conversationID`
+/// arrived; a version-1 frontend cannot decode `sidebar`.
 public enum HostProtocolVersion {
-    public static let current = 1
+    public static let current = 2
 }
 
 // MARK: - host → frontend
@@ -21,6 +25,10 @@ public enum HostMessage: Sendable, Equatable, Codable {
     case hello(HostHello)
     /// Everything the frontend draws, newest wins. See `ViewFrame`.
     case view(ViewFrame)
+    /// The conversation list and which one is selected, newest wins. Sent at
+    /// once when the selection or the set of conversations changes, and at
+    /// most every half second when only titles or times moved.
+    case sidebar(Sidebar)
     /// The last line the host writes before it exits on its own.
     case exited(HostExit)
 }
@@ -60,12 +68,17 @@ public struct ViewFrame: Sendable, Equatable, Codable {
     public var approvals: [ApprovalCard]
     /// nil when the transcript is unchanged since the last frame sent.
     public var transcript: TranscriptPatch?
+    /// Which conversation this view is of. A frontend whose sidebar has
+    /// already moved to another one shows the swap as in flight until a frame
+    /// for the new one arrives. nil from a host with no conversation list.
+    public var conversationID: UUID?
 
     public init(
         engineGen: UInt64, seq: UInt64, emittedAt: Date, status: ChatStatus,
         partialText: String, micOpen: Bool, micMode: MicMode, bargeIn: BargeInMode,
         activeModel: String?, claudeSessionID: String?,
-        approvals: [ApprovalCard], transcript: TranscriptPatch?
+        approvals: [ApprovalCard], transcript: TranscriptPatch?,
+        conversationID: UUID? = nil
     ) {
         self.engineGen = engineGen
         self.seq = seq
@@ -79,6 +92,35 @@ public struct ViewFrame: Sendable, Equatable, Codable {
         self.claudeSessionID = claudeSessionID
         self.approvals = approvals
         self.transcript = transcript
+        self.conversationID = conversationID
+    }
+}
+
+public struct Sidebar: Sendable, Equatable, Codable {
+    /// Most recently updated first, as the SwiftUI sidebar orders them.
+    public var conversations: [ConversationSummary]
+    public var selectedID: UUID?
+
+    public init(conversations: [ConversationSummary], selectedID: UUID?) {
+        self.conversations = conversations
+        self.selectedID = selectedID
+    }
+}
+
+/// One sidebar row. `title` is already the displayed name
+/// (`Conversation.displayTitle`); `titling` is true while a title is being
+/// generated, when the SwiftUI app shows "Naming…".
+public struct ConversationSummary: Sendable, Equatable, Codable {
+    public var id: UUID
+    public var title: String
+    public var updatedAt: Date
+    public var titling: Bool
+
+    public init(id: UUID, title: String, updatedAt: Date, titling: Bool) {
+        self.id = id
+        self.title = title
+        self.updatedAt = updatedAt
+        self.titling = titling
     }
 }
 
@@ -148,6 +190,11 @@ public enum HostCommand: Sendable, Equatable, Codable {
     case decide(requestID: String, decision: PermissionDecision)
     /// Send the next frame's transcript from row 0.
     case resync
+    /// A new, empty conversation, selected (`AppModel.newConversation`).
+    case newConversation
+    /// Switch to this conversation; its engine is built stopped
+    /// (`AppModel.select`, which never auto-starts).
+    case select(id: UUID)
     /// Stop the engine (refusing every parked ask) and exit.
     case shutdown
 }
