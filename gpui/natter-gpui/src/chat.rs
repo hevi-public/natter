@@ -45,6 +45,11 @@ struct LagStats {
     frames: u64,
     slow: u64,
     worst: f64,
+    /// The newest (engine, seq) measured. A frame is measured once: the host
+    /// re-sends the current view, same seq and same emit time, whenever the
+    /// sidebar changes, and that re-send is not a late frame.
+    measured: Option<(u64, u64)>,
+    reported: bool,
 }
 
 pub struct ChatView {
@@ -88,6 +93,7 @@ impl ChatView {
             // The host owns the shutdown: it refuses every parked ask and exits
             // on its own. Nothing here waits for it.
             cx.on_app_quit(|this, _| {
+                this.report_lag();
                 this.shut_down_engine();
                 async {}
             }),
@@ -203,7 +209,14 @@ impl ChatView {
         }
     }
 
+    /// Emit-to-apply lag, for engine frames only: `seq` 0 is the seed, whose
+    /// emit time is when the view model was built, not when anything was sent.
     fn note_lag(&mut self, frame: &ViewFrame) {
+        let key = (frame.engine_gen, frame.seq);
+        if frame.seq == 0 || self.lag.measured.is_some_and(|last| key <= last) {
+            return;
+        }
+        self.lag.measured = Some(key);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs_f64())
@@ -220,7 +233,12 @@ impl ChatView {
         }
     }
 
-    fn report_lag(&self) {
+    /// Once, at whichever comes first: quitting the window, or the host
+    /// closing its output.
+    fn report_lag(&mut self) {
+        if std::mem::replace(&mut self.lag.reported, true) {
+            return;
+        }
         eprintln!(
             "natter-gpui: {} frames applied, {} slower than {LAG_REPORT_SECONDS}s, worst {:.3}s",
             self.lag.frames, self.lag.slow, self.lag.worst
