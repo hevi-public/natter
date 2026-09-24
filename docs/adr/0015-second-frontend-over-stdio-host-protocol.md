@@ -48,3 +48,4 @@ The rules that make it safe:
 - `scripts/verify-host.sh` drives the host headless with a real `claude`: a typed turn, and an ask left unanswered when the command pipe closes.
 - What natter#36 changes later stays inside `NatterHost`. When `VoiceSession` becomes a network client, the host is rewired and the frontend does not notice.
 - Found while building this, not changed by it: `VoiceSession.stopInternal()` closes the flight recorder before `denyPendingApprovals`, so a teardown refusal (`perm deny-all (engine stop)`) never appears in any trace (verified 2026-09-24 against a real run).
+  - *Fixed 2026-09-24 (natter#181):* the recorder now closes at the end of `stopInternal`, so the teardown's own lines are recorded after `=== engine stop`. Pinned by `StopRefusesParkedAskTests.stopRecordsTheRefusal`, and `verify-host.sh eof` checks `perm deny-all (engine stop) n=` again.

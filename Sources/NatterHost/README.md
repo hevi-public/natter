@@ -1,6 +1,6 @@
 # NatterHost
 
-> Verified against source: 2026-09-24, branch `claude/gpui-host-protocol` (ADR 0015), by Claude
+> Verified against source: 2026-09-24, branch `claude/teardown-deny-all-recorded` on `claude/gpui-host-protocol` @ e22fa27 (natter#181), by Claude
 
 ## Purpose
 
@@ -62,18 +62,18 @@ None of its own. The engine records exactly what it records under
 - `scripts/verify-host.sh`, headless with a real `claude`:
   - a typed turn to a completed reply and `exited(shutdown)`;
   - an approval ask left unanswered when the command pipe closes, which must
-    reach `engine.stop` with no decision given, no tool run, and
-    `exited(inputClosed)`.
-- The refusal that `stop()` performs is pinned by
-  `NatterCompositionTests/StopRefusesParkedAskTests`. The trace cannot show it
-  (see Open hazards).
+    reach `engine.stop`, record `perm deny-all (engine stop) n=1`, and end in
+    `exited(inputClosed)` with no decision given and no tool run.
+- The refusal that `stop()` performs, and that it is recorded, is pinned by
+  `NatterCompositionTests/StopRefusesParkedAskTests`.
 - The protocol itself is `NatterHostProtocolTests`.
 
 ## Open hazards
 
-- `VoiceSession.stopInternal()` closes the flight recorder before
-  `denyPendingApprovals`, so a teardown refusal never reaches a trace
-  (verified 2026-09-24). Pre-existing; noted in ADR 0015, not changed.
+- (Resolved 2026-09-24, natter#181.) `VoiceSession.stopInternal()` used to
+  close the flight recorder before `denyPendingApprovals`, so a teardown
+  refusal never reached a trace. It now closes the recorder last, and
+  `verify-host.sh eof` checks the line.
 - The process is not an app bundle. Microphone, speech-recognition and
   Files & Folders permission is attributed to whichever app launched the
   process chain: the terminal under `cargo run`, the frontend's bundle once
