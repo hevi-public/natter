@@ -1,75 +1,72 @@
+import Combine
 import Foundation
+import NatterAppModel
 import NatterApprovals
 import NatterClient
 import NatterComposition
 import NatterHostProtocol
 import NatterProtocol
 
-/// One `VoiceSession` for the life of the process, driven by `HostCommand`s
-/// and reported as `HostMessage`s. The same composition `natter chat` runs
-/// (`Sources/natter/Chat.swift`): real engine, real `claude`, the standing
-/// "always allow" rules from the same store, with a frame writer where the
-/// terminal renderer would be.
+/// The SwiftUI app's `AppModel`, driven by `HostCommand`s and reported as
+/// `HostMessage`s (ADR 0015, ADR 0016). The same model the app runs — the
+/// conversation list, preferences, titling, the engine swap on select — with
+/// a frame writer where the views would be, and no AppKit: the model's stem
+/// and waker hooks are left at their no-ops.
 ///
-/// v0 of ADR 0015's host: one conversation, no conversation list. Hosting
-/// `AppModel` instead is the later step that brings the list and settings.
+/// State leaves in two messages. `view` is built from the selected
+/// conversation's view model (the engine's MainActor mirror) and `sidebar`
+/// from the model; both are rebuilt one main-queue turn after anything they
+/// read announces a change, because `@Published` fires in `willSet`.
 @MainActor
 final class HostSession {
-    /// v0 builds exactly one engine, so this never changes. It is on every
-    /// frame anyway: a frontend orders by `(engineGen, seq)` from day one, so
-    /// the host that swaps engines changes nothing on the other side.
-    nonisolated static let engineGen: UInt64 = 1
-
     private enum Input: Sendable {
         case command(HostCommand)
         case inputClosed
         case outputClosed
     }
 
-    private let engine: VoiceSession
-    private let config: ChatConfig
+    private let model: AppModel
     private let channel: ProtocolChannel
-    private let permissions: PermissionRuleStore
+    private var writer: FrameWriter?
+
+    /// Bumped whenever the model publishes a new view model, i.e. a new
+    /// engine: `seq` restarts with each one, so frames order by the pair.
+    private var engineGen: UInt64 = 0
+    private var boundViewModel: ObjectIdentifier?
+    private var subscriptions: [AnyCancellable] = []
+    private var viewModelSubscription: AnyCancellable?
+    private var flushScheduled = false
+    /// What the frontend's sidebar last got at once, to tell a selection or
+    /// membership change (sent immediately) from a title or time change
+    /// (throttled by the writer).
+    private var lastImmediateSidebar: (selected: UUID?, ids: [UUID])?
 
     init(options: HostOptions, channel: ProtocolChannel) {
-        let permissions = PermissionRuleStore()
-        var config = options.config
-        config.alwaysAllowedTools = permissions.alwaysAllowed
-        self.permissions = permissions
-        self.config = config
         self.channel = channel
-        self.engine = VoiceSession(
-            config: config,
-            backends: options.headless ? .headless : .live,
-            onApprovalResolved: { resolved in
-                // Every settled ask, whichever channel answered it — the same
-                // recording `natter chat` and the app do (ADR 0010 §4).
-                Task { @MainActor in
-                    permissions.record(resolved.ask, decision: resolved.decision)
-                }
-            })
+        let model = AppModel(config: options.base, backends: options.headless ? .headless : .live)
+        if options.setsDeviceSettings {
+            // Exactly the settings sheet's Apply: the device half lands in this
+            // host's preferences (ADR 0011) and the stopped engine is rebuilt.
+            model.apply(
+                config: options.applyingDeviceSettings(to: model.effectiveConfig),
+                defaultModel: model.preferences.defaultModel)
+        }
+        self.model = model
     }
 
     /// Serves commands until the frontend says `shutdown`, stops reading, or
-    /// closes the command pipe; then stops the engine and exits the process.
+    /// closes the command pipe; then shuts the model down and exits.
     func run() async -> Never {
         let (inputs, feed) = AsyncStream<Input>.makeStream()
         let writer = FrameWriter(fd: channel.output, onClosed: { feed.yield(.outputClosed) })
+        self.writer = writer
         writer.start()
         writer.post(.hello(HostHello(hostPID: getpid())))
 
-        // H9: the frontend has something to draw before any engine emits.
-        let seed = VoiceSession.seedSnapshot(
-            restoredTranscript: [], restoredPendingSpeech: nil, bargeIn: config.bargeIn)
-        let micMode = config.micMode
-        writer.post(view: Self.frame(seed, micMode: micMode), transcript: seed.transcript)
-
-        let snapshots = engine.snapshots
-        Task.detached {
-            for await state in snapshots {
-                writer.post(view: Self.frame(state, micMode: micMode), transcript: state.transcript)
-            }
-        }
+        subscriptions.append(model.objectWillChange.sink { [weak self] _ in self?.scheduleFlush() })
+        // H9: the seeded view model already holds the restored transcript, so
+        // the frontend has the conversation before any engine starts.
+        flush()
 
         CommandReader.start(
             fd: channel.input,
@@ -86,7 +83,7 @@ final class HostSession {
         for await input in inputs {
             switch input {
             case .command(.shutdown): await shutdown(.shutdown, writer: writer)
-            case .command(let command): await handle(command, writer: writer)
+            case .command(let command): handle(command, writer: writer)
             case .inputClosed: await shutdown(.inputClosed, writer: writer)
             case .outputClosed: await shutdown(.outputClosed, writer: writer)
             }
@@ -94,55 +91,113 @@ final class HostSession {
         await shutdown(.inputClosed, writer: writer)
     }
 
-    /// In arrival order: the stream has one consumer, and every await here is
-    /// the engine's own (`beginStart`/`stop` are await-free on its actor, G3).
-    private func handle(_ command: HostCommand, writer: FrameWriter) async {
+    /// In arrival order, each synchronous: the model's lifecycle operations
+    /// enqueue on its own FIFO chain, and the engine's control calls yield
+    /// into its event stream.
+    private func handle(_ command: HostCommand, writer: FrameWriter) {
         switch command {
-        case .start: await engine.beginStart()
-        case .stop: _ = await engine.stop()
-        case .sendText(let text): engine.sendText(text)
-        case .sendNow: engine.sendNow()
-        case .micPress: engine.micPress()
-        case .micRelease: engine.micRelease()
-        case .micToggle: engine.micToggle()
-        case .interrupt: engine.interrupt()
-        case .setBargeIn(let mode): engine.setBargeIn(mode)
-        case .decide(let requestID, let decision):
-            engine.decidePermission(requestID: requestID, decision)
+        case .start: model.start()
+        case .stop: model.stop()
+        case .sendText(let text): model.engine?.sendText(text)
+        case .sendNow: model.engine?.sendNow()
+        case .micPress: model.engine?.micPress()
+        case .micRelease: model.engine?.micRelease()
+        case .micToggle: model.engine?.micToggle()
+        case .interrupt: model.engine?.interrupt()
+        case .setBargeIn(let mode): model.setBargeIn(mode)
+        // The card's path (`AppModel.decide` calls the same thing). An id from
+        // a card of an engine since swapped away is unknown to the new one,
+        // which refuses it.
+        case .decide(let requestID, let decision): model.engine?.decidePermission(requestID: requestID, decision)
         case .resync: writer.requestResync()
+        case .newConversation: model.newConversation()
+        case .select(let id): model.select(id)
         case .shutdown: break  // run() routes it to shutdown(_:writer:)
         }
     }
 
-    /// `stop()` refuses every parked ask before the harness goes
-    /// (`INV-DENYALL-before-interrupt`), which is the whole point of stopping
-    /// rather than just exiting: an orphaned host must never keep a live mic
-    /// or an ask waiting on an answer nobody can give. Bounded at 3 s end to
-    /// end, like the app's quit (`NatterApp.swift`, `applicationShouldTerminate`).
-    private func shutdown(_ reason: HostExit.Reason, writer: FrameWriter) async -> Never {
-        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { exit(0) }
-        _ = await engine.stop()
-        // Let the snapshot task hand the final frame to the writer first.
-        try? await Task.sleep(for: .milliseconds(100))
-        _ = writer.finish(HostExit(reason: reason), timeout: 1)
-        exit(0)
+    // MARK: frames
+
+    private func scheduleFlush() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        Task { @MainActor [weak self] in self?.flush() }
     }
 
-    nonisolated static func frame(_ state: ClientViewState, micMode: MicMode) -> ViewFrame {
-        ViewFrame(
+    private func flush() {
+        flushScheduled = false
+        guard let writer else { return }
+        rebindViewModelIfNeeded()
+        postSidebar(writer)
+        postView(writer)
+    }
+
+    private func rebindViewModelIfNeeded() {
+        let current = model.viewModel.map(ObjectIdentifier.init)
+        guard current != boundViewModel else { return }
+        boundViewModel = current
+        viewModelSubscription = model.viewModel?.objectWillChange.sink { [weak self] _ in self?.scheduleFlush() }
+        if current != nil { engineGen &+= 1 }
+    }
+
+    /// While a swap is in flight the model has no view model; nothing is sent
+    /// and the sidebar's selection tells the frontend which view is coming.
+    private func postView(_ writer: FrameWriter) {
+        guard let viewModel = model.viewModel else { return }
+        let frame = ViewFrame(
             engineGen: engineGen,
-            seq: state.seq,
-            emittedAt: state.emittedAt,
-            status: state.status,
-            partialText: state.partialText,
-            micOpen: state.micOpen,
-            micMode: micMode,
-            bargeIn: state.bargeIn,
-            activeModel: state.activeModel,
-            claudeSessionID: state.claudeSessionID,
-            approvals: state.pendingApprovals.map {
+            seq: viewModel.lastAppliedSeq,
+            emittedAt: viewModel.lastAppliedEmittedAt,
+            status: viewModel.status,
+            partialText: viewModel.partialText,
+            micOpen: viewModel.micOpen,
+            micMode: model.effectiveConfig.micMode,
+            bargeIn: viewModel.bargeIn,
+            activeModel: viewModel.activeModel,
+            claudeSessionID: viewModel.claudeSessionID,
+            approvals: viewModel.pendingApprovals.map {
                 ApprovalCard(requestID: $0.requestID, title: $0.friendlyName, summary: $0.inputSummary)
             },
-            transcript: nil)
+            transcript: nil,
+            conversationID: model.selectedConversationID)
+        writer.post(view: frame, transcript: viewModel.transcript)
+    }
+
+    private func postSidebar(_ writer: FrameWriter) {
+        let conversations = model.sortedConversations
+        let sidebar = Sidebar(
+            conversations: conversations.map {
+                ConversationSummary(id: $0.id, title: $0.displayTitle, updatedAt: $0.updatedAt, titling: model.isTitling($0.id))
+            },
+            selectedID: model.selectedConversationID)
+        let shape = (selected: sidebar.selectedID, ids: conversations.map(\.id).sorted { $0.uuidString < $1.uuidString })
+        let immediately = lastImmediateSidebar.map { $0.selected != shape.selected || $0.ids != shape.ids } ?? true
+        if immediately { lastImmediateSidebar = shape }
+        writer.post(sidebar: sidebar, immediately: immediately)
+    }
+
+    // MARK: shutdown
+
+    /// The app's quit, minus AppKit (`NatterApp.swift`'s AppDelegate): flush,
+    /// stop the side machinery, race the model's shutdown — which stops the
+    /// engine, refusing every parked ask — against 3 s, flush the settled
+    /// state, exit. An orphaned host must never keep a live mic or an ask
+    /// waiting on an answer nobody can give.
+    private func shutdown(_ reason: HostExit.Reason, writer: FrameWriter) async -> Never {
+        model.flushStoreNow()
+        model.stopAncillary()
+        let model = self.model
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            MainActor.assumeIsolated { model.flushStoreNow() }
+            exit(0)
+        }
+        // Last resort if the main queue itself is wedged.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { exit(0) }
+        await model.shutdownForTermination()
+        model.flushStoreNow()
+        // Let the final frames reach the writer first.
+        flush()
+        _ = writer.finish(HostExit(reason: reason), timeout: 1)
+        exit(0)
     }
 }

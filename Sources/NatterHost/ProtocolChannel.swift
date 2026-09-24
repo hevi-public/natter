@@ -68,8 +68,11 @@ enum CommandReader {
 ///
 /// Views are newest-wins: a view posted while an older one is still waiting
 /// replaces it, and at most one view is written per `minimumViewInterval`.
-/// Every other message is written, in order, before the pending view; `exited`
-/// is written last of all and ends the thread. The transcript patch is filled
+/// A sidebar posted with `post(sidebar:)` is newest-wins too, at most one per
+/// `minimumSidebarInterval` (only titles and times moved; a selection change
+/// goes through `post(_:)` and is written at once). Every other message is
+/// written, in order, before the pending view; `exited` is written last of all
+/// and ends the thread. The transcript patch is filled
 /// in HERE, at write time, against the last frame actually written
 /// (`ViewFrameComposer`).
 final class FrameWriter: Sendable {
@@ -81,6 +84,7 @@ final class FrameWriter: Sendable {
     private struct Outbox: Sendable {
         var messages: [HostMessage] = []
         var view: PendingView?
+        var sidebar: Sidebar?
         /// What `requestResync` re-sends when nothing newer is waiting.
         var lastView: PendingView?
         var resync = false
@@ -89,6 +93,7 @@ final class FrameWriter: Sendable {
     }
 
     static let minimumViewInterval: TimeInterval = 1.0 / 60
+    static let minimumSidebarInterval: TimeInterval = 0.5
 
     private let fd: Int32
     private let outbox = Mutex(Outbox())
@@ -124,6 +129,22 @@ final class FrameWriter: Sendable {
         wake.signal()
     }
 
+    /// A sidebar, throttled unless `immediately`: a selection or membership
+    /// change is written at once, in order with the other messages, and drops
+    /// any throttled sidebar still waiting (it is older, so writing it after
+    /// would put a stale selection back on screen).
+    func post(sidebar: Sidebar, immediately: Bool) {
+        outbox.withLock {
+            if immediately {
+                $0.messages.append(.sidebar(sidebar))
+                $0.sidebar = nil
+            } else {
+                $0.sidebar = sidebar
+            }
+        }
+        wake.signal()
+    }
+
     /// The next view carries the whole transcript; re-sends the last one if
     /// nothing newer is waiting.
     func requestResync() {
@@ -150,23 +171,38 @@ final class FrameWriter: Sendable {
     private func run() {
         var composer = ViewFrameComposer()
         var lastViewWrite = Date.distantPast
+        var lastSidebarWrite = Date.distantPast
         while true {
-            wake.wait()
+            // A throttled sidebar is waiting: wake when it falls due even if
+            // nothing else is posted.
+            let sidebarWaiting = outbox.withLock { $0.sidebar != nil }
+            let sidebarDue = lastSidebarWrite.addingTimeInterval(Self.minimumSidebarInterval)
+            _ = wake.wait(timeout: sidebarWaiting ? .now() + max(0, sidebarDue.timeIntervalSinceNow) : .distantFuture)
             let viewWaiting = outbox.withLock { $0.view != nil && $0.exit == nil }
             let sinceLast = Date().timeIntervalSince(lastViewWrite)
             if viewWaiting, sinceLast < Self.minimumViewInterval {
                 // Newer views posted meanwhile replace this one: the coalescing.
                 Thread.sleep(forTimeInterval: Self.minimumViewInterval - sinceLast)
             }
+            let sidebarDueNow = Date().timeIntervalSince(lastSidebarWrite) >= Self.minimumSidebarInterval
             let batch = outbox.withLock { box -> Outbox in
-                let taken = box
+                var taken = box
                 box.messages = []
                 box.view = nil
                 box.resync = false
+                if sidebarDueNow || box.exit != nil {
+                    box.sidebar = nil
+                } else {
+                    taken.sidebar = nil
+                }
                 return taken
             }
             if batch.resync { composer.requestResync() }
             for message in batch.messages where !write(message) { return }
+            if let sidebar = batch.sidebar {
+                guard write(.sidebar(sidebar)) else { return }
+                lastSidebarWrite = Date()
+            }
             if let view = batch.view {
                 guard write(.view(composer.compose(view.frame, transcript: view.transcript))) else { return }
                 lastViewWrite = Date()

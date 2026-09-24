@@ -1,5 +1,6 @@
 import Foundation
 import NatterHostProtocol
+import NatterSupport
 
 /// `NatterHost`: one conversation's engine, headless, driven by another
 /// process over a pair of pipes (ADR 0015). The frontend under `gpui/` spawns
@@ -26,7 +27,27 @@ struct HostMain {
             FileHandle.standardError.write(Data("NatterHost: \(error.localizedDescription)\n\(HostOptions.usage)\n".utf8))
             exit(64)
         }
+        guard DataDirectoryLock.acquire() else { exit(75) }
         let session = HostSession(options: options, channel: channel)
         await session.run()
+    }
+}
+
+/// One host per data directory. `AppModel` debounces its store writes, so a
+/// second host started on the same `conversations.json` — a quick relaunch
+/// while the first is still flushing — would overwrite it with an older list.
+/// The lock is held for the life of the process and released by the kernel
+/// when it exits, however it exits.
+enum DataDirectoryLock {
+    static func acquire() -> Bool {
+        let directory = AppSupportLocator.fromProcessEnvironment().conversationsFile.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appendingPathComponent(".natter-host.lock").path
+        let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            FileHandle.standardError.write(Data("NatterHost: another NatterHost is using \(directory.path)\n".utf8))
+            return false
+        }
+        return true   // fd deliberately never closed: closing releases the lock
     }
 }
