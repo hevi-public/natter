@@ -18,6 +18,9 @@ graph LR
     NatterConversationTests["NatterConversationTests"]
     NatterCues["NatterCues"]
     NatterCuesTests["NatterCuesTests"]
+    NatterHost["NatterHost"]
+    NatterHostProtocol["NatterHostProtocol"]
+    NatterHostProtocolTests["NatterHostProtocolTests"]
     NatterPersistence["NatterPersistence"]
     NatterPersistenceTests["NatterPersistenceTests"]
     NatterProtocol["NatterProtocol"]
@@ -117,6 +120,17 @@ graph LR
     NatterCuesTests -.-> NatterCues
     NatterCuesTests -.-> NatterTestSupport
     NatterCuesTests -.-> NatterSupport
+    NatterHost --> NatterComposition
+    NatterHost --> NatterHostProtocol
+    NatterHost --> NatterProtocol
+    NatterHost --> NatterClient
+    NatterHost --> NatterApprovals
+    NatterHost --> NatterSpeech
+    NatterHost --> NatterSupport
+    NatterHostProtocol --> NatterProtocol
+    NatterHostProtocolTests -.-> NatterHostProtocol
+    NatterHostProtocolTests -.-> NatterProtocol
+    NatterHostProtocolTests -.-> NatterTestSupport
     NatterPersistence --> NatterSupport
     NatterPersistence --> NatterProtocol
     NatterPersistence --> NatterTrace
@@ -194,6 +208,8 @@ graph LR
     class NatterComposition v6
     class NatterConversation v6
     class NatterCues v6
+    class NatterHost v6
+    class NatterHostProtocol v6
     class NatterPersistence v6
     class NatterProtocol v6
     class NatterServer v6
@@ -212,6 +228,7 @@ graph LR
     style NatterCompositionTests stroke-dasharray: 5 5
     style NatterConversationTests stroke-dasharray: 5 5
     style NatterCuesTests stroke-dasharray: 5 5
+    style NatterHostProtocolTests stroke-dasharray: 5 5
     style NatterPersistenceTests stroke-dasharray: 5 5
     style NatterProtocolTests stroke-dasharray: 5 5
     style NatterReplayTests stroke-dasharray: 5 5

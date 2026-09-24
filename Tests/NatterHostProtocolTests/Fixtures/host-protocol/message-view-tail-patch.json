@@ -1,0 +1,32 @@
+{
+  "view" : {
+    "_0" : {
+      "approvals" : [
+
+      ],
+      "bargeIn" : "full",
+      "emittedAt" : 1000000.25,
+      "engineGen" : 1,
+      "micMode" : "ptt",
+      "micOpen" : true,
+      "partialText" : "",
+      "seq" : 9,
+      "status" : {
+        "speaking" : {
+
+        }
+      },
+      "transcript" : {
+        "from" : 2,
+        "rows" : [
+          {
+            "id" : "CCCCCCCC-5555-4666-8777-888888888888",
+            "isComplete" : false,
+            "role" : "assistant",
+            "text" : "Three files."
+          }
+        ]
+      }
+    }
+  }
+}

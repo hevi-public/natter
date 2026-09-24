@@ -1,0 +1,50 @@
+{
+  "view" : {
+    "_0" : {
+      "activeModel" : "claude-sonnet-5",
+      "approvals" : [
+        {
+          "requestID" : "req-1",
+          "summary" : "ls -la /tmp",
+          "title" : "Bash"
+        }
+      ],
+      "bargeIn" : "full",
+      "claudeSessionID" : "5f2c1e7a-session",
+      "emittedAt" : 1000000.25,
+      "engineGen" : 1,
+      "micMode" : "ptt",
+      "micOpen" : true,
+      "partialText" : "and also the logs",
+      "seq" : 7,
+      "status" : {
+        "listening" : {
+
+        }
+      },
+      "transcript" : {
+        "from" : 0,
+        "rows" : [
+          {
+            "id" : "0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D",
+            "isComplete" : true,
+            "role" : "user",
+            "text" : "what's in /tmp?"
+          },
+          {
+            "id" : "BBBBBBBB-1111-4222-8333-444444444444",
+            "isComplete" : true,
+            "role" : "notice",
+            "text" : "[Bash…]"
+          },
+          {
+            "id" : "CCCCCCCC-5555-4666-8777-888888888888",
+            "isComplete" : false,
+            "role" : "assistant",
+            "text" : "Three files."
+          }
+        ]
+      }
+    }
+  }
+}
