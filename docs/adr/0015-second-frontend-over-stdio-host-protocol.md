@@ -48,3 +48,8 @@ The rules that make it safe:
 - `scripts/verify-host.sh` drives the host headless with a real `claude`: a typed turn, and an ask left unanswered when the command pipe closes.
 - What natter#36 changes later stays inside `NatterHost`. When `VoiceSession` becomes a network client, the host is rewired and the frontend does not notice.
 - Found while building this, not changed by it: `VoiceSession.stopInternal()` closes the flight recorder before `denyPendingApprovals`, so a teardown refusal (`perm deny-all (engine stop)`) never appears in any trace (verified 2026-09-24 against a real run).
+- *As implemented 2026-09-24 (the follow-up PR after ADR 0016):* `NatterHost` hosts `AppModel`, not a bare `VoiceSession`, and the protocol is version 2 (`sidebar`, `newConversation`/`select`, `ViewFrame.conversationID`).
+  - Rule 4's shutdown is now the app's own quit sequence: flush, race `shutdownForTermination` against 3 s, flush.
+  - A data-directory `flock` stops a second host from overwriting the first's store.
+  - `--resume` is gone, because each conversation carries its session id.
+  - Device flags are applied to the host's preferences, as the settings sheet does (ADR 0011).

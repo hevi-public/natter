@@ -1,6 +1,6 @@
 # gpui/: a Rust + GPUI frontend for natter
 
-> Verified against source: 2026-09-24, branch `claude/gpui-frontend` (ADR 0015), by Claude
+> Verified against source: 2026-09-24, branch `claude/gpui-sidebar` (ADR 0015, ADR 0016), by Claude
 
 A second window onto natter, written in Rust with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui),
 Zed's UI framework, through [gpui-kit](https://github.com/longbridge/gpui-kit)'s component library. The Swift engine is
@@ -18,7 +18,7 @@ natter-gpui (this) ──HostCommand──▶ NatterHost (Swift) ──▶ Voice
 swift build --build-system native --product NatterHost   # from the repo root, once per engine change
 cd gpui
 cargo run -p natter-gpui                                 # open mic, Kokoro voice
-cargo run -p natter-gpui -- --mic ptt --engine apple     # any NatterHost flag passes through
+cargo run -p natter-gpui -- --mic ptt --engine apple     # device flags persist in this window's preferences
 cargo run -p natter-gpui -- --headless                   # no microphone or speakers: typed only
 ```
 
@@ -33,6 +33,9 @@ cargo run -p natter-gpui -- --headless                   # no microphone or spea
 
 In the window:
 
+- **The sidebar** lists this window's conversations, newest first. **New Chat** starts one; clicking one switches to
+  it. Its engine is rebuilt, and the detail pane says "Opening…" until the first frame of the new one arrives.
+  Switching never starts the engine, the same as in the SwiftUI app.
 - **Start** begins a session.
 - **Space** talks: it holds the mic open in `ptt` mode, toggles it in `toggle` mode, and sends now in `open` mode. Space
   goes to the message field while it has focus; click the conversation to talk again.
@@ -63,20 +66,25 @@ cargo run -p natter-gpui --example e2e -- <dir>          # real NatterHost + rea
 - **`natter-gpui/tests/ui.rs`** renders the view in a headless window, dispatches real clicks and keys, and checks the
   commands sent:
   - the card answers the ask it shows (security checklist Q11);
+  - New Chat, selecting a conversation, and "Opening…" while a swap is in flight;
   - no key answers an approval;
   - Space push-to-talk;
   - Space while typing;
   - resync on a patch with no base.
 - **`examples/e2e.rs`** is the GPUI twin of `scripts/verify-host.sh`. It needs `claude` signed in. It covers a typed
-  turn, an approval denied by clicking Deny (the command must not run), and shutdown (the host must be gone).
+  turn, an approval denied by clicking Deny (the command must not run), New Chat and switching back (the first
+  transcript must return), and shutdown (the host must be gone).
 
 No CI job yet: building gpui needs Xcode's Metal compiler and takes several minutes cold. On a Mac with Command Line
 Tools only, gpui's `runtime_shaders` feature is the way around the Metal compiler (not tried yet).
 
 ## What is not here (yet)
 
-- **Conversation list, settings sheet, quick-config bar, title editing, permission-rule list:** these wait for
-  `NatterHost` to host `AppModel` (ADR 0015's later steps).
+- **Settings sheet, quick-config bar, rename/delete, title regeneration, permission-rule list.** The host already runs
+  `AppModel`, which has all of them. What is missing is the commands and views, which is the next step.
+  - Device flags on the command line (`--mic`, `--engine`, …) stand in for the settings sheet: the host applies them
+    to its preferences at startup.
+  - Conversation flags (`--model`, `--capability`, `--workspace`) set the base for new chats only.
 - **AirPods stem control.**
 - **The SwiftUI app's rescue path (`EventLoopWaker`):** not ported. Each frame's apply lag (engine emit → this window)
   is measured instead and logged to stderr above 250 ms, with a summary when the engine goes away. Whether GPUI
