@@ -49,8 +49,10 @@ depend on, and what tests cover it.
 | `NatterClient` | The client-side fold, view model, and the recognizer interception chain |
 | `NatterComposition` | The one place a server object and a client object coexist (`VoiceSession`) |
 | `NatterTestSupport` | Fakes and replay machinery shared by test targets only |
+| `NatterHostProtocol` | The device-local protocol a frontend in another process speaks to `NatterHost` (ADR 0015) |
 | `NatterApp` | The SwiftUI app |
 | `natter` | The CLI executable |
+| `NatterHost` | The engine, headless, driven over pipes by a second frontend (ADR 0015) |
 
 ## Running the probes
 
@@ -65,6 +67,7 @@ scripts/verify-session.sh 25            # a session stays clean: no stalls, no l
 scripts/verify-permission.sh y          # the tool-approval ask/answer round trip
 scripts/verify-thinking.sh              # the "still working" cue ladder and its silence contract
 scripts/verify-narration.sh             # the deterministic approval phrasing, no subprocess at all
+scripts/verify-host.sh                  # NatterHost over its pipes: a typed turn, and an ask refused when the frontend goes away
 scripts/verify-layout-loop.sh --quick   # issue #31's layout-loop regression harness (opens real windows)
 ```
 

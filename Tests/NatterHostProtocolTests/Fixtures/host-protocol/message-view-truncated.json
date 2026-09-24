@@ -1,0 +1,27 @@
+{
+  "view" : {
+    "_0" : {
+      "approvals" : [
+
+      ],
+      "bargeIn" : "full",
+      "emittedAt" : 1000000.25,
+      "engineGen" : 1,
+      "micMode" : "ptt",
+      "micOpen" : true,
+      "partialText" : "",
+      "seq" : 10,
+      "status" : {
+        "idle" : {
+
+        }
+      },
+      "transcript" : {
+        "from" : 1,
+        "rows" : [
+
+        ]
+      }
+    }
+  }
+}

@@ -202,6 +202,33 @@ let package = Package(
                 ])
             ]
         ),
+        // A second frontend's engine process (ADR 0015): one `VoiceSession`,
+        // headless, driven over a pair of pipes by the Rust/GPUI app under
+        // `gpui/` and by `scripts/verify-host.sh`. Its protocol is
+        // `NatterHostProtocol`. An executable, and not a `natter host`
+        // subcommand, because `natter` is still Swift 5 and this is new code
+        // (CONVENTIONS §4); it composes exactly what `natter chat` composes. The
+        // Info.plist is embedded for the same reason as the CLI's — a microphone
+        // prompt for a binary run outside a bundle.
+        .executableTarget(
+            name: "NatterHost",
+            dependencies: [
+                "NatterComposition", "NatterHostProtocol", "NatterProtocol", "NatterClient",
+                "NatterApprovals", "NatterSpeech", "NatterSupport",
+            ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .treatAllWarnings(as: .error),
+            ],
+            linkerSettings: [
+                .unsafeFlags([
+                    "-Xlinker", "-sectcreate",
+                    "-Xlinker", "__TEXT",
+                    "-Xlinker", "__info_plist",
+                    "-Xlinker", "Resources/Info.plist",
+                ])
+            ]
+        ),
 
         // ------------------------------------------------------------------
         // Target module structure (docs/design/2026-09-12-rearchitecture-plan.md
@@ -251,6 +278,10 @@ let package = Package(
         // (ScriptedHarness, ScriptedSpeechSource) can conform to the protocols
         // they stand in for; NatterCues since PR 1.2 for RecordingCuePlayer.
         natterTarget("NatterTestSupport", dependencies: shared + ["NatterAgent", "NatterSpeech", "NatterCues"]),
+        // app layer, device-local: the host protocol between `NatterHost` and a
+        // frontend in another process (ADR 0015). NatterProtocol only, for the
+        // value types its payloads reuse — never the wire itself.
+        natterTarget("NatterHostProtocol", dependencies: ["NatterProtocol"]),
 
         // Characterization tests (plan Phase 0.1): pin today's pure functions
         // in SpeechChatCore and what is now NatterApp before anything moves. The
@@ -480,6 +511,19 @@ let package = Package(
             // .build would be the wrong file. Excluded so SwiftPM stops warning
             // about files it cannot classify.
             exclude: ["Goldens"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterHostProtocol (ADR 0015): one JSON fixture per message and command
+        // case, which `gpui/natter-host-proto`'s cargo tests decode too, and the
+        // transcript patch rules. The fixtures are read through `#filePath` like
+        // the replay goldens, so `NATTER_UPDATE_GOLDENS=1` writes the files in the
+        // source tree; excluded so SwiftPM does not try to classify them.
+        .testTarget(
+            name: "NatterHostProtocolTests",
+            dependencies: ["NatterHostProtocol", "NatterProtocol", "NatterTestSupport"],
+            exclude: ["Fixtures"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

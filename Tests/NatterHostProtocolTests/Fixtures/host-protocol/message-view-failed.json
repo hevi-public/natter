@@ -1,0 +1,24 @@
+{
+  "view" : {
+    "_0" : {
+      "approvals" : [
+
+      ],
+      "bargeIn" : "full",
+      "emittedAt" : 1000000.25,
+      "engineGen" : 1,
+      "micMode" : "ptt",
+      "micOpen" : true,
+      "partialText" : "",
+      "seq" : 11,
+      "status" : {
+        "failed" : {
+          "_0" : {
+            "kind" : "harness_died",
+            "message" : "claude exited with status 1"
+          }
+        }
+      }
+    }
+  }
+}

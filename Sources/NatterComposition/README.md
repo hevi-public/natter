@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-24, commit c4c722b, by Claude (natter#165)
+> Verified against source: 2026-09-24, commit 924c27d + branch `claude/gpui-host-protocol`, by Claude (ADR 0015)
 
 ## Purpose
 
@@ -55,7 +55,10 @@ standing rule (`AlwaysAllowPersistsTests`), the spoken-answer authority rule
 (`HeadlessEngineTypedTurnTests`, including since natter#103 "a reply split by
 a tool call is two bubbles with the tool line between, and the wire agrees
 with the server"), a stopped and restarted engine resuming the agent session
-its first start began (`VoiceSessionRestartResumeTests`, natter#165), and
+its first start began (`VoiceSessionRestartResumeTests`, natter#165), `stop()`
+with an ask still parked refusing it to the harness and recording no decision
+(`StopRefusesParkedAskTests`, ADR 0015 — the property `NatterHost` relies on
+when its frontend goes away), and
 `AppModel`'s half of the same
 (`AppModelApprovalRecordingTests`); also `InProcessCompositionTests`,
 `ConfigSplitTests`, `ModelCatalogTests`. `Tests/NatterReplayTests` drives
