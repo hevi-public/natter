@@ -11,15 +11,17 @@
 #          applying the frames' transcript patches, then `shutdown`.
 #   eof    start, a message that needs a tool approval, then the command pipe
 #          is closed WITHOUT an answer — what a crashed or quit frontend does.
-#          The host must stop the engine (which refuses every parked ask,
-#          checklist Q5), give no decision, run nothing, and exit.
+#          The host must stop the engine, which refuses every parked ask
+#          (checklist Q5) and records the refusal as
+#          `perm deny-all (engine stop) n=1`; give no decision; run nothing;
+#          and exit.
 #
-#          The refusal itself is NOT checkable here: `VoiceSession.stopInternal()`
-#          closes the recorder before `denyPendingApprovals`, so its
-#          `perm deny-all (engine stop)` line never reaches a trace (verified
-#          2026-09-24). It is pinned instead by
-#          NatterCompositionTests/StopRefusesParkedAskTests; this probe shows the
-#          host reaches that `stop()` on EOF.
+#          The refusal line was missing from every trace until 2026-09-24,
+#          because `VoiceSession.stopInternal()` closed the recorder before it
+#          called `denyPendingApprovals` (natter#181). So the first version of
+#          this probe could not check it. The recorder now closes at the end of
+#          the teardown. The engine half is also pinned by
+#          NatterCompositionTests/StopRefusesParkedAskTests.
 #
 # scripts/host_driver.py drives the host through anonymous pipes; the verdict
 # is read from the typed JSONL trace and the host's own `exited` message.
@@ -81,6 +83,7 @@ if [ "$WHICH" = eof ] || [ "$WHICH" = all ]; then
   check "ask parked"               'perm ASK'                          1
   check "no decision given"        'perm decide'                       0 0
   check "engine stop"              'engine.stop'                       1
+  check "refused at teardown"      'perm deny-all (engine stop) n='    1
   frames_say "exited(inputClosed)" '[.[] | select(.exited._0.reason == "inputClosed")] | length'
   if [ -e "$WORK/permission-probe.tmp" ]; then echo "  tool did not run           RAN"; V=1
   else echo "  tool did not run           ok"; fi
