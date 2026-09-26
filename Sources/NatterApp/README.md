@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43; rebased 2026-09-26 onto natter#178's EventLoopWaker correction)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`)
 
 ## Purpose
 
@@ -78,8 +78,17 @@ the coordinator's deadline (`Logger` subsystem `local.natter.app`, category
 to depend on an executable, `modules.json`'s `testExtra`),
 `AppModelStopPhaseTests` (natter#43: `stop()` publishes `.stopping` before
 it returns, and the confirmed stop clears it),
-`AppPreferencesAudioTests`, `LegacyRecordMeaningTests` (both in
-`AppSnapshotTests.swift`, which has no suite of that name).
+`AppModelStoreLocationTests` (a model reads from and writes to only the
+stores it was given), `AppPreferencesAudioTests`, `LegacyRecordMeaningTests`
+(both in `AppSnapshotTests.swift`, which has no suite of that name).
+
+`AppModel.init` takes all three of its stores (`permissions`, `store`,
+`preferencesStore`) as optional parameters; the app passes none and gets the
+Application Support files. Every test that builds an `AppModel` does so
+through `TempAppSupport.makeModel`/`withModel`, which puts all three in a temp
+folder. One left unset would read the developer's real file, and for the chat
+list write it back one debounce later (verified in `AppModel.swift` and by the
+tests above, 2026-09-24).
 
 ## Open hazards
 

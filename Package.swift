@@ -506,13 +506,15 @@ let package = Package(
         // the one test target allowed to depend on an executable (modules.json
         // testExtra). `resources:` dropped in PR 5.1: narration-cases.json was the
         // only fixture this target had, and it moved to NatterApprovalsTests with
-        // NarrationTests.swift.
+        // NarrationTests.swift. NatterPersistence since 2026-09-24, for the
+        // `ChatStore` a test hands `AppModel` so it never opens the real chat list.
         .testTarget(
             name: "NatterCompositionTests",
             dependencies: [
                 "NatterComposition", "NatterApp", "NatterTestSupport",
                 "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals",
                 "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport",
+                "NatterPersistence",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

@@ -44,6 +44,8 @@ final class AppModel: ObservableObject {
     /// and this property is still what seeds the first engine of a launch.
     @Published private(set) var config: ChatConfig
 
+    /// The conversation list on disk. Injectable like `permissions` and
+    /// `preferencesStore` (see `init`).
     private let store: ChatStore
     /// Standing "always allow" rules and the decision history behind the
     /// settings list. Global, per tool name — see PermissionRuleStore.
@@ -159,16 +161,26 @@ final class AppModel: ObservableObject {
         return conversations.first { $0.id == id }
     }
 
-    init(config: ChatConfig = ChatConfig(), permissions: PermissionRuleStore? = nil) {
+    /// Every store is injectable, and every real caller leaves all three unset
+    /// to get today's Application Support files. A test must set all three:
+    /// one left unset resolves the developer's real file, and for the chat list
+    /// that means loading their conversations and, one debounce after this init,
+    /// writing them back (`AppModelStoreLocationTests`).
+    init(
+        config: ChatConfig = ChatConfig(),
+        permissions: PermissionRuleStore? = nil,
+        store: ChatStore? = nil,
+        preferencesStore: PreferencesStore? = nil
+    ) {
         self.config = config
         // `permissions: PermissionRuleStore = PermissionRuleStore()` as the
         // parameter's own default cannot be written here: default-argument
         // expressions are evaluated outside this init's @MainActor isolation,
-        // and `PermissionRuleStore.init` is MainActor-isolated.
+        // and all three stores' initializers are MainActor-isolated.
         self.permissions = permissions ?? PermissionRuleStore()
-        let store = ChatStore.atDefaultLocation()
+        let store = store ?? ChatStore.atDefaultLocation()
         self.store = store
-        let preferencesStore = PreferencesStore()
+        let preferencesStore = preferencesStore ?? PreferencesStore()
         self.preferencesStore = preferencesStore
 
         var loaded = store.load()
