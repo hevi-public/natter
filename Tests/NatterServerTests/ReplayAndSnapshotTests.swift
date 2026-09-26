@@ -80,7 +80,7 @@ struct SubscriptionTests {
         _ = fixture.server.handle(
             .harness(.delta("half past four."), speech: fixture.quiet), now: now)
         _ = fixture.server.handle(
-            .harness(.toolUse(name: "Bash"), speech: fixture.quiet), now: now)
+            .harness(.toolUse(name: "Bash", rawArgument: "ls Sources", rawArgumentIsStructured: false), speech: fixture.quiet), now: now)
         _ = fixture.server.handle(.harness(.blockDone, speech: fixture.quiet), now: now)
         _ = fixture.server.handle(
             .harness(.turnDone(isError: false, message: nil), speech: fixture.quiet), now: now)
@@ -134,7 +134,7 @@ struct SubscriptionTests {
             harness(.ready(session: "s-1", model: "m-1")),
             harness(.delta("Let me read the notes file.")),
             harness(.blockDone),
-            harness(.toolUse(name: "Read")),
+            harness(.toolUse(name: "Read", rawArgument: "/Users/hevi/notes.md", rawArgumentIsStructured: false)),
             harness(.blockDone),
             harness(.delta("It says the kettle gets descaled every Tuesday.")),
             harness(.blockDone),
@@ -154,7 +154,7 @@ struct SubscriptionTests {
             harness(.ready(session: "s-1", model: "m-1")),
             harness(.delta("Let me read the notes file.")),
             harness(.blockDone),
-            harness(.toolUse(name: "Read")),
+            harness(.toolUse(name: "Read", rawArgument: "/Users/hevi/notes.md", rawArgumentIsStructured: false)),
             harness(.delta("It says")),
             { fixture in
                 _ = fixture.server.handle(
@@ -235,7 +235,7 @@ struct SubscriptionTests {
         #expect(replayed.state.transcript.map(\.role) == [.user, .assistant, .notice])
         #expect(replayed.state.transcript[1].text == "It is half past four.")
         #expect(replayed.state.transcript[1].isComplete)
-        #expect(replayed.state.transcript[2].text == "[Bash…]")
+        #expect(replayed.state.transcript[2].text == "[run ls Sources…]")
         #expect(replayed.state.stateCore?.phase == .idle)
         #expect(replayed.state.stateCore?.harness?.resolvedModel == "m-1")
     }
@@ -255,7 +255,7 @@ struct SubscriptionTests {
         let rows = replayed.state.transcript
         #expect(rows.map(\.role) == [.user, .assistant, .notice, .assistant])
         #expect(rows[1].text == "Let me read the notes file." && rows[1].isComplete)
-        #expect(rows[2].text == "[Read…]")
+        #expect(rows[2].text == "[read notes.md…]")
         #expect(rows[3].text == "It says the kettle gets descaled every Tuesday."
             && rows[3].isComplete)
     }
@@ -291,19 +291,19 @@ struct SubscriptionTests {
             ("split reply", [], Self.splitReply(exchangeID: exchangeID), [
                 user,
                 Row(role: .assistant, text: "Let me read the notes file.", isComplete: true),
-                Row(role: .notice, text: "[Read…]", isComplete: true),
+                Row(role: .notice, text: "[read notes.md…]", isComplete: true),
                 Row(role: .assistant, text: "It says the kettle gets descaled every Tuesday.",
                     isComplete: true),
             ]),
             ("tool-first", [], opening + [
-                Self.harness(.toolUse(name: "Read")),
+                Self.harness(.toolUse(name: "Read", rawArgument: "/Users/hevi/notes.md", rawArgumentIsStructured: false)),
                 Self.harness(.blockDone),
                 Self.harness(.delta("It says Tuesday.")),
                 Self.harness(.blockDone),
                 Self.harness(.turnDone(isError: false, message: nil)),
             ], [
                 user,
-                Row(role: .notice, text: "[Read…]", isComplete: true),
+                Row(role: .notice, text: "[read notes.md…]", isComplete: true),
                 Row(role: .assistant, text: "It says Tuesday.", isComplete: true),
             ]),
             // The host half: `.openTurn` → `markReplyStarted`, `.notice` →
@@ -311,32 +311,32 @@ struct SubscriptionTests {
             ("auto-allow", ["Bash"], opening + [
                 Self.harness(.delta("Let me list it.")),
                 Self.harness(.blockDone),
-                Self.harness(.toolUse(name: "Bash")),
+                Self.harness(.toolUse(name: "Bash", rawArgument: "ls Sources", rawArgumentIsStructured: false)),
                 Self.harness(.permissionAsk(PermissionAsk(
                     requestID: "req-1", toolName: "Bash", displayName: "Bash",
-                    inputSummary: "ls", rawArgument: "ls", askedAt: ServerFixture.t0))),
+                    inputSummary: "ls Sources", rawArgument: "ls Sources", askedAt: ServerFixture.t0))),
                 Self.harness(.delta("Two files.")),
                 Self.harness(.turnDone(isError: false, message: nil)),
             ], [
                 user,
                 Row(role: .assistant, text: "Let me list it.", isComplete: true),
-                Row(role: .notice, text: "[Bash…]", isComplete: true),
+                Row(role: .notice, text: "[run ls Sources…]", isComplete: true),
                 Row(role: .notice, text: "[Bash — allowed automatically]", isComplete: true),
                 Row(role: .assistant, text: "Two files.", isComplete: true),
             ]),
             ("barge-in after a seal", [], opening + [
                 Self.harness(.delta("Let me look.")),
                 Self.harness(.blockDone),
-                Self.harness(.toolUse(name: "Read")),
+                Self.harness(.toolUse(name: "Read", rawArgument: "/Users/hevi/notes.md", rawArgumentIsStructured: false)),
                 bargeIn,
             ], [
                 user,
                 Row(role: .assistant, text: "Let me look.", isComplete: true),
-                Row(role: .notice, text: "[Read…]", isComplete: true),
+                Row(role: .notice, text: "[read notes.md…]", isComplete: true),
                 Row(role: .notice, text: "[interrupted]", isComplete: true),
             ]),
             ("continuation after a seal", [], Self.continuationAfterASeal(exchangeID: exchangeID), [
-                Row(role: .notice, text: "[Read…]", isComplete: true),
+                Row(role: .notice, text: "[read notes.md…]", isComplete: true),
             ]),
             ("error mid-block", [], opening + [
                 Self.harness(.delta("Let me")),
@@ -353,6 +353,22 @@ struct SubscriptionTests {
             ], [
                 user,
                 Row(role: .assistant, text: "Let me look.", isComplete: true),
+            ]),
+            // natter#167: the line is the approval describer's, computed by the
+            // reducer and carried on `toolActivity` — the fold never derives it,
+            // so the two copies agree on an MCP operand as much as on a path.
+            ("an MCP call's described line", [], opening + [
+                Self.harness(.toolUse(
+                    name: "mcp__github__issue_write",
+                    rawArgument: #"{"issue_number":126,"labels":["bug"],"method":"update","owner":"hevi-public","repo":"natter"}"#,
+                    rawArgumentIsStructured: true)),
+                Self.harness(.blockDone),
+                Self.harness(.turnDone(isError: false, message: nil)),
+            ], [
+                user,
+                Row(role: .notice,
+                    text: "[use GitHub to issue write: update issue 126, owner hevi-public, repo natter, with labels…]",
+                    isComplete: true),
             ]),
         ]
 

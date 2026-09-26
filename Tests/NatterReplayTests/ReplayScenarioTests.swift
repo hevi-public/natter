@@ -341,8 +341,8 @@ struct ReplayScenarioTests {
             inputs: [
                 .userText(t: 1.0, text: "rewrite the gate"),
                 .harness(1.1, .ready(session: "replay-session", model: nil)),
-                .harness(20.0, .toolUse(name: "Bash")),
-                .harness(40.0, .toolUse(name: "Bash")),
+                .harness(20.0, .toolUse(name: "Bash", rawArgument: "ls Sources", rawArgumentIsStructured: false)),
+                .harness(40.0, .toolUse(name: "Bash", rawArgument: "ls Sources", rawArgumentIsStructured: false)),
                 .harness(70.0, .turnDone(isError: false, message: nil)),
             ])
         let replayer = try await replay(script)

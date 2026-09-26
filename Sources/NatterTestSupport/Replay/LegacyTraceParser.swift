@@ -223,7 +223,11 @@ public enum LegacyTraceParser {
             return .harness(stamp, .blockDone)
         }
         if body.hasPrefix("clde tool ") {
-            return .harness(stamp, .toolUse(name: String(body.dropFirst("clde tool ".count))))
+            // The legacy line names the tool and nothing else, so a replayed call has
+            // no argument and its line reads "use <tool>" (natter#167).
+            return .harness(stamp, .toolUse(
+                name: String(body.dropFirst("clde tool ".count)),
+                rawArgument: "", rawArgumentIsStructured: false))
         }
         if body.hasPrefix("clde turnDone ") {
             let isError = body.contains("err=true")

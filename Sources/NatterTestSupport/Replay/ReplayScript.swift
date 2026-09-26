@@ -104,7 +104,7 @@ public enum ReplayHarnessEvent: Sendable, Codable, Equatable {
     case ready(session: String, model: String?)
     case delta(text: String)
     case blockDone
-    case toolUse(name: String)
+    case toolUse(name: String, rawArgument: String, rawArgumentIsStructured: Bool)
     case permissionAsk(ReplayPermissionAsk)
     case permissionCancelled(requestID: String)
     case turnDone(isError: Bool, message: String?)
@@ -115,7 +115,8 @@ public enum ReplayHarnessEvent: Sendable, Codable, Equatable {
         case .ready(let session, let model): self = .ready(session: session, model: model)
         case .delta(let text): self = .delta(text: text)
         case .blockDone: self = .blockDone
-        case .toolUse(let name): self = .toolUse(name: name)
+        case .toolUse(let name, let raw, let structured):
+            self = .toolUse(name: name, rawArgument: raw, rawArgumentIsStructured: structured)
         case .permissionAsk(let ask): self = .permissionAsk(ReplayPermissionAsk(ask))
         case .permissionCancelled(let requestID): self = .permissionCancelled(requestID: requestID)
         case .turnDone(let isError, let message): self = .turnDone(isError: isError, message: message)
@@ -128,7 +129,8 @@ public enum ReplayHarnessEvent: Sendable, Codable, Equatable {
         case .ready(let session, let model): return .ready(session: session, model: model)
         case .delta(let text): return .delta(text)
         case .blockDone: return .blockDone
-        case .toolUse(let name): return .toolUse(name: name)
+        case .toolUse(let name, let raw, let structured):
+            return .toolUse(name: name, rawArgument: raw, rawArgumentIsStructured: structured)
         case .permissionAsk(let ask): return .permissionAsk(ask.ask)
         case .permissionCancelled(let requestID): return .permissionCancelled(requestID: requestID)
         case .turnDone(let isError, let message): return .turnDone(isError: isError, message: message)

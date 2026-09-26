@@ -1,6 +1,6 @@
 # NatterConversation
 
-> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167)
 
 ## Purpose
 
@@ -24,6 +24,14 @@ assistant row is always the transcript's last row. `replyStarted` (formerly
 `turnsAppended`) is the once-per-exchange `sent → streaming` flag and no
 longer implies a row; `replyTurnIDs` lets a continuation withdraw every reply
 row of the exchange.
+
+*As implemented 2026-09-24 (natter#167):* the `.toolUse` case carries the
+call's argument and writes its row as the approval describer says it —
+`PermissionAsk.writtenDescription(toolName:rawArgument:rawArgumentIsStructured:)`
+from `NatterApprovals`, an edge this module already had — so `[issue_write…]`
+reads `[use GitHub to issue write: update issue 126, …]`. The text is computed
+here once and emitted on `ToolActivity.summary`; the row is
+`ToolActivity.transcriptText(summary:)`, the spelling the client fold uses too.
 
 ## Public surface
 

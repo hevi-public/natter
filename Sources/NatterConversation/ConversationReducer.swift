@@ -251,7 +251,7 @@ public enum ConversationReducer {
             state.markAssistantTurnComplete()
             return effects + [.replyFlush]
 
-        case .toolUse(let name):
+        case .toolUse(let name, let rawArgument, let rawArgumentIsStructured):
             guard state.inTurn else { return [] }
             var effects = markReplyStarted(&state, now: now)
             // The transcript notice is the pre-wire rendering of `toolActivity`;
@@ -259,11 +259,18 @@ public enum ConversationReducer {
             // composes, which is why there is no `.notice` emitted beside it.
             // `appendNotice` seals the open row first, so the line lands between
             // the two halves of a split reply.
-            state.appendNotice("[\(name)…]")
+            //
+            // The line is the approval describer's, computed here once and
+            // carried on the wire, since the client fold cannot import
+            // NatterApprovals (natter#167).
+            let summary = PermissionAsk.writtenDescription(
+                toolName: name, rawArgument: rawArgument,
+                rawArgumentIsStructured: rawArgumentIsStructured)
+            state.appendNotice(ToolActivity.transcriptText(summary: summary))
             if let exchangeID = state.currentExchangeID {
                 effects.append(.emit(.toolActivity(ToolActivity(
                     exchangeID: exchangeID, toolName: name, friendlyName: name,
-                    phase: .started))))
+                    summary: summary, phase: .started))))
             }
             return effects
 

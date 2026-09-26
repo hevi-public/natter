@@ -32,6 +32,7 @@ PR #112 fixed this in `ChatEngine` by sealing the open row when a content block 
 - **The host appending an empty row for an approval notice** (`SessionServer.openTurns` before this change). That made the host a second producer of assistant rows and was the empty bubble above an auto-allow line. It became `markReplyStarted`: flip the flag, say `.streaming` if it flipped, append nothing.
 - **A "reply finished" gate on titling.** Declined by the owner on 2026-09-01 in favour of accepting the early title (the reply's opening sentence plus the user's message). The join in `titlingSlice` is what remains for the paths that run later (manual Regenerate Name).
 - **Out of scope, not rejected:** natter#59 (how tool calls are displayed in general — a divider between adjacent bubbles, neighbour-aware rendering, anything spoken) and #136's deterministic describer for the tool line (asked for in #103's 2026-09-18 comment). Both are separate changes; the tool line stays `[name…]`.
+  - *Update 2026-09-24 (natter#167):* the describer half has landed. The line is `[<the approval announcement's words>…]`, computed by the reducer and carried on `toolActivity`. The harness now reports the call from the CLI's per-block `assistant` line rather than `content_block_start`. On CLI 2.1.267 that line still arrives after the text block's stop and before the tool block's, so every row rule above is unchanged.
 
 ## Consequences
 

@@ -3,9 +3,9 @@ id: INV-S46-anchor-unconditional
 title: The deterministic anchor (what will execute) is spoken ahead of any narrator phrase, unconditionally
 status: enforced
 incident: natter#46 — a steered narrator phrase disarmed the risk clause for a destructive command by sounding like it already covered it
-enforced_in: NatterApprovals/ApprovalPhrasing.swift#spokenAnnouncement(object:)
+enforced_in: NatterApprovals/ApprovalPhrasing.swift#description(object:)
 verified_by: NatterApprovalsTests/NarrationTests/phraseCannotDisarmClause
-last_verified: 2026-09-19 by test run (local), natter#154 (marker change)
+last_verified: 2026-09-24 by test run (local), natter#167 (composer extracted)
 ---
 ## Why
 
@@ -87,3 +87,18 @@ a field is how the operand stays honest about what it did not say:
 - **An agent-chosen field name is spoken aloud.** Bounded to a few tokens and
   unable to suppress anything, but it is still the gated agent putting words
   into a sentence the human answers.
+
+## One composer, two renderings (natter#167, 2026-09-24)
+
+`enforced_in` moved from `spokenAnnouncement(object:)` to
+`description(object:)`, with no change to what is composed. The body the
+announcement always built (lead-in, anchor ahead of any phrase, object,
+partial marker, clauses) is now the function `description(object:)`, and
+`spokenAnnouncement(object:)` only wraps it in "The agent wants to … Allow
+it?". The transcript's tool line is `writtenDescription`, which is
+`description(object: nil)`, so the line on screen and the template spoken for
+an approval cannot drift apart. It is never a narrator phrase, because nothing
+the model writes may shape it. All 26 narration fixture rows spoke
+byte-identically before and after the move (`natter narrate`, 2026-09-24), and
+`ToolLineDescriptionTests.writtenIsTheSpokenTemplate` (`.security`) pins the
+agreement for every row.

@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit 924c27d, by Claude (`Ack.Result.duplicate` removed)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal)
 
 ## Purpose
 
@@ -49,6 +49,14 @@ sealed by `replyBlockDone`/`toolActivity`/`notice`/`turnState(.done)`/
 open row and the exchange in flight from a snapshot's rows. No message, field
 or fixture changed; `replyBlockDone` gained that meaning and is emitted only
 inside the reducer's speech-epoch guard.
+
+*As implemented 2026-09-24 (natter#167):* `ToolActivity` gained `summary`, the
+approval describer's words for the call, computed by the server's reducer. This
+module cannot see the describer (it lives in `NatterApprovals`), so the fold
+copies the text and never derives it. `ToolActivity.transcriptText` is the one
+spelling of the row (`[<summary>…]`) for both sides. The field is a wire
+change: `ConversationMessagesCodableTests` pins the new JSON and
+`wire-transitions.golden` gained the one line.
 
 ## Public surface
 

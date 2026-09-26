@@ -51,7 +51,7 @@ struct ConversationBlockSealTests {
         var state = T.state(after: T.sent)
         T.reduce(&state, .harness(.delta("Let me look."), speech: T.live))
         T.reduce(&state, .harness(.blockDone, speech: T.live))
-        T.reduce(&state, .harness(.toolUse(name: "Read"), speech: T.live))
+        T.reduce(&state, .harness(.toolUse(name: "Read", rawArgument: "/Users/hevi/notes.md", rawArgumentIsStructured: false), speech: T.live))
         let revisionBefore = state.transcript.revision
         // The tool block's own stop: nothing is open, so nothing changes.
         T.reduce(&state, .harness(.blockDone, speech: T.live))
@@ -60,15 +60,15 @@ struct ConversationBlockSealTests {
         let turns = state.transcript.turns
         #expect(turns.map(\.role) == [.user, .assistant, .notice, .assistant])
         #expect(turns[1].isComplete)
-        #expect(turns[2].text == "[Read…]")
+        #expect(turns[2].text == "[read notes.md…]")
         #expect(turns[3].isComplete == false)
     }
 
     @Test("a text-less tool call opens no assistant row and announces streaming exactly once")
     func textLessToolCallOpensNoRow() {
         var state = T.state(after: T.sent)
-        let first = T.reduce(&state, .harness(.toolUse(name: "Bash"), speech: T.live))
-        let second = T.reduce(&state, .harness(.toolUse(name: "Bash"), speech: T.live))
+        let first = T.reduce(&state, .harness(.toolUse(name: "Bash", rawArgument: "ls Sources", rawArgumentIsStructured: false), speech: T.live))
+        let second = T.reduce(&state, .harness(.toolUse(name: "Bash", rawArgument: "ls Sources", rawArgumentIsStructured: false), speech: T.live))
         #expect(state.transcript.turns.map(\.role) == [.user, .notice, .notice])
         #expect(streamingEmits(first) + streamingEmits(second) == 1)
         #expect(streamingEmits(second) == 0)
@@ -124,11 +124,11 @@ struct ConversationBlockSealTests {
         var state = T.state(after: T.sent)
         T.reduce(&state, .harness(.delta("Let me look."), speech: T.live))
         T.reduce(&state, .harness(.blockDone, speech: T.live))
-        T.reduce(&state, .harness(.toolUse(name: "Read"), speech: T.live))
+        T.reduce(&state, .harness(.toolUse(name: "Read", rawArgument: "/Users/hevi/notes.md", rawArgumentIsStructured: false), speech: T.live))
         T.reduce(&state, .harness(.delta("Found it."), speech: T.live))
         let effects = T.reduce(&state, .continuation(cause: "speech", restoringSegments: 1))
         #expect(state.transcript.turns.map(\.role) == [.notice])
-        #expect(state.transcript.turns.first?.text == "[Read…]")
+        #expect(state.transcript.turns.first?.text == "[read notes.md…]")
         #expect(state.replyTurnIDs.isEmpty)
         #expect(state.currentUserTurnID == nil)
         #expect(state.currentAssistantTurnID == nil)
@@ -186,7 +186,7 @@ struct ConversationBlockSealTests {
         state.appendNotice("[Bash — allowed automatically]"); check("host notice")
         T.reduce(&state, .harness(.delta("Running it."), speech: T.live)); check("delta")
         T.reduce(&state, .harness(.blockDone, speech: T.live)); check("blockDone")
-        T.reduce(&state, .harness(.toolUse(name: "Bash"), speech: T.live)); check("toolUse")
+        T.reduce(&state, .harness(.toolUse(name: "Bash", rawArgument: "ls Sources", rawArgumentIsStructured: false), speech: T.live)); check("toolUse")
         T.reduce(&state, .harness(.delta("Done."), speech: T.live)); check("delta")
         T.reduce(&state, .bargeIn(cause: "manual", speech: T.live)); check("bargeIn")
         #expect(state.transcript.turns.map(\.role)

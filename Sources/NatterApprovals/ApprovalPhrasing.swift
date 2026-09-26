@@ -32,11 +32,14 @@ import NatterProtocol
 // `ApprovalRequest`, not here. What matters now, and what the tests in
 // `Tests/NatterApprovalsTests` assert, is the single-producer rule:
 //
-//   `spokenAnnouncement(object:)` is the ONLY function that composes a spoken
-//   announcement. `spokenAnnouncement` (no argument) is a spelling of
-//   `spokenAnnouncement(object: nil)` and nothing else in the package builds
-//   an announcement string — so no second producer can compose a line that
-//   never reaches `riskSuffix`, which is how #46 would recur.
+//   `description(object:)` is the ONLY function that composes what a tool
+//   call is described as. `spokenAnnouncement(object:)` wraps it for the ear
+//   and `writtenDescription` is it with no phrase, for the transcript's tool
+//   line (natter#167, 2026-09-24); `spokenAnnouncement` (no argument) is a
+//   spelling of `spokenAnnouncement(object: nil)`, and nothing else in the
+//   package builds either string — so no second producer can compose a line
+//   that never reaches `riskSuffix`, which is how #46 would recur, and the
+//   line on screen cannot drift from the one that was spoken.
 //
 /// The phrasing/risk methods on `PermissionAsk` — the stored-property half
 /// (`requestID`, `toolName`, …, the memberwise init and `id`) is in
@@ -63,6 +66,40 @@ extension PermissionAsk {
     /// deterministic anchor is spoken ahead of it, and anything it dropped
     /// that changes the risk is put back by `riskSuffix`.
     public func spokenAnnouncement(object: String?) -> String {
+        "The agent wants to \(description(object: object)). Allow it?"
+    }
+
+    /// The transcript's tool line: the deterministic announcement's own words,
+    /// with no narrator phrase and no question — *"run git status"*, *"use
+    /// GitHub to issue write: update issue 136, owner hevi-public, repo
+    /// natter, with labels"*.
+    ///
+    /// The same composer as the ear's, not a second description of the call,
+    /// so what the transcript says a call did can be matched word for word
+    /// against what was approved (natter#167, from #103's 2026-09-18 comment).
+    /// No phrase, because the phrase is model-written and the line must be
+    /// shaped by nothing but the tool name and its argument (#46's rule).
+    public var writtenDescription: String { description(object: nil) }
+
+    /// The tool line for a call nobody has been asked about — the reducer's
+    /// `.toolUse`, which has the call's argument but no `PermissionAsk`. Built
+    /// over the same fields the ask's own `writtenDescription` reads; the two
+    /// it has no value for (`requestID`, `inputSummary`) are read by nothing
+    /// on this path. `displayName` is the tool name: it was the same string as
+    /// the CLI's `display_name` for Bash in the 2026-09-24 capture, and
+    /// `friendlyName` ignores it for an MCP tool anyway.
+    public static func writtenDescription(
+        toolName: String, rawArgument: String, rawArgumentIsStructured: Bool
+    ) -> String {
+        PermissionAsk(
+            requestID: "", toolName: toolName, displayName: toolName, inputSummary: "",
+            rawArgument: rawArgument, rawArgumentIsStructured: rawArgumentIsStructured
+        ).writtenDescription
+    }
+
+    /// What the call is described as, between "The agent wants to" and
+    /// "Allow it?". Both renderings above are this and nothing else.
+    func description(object: String?) -> String {
         let phrase = (object?.trimmingCharacters(in: .whitespacesAndNewlines))
             .flatMap { $0.isEmpty ? nil : $0 }
         let spoken = phrase ?? spokenObjectFallback
@@ -70,8 +107,9 @@ extension PermissionAsk {
         // "The agent wants to read." says less than the tool name did; there
         // is no risk clause to lose either, since there is no argument.
         guard !spoken.isEmpty else {
-            return "The agent wants to use \(friendlyName). Allow it?"
+            return "use \(friendlyName)"
         }
+        // INV-S46-anchor-unconditional: see docs/invariants/INV-S46-anchor-unconditional.md
         // A narrator phrase summarises text the gated agent wrote, so it can
         // be steered — see `spokenAnchor`. The anchor is spoken ahead of it
         // UNCONDITIONALLY: this used to skip the program when the phrase
@@ -93,7 +131,7 @@ extension PermissionAsk {
         // risk — "run echo hi, and more of the command, deleting files".
         let clauses = riskSuffix(spoken: body)
         let marker = commandIsPartlySpoken ? Self.partialMarker : ""
-        return "The agent wants to \(body)\(marker)\(clauses). Allow it?"
+        return "\(body)\(marker)\(clauses)"
     }
 
     /// mcp__<server>__<tool>. Its name is already a human sentence, which is
