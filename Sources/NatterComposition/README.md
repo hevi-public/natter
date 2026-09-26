@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); events section re-verified 2026-09-26 against 156784e by Claude (natter#191)
 
 ## Purpose
 
@@ -57,8 +57,11 @@ both halves meet" property stops being true by construction.
 ## Events it emits
 
 `.engineStart(capability:tts:aecRequested:thinkCueScale:)` and
-`.engineStop` — the only two typed `EventKind` cases that exist today
-(`VoiceSession.swift:453` and `:979`) — plus every `.raw` prose line relayed from
+`.engineStop` (`VoiceSession.swift:456` and `:1001`); `.ttsSynth`/`.ttsPlay`
+(`:522`, natter#191), which `logEvent` records from the `.speechTiming` event
+that `SpeechPipeline`'s timing hook yields, and which `handle` otherwise
+ignores. Those four are the only typed `EventKind` cases today. Plus every
+`.raw` prose line relayed from
 `ClientEffect.log`/`ApprovalEffect.log`/`ConversationEffect.log` across the
 whole engine.
 

@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); events section re-verified 2026-09-26 against 156784e by Claude (natter#191)
 
 ## Purpose
 
@@ -50,7 +50,9 @@ host actor that DOES need both lives in `NatterComposition` instead of here
 No typed `EventKind`; `VoiceClient` produces `.log(String)` lines (16
 literal call sites plus several interpolated/multi-line ones — the largest
 single concentration of untyped prose in the codebase) that become `.raw`
-once the host applies them.
+once the host applies them. `Hooks.onSpeechTiming` (natter#191) relays the
+speech pipeline's per-sentence `SpeechTiming` to the host unchanged; the host
+records it, not the client.
 
 ## Tests that cover it
 
