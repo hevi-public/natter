@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); events section re-verified 2026-09-26 against 156784e by Claude (natter#191)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
 
 ## Purpose
 
@@ -52,7 +52,9 @@ literal call sites plus several interpolated/multi-line ones — the largest
 single concentration of untyped prose in the codebase) that become `.raw`
 once the host applies them. `Hooks.onSpeechTiming` (natter#191) relays the
 speech pipeline's per-sentence `SpeechTiming` to the host unchanged; the host
-records it, not the client.
+records it, not the client. `ClientBackends.recordsSpeechTiming` says whether
+that timing also belongs in the always-on history: true for `.live`, false
+for `.headless`, whose synthesizer invents its latency.
 
 ## Tests that cover it
 

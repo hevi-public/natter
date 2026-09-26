@@ -1,6 +1,6 @@
 # NatterTrace
 
-> Verified against source: 2026-09-26, commit 156784e, by Claude (natter#191)
+> Verified against source: 2026-09-26, commit f1264aa, by Claude (natter#191)
 
 ## Purpose
 
@@ -14,7 +14,9 @@ new rather than converted: they replace no prose line, and render a new
 `tts  synth`/`tts  play` line of their own. `TraceSink`
 is the fan-out point (`InMemorySink` for tests, `MultiSink`, `JSONLSink` for
 the durable trace, `LegacyProseSink` for the human-readable prose a probe used
-to grep). `FlightRecorder` stamps a kind with `t = at - epoch` and hands it to
+to grep, and since natter#191 `SpeechTimingSink`: the speech-timing history,
+appended across every live session, keeping only `engine.start` and the
+`tts.*` kinds and tagging each line with its run). `FlightRecorder` stamps a kind with `t = at - epoch` and hands it to
 every sink; it holds no clock of its own. Since PR 8.5 this module also holds
 the pure logic behind `natter trace` (`Sources/natter/TraceCommand.swift`):
 `TraceFile` (JSONL read/write), `TraceValidation` (schema/monotonic-t/header),
@@ -26,7 +28,7 @@ dependency budget).
 ## Public surface
 
 `RecordedEvent`, `EventKind` (+ `EventKind.allKindNames`), `TraceSink`,
-`InMemorySink`, `MultiSink`, `JSONLSink`, `LegacyProseSink`, `FlightRecorder`,
+`InMemorySink`, `MultiSink`, `JSONLSink`, `LegacyProseSink`, `SpeechTimingSink`, `FlightRecorder`,
 `TraceFile`, `TraceValidation`, `TraceStats`, `TraceQuery`, `LegacyConverter`.
 
 ## What it must never depend on
@@ -55,7 +57,9 @@ from `SpeechPipeline`'s timing hook.
 `InMemorySinkTests`/`MultiSinkTests`, `RecorderClockTests`,
 `EngineLifecycleKindTests`/`EventKindNamesTests` (the one converted family),
 `SpeechTimingKindTests` (the tts lines, JSONL and prose round-trips, and
-that neither line is a replay-golden decision),
+that neither line is a replay-golden decision), `SpeechTimingSinkTests` (the
+kinds it keeps, the run tag, a silent run leaving nothing, two runs appending
+at once),
 `LegacyConverterTests` (round-trips both `docs/traces/*.log` files
 byte-identically through `natter trace timeline`), `TraceValidationTests`,
 `TraceStatsTests`, `TraceQueryTests`, `TraceFileTests`.
