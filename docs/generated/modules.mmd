@@ -54,6 +54,7 @@ graph LR
     NatterApp --> NatterSpeech
     NatterApp --> NatterPersistence
     NatterApp --> TranscriptViewKit
+    NatterApp --> NatterSupport
     NatterApprovals --> NatterSupport
     NatterApprovals --> NatterProtocol
     NatterApprovals --> NatterTrace
@@ -90,6 +91,9 @@ graph LR
     NatterComposition --> NatterClient
     NatterComposition --> NatterCues
     NatterComposition --> NatterSpeech
+    NatterComposition --> NatterAudio
+    NatterComposition --> NatterUtterance
+    NatterComposition --> NatterVoiceGate
     NatterCompositionTests -.-> NatterComposition
     NatterCompositionTests -.-> NatterApp
     NatterCompositionTests -.-> NatterTestSupport
@@ -135,6 +139,8 @@ graph LR
     NatterReplayTests -.-> NatterAgent
     NatterReplayTests -.-> NatterApprovals
     NatterReplayTests -.-> NatterCues
+    NatterReplayTests -.-> NatterAudio
+    NatterReplayTests -.-> NatterSpeech
     NatterServer --> NatterSupport
     NatterServer --> NatterProtocol
     NatterServer --> NatterTrace

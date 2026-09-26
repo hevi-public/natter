@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160)
 
 ## Purpose
 
@@ -45,7 +45,10 @@ every client's. `ApprovalEffect.respond` is applied by passing the
 
 The three shared leaves plus `NatterAgent`, `NatterApprovals`,
 `NatterConversation`, `NatterServer`, `NatterClient`, `NatterCues`,
-`NatterSpeech` (`architecture/modules.json`) — effectively everything below
+`NatterSpeech`, and since 2026-09-24 `NatterAudio`, `NatterUtterance` and
+`NatterVoiceGate` (`architecture/modules.json`). Those three were always
+imported here but reached only through `NatterClient` until every import had
+to be a direct edge (`scripts/check-architecture.py` rule 7) — effectively everything below
 it, since composing all three effect vocabularies together is the module's
 entire reason to exist. Only the executables (`natter`, `NatterApp`) and
 their test targets may depend on it; nothing else may, or the "one place

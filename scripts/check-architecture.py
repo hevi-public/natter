@@ -131,28 +131,18 @@ def target_dir(target):
     return os.path.join(ROOT, parent, target["name"])
 
 
-def reachable(name, edges):
-    """Every target `name` depends on, directly or through another target."""
-    seen, stack = set(), list(edges.get(name, []))
-    while stack:
-        dep = stack.pop()
-        if dep not in seen:
-            seen.add(dep)
-            stack.extend(edges.get(dep, []))
-    return seen
-
-
 def unreachable_imports(targets, edges):
     """(file:line, target, module) for each import of a package target that
-    the importing target does not depend on even transitively. Transitive is
-    the bar, not direct: it is what a backend that links each target on its
-    own (Swift Build) needs. Whether an import should also be a direct,
-    modules.json-listed edge is a policy question, raised 2026-09-22 when this
-    rule was added, not a link failure."""
+    the importing target does not declare as a DIRECT dependency. Direct since
+    2026-09-24 (owner decision on natter#160's question): transitive
+    reachability is enough to link, but then modules.json understates what a
+    target really uses, and a target breaks when a dependency two hops away
+    drops an edge. Rule 1 already holds every declared edge to modules.json,
+    so this makes every import a listed edge."""
     hits = []
     for target in targets:
         name = target["name"]
-        allowed = reachable(name, edges) | {name}
+        allowed = set(edges.get(name, [])) | {name}
         for dirpath, dirnames, files in os.walk(target_dir(target)):
             dirnames.sort()
             for file in sorted(files):
@@ -311,13 +301,13 @@ def main():
             f"{hit} reads {ENV_READ}; only Sources/NatterSupport/TraceConfig.swift "
             f"and an executable's main may")
 
-    # 7. Every import of a package target is a declared dependency, at least
-    #    transitively. Rule 1 checks only what Package.swift declares; an
-    #    import it does not declare is an edge this check would never see.
+    # 7. Every import of a package target is a declared, direct dependency.
+    #    Rule 1 checks only what Package.swift declares; an import it does not
+    #    declare is an edge this check would never see.
     for hit, name, module in unreachable_imports(targets, edges):
         problems.append(
-            f"{hit} imports {module}, which {name} does not depend on even "
-            f"transitively; declare {name} → {module} in Package.swift (and "
+            f"{hit} imports {module}, which {name} does not declare as a direct "
+            f"dependency; declare {name} → {module} in Package.swift (and "
             f"architecture/modules.json) in this PR and say why in the PR body")
 
     # 8. A person's approval enters in one place (natter#140): a DecisionInput

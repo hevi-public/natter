@@ -60,13 +60,17 @@ let package = Package(
         // Swift 6 with warnings as errors, like every other `Natter*` target: the
         // move off `.v5` is the Swift 6 ratchet reaching the last ~1,000 lines of
         // the old monolith (ADR 0004).
-        // Edges listed in architecture/modules.json.
+        // Edges listed in architecture/modules.json. NatterAudio, NatterUtterance
+        // and NatterVoiceGate were imported here through NatterClient and are
+        // declared since 2026-09-24, when every import became a direct edge
+        // (scripts/check-architecture.py rule 7).
         .target(
             name: "NatterComposition",
             dependencies: [
                 "NatterSupport", "NatterProtocol", "NatterTrace",
                 "NatterAgent", "NatterApprovals", "NatterConversation", "NatterServer",
                 "NatterClient", "NatterCues", "NatterSpeech",
+                "NatterAudio", "NatterUtterance", "NatterVoiceGate",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
@@ -193,6 +197,8 @@ let package = Package(
             dependencies: [
                 "NatterComposition", "NatterProtocol", "NatterClient", "NatterApprovals",
                 "NatterAgent", "NatterSpeech", "NatterPersistence", "TranscriptViewKit",
+                // Imported since before 2026-09-24, declared since then (rule 7).
+                "NatterSupport",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
@@ -484,6 +490,8 @@ let package = Package(
             dependencies: [
                 "NatterComposition", "NatterTestSupport", "NatterSupport", "NatterTrace",
                 "NatterProtocol", "NatterAgent", "NatterApprovals", "NatterCues",
+                // TraceReplayer.swift's imports, declared since 2026-09-24 (rule 7).
+                "NatterAudio", "NatterSpeech",
             ],
             // Not resources: a golden is read (and, with NATTER_UPDATE_GOLDENS,
             // written) through `#filePath` in the source tree, so a copy in

@@ -8,6 +8,7 @@
   "_comment_8_5_natter_trace": "PR 8.5: `natter` → NatterTrace for `natter trace validate|query|timeline|stats|kinds|convert-legacy` (verification design §2.5). That subcommand's own code depends on nothing past NatterTrace/NatterSupport/NatterProtocol — it does not reach through NatterComposition, so a trace can be read without the engine attached to the binary at all.",
   "_comment_8_2_rename": "PR 8.2: `SpeechChatApp` is `NatterApp` (executable product `Natter`) and `speechtest` is `natter` (product `natter`, binary .build/<config>/natter) — no edge changed, only the names. Three of the four legacyV5 targets came off the list in the same change: NatterApp because the new name matches the swift6Required glob and the flip cost zero errors, TranscriptViewKit and LayoutLoopProbe because the flip cost zero diagnostics at all. `natter` alone remains v5 — under .v6 it raises three SendingRisksDataRace errors in live AVFoundation/Speech callback code (ClassicSTT.swift:86/96, Chat.swift:114) plus a mutable stored property on a Sendable delegate (TTS.swift:95), none fixable without a Mutex box or an unsafe opt-out, and none testable on a Mac with no audio. Its lowercase name does not match Natter*, so the ratchet is satisfied by the legacyV5 entry rather than by an exception.",
   "_comment_NatterTestSupport_NatterAudio": "2026-09-22: NatterTestSupport \u2192 NatterAudio for ScriptedAudioBackend, which conforms to AudioBackend and returns MicGateReading/AudioGraphReport. The import has been there since PR 3.1 (b30b2a8) but was never declared: the native build linked every test target into one bundle, which NatterAudioTests already pulled NatterAudio into, while Swift Build (SwiftPM's default from Swift 6.4 on this machine) links each test target alone, so NatterUtteranceTests and the rest failed with undefined NatterAudio symbols. NatterAudio imports only the three shared leaves, so the graph stays acyclic, and no product target may depend on NatterTestSupport, so nothing in the app gains a path to it.",
+  "_comment_2026_09_24_direct_imports": "2026-09-24: check-architecture.py rule 7 now requires every import of a package target to be a direct, declared edge (owner decision on the question natter#160 raised; before, reaching the module transitively was enough). The stricter rule flagged seven edges that were already imported but only reachable through another dependency. Six are declared here: NatterComposition \u2192 NatterAudio/NatterUtterance/NatterVoiceGate (via NatterClient), NatterApp \u2192 NatterSupport, and in testExtra NatterReplayTests \u2192 NatterAudio/NatterSpeech. The seventh, NatterCompositionTests \u2192 NatterPersistence, was declared first by PR #180 (TempAppSupport; see its comment below). None reaches anywhere the target could not already reach; they make the graph say what the code uses.",
   "allowed": {
     "NatterSupport": [],
     "NatterProtocol": ["NatterSupport"],
@@ -28,10 +29,10 @@
 
     "NatterTestSupport": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterSpeech", "NatterCues", "NatterAudio"],
 
-    "NatterComposition": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterApprovals", "NatterConversation", "NatterServer", "NatterClient", "NatterCues", "NatterSpeech"],
+    "NatterComposition": ["NatterSupport", "NatterProtocol", "NatterTrace", "NatterAgent", "NatterApprovals", "NatterConversation", "NatterServer", "NatterClient", "NatterCues", "NatterSpeech", "NatterAudio", "NatterUtterance", "NatterVoiceGate"],
     "natter": ["NatterComposition", "NatterProtocol", "NatterApprovals", "NatterSupport", "NatterSpeech", "NatterTrace"],
     "TranscriptViewKit": [],
-    "NatterApp": ["NatterComposition", "NatterProtocol", "NatterClient", "NatterApprovals", "NatterAgent", "NatterSpeech", "NatterPersistence", "TranscriptViewKit"],
+    "NatterApp": ["NatterComposition", "NatterProtocol", "NatterClient", "NatterApprovals", "NatterAgent", "NatterSpeech", "NatterPersistence", "TranscriptViewKit", "NatterSupport"],
     "LayoutLoopProbe": ["TranscriptViewKit"]
   },
   "swift6Required": "Natter*",
@@ -57,6 +58,6 @@
     "NatterPersistenceTests": ["NatterProtocol"],
     "NatterTraceTests": ["NatterSupport"],
     "NatterCuesTests": ["NatterSupport"],
-    "NatterReplayTests": ["NatterComposition", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterApprovals", "NatterCues"]
+    "NatterReplayTests": ["NatterComposition", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterApprovals", "NatterCues", "NatterAudio", "NatterSpeech"]
   }
 }
