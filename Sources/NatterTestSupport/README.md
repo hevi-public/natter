@@ -1,6 +1,6 @@
 # NatterTestSupport
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-22, commit 4959c5e, by Claude (natter#160)
 
 ## Purpose
 
@@ -28,11 +28,16 @@ prose-to-JSONL-only converter), `DecisionTrace` (the decision vocabulary
 
 ## What it must never depend on
 
-The three shared leaves plus `NatterAgent`, `NatterSpeech`, `NatterCues`
-(`architecture/modules.json`) — needed so its fakes can conform to the
-protocols they stand in for. No PRODUCT target may depend on it at all; only
-test targets may, and `<Module>Tests` may depend only on `<Module>`, this
-module, and its own `testExtra` entry in `modules.json`.
+The three shared leaves plus `NatterAgent`, `NatterSpeech`, `NatterCues`,
+`NatterAudio` (`architecture/modules.json`) — needed so its fakes can conform
+to the protocols they stand in for. `NatterAudio` (for `ScriptedAudioBackend`'s
+`AudioBackend` conformance) was imported from PR 3.1 on but declared only on
+2026-09-22, after Swift Build, which links each test target on its own, failed
+to link `NatterUtteranceTests` over it; `scripts/check-architecture.py` has
+checked every package import against the declared dependencies since the same
+change. No PRODUCT target may depend on it at all; only test targets may, and
+`<Module>Tests` may depend only on `<Module>`, this module, and its own
+`testExtra` entry in `modules.json`.
 
 ## Events it emits
 

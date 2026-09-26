@@ -452,6 +452,8 @@ Single source of truth: `$REPO/architecture/modules.json`:
 4. No non-executable target depends on `NatterTestSupport`; `unsafeFlags` only on the listed executables.
 5. `grep -rn 'ProcessInfo.processInfo.environment' Sources/Natter*` must hit only `NatterSupport/TraceConfig.swift` and `Sources/natter*/main.swift`.
 
+*As implemented, 2026-09-22:* a further rule — every `import` of a package target, in any target's source directory, must name a target it depends on at least transitively. Rules 1–4 read only `dump-package`, so an import Package.swift never declared was invisible to them: `NatterTestSupport` imported `NatterAudio` from PR 3.1 on with no edge, which the native build's single combined test bundle linked anyway and Swift Build, which links each test target on its own, did not. Transitive rather than direct because that is what linking needs; four targets import a module they reach only transitively (checked 2026-09-22), and whether those should become listed edges is left open.
+
 Why a script and not a test: the gate is already shell; the check takes ~1 s and should fail *before* a three-minute build; and `architecture/modules.json` is also the input to the generated module graph (§5), so one file drives both the check and the picture — they cannot disagree.
 
 Also in the gate, for Natter* modules only: `.treatAllWarnings(as: .error)` in their `swiftSettings` (available at tools-version 6.2, no unsafe flags). A warning-free Swift 6 module is the highest-signal "lint" available and it is binary, so it belongs in the gate. Legacy targets keep warnings as warnings.

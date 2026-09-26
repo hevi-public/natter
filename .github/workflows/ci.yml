@@ -24,12 +24,17 @@
 #
 # Tag-based skipping from the CLI: checked on Swift 6.2.3 (2026-09-12) —
 # `swift test` has `--skip <regex>` (by test NAME) and `--filter`, but no
-# `--skip-tag`. So the skip is done by the tests themselves: every
-# capability-gated test carries `.enabled(if: Capabilities.<x>)`, and
-# `Capabilities` reads `NATTER_CI=1` to report every capability as absent
-# (NatterTestSupport). Skipped tests are reported as skipped with the reason.
-# The tag list below is kept in the env block for documentation and so a
-# future toolchain that adds tag filtering can be wired in one place.
+# `--skip-tag`. So the plan (verification design §6) is for the tests to skip
+# themselves: a capability-gated test carries `.enabled(if: Capabilities.<x>)`,
+# and `Capabilities` reads `NATTER_CI=1` to report every capability as absent,
+# so the test is reported as skipped with the reason.
+# NOT BUILT YET (checked 2026-09-22): no `Capabilities` type exists and nothing
+# in Sources/ or Tests/ reads NATTER_CI, because no test needs a microphone,
+# window server, live `claude` or FoundationModels. The suite runs on fakes,
+# and replays switch the narrator off with NATTER_NO_NARRATOR. The first test
+# that does need one adds `Capabilities` to NatterTestSupport; natter#142's
+# fallback (gating the subprocess-spawning HarnessLifecycleTests) may be it.
+# NATTER_CI and the tag list below stay so that test finds them wired.
 
 name: CI
 
@@ -56,8 +61,8 @@ env:
   # Xcode 26 (per Package.swift) fails at runtime because FoundationModels
   # needs macOS 26; switched to macos-26, which carries Xcode 26.
   RUNNER: macos-26
-  # Tags that mark tests CI cannot run (see header). Informational until
-  # `swift test` can filter by tag; the `.enabled(if:)` conditions do the work.
+  # Tags that mark tests CI cannot run (see header). Informational: no test
+  # carries one yet, and `swift test` cannot filter by tag.
   NATTER_SKIP_TAGS: needsAudio needsWindowServer needsClaudeAuth needsFoundationModels
 
 jobs:
@@ -164,9 +169,10 @@ jobs:
     needs: [runner, build]
     runs-on: ${{ needs.runner.outputs.label }}
     env:
-      # Read by NatterTestSupport.Capabilities: every capability reports absent,
-      # so `.enabled(if:)` skips the needsAudio / needsWindowServer /
-      # needsClaudeAuth / needsFoundationModels tests with a reason.
+      # For the planned NatterTestSupport.Capabilities (see header): every
+      # capability would report absent, so `.enabled(if:)` would skip the
+      # needsAudio / needsWindowServer / needsClaudeAuth / needsFoundationModels
+      # tests with a reason. Nothing reads it yet (2026-09-22).
       NATTER_CI: "1"
     steps:
       - uses: actions/checkout@v4
@@ -187,8 +193,8 @@ jobs:
           restore-keys: |
             swiftpm-${{ runner.os }}-${{ steps.toolchain.outputs.version }}-
       - name: swift test
-        # No tag filter flag exists on this toolchain (see header); skipping is
-        # done by the tests' `.enabled(if:)` conditions reading NATTER_CI.
+        # No tag filter flag exists on this toolchain, and no test needs
+        # skipping yet (see header).
         # --xunit-output gives the artifact step something to upload.
         # Full-loop tests attach a JSONLFileSink to NATTER_TEST_TRACE_DIR when
         # set; uploaded on failure so a failing run is inspectable with
