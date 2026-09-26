@@ -1,0 +1,85 @@
+# Quality: the quality-delta report and the PR-body checks (ADR 0007, amended
+# 2026-09-22). Separate from ci.yml on purpose:
+#
+#   - It runs on Linux. lizard and the checks are Python and need no Swift
+#     toolchain, so this takes seconds and spends no macOS minutes.
+#   - It also runs when the PR description is EDITED. The checks read the
+#     description, so a failure is fixed by editing the text, and an edit
+#     must not re-run ci.yml's three-minute build.
+#
+# The report is posted as one PR comment, updated in place, and written to the
+# job summary. The checks fail the job when the description does not say what
+# the diff requires it to say (scripts/lib/pr_checks.py has the three rules).
+#
+# The description is untrusted text. It is read from the event payload file
+# with jq, and never interpolated into a `run:` script with ${{ }}, which
+# would let a description inject shell.
+
+name: Quality
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: quality-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: quality
+    runs-on: ubuntu-latest
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge base and both trees are read with git, so the job needs
+          # history rather than a single commit.
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install lizard
+        # Pinned: a lizard upgrade can change counts, and a report is only
+        # comparable with itself. Bump deliberately. natter#162 is looking for
+        # a measure that sees Swift computed properties.
+        run: python -m pip install lizard==1.24.0
+      - name: Tests for the checks themselves
+        run: python scripts/test-quality-checks.py
+      - name: Quality-delta report
+        run: |
+          set -euo pipefail
+          scripts/quality-delta.sh "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/quality-delta.md"
+          cat "$RUNNER_TEMP/quality-delta.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Post or update the report comment
+        # A description edit changes no code, so it does not re-post the report.
+        if: github.event.action != 'edited'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          marker='<!-- natter-quality-delta -->'
+          { echo "$marker"; echo "@hevi-public"; echo; cat "$RUNNER_TEMP/quality-delta.md"; } \
+            > "$RUNNER_TEMP/comment.md"
+          ids=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+                  --jq ".[] | select(.body | startswith(\"$marker\")) | .id")
+          id=${ids%%$'\n'*}
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+          fi
+      - name: PR description says what the diff requires
+        run: |
+          set -euo pipefail
+          jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/body.md"
+          python scripts/check-pr-body.py --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --body "$RUNNER_TEMP/body.md"

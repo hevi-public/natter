@@ -19,10 +19,12 @@ diff already says what changed. Bots @-mention the owner in every PR body.
 
 ## Quality deltas
 
-<!-- Paste or summarise quality-delta.md for touched files. Every WORSE row must
-     be explained here: why the added size/complexity is the right trade. A WORSE
-     row with no explanation defaults the review verdict to QUESTION (ADR 0007).
-     If the script has not run, say so rather than leaving this blank. -->
+<!-- The quality workflow posts the report (scripts/quality-delta.sh) as a PR
+     comment. Every WORSE row needs a row here naming the function and its
+     file, with the reason in the last column: why the added size or
+     complexity is the right trade. Since 2026-09-22 a WORSE row without one
+     fails the quality check (scripts/check-pr-body.py, ADR 0007 as amended);
+     edit this description and the check re-runs. -->
 
 | function | file | NLOC before→after | CCN before→after | verdict | reason (if WORSE) |
 |---|---|---|---|---|---|
@@ -42,6 +44,14 @@ diff already says what changed. Bots @-mention the owner in every PR body.
 - Probes run (which, by whom, on which machine):
 - Probes a human still needs to run:
 
+## Security tests
+
+<!-- Required when the diff changes, removes or untags a `.security` test, or
+     changes a file that holds one or a fixture such a file loads
+     (CONVENTIONS §6; checked by scripts/check-pr-body.py). Name each changed,
+     removed or untagged test with the reason. Write "none" if no such file
+     changed, or delete the section. -->
+
 ## Docs
 
 <!-- A change that invalidates a doc corrects the doc in the same PR
@@ -58,7 +68,9 @@ diff already says what changed. Bots @-mention the owner in every PR body.
      narrator, voice-answer parsing, restrictionArguments, approval queue/policy/
      resolve, the audio lease, DecisionInput/DecisionVia, or any .security test.
      Otherwise answer all 13 with evidence. An unanswered question is a QUESTION
-     verdict. -->
+     verdict. Since 2026-09-22 the quality check fails the PR until all 13
+     rows have an answer and evidence when the diff touches a path listed in
+     docs/SECURITY-REVIEW-CHECKLIST.md or a `.security` test. -->
 
 | # | Answer | Evidence |
 |---|---|---|

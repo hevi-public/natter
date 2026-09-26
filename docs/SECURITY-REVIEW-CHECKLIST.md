@@ -2,9 +2,48 @@
 
 Copied from `docs/design/2026-09-12-verification-and-auditability.md` §7 (2026-09-12). The reasoning behind the rules is ADR 0010; the incidents are natter#46 and natter#81.
 
-**When it applies.** The diff touches any of: approval phrasing (`spokenAnnouncement`, anchor, risk clauses — since PR 5.1 `NatterApprovals/ApprovalPhrasing.swift`, previously `SpeechChatCore/ToolPermission.swift`), the narrator and its rejection rules (`NatterApprovals/ApprovalNarrator.swift`), `ApprovalVoiceAnswer.parse` and `AnnouncementEcho` (`NatterSupport/ApprovalVoiceAnswer.swift` since PR 6.3 — `NatterApprovals/ApprovalVoiceAnswer.swift` keeps `ApprovalVoiceAnswer` as a typealias — the `PermissionVoiceAnswer` one went with `SpeechChatCore` in PR 8.1, and the mapping onto `PermissionDecision` is in `NatterProtocol/PermissionWireTypes.swift`), the client-side classification of a spoken answer (`NatterClient/VoiceClient.swift`), `restrictionArguments` (since PR 2.2 `NatterAgent/ClaudeCLIHarness.swift`, with `launchArguments` next to it; a later `NatterAgent/Restrictions.swift` if it outgrows the file), the approval queue/policy/resolve path (since PR 5.2 `NatterApprovals/ApprovalQueue.swift` plus the effect application in `NatterComposition/VoiceSession.swift` — `ChatEngine` until PR 8.1), the persisted rules (`NatterApprovals/PermissionRuleStore.swift`), the audio lease (`LeaseTable`), `DecisionInput`/`DecisionSource` (the plan calls the latter `DecisionVia`; PR 5.2 named it `DecisionSource` so it does not read as a preposition at the call site), or any test tagged `.security`. The review stage detects this by path and inserts the checklist into the reviewer prompt. *(Paths verified against source 2026-09-13, commits of PRs 5.1/5.2, restamped for PR 6.3 and again for PR 8.1.)*
+**When it applies.** The diff touches any of: approval phrasing (`spokenAnnouncement`, anchor, risk clauses — since PR 5.1 `NatterApprovals/ApprovalPhrasing.swift`, previously `SpeechChatCore/ToolPermission.swift`), the narrator and its rejection rules (`NatterApprovals/ApprovalNarrator.swift`), `ApprovalVoiceAnswer.parse` and `AnnouncementEcho` (`NatterSupport/ApprovalVoiceAnswer.swift` since PR 6.3 — `NatterApprovals/ApprovalVoiceAnswer.swift` keeps `ApprovalVoiceAnswer` as a typealias — the `PermissionVoiceAnswer` one went with `SpeechChatCore` in PR 8.1, and the mapping onto `PermissionDecision` is in `NatterProtocol/PermissionWireTypes.swift`), the client-side classification of a spoken answer (`NatterClient/VoiceClient.swift`), `restrictionArguments` (since PR 2.2 `NatterAgent/ClaudeCLIHarness.swift`, with `launchArguments` next to it; a later `NatterAgent/Restrictions.swift` if it outgrows the file), the approval queue/policy/resolve path (since PR 5.2 `NatterApprovals/ApprovalQueue.swift` plus the effect application in `NatterComposition/VoiceSession.swift` — `ChatEngine` until PR 8.1), the persisted rules (`NatterApprovals/PermissionRuleStore.swift`), the audio lease (`LeaseTable`), `DecisionInput`/`DecisionSource` (the plan calls the latter `DecisionVia`; PR 5.2 named it `DecisionSource` so it does not read as a preposition at the call site), or any test tagged `.security`. *(Paths verified against source 2026-09-13, commits of PRs 5.1/5.2, restamped for PR 6.3 and again for PR 8.1.)*
 
-**How to answer.** The PR author answers all 13 in the PR body (the `## Security checklist` block in the template); the reviewer independently answers them in the review comment. Every answer is yes/no **with evidence** — a test name or a file:line. "Could not verify" is an acceptable answer; "not applicable" must say why. An unanswered question forces the reviewer verdict `QUESTION`.
+**How it is detected, since 2026-09-22.** The dev loop's review stage used to detect this by path. The quality workflow (`.github/workflows/quality.yml`) now does, on every PR: `scripts/check-pr-body.py` fails the PR when the diff touches a file listed below, or adds, changes, removes or untags a `.security` test, and the PR body's `Security checklist` table does not answer all 13 questions with evidence. The block below is the only copy of the list. The script reads it, and it fails any PR in which a listed path no longer exists, so a rename has to update the list in the same change. A line ending in `/` covers a whole directory.
+
+Three entries are new on 2026-09-22, beyond the prose above:
+- `NatterApprovals/StructuredOperand.swift`: since natter#136 (2026-09-19) it computes the operand an MCP announcement names, which is part of the anchor that question 1 asks about.
+- `NatterApprovals/FirstAnswer.swift`: the narrator's deadline race, which is part of "the narrator".
+- The gate's own files: a change that weakens the check is a change to the approval path's protection.
+
+`NatterProtocol/Lease.swift` (the lease value types) and `NatterApprovals/ApprovalNarrationPreview.swift` (the `natter narrate` preview, off the live path) are deliberately not listed. Add them if that judgement turns out wrong.
+
+```paths
+# approval phrasing: announcement, anchor, risk clauses, MCP operand
+Sources/NatterApprovals/ApprovalPhrasing.swift
+Sources/NatterApprovals/StructuredOperand.swift
+# the narrator, its rejection rules and its deadline race
+Sources/NatterApprovals/ApprovalNarrator.swift
+Sources/NatterApprovals/FirstAnswer.swift
+# voice-answer parsing, AnnouncementEcho, the mapping onto PermissionDecision
+Sources/NatterSupport/ApprovalVoiceAnswer.swift
+Sources/NatterApprovals/ApprovalVoiceAnswer.swift
+Sources/NatterProtocol/PermissionWireTypes.swift
+# client-side classification of a spoken answer
+Sources/NatterClient/VoiceClient.swift
+# restrictionArguments / launchArguments
+Sources/NatterAgent/ClaudeCLIHarness.swift
+# queue, policy, resolve, DecisionInput/DecisionSource, and the effect application
+Sources/NatterApprovals/ApprovalQueue.swift
+Sources/NatterComposition/VoiceSession.swift
+# persisted rules
+Sources/NatterApprovals/PermissionRuleStore.swift
+# the audio lease
+Sources/NatterServer/LeaseTable.swift
+# the gate itself
+docs/SECURITY-REVIEW-CHECKLIST.md
+scripts/check-pr-body.py
+scripts/lib/pr_checks.py
+scripts/lib/swift_source.py
+.github/workflows/quality.yml
+```
+
+**How to answer.** The PR author answers all 13 in the PR body (the `## Security checklist` block in the template; since 2026-09-22 the quality workflow fails the PR until every row has an answer and evidence); the reviewer independently answers them in the review comment. Every answer is yes/no **with evidence** — a test name or a file:line. "Could not verify" is an acceptable answer; "not applicable" must say why. An unanswered question forces the reviewer verdict `QUESTION`.
 
 **Principle under test.** *Nothing the phrase's author (the gated agent) controls may switch off anything deterministic; and no decision exists without a human input that names who gave it and how.*
 
