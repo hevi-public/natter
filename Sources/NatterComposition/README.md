@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181)
 
 ## Purpose
 
@@ -21,6 +21,14 @@ modules is necessarily a both-halves module (ADR 0012). It owns the
 production call site that turns a prose line into a typed event
 (`record(.raw(line))`) and the only place `.engineStart`/`.engineStop` are
 recorded directly.
+
+*As implemented 2026-09-26 (natter#181):* `stopInternal()` closes the flight
+recorder last, after `denyPendingApprovals`, instead of right after
+`record(.engineStop)`. Until then, the teardown's `perm deny-all (engine stop)`
+line went to a closed recorder and was dropped, so no trace ever showed a
+parked ask being refused at stop. The ask was still refused to the harness.
+Found while building the GPUI host experiment (#171/#183, not on `main`);
+`StopRefusesParkedAskTests` pins both halves.
 
 *As implemented 2026-09-26 (natter#140):* `VoiceSession` hands the server its
 events as `SessionServer.HostEvent`, which has no `.decision`: a person's
@@ -58,7 +66,9 @@ whole engine.
 read through its recorder — the three approval channels persisting a
 standing rule (`AlwaysAllowPersistsTests`), the spoken-answer authority rule
 (`SpokenAnswerAuthorityTests`, ADR 0010 §3), the live approval-answer guards
-(`AnnouncementEchoNeverAnswersTests`: no fragment of our own announcement
+(`StopRefusesParkedAskTests`: a stop with an ask parked refuses it, records
+no decision, and records the refusal, natter#181;
+`AnnouncementEchoNeverAnswersTests`: no fragment of our own announcement
 answers its ask, and since natter#83 no "yes" heard while the announcement is
 still playing does either), a headless turn end to end
 (`HeadlessEngineTypedTurnTests`, including since natter#103 "a reply split by
