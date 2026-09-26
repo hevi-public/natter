@@ -1437,7 +1437,7 @@ public actor VoiceSession {
     /// The server keeps the `.emit(ServerMessage)` effects (stamping each with a
     /// `Seq`, ringing it and fanning it out) and hands the rest back in order, so
     /// `apply` below sees exactly the list PR 5.3 gave it.
-    private func conversationEvent(_ event: ConversationEvent) {
+    private func conversationEvent(_ event: SessionServer.HostEvent) {
         let effects = server.handle(event, now: clock.now)
         // The envelopes that event produced, into the client's view, BEFORE its
         // effects are carried out — which is the order the legacy state had (the
@@ -1566,11 +1566,7 @@ public actor VoiceSession {
         for effect in effects {
             switch effect {
             case .respond(let response):
-                server.harnessRespond(
-                    permission: response.requestID,
-                    allow: response.allow,
-                    message: response.message
-                )
+                server.harnessRespond(response)
             case .speak(let line, let type):
                 // Current epoch, NOT turnEpoch: the ask can outlive the epoch
                 // its turn started in, and a stale epoch would silently drop the

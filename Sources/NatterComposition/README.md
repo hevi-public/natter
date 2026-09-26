@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-24, commit c4c722b, by Claude (natter#165)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140)
 
 ## Purpose
 
@@ -21,6 +21,12 @@ modules is necessarily a both-halves module (ADR 0012). It owns the
 production call site that turns a prose line into a typed event
 (`record(.raw(line))`) and the only place `.engineStart`/`.engineStop` are
 recorded directly.
+
+*As implemented 2026-09-26 (natter#140):* `VoiceSession` hands the server its
+events as `SessionServer.HostEvent`, which has no `.decision`: a person's
+answer goes out as `send(.approvalDecision)` and in through `receive`, like
+every client's. `ApprovalEffect.respond` is applied by passing the
+`ApprovalResponse` itself to `harnessRespond(_:)`, not its `allow`.
 
 ## Public surface
 
@@ -51,7 +57,10 @@ whole engine.
 8.1): a whole `VoiceSession` over null backends and a `ScriptedHarness`,
 read through its recorder — the three approval channels persisting a
 standing rule (`AlwaysAllowPersistsTests`), the spoken-answer authority rule
-(`SpokenAnswerAuthorityTests`, ADR 0010 §3), a headless turn end to end
+(`SpokenAnswerAuthorityTests`, ADR 0010 §3), the live approval-answer guards
+(`AnnouncementEchoNeverAnswersTests`: no fragment of our own announcement
+answers its ask, and since natter#83 no "yes" heard while the announcement is
+still playing does either), a headless turn end to end
 (`HeadlessEngineTypedTurnTests`, including since natter#103 "a reply split by
 a tool call is two bubbles with the tool line between, and the wire agrees
 with the server"), a stopped and restarted engine resuming the agent session

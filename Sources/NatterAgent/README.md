@@ -1,6 +1,6 @@
 # NatterAgent
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140)
 
 ## Purpose
 
@@ -27,6 +27,13 @@ stop and before both the tool block's stop and the `can_use_tool` request, which
 carried the identical input. A subagent's line (`parent_tool_use_id` set) is
 skipped. The capture's lines are the `assistant-*.json` and
 `can-use-tool-same-call.json` fixtures.
+
+*As implemented 2026-09-26 (natter#140):* the `respond(permission:allow:)`
+convenience overload on `AgentHarness` is gone. Its doc said "the engine's
+allow sites call this", but nothing did. The one production caller of
+`respond(permission:allow:message:)` is `SessionServer.harnessRespond(_:)`,
+which passes on an `ApprovalResponse`, and `scripts/check-architecture.py`
+rule 8 keeps it the only one.
 
 ## Public surface
 

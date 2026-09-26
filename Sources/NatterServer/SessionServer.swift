@@ -220,16 +220,60 @@ public final class SessionServer {
 
     // MARK: - running the reducer
 
-    /// One conversation event: runs `ConversationReducer`, stamps every
-    /// `.emit(ServerMessage)` with the next `Seq`, appends it to the ring, fans it
-    /// out to the subscribers — and returns the rest for the host to carry out, in
-    /// order.
+    /// What the host may hand `handle` directly: every `ConversationEvent` except
+    /// `.decision` (natter#140).
+    ///
+    /// A person's answer reaches the reducer only through `receive`, on the far
+    /// side of ADR 0010 §3's rule: a spoken answer only from the audio-lease holder
+    /// and never one captured while our own voice was playing, and no `DecisionVia`
+    /// that no person gives. While `handle` took a `ConversationEvent`, any caller
+    /// could build a `DecisionInput` and skip all three. With this type, that
+    /// shortcut does not compile.
+    ///
+    /// The cases mirror `ConversationEvent`'s one for one, so a call site reads the
+    /// same as before (`handle(.harness(…))`). A case added to `ConversationEvent`
+    /// cannot reach the reducer from the host until it is added here too, so a new
+    /// case is blocked until someone adds it.
+    public enum HostEvent: Sendable {
+        case harness(HarnessEvent, speech: SpeechFacts)
+        case send(utterance: String, exchangeID: ExchangeID, speech: SpeechFacts)
+        case bargeIn(cause: String, speech: SpeechFacts)
+        case continuation(cause: String, restoringSegments: Int)
+        case narrated(requestID: String, phrase: String?)
+
+        var conversationEvent: ConversationEvent {
+            switch self {
+            case .harness(let event, let speech):
+                return .harness(event, speech: speech)
+            case .send(let utterance, let exchangeID, let speech):
+                return .send(utterance: utterance, exchangeID: exchangeID, speech: speech)
+            case .bargeIn(let cause, let speech):
+                return .bargeIn(cause: cause, speech: speech)
+            case .continuation(let cause, let restoringSegments):
+                return .continuation(cause: cause, restoringSegments: restoringSegments)
+            case .narrated(let requestID, let phrase):
+                return .narrated(requestID: requestID, phrase: phrase)
+            }
+        }
+    }
+
+    /// One conversation event from the host: runs `ConversationReducer`, stamps
+    /// every `.emit(ServerMessage)` with the next `Seq`, appends it to the ring,
+    /// fans it out to the subscribers — and returns the rest for the host to carry
+    /// out, in order.
     ///
     /// The split of effects is the whole of 6.1's behaviour change: the wire
     /// messages stop being dropped on the floor (PR 5.4 emitted them and
     /// `ChatEngine.apply` ignored them) and the rest is handed back byte-for-byte
     /// as before, so the trace and every golden are unchanged.
-    public func handle(_ event: ConversationEvent, now: Date) -> [ConversationEffect] {
+    public func handle(_ event: HostEvent, now: Date) -> [ConversationEffect] {
+        reduce(event.conversationEvent, now: now)
+    }
+
+    /// The one place the conversation moves. `handle` reaches it with a host
+    /// event; `approvalDecision` reaches it with the `.decision` that only it may
+    /// build.
+    private func reduce(_ event: ConversationEvent, now: Date) -> [ConversationEffect] {
         var hosted = conversations[primaryConversationID]!
         let effects = ConversationReducer.reduce(&hosted.state, event, now: now)
         conversations[primaryConversationID] = hosted
@@ -500,7 +544,7 @@ public final class SessionServer {
         }
         return Reception(
             ack: Ack(messageID: envelope.messageID, result: .accepted),
-            effects: handle(.decision(DecisionInput(
+            effects: reduce(.decision(DecisionInput(
                 requestID: decision.approvalID.rawValue,
                 decision: decision.decision,
                 source: source)), now: now))
@@ -575,9 +619,15 @@ public final class SessionServer {
         conversations[primaryConversationID]?.harness?.send(utterance)
     }
 
-    public func harnessRespond(permission requestID: String, allow: Bool, message: String?) {
-        conversations[primaryConversationID]?.harness?
-            .respond(permission: requestID, allow: allow, message: message)
+    /// Answers the agent's parked ask with the queue's own response. It takes the
+    /// `ApprovalResponse` rather than a bare `allow` (natter#140): only
+    /// `ApprovalQueue` can make one, and each names the authority behind it
+    /// (INV-S81), so no caller can hand the agent a `true` that nobody gave. This
+    /// is the one production call to `AgentHarness.respond`
+    /// (`scripts/check-architecture.py` rule 8).
+    public func harnessRespond(_ response: ApprovalResponse) {
+        conversations[primaryConversationID]?.harness?.respond(
+            permission: response.requestID, allow: response.allow, message: response.message)
     }
 
     public func harnessInterrupt() {

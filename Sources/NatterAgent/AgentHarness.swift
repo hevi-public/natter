@@ -58,6 +58,13 @@ public protocol AgentHarness: AnyObject, Sendable {
 
     /// Answers a parked tool-permission request. `message` is the denial text
     /// the model sees; ignored when `allow` is true.
+    ///
+    /// A bare `Bool`, because this is the agent's wire and this module sits below
+    /// `NatterApprovals`. Production calls it from one place,
+    /// `SessionServer.harnessRespond(_:)`, which takes an `ApprovalResponse` and
+    /// so cannot pass on an `allow` that nobody gave (natter#140);
+    /// `scripts/check-architecture.py` rule 8 fails the build on a second
+    /// production caller.
     func respond(permission requestID: String, allow: Bool, message: String?)
 
     /// Asks the agent to stop generating the current turn.
@@ -65,14 +72,6 @@ public protocol AgentHarness: AnyObject, Sendable {
 
     /// Ends the session; `events` finishes some time after.
     func shutdown()
-}
-
-extension AgentHarness {
-    /// `ClaudeCLIHarness.respond`'s `message: String? = nil` default, which a
-    /// protocol requirement cannot carry; the engine's allow sites call this.
-    public func respond(permission requestID: String, allow: Bool) {
-        respond(permission: requestID, allow: allow, message: nil)
-    }
 }
 
 /// Which agent a harness drives. `copilotCLI` (design doc §D.1) arrives with

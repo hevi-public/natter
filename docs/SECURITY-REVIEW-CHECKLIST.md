@@ -11,6 +11,8 @@ Three entries are new on 2026-09-22, beyond the prose above:
 - `NatterApprovals/FirstAnswer.swift`: the narrator's deadline race, which is part of "the narrator".
 - The gate's own files: a change that weakens the check is a change to the approval path's protection.
 
+One entry is new on 2026-09-26 (natter#140): `NatterServer/SessionServer.swift`. It holds ADR 0010 §3's check (a spoken answer only from the lease holder, never one captured while speaking), and since natter#140 it is also the only place a `DecisionInput` is built and the only production caller of the agent's `respond(permission:)`. It was missing from the list, so a change that weakened the check did not require the checklist.
+
 `NatterProtocol/Lease.swift` (the lease value types) and `NatterApprovals/ApprovalNarrationPreview.swift` (the `natter narrate` preview, off the live path) are deliberately not listed. Add them if that judgement turns out wrong.
 
 ```paths
@@ -35,6 +37,9 @@ Sources/NatterComposition/VoiceSession.swift
 Sources/NatterApprovals/PermissionRuleStore.swift
 # the audio lease
 Sources/NatterServer/LeaseTable.swift
+# the server's door: the lease and captured-while-speaking check, the one place a
+# DecisionInput is built, and harnessRespond (natter#140)
+Sources/NatterServer/SessionServer.swift
 # the gate itself
 docs/SECURITY-REVIEW-CHECKLIST.md
 scripts/check-pr-body.py
