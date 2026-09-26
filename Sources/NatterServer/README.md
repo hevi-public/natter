@@ -1,6 +1,6 @@
 # NatterServer
 
-> Verified against source: 2026-09-24, commit c4c722b, by Claude (natter#165)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140)
 
 ## Purpose
 
@@ -11,6 +11,18 @@ inside the ring buffer (`ReplayBuffer`), with a snapshot fallback outside
 its window. `SessionServer.postNotice` is the one place a HOST-appended
 transcript row (as opposed to one the reducer appends itself) goes through
 — `INV-TRANSCRIPT-one-producer-per-row`.
+
+*As implemented 2026-09-26 (natter#140):* a person's approval enters the
+system through one door. `handle(_:now:)` takes a `SessionServer.HostEvent`,
+which mirrors `ConversationEvent` minus `.decision`, so the only way a
+`DecisionInput` reaches the reducer is `receive` → `approvalDecision`, behind
+ADR 0010 §3's check (lease holder, not `capturedWhileSpeaking`, a channel a
+person uses). `harnessRespond(_:)` takes the queue's `ApprovalResponse` instead
+of `allow: Bool`, so the agent cannot be handed a `true` that no authority
+names (INV-S81). `scripts/check-architecture.py` rule 8 fails the build if a
+`DecisionInput` is built, or `AgentHarness.respond(permission:)` called,
+anywhere else in production source. Before this, both were public shortcuts
+past the check; no in-tree caller used them.
 
 *As implemented 2026-09-24 (natter#165):* `launchHarness()` picks the agent
 session each launch resumes — the id the harness last reported
@@ -67,7 +79,8 @@ host's `turnState(.streaming)` beside it and appends nothing.
 
 `Tests/NatterServerTests`: `LeaseTableTests` (claim, refuse, takeover, reclaim,
 and reclaiming after natural expiry), `ReplayBufferTests`,
-`SessionServerRoutingTests`, `HarnessLaunchResumeTests` (which session a
+`SessionServerRoutingTests`, `HostEventTests` (each `HostEvent` reaches the
+reducer as the event of the same name, natter#140), `HarnessLaunchResumeTests` (which session a
 launch and a relaunch resume, natter#165), `SpokenDecisionTests` (a spoken
 decision from a non-holder — `.security`), and in `ReplayAndSnapshotTests.swift`
 `ReplayBufferTests` plus `SubscriptionTests` (against the `.direct` sink: the

@@ -5,7 +5,7 @@ status: enforced
 incident: natter#81 — an approval accepted that nobody gave; "time alone answers an ask" was the shape of the gap
 enforced_in: NatterApprovals/ApprovalQueue.swift#ApprovalResponse.allow
 verified_by: NatterApprovalsTests/ApprovalQueueTests/timeAloneNeverAnswers
-last_verified: 2026-09-17 by test run (local)
+last_verified: 2026-09-26 by test run (local), natter#140
 ---
 ## Why
 
@@ -55,3 +55,40 @@ production caller since PR 6.3 moved classification to the client — mutating
 the live guard to `if !isFinal, announcementEcho.contains(…)` left all 592
 tests green. The callerless copy is gone, so the property cannot be tested
 against the wrong one again.
+
+## The server's door (natter#140, 2026-09-26)
+
+Until natter#140 the type-level half stopped one step early, in two places.
+`SessionServer.handle` took any `ConversationEvent`, including `.decision`,
+so a caller could build a `DecisionInput` and skip ADR 0010 §3's check,
+which lives in `receive`. `SessionServer.harnessRespond` took `allow: Bool`,
+so the agent's "allow" could be written without an `ApprovalResponse`. No
+in-tree caller did either. Both are closed:
+
+- `handle` takes a `SessionServer.HostEvent`, which has no `.decision`. The
+  one place a `DecisionInput` is built is `SessionServer.approvalDecision`,
+  after the lease and `capturedWhileSpeaking` checks.
+- `harnessRespond(_:)` takes the `ApprovalResponse`, so the agent is answered
+  only with a value `ApprovalQueue` made and whose authority it names.
+- `scripts/check-architecture.py` rule 8 fails the build if production source
+  builds a `DecisionInput`, or calls `AgentHarness.respond(permission:)`,
+  anywhere but `SessionServer.swift`.
+
+`ApprovalResponse` names an authority, not a particular queue. Code that built
+its own `ApprovalQueue` and decided on it could still mint one. Rule 8 is what
+stops that in production, by pinning where a `DecisionInput` may be built.
+
+## Where this holds, and where it does not (recorded 2026-09-26)
+
+- **Only for asks the CLI forwards.** At `.fullAgent` the CLI is launched with
+  `--allowedTools Bash,Read,Edit,Write,Glob,Grep --permission-mode acceptEdits`
+  (`ClaudeCLIHarness.swift`, `restrictionArguments`), so those calls never
+  reach the gate. This is deliberate and sandboxed, but "no approval decision
+  without a human input" holds only for the asks the CLI sends.
+- **`via` and `capturedWhileSpeaking` are asserted by the client**
+  (`VoiceSession.answerApproval`). In process that is the same code. Before a
+  socket transport exists, the server needs its own evidence for both.
+- **`.touch` and `.typed` are accepted from any client without a lease**
+  (`SessionServerRoutingTests.touchNeedsNoLease` pins this as intended, per design §D.3). Correct with one
+  in-process client; revisit with the second device.
+
