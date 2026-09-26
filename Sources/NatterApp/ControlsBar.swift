@@ -5,7 +5,14 @@ import SwiftUI
 // `micMode` plus ChatView's own `draftText`/`draftFieldFocused`/
 // `talkButtonPressed`, and calls into `quickConfigControls` (QuickConfigBar.swift).
 extension ChatView {
-    var isRunning: Bool { viewModel.status.isRunning }
+    /// Running as far as the controls are concerned: the mirror says so AND no Stop
+    /// is in flight or timed out. The mirror alone stays `.listening` until the
+    /// engine's terminal frame drains, which is what made Stop look ignored (natter#43).
+    var isRunning: Bool { viewModel.status.isRunning && model.stopPhase == .none }
+
+    /// Stop was tapped and has not been confirmed yet: the button says so and takes
+    /// no further taps.
+    var isStopping: Bool { model.stopPhase == .stopping }
 
     var canInterrupt: Bool { viewModel.status.canInterrupt }
 
@@ -20,10 +27,15 @@ extension ChatView {
                             model.start()
                         }
                     } label: {
-                        Label(isRunning ? "Stop" : "Start", systemImage: isRunning ? "stop.fill" : "play.fill")
+                        if isStopping {
+                            Label("Stopping…", systemImage: "stop.fill")
+                        } else {
+                            Label(isRunning ? "Stop" : "Start", systemImage: isRunning ? "stop.fill" : "play.fill")
+                        }
                     }
                     .buttonStyle(.glass)
-                    .tint(isRunning ? .red : .accentColor)
+                    .tint(isRunning || isStopping ? .red : .accentColor)
+                    .disabled(isStopping)
 
                     if micMode.isGated {
                         talkButton
