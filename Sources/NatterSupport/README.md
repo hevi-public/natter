@@ -1,6 +1,6 @@
 # NatterSupport
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); trace paths re-verified 2026-09-26 against f1264aa by Claude (natter#191)
+> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); trace paths re-verified 2026-09-26 against da55fa4 by Claude (natter#191, and the fixes from its review)
 
 ## Purpose
 
@@ -18,8 +18,9 @@ not import a server module. Since PR 7.4 it owns `AppSupportLocator`, the
 single owner of the Application Support folder name, including the one-time
 `SpeechChat` → `Natter` folder migration (PR 8.3). Since natter#191 that folder
 also holds the speech-timing history (`speechTimingFile`,
-`speech-timing.jsonl`), which `TraceConfig` resolves as on by default, with
-`NATTER_SPEECH_TIMING_LOG` to move it. Whether a session writes to it is the
+`speech-timing.jsonl`), which `TraceConfig` resolves as on by default.
+`NATTER_SPEECH_TIMING_LOG` moves it, or, set but empty, turns it off, which
+the probes do (`scripts/lib/trace.sh`). Whether a session writes to it is the
 composition's decision, not this module's.
 
 ## Public surface

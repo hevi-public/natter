@@ -1,6 +1,6 @@
 # NatterSpeech
 
-> Verified against source: 2026-09-26, commit 156784e, by Claude (natter#191)
+> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191)
 
 ## Purpose
 
@@ -14,7 +14,10 @@ implementations (`SpeechAnalyzerSource`, `NullSpeechSource`), `TTSWorker`
 (concurrency around the local-model process), and `SentenceChunker`. Since
 natter#191 the pipeline also times every sentence it synthesizes and plays
 (`SpeechTiming`: generation seconds and outcome; the audio's length and how
-long it played), measured on the `EngineClock` it is handed. This
+long it played), measured on the `EngineClock` it is handed. The voice a
+timing names is the one spoken: each `Synthesizer` resolves a default (nil)
+request itself (`resolvedVoice`), since on the Apple engine nil means
+whichever voice is best installed today. This
 module has no `AudioBackend` — `NatterAudio` is a sibling client leaf, not a
 dependency — so playback and wav→buffer conversion reach `SpeechPipeline`
 as caller-supplied closures.
@@ -48,7 +51,8 @@ silent WAV), `SentenceChunkerTests`, `TTSWorkerConcurrencyTests` (a dead
 worker fails every pending waiter, not just the newest), and since natter#191
 `SpeechPipelineTests.swift`, which runs both stages over a stub synthesizer
 and a stub `play` on a `ManualClock`: `SpeechPipelineTimingTests` (the
-reported durations, lengths, outcomes and their order among the hooks) and
+reported durations, lengths, outcomes and resolved voices, and their order
+among the hooks) and
 `SpeechPipelineEpochTests` (`INV-EPOCH-double-check`, directly: a barge-in
 inside the conversion window). `NatterReplayTests/ReplayScenarioTests/
 speechBargeIn` covers the same pipeline end to end, including the timing

@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191)
 
 ## Purpose
 
@@ -58,7 +58,8 @@ for `.headless`, whose synthesizer invents its latency.
 
 ## Tests that cover it
 
-`Tests/NatterClientTests`: `ConversationViewModelApplyTests` (H4),
+`Tests/NatterClientTests`: `ClientBackendsTimingTests` (only `.live` records
+speech timing, natter#191), `ConversationViewModelApplyTests` (H4),
 `ClientProjectionTests` (H7's revision counters, the strict divergence
 report), `ClientStatusCompositionTests`, `ViewStatePublisherTests`
 (emit-only-when-dirty, monotone `seq`), `InProcessLinkTests`,
