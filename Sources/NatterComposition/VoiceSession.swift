@@ -337,6 +337,9 @@ public actor VoiceSession {
         case audioConfigChanged
         case spokenStart
         case spokenEnd(cancelled: Bool, type: SpeechType)
+        /// What a sentence cost to synthesize or play (natter#191). Recorded,
+        /// never acted on.
+        case speechTiming(SpeechTiming)
         case appNote(String)
         /// (`server(ServerEnvelope)` was here in PR 6.2, because the fan-out arrived
         /// on a pump's own task and had to be re-serialized through this stream. The
@@ -515,8 +518,24 @@ public actor VoiceSession {
             log("play start")
         case .spokenEnd(let cancelled, let type):
             log("play end \(type.rawValue)\(cancelled ? " (cancelled)" : "")")
+        case .speechTiming(let timing):
+            record(Self.traceKind(for: timing))
         case .appNote:
             break                      // the handler logs it; don't double-log
+        }
+    }
+
+    /// `SpeechTiming` spelled as the trace kind (natter#191). NatterTrace sits
+    /// below NatterSpeech, so its cases carry the same facts as plain values.
+    static func traceKind(for timing: SpeechTiming) -> EventKind {
+        switch timing {
+        case .synthesized(let s):
+            .ttsSynth(sentence: s.sentence, type: s.type.rawValue, voice: s.voice,
+                      characters: s.characters, words: s.words,
+                      seconds: s.seconds, outcome: s.outcome.rawValue)
+        case .played(let p):
+            .ttsPlay(sentence: p.sentence, type: p.type.rawValue, audioSeconds: p.audioSeconds,
+                     playedSeconds: p.playedSeconds, cancelled: p.cancelled)
         }
     }
 
@@ -849,7 +868,8 @@ public actor VoiceSession {
             onSpokenStart: { eventBuilder.yield(.spokenStart) },
             onSpokenEnd: { cancelled, type in
                 eventBuilder.yield(.spokenEnd(cancelled: cancelled, type: type))
-            })
+            },
+            onSpeechTiming: { eventBuilder.yield(.speechTiming($0)) })
         apply(try await staged(.audio) { try client.attach(audio: try backends.audio(), speech: speechSource, hooks: hooks) })
 
         try await staged(.audio) { try client.startAudio() }
@@ -1269,6 +1289,9 @@ public actor VoiceSession {
                 server.noteReplyAudioFinished()
                 cueIfSpeechFinished()
             }
+
+        case .speechTiming:
+            break                      // data for the trace only; logEvent records it
 
         case .appNote(let line):
             log("app  \(line)")

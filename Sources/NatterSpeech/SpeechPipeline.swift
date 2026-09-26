@@ -38,52 +38,31 @@ public final class SpeechPipeline: Sendable {
     /// `NatterAudio.convertWavToBuffer`. `onSpokenStart`/`onSpokenEnd` are
     /// what used to be `eventBuilder.yield(.spokenStart)`/
     /// `.spokenEnd(cancelled:type:)` — the caller still owns that event.
+    /// `onTiming` is the same kind of hook for what each sentence cost
+    /// (natter#191), measured on `clock` so a `ManualClock` makes it exact.
     public static func start(
         synthesizer: any Synthesizer,
         epoch: Epoch,
+        clock: any EngineClock,
         playbackFormat: AVAudioFormat,
         convert: @escaping @Sendable (_ wav: URL, _ format: AVAudioFormat) -> AVAudioPCMBuffer?,
         play: @escaping @Sendable (_ buffer: AVAudioPCMBuffer, _ isCurrent: @escaping @Sendable () -> Bool) async -> Void,
         onSpokenStart: @escaping @Sendable () -> Void,
-        onSpokenEnd: @escaping @Sendable (_ cancelled: Bool, _ type: SpeechType) -> Void
+        onSpokenEnd: @escaping @Sendable (_ cancelled: Bool, _ type: SpeechType) -> Void,
+        onTiming: @escaping @Sendable (SpeechTiming) -> Void
     ) -> (pipeline: SpeechPipeline, tasks: [Task<Void, Never>]) {
         let (sentences, sentenceBuilder) = AsyncStream<SpeechRequest>.makeStream()
-        let (wavs, wavBuilder) = AsyncStream<(URL, Int, SpeechType)>.makeStream()
+        let (wavs, wavBuilder) = AsyncStream<Rendered>.makeStream()
+        let stages = Stages(
+            synthesizer: synthesizer, epoch: epoch, clock: clock,
+            playbackFormat: playbackFormat, convert: convert, play: play,
+            onSpokenStart: onSpokenStart, onSpokenEnd: onSpokenEnd, onTiming: onTiming)
 
         let synthTask = Task.detached(priority: .userInitiated) {
-            for await request in sentences {
-                guard request.epoch == epoch.current() else { continue }
-                let generated = try? await synthesizer.generate(text: request.text, voice: request.voice)
-                guard let wav = generated else { continue }
-                if request.epoch == epoch.current() {
-                    wavBuilder.yield((wav, request.epoch, request.type))
-                } else {
-                    try? FileManager.default.removeItem(at: wav)
-                }
-            }
-            wavBuilder.finish()
+            await stages.synthesize(sentences, into: wavBuilder)
         }
-
         let playbackTask = Task.detached(priority: .userInitiated) {
-            for await (wav, wavEpoch, type) in wavs {
-                defer { try? FileManager.default.removeItem(at: wav) }
-                guard wavEpoch == epoch.current() else { continue }
-                guard let buffer = convert(wav, playbackFormat) else { continue }
-                // INV-EPOCH-double-check: see docs/invariants/INV-EPOCH-double-check.md
-                // Re-check after the conversion (file read + resample took
-                // real time): a barge-in landing in that window has already
-                // stopped the player, and play() here would audibly restart
-                // the very sentence the user just cancelled (audited race).
-                guard wavEpoch == epoch.current() else { continue }
-                onSpokenStart()
-                // Schedules, plays, and waits out the buffer's duration in
-                // 100 ms steps while the epoch holds (AVAudioBackend.play).
-                await play(buffer) { wavEpoch == epoch.current() }
-                // cancelled = the epoch bumped mid-sentence; the user did NOT
-                // hear this sentence to completion and it must not count as a
-                // heard reply (that wrongly disabled continuations, audited).
-                onSpokenEnd(wavEpoch != epoch.current(), type)
-            }
+            await stages.playBack(wavs)
         }
 
         return (SpeechPipeline(sentenceBuilder: sentenceBuilder), [synthTask, playbackTask])
@@ -100,5 +79,86 @@ public final class SpeechPipeline: Sendable {
     /// not by this.
     public func finish() {
         sentenceBuilder.finish()
+    }
+
+    /// A rendered sentence on its way from the first stage to the second.
+    private struct Rendered: Sendable {
+        let wav: URL
+        let epoch: Int
+        let type: SpeechType
+        let sentence: Int
+    }
+
+    /// Everything the two stages close over. Split out of `start` when
+    /// natter#191 added timing to both loops, so each stage reads as one
+    /// function rather than as a closure inside another.
+    private struct Stages: Sendable {
+        let synthesizer: any Synthesizer
+        let epoch: Epoch
+        let clock: any EngineClock
+        let playbackFormat: AVAudioFormat
+        let convert: @Sendable (URL, AVAudioFormat) -> AVAudioPCMBuffer?
+        let play: @Sendable (AVAudioPCMBuffer, @escaping @Sendable () -> Bool) async -> Void
+        let onSpokenStart: @Sendable () -> Void
+        let onSpokenEnd: @Sendable (Bool, SpeechType) -> Void
+        let onTiming: @Sendable (SpeechTiming) -> Void
+
+        /// Stage one: render each still-current sentence to a wav.
+        func synthesize(
+            _ sentences: AsyncStream<SpeechRequest>, into wavs: AsyncStream<Rendered>.Continuation
+        ) async {
+            var sentence = 0
+            for await request in sentences {
+                guard request.epoch == epoch.current() else { continue }
+                sentence += 1
+                let began = clock.now
+                let generated = try? await synthesizer.generate(text: request.text, voice: request.voice)
+                let seconds = clock.now.timeIntervalSince(began)
+                let current = request.epoch == epoch.current()
+                // Reported before the wav is handed on, so a sentence's
+                // `tts.synth` lands in the trace ahead of its `play start`.
+                onTiming(.synthesized(SpeechTiming.Synthesis(
+                    request: request, sentence: sentence, seconds: seconds,
+                    outcome: generated == nil ? .failed : current ? .rendered : .superseded)))
+                guard let wav = generated else { continue }
+                if current {
+                    wavs.yield(Rendered(wav: wav, epoch: request.epoch, type: request.type, sentence: sentence))
+                } else {
+                    try? FileManager.default.removeItem(at: wav)
+                }
+            }
+            wavs.finish()
+        }
+
+        /// Stage two: play each wav whose epoch still holds.
+        func playBack(_ wavs: AsyncStream<Rendered>) async {
+            for await rendered in wavs {
+                defer { try? FileManager.default.removeItem(at: rendered.wav) }
+                let wavEpoch = rendered.epoch
+                guard wavEpoch == epoch.current() else { continue }
+                guard let buffer = convert(rendered.wav, playbackFormat) else { continue }
+                // INV-EPOCH-double-check: see docs/invariants/INV-EPOCH-double-check.md
+                // Re-check after the conversion (file read + resample took
+                // real time): a barge-in landing in that window has already
+                // stopped the player, and play() here would audibly restart
+                // the very sentence the user just cancelled (audited race).
+                guard wavEpoch == epoch.current() else { continue }
+                onSpokenStart()
+                let began = clock.now
+                // Schedules, plays, and waits out the buffer's duration in
+                // 100 ms steps while the epoch holds (AVAudioBackend.play).
+                await play(buffer) { wavEpoch == epoch.current() }
+                let playedSeconds = clock.now.timeIntervalSince(began)
+                // cancelled = the epoch bumped mid-sentence; the user did NOT
+                // hear this sentence to completion and it must not count as a
+                // heard reply (that wrongly disabled continuations, audited).
+                let cancelled = wavEpoch != epoch.current()
+                onTiming(.played(SpeechTiming.Playback(
+                    sentence: rendered.sentence, type: rendered.type,
+                    audioSeconds: Double(buffer.frameLength) / buffer.format.sampleRate,
+                    playedSeconds: playedSeconds, cancelled: cancelled)))
+                onSpokenEnd(cancelled, rendered.type)
+            }
+        }
     }
 }
