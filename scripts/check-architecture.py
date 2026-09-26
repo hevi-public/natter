@@ -12,6 +12,12 @@ NatterTestSupport importing NatterAudio without declaring it — an import the
 native build had linked since PR 3.1 (2026-09-13) and Swift Build, which links
 each test target on its own, failed to link (found 2026-09-22).
 
+Since 2026-09-26 it also pins where a person's approval enters the system
+(rule 8, natter#140): the one place a `DecisionInput` is built and the one
+production call to `AgentHarness.respond(permission:)` are both in
+`SessionServer.swift`, so a second path to the agent's "allow" fails here
+instead of relying on a reviewer to notice it.
+
 Exit 0 with a one-line summary when every rule holds; otherwise prints one
 line per violation and exits 1.
 """
@@ -35,6 +41,13 @@ ENV_READ_ALLOWED = {
     os.path.join("Sources", "NatterSupport", "TraceConfig.swift"),
     os.path.join("Sources", "NatterSupport", "ProcessEnvironment.swift"),
 }
+# Rule 8 (natter#140). A `DecisionInput` is built only after ADR 0010 §3's check
+# (audio-lease holder, not captured while speaking, a channel a person uses), and
+# the agent is answered only from an `ApprovalResponse`, which only ApprovalQueue
+# can make. Both happen in this one file. `(?<!func )` skips the declarations of
+# `respond(permission:)`; NatterTestSupport is not production and is skipped.
+APPROVAL_GATE_FILE = os.path.join("Sources", "NatterServer", "SessionServer.swift")
+APPROVAL_GATE_CALL = re.compile(r"(?<!func )\brespond\(\s*permission:|\bDecisionInput\(")
 # `import X`, `@testable import X`, `internal import X`, `import struct X.Y`.
 IMPORT = re.compile(
     r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
@@ -178,6 +191,30 @@ def env_reads_outside_support():
     return hits
 
 
+def approval_gate_calls_outside_server():
+    """file:line for each `DecisionInput(` or `respond(permission:` call in
+    production source outside SessionServer.swift. Comment text is ignored."""
+    hits = []
+    sources = os.path.join(ROOT, "Sources")
+    for entry in sorted(os.listdir(sources)):
+        if entry == "NatterTestSupport":
+            continue
+        for dirpath, _, files in os.walk(os.path.join(sources, entry)):
+            for name in files:
+                if not name.endswith(".swift"):
+                    continue
+                path = os.path.join(dirpath, name)
+                rel = os.path.relpath(path, ROOT)
+                if rel == APPROVAL_GATE_FILE:
+                    continue
+                with open(path, encoding="utf-8") as handle:
+                    for number, line in enumerate(handle, 1):
+                        code = line.split("//", 1)[0]
+                        if APPROVAL_GATE_CALL.search(code):
+                            hits.append(f"{rel}:{number}")
+    return hits
+
+
 def main():
     with open(RULES_PATH, encoding="utf-8") as handle:
         rules = json.load(handle)
@@ -283,6 +320,14 @@ def main():
             f"transitively; declare {name} → {module} in Package.swift (and "
             f"architecture/modules.json) in this PR and say why in the PR body")
 
+    # 8. A person's approval enters in one place (natter#140): a DecisionInput
+    #    is built, and the agent answered, only in SessionServer.swift.
+    for hit in approval_gate_calls_outside_server():
+        problems.append(
+            f"{hit} builds a DecisionInput or calls respond(permission:); only "
+            f"{APPROVAL_GATE_FILE} may, behind ADR 0010 §3's check and from an "
+            f"ApprovalResponse (natter#140)")
+
     if problems:
         for problem in problems:
             print(f"ARCHITECTURE: {problem}")
@@ -295,6 +340,7 @@ def main():
     print(
         f"architecture OK: {len(targets)} targets ({natter} Natter*, {tests} test), "
         f"{edge_count} edges all allowed, no cycles, every package import declared, "
+        f"approvals enter only through SessionServer, "
         f"{len(legacy_v5)} legacy Swift 5 targets remain")
     return 0
 
