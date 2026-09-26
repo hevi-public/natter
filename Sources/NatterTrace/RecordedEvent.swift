@@ -32,12 +32,31 @@ public enum EventKind: Sendable, Hashable {
     case engineStart(capability: String, tts: String, aecRequested: Bool, thinkCueScale: Double)
     case engineStop
 
+    // MARK: speech timing (natter#191)
+    //
+    // What each spoken sentence cost, so averages can be built up across
+    // sessions and narration timing estimated from them later. Raw durations
+    // only; a reader derives rates. `sentence` joins a `ttsSynth` to its
+    // `ttsPlay` within one trace. Mirrors `NatterSpeech.SpeechTiming`, spelled
+    // in plain values because this module sits below NatterSpeech.
+
+    /// One synthesis call. `type` is a `SpeechType` raw value, `voice` nil
+    /// for the engine default, `seconds` the call's duration, `outcome` one of
+    /// `rendered`/`failed`/`superseded`. The sentence's text is not recorded.
+    case ttsSynth(sentence: Int, type: String, voice: String?, characters: Int, words: Int,
+                  seconds: Double, outcome: String)
+    /// One playback: the audio's own length, how long `play` ran, and
+    /// whether a barge-in cut it off.
+    case ttsPlay(sentence: Int, type: String, audioSeconds: Double, playedSeconds: Double, cancelled: Bool)
+
     /// The JSONL discriminator, dotted by family (`engine.start`, `perm.ask`).
     public var name: String {
         switch self {
         case .raw: "raw"
         case .engineStart: "engine.start"
         case .engineStop: "engine.stop"
+        case .ttsSynth: "tts.synth"
+        case .ttsPlay: "tts.play"
         }
     }
 }
@@ -48,7 +67,7 @@ extension EventKind {
     /// rather than enumerating the `switch` themselves. Kept in lockstep with
     /// `name`'s cases by `KindNamesTests`; add to both in the same PR that adds
     /// a case.
-    public static let allKindNames = ["raw", "engine.start", "engine.stop"]
+    public static let allKindNames = ["raw", "engine.start", "engine.stop", "tts.synth", "tts.play"]
 }
 
 // MARK: - Codable
@@ -76,6 +95,20 @@ extension EventKind {
             try container.encode(thinkCueScale, forKey: DataKey("thinkCueScale"))
         case .engineStop:
             break
+        case .ttsSynth(let sentence, let type, let voice, let characters, let words, let seconds, let outcome):
+            try container.encode(sentence, forKey: DataKey("sentence"))
+            try container.encode(type, forKey: DataKey("type"))
+            try container.encodeIfPresent(voice, forKey: DataKey("voice"))
+            try container.encode(characters, forKey: DataKey("characters"))
+            try container.encode(words, forKey: DataKey("words"))
+            try container.encode(seconds, forKey: DataKey("seconds"))
+            try container.encode(outcome, forKey: DataKey("outcome"))
+        case .ttsPlay(let sentence, let type, let audioSeconds, let playedSeconds, let cancelled):
+            try container.encode(sentence, forKey: DataKey("sentence"))
+            try container.encode(type, forKey: DataKey("type"))
+            try container.encode(audioSeconds, forKey: DataKey("audioSeconds"))
+            try container.encode(playedSeconds, forKey: DataKey("playedSeconds"))
+            try container.encode(cancelled, forKey: DataKey("cancelled"))
         }
     }
 
@@ -91,6 +124,22 @@ extension EventKind {
                 thinkCueScale: try data.decode(Double.self, forKey: DataKey("thinkCueScale")))
         case "engine.stop":
             self = .engineStop
+        case "tts.synth":
+            self = .ttsSynth(
+                sentence: try data.decode(Int.self, forKey: DataKey("sentence")),
+                type: try data.decode(String.self, forKey: DataKey("type")),
+                voice: try data.decodeIfPresent(String.self, forKey: DataKey("voice")),
+                characters: try data.decode(Int.self, forKey: DataKey("characters")),
+                words: try data.decode(Int.self, forKey: DataKey("words")),
+                seconds: try data.decode(Double.self, forKey: DataKey("seconds")),
+                outcome: try data.decode(String.self, forKey: DataKey("outcome")))
+        case "tts.play":
+            self = .ttsPlay(
+                sentence: try data.decode(Int.self, forKey: DataKey("sentence")),
+                type: try data.decode(String.self, forKey: DataKey("type")),
+                audioSeconds: try data.decode(Double.self, forKey: DataKey("audioSeconds")),
+                playedSeconds: try data.decode(Double.self, forKey: DataKey("playedSeconds")),
+                cancelled: try data.decode(Bool.self, forKey: DataKey("cancelled")))
         default:
             throw DecodingError.dataCorrupted(.init(
                 codingPath: data.codingPath,
