@@ -31,9 +31,14 @@ import NatterProtocol
 ///     factory, whose `model` becomes `claude --model` (`PipelineBackends.live`;
 ///     the argv itself is pinned by `LaunchArgumentsTests`).
 ///
+/// Since `TempAppSupport` (PR #180) an `AppModel` can be built over a temp folder,
+/// so `relaunchedAppModelShowsThePick` also drives steps 1–3 through `AppModel`
+/// itself and reads the pick back the way the quick picker does.
+///
 /// Not exercised: `AppModel.engineReadyConfig`'s `nil → preferences.defaultModel`
-/// substitution, which is private and a no-op for a pinned model. `AppModel` itself
-/// is not driven because its `init` reads the real Application Support store.
+/// substitution, which is private and a no-op for a pinned model, and the launch
+/// from `AppModel`: it builds its engine with the live backends, so the harness
+/// config it would start with cannot be captured without starting `claude`.
 struct ChatModelPersistsTests {
     /// Every harness launch's `model`, in order.
     private final class Launches: Sendable {
@@ -136,5 +141,36 @@ struct ChatModelPersistsTests {
 
         let restored = try #require(await relaunch([chat]).first)
         #expect(try await launchedModel(for: restored) == "haiku")
+    }
+
+    @Test("a model picked through AppModel is the one a relaunched AppModel shows for that chat")
+    @MainActor
+    func relaunchedAppModelShowsThePick() async throws {
+        let support = TempAppSupport()
+        // A default the pick is not, so the pick is stored as a pin.
+        PreferencesStore(fileURL: support.locator.preferencesFile)
+            .save(AppPreferences(defaultModel: "haiku"))
+
+        try await support.withModel { first, _ in
+            let chat = try #require(first.selectedConversationID)
+            let unpicked = first.engine
+            // `QuickConfigBar.modelBinding`'s setter.
+            var cfg = first.effectiveConfig
+            cfg.model = "fable"
+            first.applyToSelectedChat(cfg)
+            // The rebuild is queued on the lifecycle chain. Let it finish before the
+            // flush, so nothing it does lands after the folder is removed. ~1s cap.
+            for _ in 0..<200 where first.engine === unpicked {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            first.flushStoreNow()   // what every quit path does
+
+            let (relaunched, _) = support.makeModel()
+            defer { relaunched.flushStoreNow() }
+            #expect(relaunched.selectedConversationID == chat)
+            #expect(relaunched.selectedConversation?.configSnapshot?.conversation.model == "fable")
+            // `QuickConfigBar.modelBinding`'s getter: what the picker shows.
+            #expect((relaunched.effectiveConfig.model ?? relaunched.preferences.defaultModel) == "fable")
+        }
     }
 }
