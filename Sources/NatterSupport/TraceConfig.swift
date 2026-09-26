@@ -10,10 +10,13 @@ import Foundation
 ///   - the prose log is always on: `NATTER_DEBUG_LOG` when set and
 ///     non-empty, else `~/Library/Application Support/Natter/engine-debug.log`;
 ///   - the JSONL event log is on only when `NATTER_EVENT_LOG` names a path;
-///   - the speech-timing history (natter#191, 2026-09-26) is always on:
-///     `NATTER_SPEECH_TIMING_LOG` when set and non-empty, else
-///     `~/Library/Application Support/Natter/speech-timing.jsonl`. Whether a
-///     session writes to it is the composition's call (a headless run's fake
+///   - the speech-timing history (natter#191, 2026-09-26) is on by default:
+///     `NATTER_SPEECH_TIMING_LOG` when set and non-empty, OFF when set but
+///     empty, else `~/Library/Application Support/Natter/speech-timing.jsonl`.
+///     The off switch exists because, unlike the prose log, this file is never
+///     rotated (review of natter#200, 2026-09-26); the probes use it so their
+///     scripted runs stay out of the user's averages. Whether a session writes
+///     to it at all is the composition's call (a headless run's fake
 ///     synthesizer must not), not this type's.
 /// The first two keys were `SPEECHCHAT_*` until PR 8.2 and are still honoured
 /// under that spelling for one release, through `ProcessEnvironment.renamed(_:in:)`.
@@ -76,12 +79,12 @@ public struct TraceConfig: Sendable, Equatable {
             jsonl = URL(fileURLWithPath: path)
         }
         // No `renamed`: the key is new since natter#191, so there is no older
-        // spelling to honour.
-        let timing: URL
-        if let override = env[speechTimingOverrideKey], !override.isEmpty {
-            timing = URL(fileURLWithPath: override)
-        } else {
-            timing = defaultSpeechTimingURL
+        // spelling to honour. Set-but-empty is the off switch.
+        let timing: URL?
+        switch env[speechTimingOverrideKey] {
+        case nil: timing = defaultSpeechTimingURL
+        case let override? where override.isEmpty: timing = nil
+        case let override?: timing = URL(fileURLWithPath: override)
         }
         return TraceConfig(legacyLogURL: legacy, jsonlURL: jsonl, speechTimingURL: timing)
     }

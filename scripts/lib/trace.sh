@@ -12,7 +12,10 @@
 # Source this file, then:
 #   trace_begin              start a fresh, private trace for one probe run —
 #                             sets NATTER_EVENT_LOG (JSONL) *and*
-#                             NATTER_DEBUG_LOG (prose), and exports both.
+#                             NATTER_DEBUG_LOG (prose), and exports both, and
+#                             turns the speech-timing history off
+#                             (NATTER_SPEECH_TIMING_LOG=""), so a probe's
+#                             scripted run never lands in the user's averages.
 #   trace_count <pattern>    count of matching events in $NATTER_EVENT_LOG.
 #                             A dotted lower-case pattern ("engine.start",
 #                             "engine.*") counts by EventKind name; anything
@@ -49,6 +52,11 @@ trace_begin() {
     export NATTER_EVENT_LOG
     NATTER_DEBUG_LOG=$(mktemp -t natter-enginelog).log
     export NATTER_DEBUG_LOG
+    # The history file (natter#191) is shared by every live session and never
+    # rotated. A live probe IS a live session, so without this it would append
+    # its short scripted turns there (review of natter#200, 2026-09-26). Its
+    # tts.* events still reach NATTER_EVENT_LOG above.
+    export NATTER_SPEECH_TIMING_LOG=""
 }
 
 # True if $1 looks like an EventKind name ("engine.start") rather than a raw
