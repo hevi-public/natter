@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-24, commits 6d7e80f (PR #180) and 7594ea4 (natter#43), by Claude; rebased 2026-09-26 onto natter#178's EventLoopWaker correction
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`)
 
 ## Purpose
 
