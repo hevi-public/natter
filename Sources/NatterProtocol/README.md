@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit 452277e, by Claude (natter#166)
+> Verified against source: 2026-09-24, commit 924c27d, by Claude (`Ack.Result.duplicate` removed)
 
 ## Purpose
 
@@ -23,6 +23,17 @@ type. `SynchronousInProcessLink` (PR 6.3) is what the in-process app actually
 runs; see ADR 0003's "As implemented" entry and `Transport.swift`'s header.
 Idempotency (`IdempotencyCache`, `Ack.Result.duplicate`) is also gone — see
 `NatterServer/README.md`.
+
+*Corrected 2026-09-24:* the sentence above was only half true until now.
+Commit 1bd13cf removed the cache and the server's guard, but never touched
+`Envelopes.swift`, so `Ack.Result.duplicate` stayed declared with a doc
+comment promising "nothing is executed again" — which the server no longer
+does. Nothing produced it (verified with `grep -rn`, 2026-09-24). The case
+is now removed, finishing the owner's 2026-09-17 decision recorded in #137.
+Strictly this is a wire change: a peer that decodes `{"duplicate":{}}` would
+now fail. But no peer ever sent it, and no fixture pinned it — the only
+`Ack` fixture in `ConversationMessagesCodableTests` is `.rejected` — so no
+fixture bytes changed.
 
 *As implemented 2026-09-19 (natter#136):* `PermissionAsk.mcpParts(of:)` — the
 one place the `mcp__<server>__<tool>` name shape is asserted — moved here from
