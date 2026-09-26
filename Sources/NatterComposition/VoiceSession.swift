@@ -446,11 +446,8 @@ public actor VoiceSession {
         if let traceSinks {
             sinks = traceSinks      // injected (a test's InMemorySink): no env read
         } else {
-            let trace = TraceConfig.fromProcessEnvironment()
-            var resolved: [any TraceSink] = []
-            if let url = trace.legacyLogURL { resolved.append(LegacyProseSink(url: url)) }
-            if let url = trace.jsonlURL { resolved.append(JSONLSink(url: url)) }
-            sinks = resolved
+            sinks = Self.resolvedSinks(
+                TraceConfig.fromProcessEnvironment(), recordsSpeechTiming: backends.recordsSpeechTiming)
         }
         recorder = FlightRecorder(epoch: startedAt, sinks: sinks)
         record(.engineStart(
@@ -458,6 +455,19 @@ public actor VoiceSession {
             tts: config.ttsEngine.rawValue,
             aecRequested: config.echoCancellation,
             thinkCueScale: VoiceClient.thinkingCueScale))
+    }
+
+    /// The sinks `trace` names. The speech-timing history (natter#191) is only
+    /// for backends that really speak: a headless run's synthesizer invents
+    /// its latency, and those numbers must not reach the averages.
+    static func resolvedSinks(_ trace: TraceConfig, recordsSpeechTiming: Bool) -> [any TraceSink] {
+        var resolved: [any TraceSink] = []
+        if let url = trace.legacyLogURL { resolved.append(LegacyProseSink(url: url)) }
+        if let url = trace.jsonlURL { resolved.append(JSONLSink(url: url)) }
+        if recordsSpeechTiming, let url = trace.speechTimingURL {
+            resolved.append(SpeechTimingSink(url: url))
+        }
+        return resolved
     }
 
     /// A typed event; the legacy sink renders it as the line it replaced.

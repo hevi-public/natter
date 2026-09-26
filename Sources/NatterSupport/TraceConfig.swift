@@ -9,9 +9,14 @@ import Foundation
 /// against ChatEngine.swift:696–724 at commit 856405a, 2026-09-12):
 ///   - the prose log is always on: `NATTER_DEBUG_LOG` when set and
 ///     non-empty, else `~/Library/Application Support/Natter/engine-debug.log`;
-///   - the JSONL event log is on only when `NATTER_EVENT_LOG` names a path.
-/// Both keys were `SPEECHCHAT_*` until PR 8.2 and are still honoured under that
-/// spelling for one release, through `ProcessEnvironment.renamed(_:in:)`.
+///   - the JSONL event log is on only when `NATTER_EVENT_LOG` names a path;
+///   - the speech-timing history (natter#191, 2026-09-26) is always on:
+///     `NATTER_SPEECH_TIMING_LOG` when set and non-empty, else
+///     `~/Library/Application Support/Natter/speech-timing.jsonl`. Whether a
+///     session writes to it is the composition's call (a headless run's fake
+///     synthesizer must not), not this type's.
+/// The first two keys were `SPEECHCHAT_*` until PR 8.2 and are still honoured
+/// under that spelling for one release, through `ProcessEnvironment.renamed(_:in:)`.
 /// Directory creation and the 2 MB rotation are the sinks' business, not this
 /// type's: it only decides paths.
 public struct TraceConfig: Sendable, Equatable {
@@ -19,14 +24,18 @@ public struct TraceConfig: Sendable, Equatable {
     public var legacyLogURL: URL?
     /// One JSON object per event; `nil` leaves the sink off.
     public var jsonlURL: URL?
+    /// Speech timing only, appended across sessions; `nil` leaves it off.
+    public var speechTimingURL: URL?
 
-    public init(legacyLogURL: URL?, jsonlURL: URL?) {
+    public init(legacyLogURL: URL?, jsonlURL: URL?, speechTimingURL: URL? = nil) {
         self.legacyLogURL = legacyLogURL
         self.jsonlURL = jsonlURL
+        self.speechTimingURL = speechTimingURL
     }
 
     public static let legacyLogOverrideKey = ProcessEnvironment.keyPrefix + "DEBUG_LOG"
     public static let jsonlKey = ProcessEnvironment.keyPrefix + "EVENT_LOG"
+    public static let speechTimingOverrideKey = ProcessEnvironment.keyPrefix + "SPEECH_TIMING_LOG"
 
     /// The default prose log: shared by the GUI app and every CLI session,
     /// which is why the verify scripts override it (ADR 0006).
@@ -45,6 +54,12 @@ public struct TraceConfig: Sendable, Equatable {
         AppSupportLocator(base: AppSupportLocator.userDomainBase).legacyTraceLogFile
     }
 
+    /// The default speech-timing history, the locator's path for the same
+    /// reason as `defaultLegacyLogURL` above.
+    public static var defaultSpeechTimingURL: URL {
+        AppSupportLocator(base: AppSupportLocator.userDomainBase).speechTimingFile
+    }
+
     /// Pure: takes the environment as a dictionary so tests need no process state.
     public static func fromEnvironment(_ env: [String: String]) -> TraceConfig {
         // `renamed` so the pre-8.2 `SPEECHCHAT_*` spelling still works for one
@@ -60,7 +75,15 @@ public struct TraceConfig: Sendable, Equatable {
         if let path = ProcessEnvironment.renamed(jsonlKey, in: env), !path.isEmpty {
             jsonl = URL(fileURLWithPath: path)
         }
-        return TraceConfig(legacyLogURL: legacy, jsonlURL: jsonl)
+        // No `renamed`: the key is new since natter#191, so there is no older
+        // spelling to honour.
+        let timing: URL
+        if let override = env[speechTimingOverrideKey], !override.isEmpty {
+            timing = URL(fileURLWithPath: override)
+        } else {
+            timing = defaultSpeechTimingURL
+        }
+        return TraceConfig(legacyLogURL: legacy, jsonlURL: jsonl, speechTimingURL: timing)
     }
 
     /// The one sanctioned environment read for tracing.

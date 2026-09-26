@@ -130,6 +130,14 @@ public struct AppSupportLocator: Sendable, Equatable {
         directory.appendingPathComponent("engine-debug.log")
     }
 
+    /// The speech-timing history's DEFAULT location (natter#191): every live
+    /// session's `tts.synth`/`tts.play` events, appended, never rotated. Its
+    /// override (`NATTER_SPEECH_TIMING_LOG`) lives with `TraceConfig`, like the
+    /// prose log's.
+    public var speechTimingFile: URL {
+        directory.appendingPathComponent("speech-timing.jsonl")
+    }
+
     /// Per-session JSONL traces (ADR 0006). Named here because the migration
     /// has to know about it; nothing else asks this type for it yet.
     public var tracesDirectory: URL {
