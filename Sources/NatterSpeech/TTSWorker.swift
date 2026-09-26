@@ -165,4 +165,9 @@ public final class TTSWorker: @unchecked Sendable {
 
 /// `TTSWorker.generate(text:voice:)` and `shutdown()` already have the
 /// protocol's exact shape. Moved from PipelineBackends.swift in PR 4.1.
-extension TTSWorker: Synthesizer {}
+extension TTSWorker: Synthesizer {
+    /// `generate` sends `voice ?? defaultVoice`, so that is the voice heard.
+    public func resolvedVoice(_ voice: String?) -> String? {
+        voice ?? defaultVoice
+    }
+}

@@ -22,7 +22,9 @@ public enum SpeechTiming: Sendable, Equatable {
         /// file does.
         public var sentence: Int
         public var type: SpeechType
-        /// The requested voice id; nil = the engine's default.
+        /// The voice it was spoken in (`Synthesizer.resolvedVoice`): the
+        /// requested id, or what the engine's default resolved to. Nil only
+        /// when the synthesizer cannot name one.
         public var voice: String?
         public var characters: Int
         /// Whitespace-separated, as `NullSynthesizer` counts them.
@@ -45,9 +47,9 @@ public enum SpeechTiming: Sendable, Equatable {
         }
 
         /// The length fields come from the request's own text.
-        init(request: SpeechRequest, sentence: Int, seconds: TimeInterval, outcome: Outcome) {
+        init(request: SpeechRequest, voice: String?, sentence: Int, seconds: TimeInterval, outcome: Outcome) {
             self.init(
-                sentence: sentence, type: request.type, voice: request.voice,
+                sentence: sentence, type: request.type, voice: voice,
                 characters: request.text.count,
                 words: request.text.split(whereSeparator: \.isWhitespace).count,
                 seconds: seconds, outcome: outcome)

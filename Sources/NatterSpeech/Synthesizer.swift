@@ -12,9 +12,22 @@ public protocol Synthesizer: AnyObject, Sendable {
     /// that fails to render is skipped, not fatal.
     func generate(text: String, voice: String?) async throws -> URL
 
+    /// The voice `generate` will speak in when asked for `voice`: that id, or
+    /// what nil resolves to on this engine. Recorded with each sentence's
+    /// timing (natter#191), because a bare nil does not say which voice was
+    /// heard, and on the Apple engine it changes as voices are installed.
+    /// Nil only when the synthesizer cannot name one.
+    func resolvedVoice(_ voice: String?) -> String?
+
     /// Releases whatever the synthesizer holds (a subprocess, today). Called
     /// once at teardown; a no-op for engines with nothing to release.
     func shutdown()
+}
+
+extension Synthesizer {
+    /// For a synthesizer with no voices of its own (the null and scripted
+    /// fakes): the request, as it was.
+    public func resolvedVoice(_ voice: String?) -> String? { voice }
 }
 
 /// A synthesizer for machines without speakers: returns a short silent WAV

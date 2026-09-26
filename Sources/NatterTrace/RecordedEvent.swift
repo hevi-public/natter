@@ -40,8 +40,9 @@ public enum EventKind: Sendable, Hashable {
     // `ttsPlay` within one trace. Mirrors `NatterSpeech.SpeechTiming`, spelled
     // in plain values because this module sits below NatterSpeech.
 
-    /// One synthesis call. `type` is a `SpeechType` raw value, `voice` nil
-    /// for the engine default, `seconds` the call's duration, `outcome` one of
+    /// One synthesis call. `type` is a `SpeechType` raw value, `voice` the
+    /// voice it was spoken in (nil only when the synthesizer could not name
+    /// one), `seconds` the call's duration, `outcome` one of
     /// `rendered`/`failed`/`superseded`. The sentence's text is not recorded.
     case ttsSynth(sentence: Int, type: String, voice: String?, characters: Int, words: Int,
                   seconds: Double, outcome: String)

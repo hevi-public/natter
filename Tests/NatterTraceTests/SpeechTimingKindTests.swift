@@ -12,7 +12,7 @@ struct SpeechTimingKindTests {
     private static let synth = EventKind.ttsSynth(
         sentence: 3, type: "reply", voice: "af_heart", characters: 42, words: 8,
         seconds: 0.842, outcome: "rendered")
-    private static let synthDefaultVoice = EventKind.ttsSynth(
+    private static let synthUnnamedVoice = EventKind.ttsSynth(
         sentence: 1, type: "announcement", voice: nil, characters: 15, words: 3,
         seconds: 1.25, outcome: "superseded")
     private static let play = EventKind.ttsPlay(
@@ -24,11 +24,11 @@ struct SpeechTimingKindTests {
         FlightRecorder.legacyLine(for: RecordedEvent(t: t, at: Date(), kind: kind))
     }
 
-    @Test("tts synth renders its sentence, type, outcome, duration and length, then the voice when one was asked for")
+    @Test("tts synth renders its sentence, type, outcome, duration and length, then the voice when there is one")
     func synthLines() {
         #expect(Self.line(Self.synth)
             == "   12.50 tts  synth #3 reply rendered 0.842s chars=42 words=8 voice=af_heart\n")
-        #expect(Self.line(Self.synthDefaultVoice)
+        #expect(Self.line(Self.synthUnnamedVoice)
             == "   12.50 tts  synth #1 announcement superseded 1.250s chars=15 words=3\n")
     }
 
@@ -47,10 +47,10 @@ struct SpeechTimingKindTests {
         }
     }
 
-    @Test("both kinds round-trip through JSONL, and a default voice is left out rather than written as null")
+    @Test("both kinds round-trip through JSONL, and a voice the synthesizer could not name is left out rather than written as null")
     func jsonlRoundTrip() throws {
         let at = JSONLSink.millisecondGrid(Date(timeIntervalSince1970: 1_756_204_816.040))
-        let events = [Self.synth, Self.synthDefaultVoice, Self.play, Self.playCancelled]
+        let events = [Self.synth, Self.synthUnnamedVoice, Self.play, Self.playCancelled]
             .map { RecordedEvent(t: 1.5, at: at, kind: $0) }
         let encoder = JSONLSink.makeEncoder()
         let decoder = JSONLSink.makeDecoder()
@@ -60,8 +60,8 @@ struct SpeechTimingKindTests {
         let synthLine = try String(decoding: encoder.encode(events[0]), as: UTF8.self)
         #expect(synthLine.contains(#""kind":"tts.synth""#))
         #expect(synthLine.contains(#""seconds":0.842"#))
-        let defaultVoiceLine = try String(decoding: encoder.encode(events[1]), as: UTF8.self)
-        #expect(!defaultVoiceLine.contains("voice"))
+        let unnamedVoiceLine = try String(decoding: encoder.encode(events[1]), as: UTF8.self)
+        #expect(!unnamedVoiceLine.contains("voice"))
         let playLine = try String(decoding: encoder.encode(events[3]), as: UTF8.self)
         #expect(playLine.contains(#""kind":"tts.play""#))
         #expect(playLine.contains(#""cancelled":true"#))
@@ -69,7 +69,7 @@ struct SpeechTimingKindTests {
 
     @Test("convert-legacy reads both lines back as the kinds that wrote them")
     func proseRoundTrip() {
-        let kinds = [Self.synth, Self.synthDefaultVoice, Self.play, Self.playCancelled]
+        let kinds = [Self.synth, Self.synthUnnamedVoice, Self.play, Self.playCancelled]
         let prose = kinds.map { Self.line($0) }.joined()
         let result = LegacyConverter.convert(prose)
         #expect(result.skippedLines.isEmpty)

@@ -111,6 +111,9 @@ public final class SpeechPipeline: Sendable {
             for await request in sentences {
                 guard request.epoch == epoch.current() else { continue }
                 sentence += 1
+                // Resolved before the clock starts, so it is not counted as
+                // generation time.
+                let voice = synthesizer.resolvedVoice(request.voice)
                 let began = clock.now
                 let generated = try? await synthesizer.generate(text: request.text, voice: request.voice)
                 let seconds = clock.now.timeIntervalSince(began)
@@ -118,7 +121,7 @@ public final class SpeechPipeline: Sendable {
                 // Reported before the wav is handed on, so a sentence's
                 // `tts.synth` lands in the trace ahead of its `play start`.
                 onTiming(.synthesized(SpeechTiming.Synthesis(
-                    request: request, sentence: sentence, seconds: seconds,
+                    request: request, voice: voice, sentence: sentence, seconds: seconds,
                     outcome: generated == nil ? .failed : current ? .rendered : .superseded)))
                 guard let wav = generated else { continue }
                 if current {

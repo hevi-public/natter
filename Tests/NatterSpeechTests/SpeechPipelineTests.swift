@@ -14,9 +14,16 @@ private enum PipelineHarness {
     /// throws. The file it returns is empty: `convert` below ignores it.
     final class StubSynthesizer: Synthesizer {
         private let render: @Sendable (String) throws -> Void
+        /// What nil resolves to; nil keeps the protocol's pass-through.
+        private let defaultVoice: String?
 
-        init(_ render: @escaping @Sendable (String) throws -> Void) {
+        init(defaultVoice: String? = nil, _ render: @escaping @Sendable (String) throws -> Void) {
+            self.defaultVoice = defaultVoice
             self.render = render
+        }
+
+        func resolvedVoice(_ voice: String?) -> String? {
+            voice ?? defaultVoice
         }
 
         func generate(text: String, voice: String?) async throws -> URL {
@@ -187,6 +194,25 @@ struct SpeechPipelineTimingTests {
                 sentence: 2, type: .reply, audioSeconds: 1.5, playedSeconds: 1.5, cancelled: false))),
             .spokenEnd(cancelled: false),
         ])
+    }
+
+    @Test("a sentence asked for in the default voice is recorded in the voice the synthesizer resolved it to")
+    func defaultVoiceIsNamed() async {
+        let clock = ManualClock()
+        let epoch = Epoch()
+        let hooks = await PipelineHarness.run(
+            [
+                SpeechRequest(text: "Default voice.", type: .reply, voice: nil, epoch: 0),
+                SpeechRequest(text: "Chosen voice.", type: .reply, voice: "bf_emma", epoch: 0),
+            ],
+            epoch: epoch, clock: clock,
+            synthesizer: PipelineHarness.StubSynthesizer(defaultVoice: "af_heart") { _ in },
+            play: { _, _ in })
+        let voices = hooks.compactMap { hook -> String?? in
+            guard case .timing(.synthesized(let s)) = hook else { return nil }
+            return s.voice
+        }
+        #expect(voices == ["af_heart", "bf_emma"])
     }
 }
 
