@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0)
 
 ## Purpose
 
@@ -74,7 +74,9 @@ still playing does either), a headless turn end to end
 (`HeadlessEngineTypedTurnTests`, including since natter#103 "a reply split by
 a tool call is two bubbles with the tool line between, and the wire agrees
 with the server"), a stopped and restarted engine resuming the agent session
-its first start began (`VoiceSessionRestartResumeTests`, natter#165), and
+its first start began (`VoiceSessionRestartResumeTests`, natter#165), a
+chat's picked model surviving a save, a fresh-store load and reaching the
+harness launch (`ChatModelPersistsTests`, natter#22), and
 `AppModel`'s half of the same
 (`AppModelApprovalRecordingTests`); also `InProcessCompositionTests`,
 `ConfigSplitTests`, `ModelCatalogTests`. `Tests/NatterReplayTests` drives

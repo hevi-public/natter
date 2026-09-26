@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26)
 
 ## Purpose
 
@@ -80,7 +80,12 @@ to depend on an executable, `modules.json`'s `testExtra`),
 it returns, and the confirmed stop clears it),
 `AppModelStoreLocationTests` (a model reads from and writes to only the
 stores it was given), `AppPreferencesAudioTests`, `LegacyRecordMeaningTests`
-(both in `AppSnapshotTests.swift`, which has no suite of that name).
+(both in `AppSnapshotTests.swift`, which has no suite of that name), and
+`ChatModelPersistsTests` (natter#22: a per-chat model pick round-trips
+through `ChatStore` and `ConversationConfigRecord.makeConfig` to the
+harness launch, and a relaunched `AppModel` shows the pinned model; the
+launch from `AppModel` itself is not captured, since it builds its engine
+with the live backends).
 
 `AppModel.init` takes all three of its stores (`permissions`, `store`,
 `preferencesStore`) as optional parameters; the app passes none and gets the
