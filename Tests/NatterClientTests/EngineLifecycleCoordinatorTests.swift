@@ -615,7 +615,7 @@ struct EngineLifecycleAcceptedDeltaTests {
     @Test("E.2.1 (superseded by natter#43) a fast second Stop click is ignored; the next click starts")
     func stopButtonEdge() async {
         let journal = Journal()
-        let coordinator = EngineLifecycleCoordinator<FakeLifecycleEngine>()
+        let coordinator = EngineLifecycleCoordinator<FakeLifecycleEngine>(sleep: ManualDeadline().sleep)
         let engine = FakeLifecycleEngine("e", journal: journal, blockStop: true)
 
         coordinator.stop(engine) { _ in }
