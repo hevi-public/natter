@@ -1,9 +1,11 @@
 ---
-status: proposed
+status: accepted
 date: 2026-09-24
 deciders: Hevi (issue natter#43), with Claude
 ---
 # 0015. Stop is acknowledged at gesture time by a `StopPhase` the lifecycle coordinator owns; a repeated Stop is ignored; a stop unconfirmed after 3s is shown as stopped
+
+*Accepted 2026-09-26 by Hevi,* after testing the Stop button live in a build combining #173 (this change), #170 and #180, reporting it working, and asking for the merge and for this ADR to be marked accepted. #173 merged the same day as 7ab8d14. The length of the "Stopping…" window in the field is still not measured.
 
 ## Context
 
