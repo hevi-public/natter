@@ -198,6 +198,55 @@ struct ReplayMachineryTests {
         #expect(TraceInvariants.check(events).isEmpty)
     }
 
+    /// natter#182: the lines each way an ask can close, in the spellings the queue
+    /// and the engine write today.
+    private func askRule(_ lines: [String]) -> [String] {
+        let events = lines.enumerated().map {
+            RecordedEvent(t: Double($0.offset), at: Date(), kind: .raw($0.element))
+        }
+        return TraceInvariants.check(events).filter { $0.rule == "every-ask-resolved-once" }.map(\.detail)
+    }
+
+    @Test("an ask closed once, by any of the four ways an ask can close, is clean")
+    func everyAskClosedOnceIsClean() {
+        #expect(askRule([
+            "perm ASK Bash [aaaaaaaa] ls", "perm allowOnce Bash via=voice",
+            "perm ASK Read [bbbbbbbb] notes.md", "perm auto-allow Read",
+            "perm ASK Write [cccccccc] out.txt", "perm cancelled [cccccccc]",
+            "perm ASK Bash [dddddddd] rm build", "perm ASK Edit [eeeeeeee] a.swift",
+            "perm deny-all (engine stop) n=2",
+            // The agent withdrawing an ask it was just refused is not a second answer.
+            "perm cancelled [dddddddd]",
+            // Neither are the lines around a decision that do not settle anything.
+            "perm decide deny [ffffffff]", "perm decision for unknown id [ffffffff] ignored",
+            "perm voice rejected [ffffffff] captured while speaking",
+        ]).isEmpty)
+    }
+
+    @Test("an unanswered ask, an answer nobody asked for, and a miscounted deny-all are violations",
+          .tags(.security))
+    func everyAskResolvedOnceViolations() {
+        #expect(askRule(["perm ASK Bash [aaaaaaaa] ls"])
+                == ["perm ASK Bash [aaaaaaaa] was never answered"])
+        #expect(askRule(["perm allowOnce Bash via=voice"])
+                == ["perm allowOnce Bash via=voice: no open ask for Bash"])
+        #expect(askRule(["perm auto-allow Bash"])
+                == ["perm auto-allow Bash: no open ask for Bash"])
+        #expect(askRule(["perm ASK Bash [aaaaaaaa] ls", "perm allowOnce Bash via=ui",
+                         "perm allowAlways Bash via=typed"])
+                == ["perm allowAlways Bash via=typed: no open ask for Bash"])
+        #expect(askRule(["perm ASK Bash [aaaaaaaa] ls", "perm ASK Read [bbbbbbbb] x",
+                         "perm deny-all (barge-in) n=1"])
+                == ["perm deny-all (barge-in) n=1: 2 ask(s) were open"])
+        #expect(askRule(["perm ASK Bash [aaaaaaaa] ls", "perm ASK Bash [aaaaaaaa] ls",
+                         "perm deny-all (engine stop) n=2"])
+                == ["[aaaaaaaa] asked again while still open"])
+        // An answer for a different tool does not close the open ask.
+        #expect(askRule(["perm ASK Bash [aaaaaaaa] ls", "perm deny Read via=ui"])
+                == ["perm deny Read via=ui: no open ask for Read",
+                    "perm ASK Bash [aaaaaaaa] was never answered"])
+    }
+
     // MARK: GoldenFile
 
     @Test("a missing golden fails with the command to create it, and --update writes it")

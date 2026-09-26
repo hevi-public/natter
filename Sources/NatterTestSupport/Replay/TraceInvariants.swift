@@ -47,6 +47,7 @@ public enum TraceInvariants {
     public static func check(_ events: [RecordedEvent]) -> [Violation] {
         let lines = lines(events)
         return sendHasACause(lines) + noThinkCueAfterTurnDone(lines) + playStartEndAlternate(lines)
+            + everyAskResolvedOnce(lines)
     }
 
     /// A `SEND` is always caused by something, and the cause is in the trace:
@@ -135,5 +136,88 @@ public enum TraceInvariants {
                 detail: "play start at \(String(format: "%.2f", open)) never ended"))
         }
         return violations
+    }
+
+    /// Every approval the agent asks for is answered exactly once, and nothing is
+    /// answered that was never asked (natter#182; security checklist question 5,
+    /// which cited this rule before it existed).
+    ///
+    /// An ask opens with `perm ASK <tool> [id8] …` and is closed by exactly one of:
+    /// - `perm auto-allow <tool>`: a standing rule, logged straight after its ask;
+    /// - `perm allowOnce|allowAlways|deny <tool> via=<source>`: a person's answer;
+    /// - `perm cancelled [id8]`: the agent withdrew it;
+    /// - `perm deny-all (<reason>) n=N`: every ask still open, and N must be that
+    ///   count. At teardown this is the refusal natter#181 made visible: before it,
+    ///   the line was dropped, and this rule could not have been written honestly.
+    ///
+    /// The answer lines name the tool, not the id (they are the queue's lines, and
+    /// the probes read them as they are), so a person's answer closes the OLDEST
+    /// open ask for that tool, and an auto-allow the newest. The counts per tool
+    /// are exact either way; which of two parked asks for the same tool an answer
+    /// closed is not something this rule can tell.
+    ///
+    /// Violations: an ask still open when the trace ends; an answer or auto-allow
+    /// with no open ask for its tool (a decision nobody was asked for, the shape of
+    /// natter#81); a deny-all whose count disagrees with the asks open; an id asked
+    /// again while still open. A `perm cancelled` for an ask already closed is not
+    /// one: the agent may withdraw an ask it was just refused, and answering a
+    /// withdrawn id is a no-op on its side.
+    static func everyAskResolvedOnce(_ lines: [Line]) -> [Violation] {
+        struct Open {
+            let id: String
+            let tool: String
+            let t: TimeInterval
+        }
+        let rule = "every-ask-resolved-once"
+        let answers: Set<Substring> = ["allowOnce", "allowAlways", "deny"]
+        var open: [Open] = []
+        var violations: [Violation] = []
+
+        for line in lines where line.text.hasPrefix("perm ") {
+            let words = line.text.split(separator: " ")
+            if words.count >= 4, words[1] == "ASK", let id = bracketed(words[3]) {
+                if open.contains(where: { $0.id == id }) {
+                    violations.append(Violation(
+                        t: line.t, rule: rule, detail: "[\(id)] asked again while still open"))
+                }
+                open.append(Open(id: id, tool: String(words[2]), t: line.t))
+            } else if words.count == 3, words[1] == "auto-allow" {
+                if let index = open.lastIndex(where: { $0.tool == words[2] }) {
+                    open.remove(at: index)
+                } else {
+                    violations.append(Violation(
+                        t: line.t, rule: rule, detail: "\(line.text): no open ask for \(words[2])"))
+                }
+            } else if words.count == 4, answers.contains(words[1]), words[3].hasPrefix("via=") {
+                if let index = open.firstIndex(where: { $0.tool == words[2] }) {
+                    open.remove(at: index)
+                } else {
+                    violations.append(Violation(
+                        t: line.t, rule: rule, detail: "\(line.text): no open ask for \(words[2])"))
+                }
+            } else if words.count == 3, words[1] == "cancelled", let id = bracketed(words[2]) {
+                open.removeAll { $0.id == id }
+            } else if words.count >= 3, words[1] == "deny-all",
+                      let count = words.last.flatMap({ $0.hasPrefix("n=") ? Int($0.dropFirst(2)) : nil }) {
+                if count != open.count {
+                    violations.append(Violation(
+                        t: line.t, rule: rule,
+                        detail: "\(line.text): \(open.count) ask(s) were open"))
+                }
+                open.removeAll()
+            }
+        }
+        for ask in open {
+            violations.append(Violation(
+                t: ask.t, rule: rule,
+                detail: "perm ASK \(ask.tool) [\(ask.id)] was never answered"))
+        }
+        return violations
+    }
+
+    /// `[abc12345]` → `abc12345`.
+    private static func bracketed(_ word: Substring) -> String? {
+        guard word.first == "[", word.last == "]", word.count > 2 else { return nil }
+        return String(word.dropFirst().dropLast())
     }
 }
