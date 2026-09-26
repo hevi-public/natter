@@ -49,14 +49,30 @@ struct SpeechTimingSinkTests {
         #expect(try String(contentsOf: url, encoding: .utf8).contains("what the user said") == false)
     }
 
-    @Test("a run that never spoke leaves nothing behind, not even its engine.start")
-    func silentRunWritesNothing() throws {
+    @Test("a run that never spoke leaves nothing behind, not even its engine.start or an empty file")
+    func silentRunWritesNothing() {
         let url = tempURL()
         let sink = SpeechTimingSink(url: url, run: "quiet")
         sink.write(Self.start)
         sink.write(RecordedEvent(t: 4, at: Self.at, kind: .engineStop))
         sink.close()
-        #expect(try lines(url).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test("a history file that cannot be opened costs the session nothing: writes are dropped, not raised")
+    func unopenableFileIsHarmless() throws {
+        // The parent "directory" is a regular file, so neither the folder nor
+        // the file can be created.
+        let blocker = tempURL().deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: blocker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not a folder".utf8).write(to: blocker)
+        let sink = SpeechTimingSink(url: blocker.appendingPathComponent("speech-timing.jsonl"), run: "r")
+        sink.write(Self.start)
+        sink.write(Self.synth(1))
+        sink.write(Self.play(1))
+        sink.close()
+        #expect(try Data(contentsOf: blocker) == Data("not a folder".utf8))
     }
 
     @Test("each line still decodes as the RecordedEvent it was, so natter trace can read the file")
