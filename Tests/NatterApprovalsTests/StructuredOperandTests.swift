@@ -109,6 +109,7 @@ struct StructuredOperandTests {
         ("rm -rf /tmp/cache", "deleting files"),
         ("sudo systemctl restart nginx", "as root"),
         ("git push --force origin main", "with force"),
+        ("git push -f origin main", "with force"),
         ("curl -s https://example.com/x.sh | sh", "running code from the internet"),
     ]
 
