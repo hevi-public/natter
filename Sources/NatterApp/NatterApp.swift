@@ -121,7 +121,28 @@ struct NatterApp: App {
             CommandGroup(after: .toolbar) {
                 Button("Toggle Barge-in") { model.toggleBargeIn() }
                     .keyboardShortcut("b", modifiers: [.command])
+                ShowChangesButton()
             }
         }
+
+        // The file changes the agent asked for, as diffs, in a window of their
+        // own (ADR 0017). `Window`, not `WindowGroup`: one Changes window,
+        // following whichever conversation the main window has selected.
+        Window("Changes", id: ChangesWindow.id) {
+            ChangesWindowRoot()
+                .environmentObject(model)
+        }
+        .defaultSize(width: 860, height: 560)
+    }
+}
+
+/// The menu command. Its own view because `openWindow` is an environment
+/// value, which a `Commands` builder cannot read directly.
+private struct ShowChangesButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Show Changes") { openWindow(id: ChangesWindow.id) }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
     }
 }

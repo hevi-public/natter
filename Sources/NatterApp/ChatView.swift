@@ -34,6 +34,7 @@ struct ChatView: View {
     @State var titleDraft = ""
     @FocusState var draftFieldFocused: Bool
     @FocusState var titleFieldFocused: Bool
+    @Environment(\.openWindow) var openWindow
 
     var micMode: MicMode { model.effectiveConfig.micMode }
 
@@ -78,6 +79,15 @@ struct ChatView: View {
         // ids, not the array, so a re-published equal list animates nothing.
         .animation(.snappy(duration: 0.25), value: viewModel.pendingApprovals.map(\.id))
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    openWindow(id: ChangesWindow.id)
+                } label: {
+                    Label("Changes", systemImage: "plusminus")
+                }
+                .badge(viewModel.fileEdits.count)
+                .help("Show the file changes the agent made (⇧⌘D)")
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     showingSettings = true
