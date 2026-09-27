@@ -1,6 +1,6 @@
 # NatterConversation
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude
 
 ## Purpose
 
@@ -32,6 +32,8 @@ from `NatterApprovals`, an edge this module already had — so `[issue_write…]
 reads `[use GitHub to issue write: update issue 126, …]`. The text is computed
 here once and emitted on `ToolActivity.summary`; the row is
 `ToolActivity.transcriptText(summary:)`, the spelling the client fold uses too.
+
+*As implemented 2026-09-27 (ADR 0017):* the `.toolUse` case passes its `fileEdit` through, unchanged, onto the `ToolActivity` it emits. The transcript row is the same one-line notice whether or not an edit is attached.
 
 ## Public surface
 

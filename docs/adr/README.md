@@ -62,3 +62,4 @@ A superseded ADR is never edited or deleted; its `status` changes to `superseded
 | [0013](0013-build-stamp-and-update-app-exception.md) | Build identity lives in the bundle's Info.plist; `update-app.sh` is the sanctioned exception to hand-running `make-app.sh` | accepted | 2026-09-18 |
 | [0014](0014-one-assistant-row-per-content-block.md) | One assistant row per content block, sealed at every block end | proposed | 2026-09-22 |
 | [0015](0015-stop-is-acknowledged-at-gesture-time.md) | Stop is acknowledged at gesture time by a `StopPhase` the lifecycle coordinator owns; a repeated Stop is ignored; a stop unconfirmed after 3s is shown as stopped | accepted | 2026-09-24 |
+| [0017](0017-file-edits-shown-as-diffs-in-a-changes-window.md) | The agent's file edits are shown as diffs in a separate Changes window, built from the tool call's own input | proposed | 2026-09-27 |

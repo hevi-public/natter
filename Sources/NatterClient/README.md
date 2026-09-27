@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude
 
 ## Purpose
 
@@ -28,6 +28,8 @@ acknowledgement: `.stopping` from inside `stop()` until the op that ran the
 engine's `stop()` returns, `.timedOut` if an independent 3s deadline racer
 gets there first (the op is never abandoned). A repeated Stop while
 `.stopping`, with no Start in between, is ignored.
+
+*As implemented 2026-09-27 (ADR 0017):* `ClientProjection.fileEdits` exposes the fold's edit list, and `fileEditRevision` is bumped only when an edit is added. `ClientViewState` carries both. `ConversationViewModel.fileEdits` is `@Published` and assigned only when the revision moves, following H7's rule for the transcript. The assignment sits after `pendingApprovals`, outside the order H4 constrains.
 
 ## Public surface
 

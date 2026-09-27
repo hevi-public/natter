@@ -1,6 +1,6 @@
 # NatterAgent
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude
 
 ## Purpose
 
@@ -34,6 +34,8 @@ allow sites call this", but nothing did. The one production caller of
 `respond(permission:allow:message:)` is `SessionServer.harnessRespond(_:)`,
 which passes on an `ApprovalResponse`, and `scripts/check-architecture.py`
 rule 8 keeps it the only one.
+
+*As implemented 2026-09-27 (ADR 0017):* `HarnessEvent.toolUse` gained `fileEdit: FileEdit? = nil`. `ClaudeFileEdit.fileEdit(id:toolName:input:)` fills it from an Edit, MultiEdit or Write call's `input`, keyed by the block's `tool_use` id. It returns nil for any other tool, for a call without an id, and for a MultiEdit with any malformed replacement, which is dropped whole rather than shown in part. The key names come from Claude Code's tool schemas. Only the Bash `tool_use` line has been captured so far, and the three edit fixtures are hand-built.
 
 ## Public surface
 

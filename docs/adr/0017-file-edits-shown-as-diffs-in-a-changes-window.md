@@ -1,0 +1,40 @@
+---
+status: proposed
+date: 2026-09-27
+deciders: Hevi (direction: "a diff view, in a different panel"), with Claude
+---
+# 0017. The agent's file edits are shown as diffs in a separate Changes window, built from the tool call's own input
+
+## Context
+
+Natter can only speak. natter#190 (2026-09-26) sets the direction: a second, additive display channel beside the voice, which stays untouched. It asks for a separate window rather than a pane, stable ids from the first version, finished content rather than streamed, and no weakening of the approval path. Its first phase is a general markdown `show` tool.
+
+On 2026-09-27 Hevi asked for a diff view specifically, "in a different panel", pointing at #190's direction. The diff is the most useful thing to show in a voice session about code: an edit read aloud is useless, and a one-line `[edit notes.md…]` row says nothing about what changed.
+
+Two things were already true of the code (verified in `ClaudeCLIHarness.swift` and `ConversationReducer.swift`, 2026-09-27). The CLI's `assistant` line carries each `tool_use` block's complete `input` and its `id`. And the reducer already emits a `ToolActivity` for every tool call. So an edit's content was reaching the adapter and being dropped there.
+
+## Decision
+
+1. **The source is the tool call's input, not the file.** `ClaudeFileEdit` (NatterAgent) reads Edit, MultiEdit and Write inputs into a `FileEdit` (NatterProtocol): the path, and one `old → new` replacement per edit, with Write as a replacement from empty text. It rides the existing `HarnessEvent.toolUse` and `ToolActivity` as an optional field. No new message kind and no new tool.
+2. **Its id is the harness's `tool_use` id.** That is the stable id #190 requires, and it already exists.
+3. **The client keeps the edits outside `Projection.State`.** `ConversationSnapshot` does not carry them, and the snapshot-fallback equivalence compares `State`. They reach the app through `ClientViewState` and `ConversationViewModel`, with their own revision counter (H7's rule).
+4. **The window is a single SwiftUI `Window` scene, "Changes".** It follows the selected conversation and lists that conversation's edits newest first, showing the selected one as a unified diff. It opens from a toolbar button with a count badge, or with ⇧⌘D. It never opens by itself.
+5. **The diff is `DiffViewKit`, a dependency-free leaf.** It uses the standard library's `CollectionDifference` for matching and adds only the walk into unified rows. Like `TranscriptViewKit` it is pure SwiftUI and never sees a wire type.
+
+## Alternatives rejected
+
+- **Read the file and diff the real contents.** This would give true line numbers and surrounding context. But the `tool_use` line arrives before an approval is answered, and an auto-approved edit may already be running, so any read races the edit it describes. A diff that is sometimes before and sometimes after is worse than a snippet that is always exactly what was asked for. The snippet's line numbers are labelled as snippet-relative.
+- **Build #190's general `show` tool first and render diffs through it.** That needs natter to expose a tool to the CLI (an MCP server; see natter#151 for why natter is not yet an MCP participant). It also needs an answer to #190's open auto-approval question, and the model would have to restate every edit it has already made. The edit is already on the wire, so re-sending it through a second channel would give the same content two producers.
+- **Render the diff inline in the transcript.** #190 already ruled this out. Tall rows of varying height are exactly what `INV-LAYOUT-loop` guards, and a second renderer of the same data is what `INV-TRANSCRIPT-one-producer-per-row` forbids.
+- **An inspector pane or split in the main window.** #190 rules this out too: it cramps the chat and cannot move to another monitor.
+- **Carry edits in `ConversationSnapshot` so a reconnecting client has them.** This is the right end state once there is a second client (natter#36). With one in-process client today, a client catches up by snapshot only when it is created, so it would mean new server-side state for a case that does not occur yet. It is left as a consequence below.
+- **A diff library.** `Package.swift` has no external dependencies, and #190 asks that the first one be a deliberate choice. `CollectionDifference` is enough for line diffs.
+
+## Consequences
+
+- Edits live only for the session that saw them. A relaunched app, or a restored conversation, shows none of the earlier ones. Persisting them is a later decision, either through the snapshot or through the conversation record.
+- A MultiEdit with any malformed replacement is dropped whole rather than shown in part. An edit without a `tool_use` id is dropped too, because nothing could address it later.
+- Subagent edits are not shown. The adapter skips lines with `parent_tool_use_id`, as it already did for the transcript line.
+- NotebookEdit and other file-touching tools (Bash `sed`, for example) are not shown. Only calls whose input *is* the change can be shown this way.
+- The approval card does not link to the diff. Doing so would put the change on the approval path (`docs/SECURITY-REVIEW-CHECKLIST.md`), which this slice deliberately stays off. Since the window is open beside the card, the user can already look before answering.
+- `HarnessEvent.toolUse` gained an associated value. Pattern matches on it name four bindings now.
