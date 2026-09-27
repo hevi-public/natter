@@ -6,10 +6,9 @@ import NatterProtocol
 ///
 /// The adapter's job for the same reason `ClaudePermissionRequest` is: the key
 /// names (`file_path`, `old_string`, `edits`, …) are Claude Code's, and nothing
-/// above this module should have to know them. Established against Claude
-/// Code's own tool schemas for Edit, MultiEdit and Write, 2026-09-27; not yet
-/// against a captured line of each (the only captured `tool_use` line is a
-/// Bash call), so the fixtures in `ClaudeCLIHarnessParseTests` are hand-built.
+/// above this module should have to know them. Edit and Write are verified
+/// against lines captured from CLI 2.1.274 on 2026-09-27 (fixtures in
+/// `ClaudeCLIHarnessParseTests`); MultiEdit's keys come from its schema only.
 public enum ClaudeFileEdit {
     /// nil for any tool that is not a file edit, for a call with no id (an
     /// edit the window could not address later is not worth half-showing), and

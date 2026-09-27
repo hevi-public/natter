@@ -85,15 +85,17 @@ struct ClaudeCLIHarnessParseTests {
         return edit
     }
 
-    /// The Edit/MultiEdit/Write fixtures are hand-built from Claude Code's
-    /// tool schemas, not captured (ADR 0017); the envelope around them is the
-    /// captured Bash line's.
+    /// `assistant-edit.json` and `assistant-write.json` are real lines from CLI
+    /// 2.1.274, captured 2026-09-27 in a scratch folder (the edits ran there
+    /// under `--permission-mode acceptEdits`). `assistant-multiedit.json` is
+    /// hand-built from the tool's schema: that capture's model never chose
+    /// MultiEdit, so its key names are unverified (ADR 0017).
     @Test("an Edit call carries its old and new strings as a file edit keyed by the tool_use id")
     func editCall() throws {
         let edit = try #require(try fileEdit("assistant-edit"))
-        #expect(edit.id == "toolu_edit_1")
+        #expect(edit.id == "toolu_01F6CGwLWuh8fUxC4eDen7Dh")
         #expect(edit.kind == .edit)
-        #expect(edit.filePath == "/Users/hevi/notes.md")
+        #expect(edit.filePath == "/private/tmp/claude-501/-Users-hevi-Projects-claude-code-speech-test--claude-worktrees-cool-raman-ab1a54/b29133fb-5344-47b0-a1be-0995a02c0bfa/scratchpad/capture/x.txt")
         #expect(edit.replacements == [
             FileEdit.Replacement(oldText: "hello\nworld", newText: "hello\nthere")])
     }
@@ -111,9 +113,10 @@ struct ClaudeCLIHarnessParseTests {
     @Test("a Write call is a whole-file edit from nothing to its content")
     func writeCall() throws {
         let edit = try #require(try fileEdit("assistant-write"))
+        #expect(edit.id == "toolu_0174d9R9fhL8tsrUPBS5YyUo")
         #expect(edit.kind == .write)
-        #expect(edit.replacements == [
-            FileEdit.Replacement(oldText: "", newText: "line one\nline two\n")])
+        #expect(edit.fileName == "y.txt")
+        #expect(edit.replacements == [FileEdit.Replacement(oldText: "", newText: "new file")])
     }
 
     @Test("a MultiEdit with a malformed replacement is not shown at all rather than in part")

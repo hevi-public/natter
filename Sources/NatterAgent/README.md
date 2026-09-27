@@ -35,7 +35,7 @@ allow sites call this", but nothing did. The one production caller of
 which passes on an `ApprovalResponse`, and `scripts/check-architecture.py`
 rule 8 keeps it the only one.
 
-*As implemented 2026-09-27 (ADR 0017):* `HarnessEvent.toolUse` gained `fileEdit: FileEdit? = nil`. `ClaudeFileEdit.fileEdit(id:toolName:input:)` fills it from an Edit, MultiEdit or Write call's `input`, keyed by the block's `tool_use` id. It returns nil for any other tool, for a call without an id, and for a MultiEdit with any malformed replacement, which is dropped whole rather than shown in part. The key names come from Claude Code's tool schemas. Only the Bash `tool_use` line has been captured so far, and the three edit fixtures are hand-built.
+*As implemented 2026-09-27 (ADR 0017):* `HarnessEvent.toolUse` gained `fileEdit: FileEdit? = nil`. `ClaudeFileEdit.fileEdit(id:toolName:input:)` fills it from an Edit, MultiEdit or Write call's `input`, keyed by the block's `tool_use` id. It returns nil for any other tool, for a call without an id, and for a MultiEdit with any malformed replacement, which is dropped whole rather than shown in part. The Edit and Write fixtures are real lines captured from CLI 2.1.274 on 2026-09-27. The MultiEdit fixture is hand-built from the tool's schema, because the capture's model never chose MultiEdit.
 
 ## Public surface
 
