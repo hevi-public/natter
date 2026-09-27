@@ -1,5 +1,6 @@
 import Foundation
 import NatterAgent
+import NatterProtocol
 import NatterTestSupport
 import Testing
 
@@ -56,11 +57,12 @@ struct ClaudeCLIHarnessParseTests {
     /// 2026-09-24 (the call was denied; nothing ran).
     @Test("an assistant line's tool_use block becomes .toolUse with the finished input")
     func assistantToolUse() throws {
-        guard case .toolUse(let name, let raw, let structured)? = try parse("assistant-tool-use")
+        guard case .toolUse(let name, let raw, let structured, let fileEdit)? = try parse("assistant-tool-use")
         else { Issue.record("expected .toolUse"); return }
         #expect(name == "Bash")
         #expect(raw == "ls -la /tmp/natter-capture-nonexistent")
         #expect(!structured)
+        #expect(fileEdit == nil)
     }
 
     /// The transcript line and the approval must describe one call from the
@@ -68,12 +70,65 @@ struct ClaudeCLIHarnessParseTests {
     /// from the same captured call.
     @Test("the tool line reads the same argument as the approval for the same call")
     func toolUseAndAskAgree() throws {
-        guard case .toolUse(let name, let raw, let structured)? = try parse("assistant-tool-use"),
+        guard case .toolUse(let name, let raw, let structured, _)? = try parse("assistant-tool-use"),
               case .permissionAsk(let ask)? = try parse("can-use-tool-same-call")
         else { Issue.record("expected .toolUse and .permissionAsk"); return }
         #expect(name == ask.toolName)
         #expect(raw == ask.rawArgument)
         #expect(structured == ask.rawArgumentIsStructured)
+    }
+
+    private func fileEdit(_ fixture: String) throws -> FileEdit? {
+        guard case .toolUse(_, _, _, let edit)? = try parse(fixture) else {
+            Issue.record("expected .toolUse"); return nil
+        }
+        return edit
+    }
+
+    /// The Edit/MultiEdit/Write fixtures are hand-built from Claude Code's
+    /// tool schemas, not captured (ADR 0017); the envelope around them is the
+    /// captured Bash line's.
+    @Test("an Edit call carries its old and new strings as a file edit keyed by the tool_use id")
+    func editCall() throws {
+        let edit = try #require(try fileEdit("assistant-edit"))
+        #expect(edit.id == "toolu_edit_1")
+        #expect(edit.kind == .edit)
+        #expect(edit.filePath == "/Users/hevi/notes.md")
+        #expect(edit.replacements == [
+            FileEdit.Replacement(oldText: "hello\nworld", newText: "hello\nthere")])
+    }
+
+    @Test("a MultiEdit call carries every replacement, in order, with replace_all")
+    func multiEditCall() throws {
+        let edit = try #require(try fileEdit("assistant-multiedit"))
+        #expect(edit.kind == .edit)
+        #expect(edit.replacements == [
+            FileEdit.Replacement(oldText: "let a = 1", newText: "let a = 2"),
+            FileEdit.Replacement(oldText: "foo", newText: "bar", replaceAll: true),
+        ])
+    }
+
+    @Test("a Write call is a whole-file edit from nothing to its content")
+    func writeCall() throws {
+        let edit = try #require(try fileEdit("assistant-write"))
+        #expect(edit.kind == .write)
+        #expect(edit.replacements == [
+            FileEdit.Replacement(oldText: "", newText: "line one\nline two\n")])
+    }
+
+    @Test("a MultiEdit with a malformed replacement is not shown at all rather than in part")
+    func multiEditPartialRejected() {
+        let input: [String: Any] = [
+            "file_path": "/x", "edits": [["old_string": "a", "new_string": "b"], ["old_string": "c"]],
+        ]
+        #expect(ClaudeFileEdit.fileEdit(id: "t", toolName: "MultiEdit", input: input) == nil)
+    }
+
+    @Test("a file edit without an id is dropped: the window could not address it later")
+    func missingIDRejected() {
+        let input: [String: Any] = ["file_path": "/x", "old_string": "a", "new_string": "b"]
+        #expect(ClaudeFileEdit.fileEdit(id: nil, toolName: "Edit", input: input) == nil)
+        #expect(ClaudeFileEdit.fileEdit(id: "t", toolName: "Edit", input: input) != nil)
     }
 
     @Test("a subagent's own tool call yields nothing")

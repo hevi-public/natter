@@ -327,7 +327,9 @@ public actor VoiceSession {
         case claudeReady(session: String, model: String?)
         case claudeDelta(String)
         case claudeBlockDone
-        case claudeToolUse(name: String, rawArgument: String, rawArgumentIsStructured: Bool)
+        case claudeToolUse(
+            name: String, rawArgument: String, rawArgumentIsStructured: Bool,
+            fileEdit: FileEdit?)
         case permissionAsk(PermissionAsk)
         case permissionCancelled(requestID: String)
         case permissionDecision(requestID: String, decision: PermissionDecision)
@@ -495,7 +497,7 @@ public actor VoiceSession {
             log("clde ready \(session.prefix(8)) model=\(model ?? "?")")
         case .claudeBlockDone:
             log("clde blockDone")
-        case .claudeToolUse(let name, _, _):
+        case .claudeToolUse(let name, _, _, _):
             log("clde tool \(name)")
         case .permissionAsk(let ask):
             log("perm ASK \(ask.toolName) [\(ask.requestID.prefix(8))] \(String(ask.inputSummary.prefix(60)))")
@@ -903,9 +905,10 @@ public actor VoiceSession {
                     eventBuilder.yield(.claudeReady(session: session, model: model))
                 case .delta(let text): eventBuilder.yield(.claudeDelta(text))
                 case .blockDone: eventBuilder.yield(.claudeBlockDone)
-                case .toolUse(let name, let raw, let structured):
+                case .toolUse(let name, let raw, let structured, let fileEdit):
                     eventBuilder.yield(.claudeToolUse(
-                        name: name, rawArgument: raw, rawArgumentIsStructured: structured))
+                        name: name, rawArgument: raw, rawArgumentIsStructured: structured,
+                        fileEdit: fileEdit))
                 case .permissionAsk(let ask): eventBuilder.yield(.permissionAsk(ask))
                 case .permissionCancelled(let requestID): eventBuilder.yield(.permissionCancelled(requestID: requestID))
                 case .turnDone(let isError, let message): eventBuilder.yield(.claudeTurnDone(isError: isError, message: message))
@@ -1126,6 +1129,8 @@ public actor VoiceSession {
             activeModel: client.activeModel,
             pendingApprovals: client.pendingApprovals,
             pendingSpeechText: pendingSpeechText,
+            fileEdits: client.fileEdits,
+            fileEditRevision: client.fileEditRevision,
             seq: seq,
             emittedAt: clock.now
         )
@@ -1196,9 +1201,11 @@ public actor VoiceSession {
         case .claudeBlockDone:
             conversationEvent(.harness(.blockDone, speech: speechFacts))
 
-        case .claudeToolUse(let name, let raw, let structured):
+        case .claudeToolUse(let name, let raw, let structured, let fileEdit):
             conversationEvent(.harness(
-                .toolUse(name: name, rawArgument: raw, rawArgumentIsStructured: structured),
+                .toolUse(
+                    name: name, rawArgument: raw, rawArgumentIsStructured: structured,
+                    fileEdit: fileEdit),
                 speech: speechFacts))
 
         case .permissionAsk(let ask):

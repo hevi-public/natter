@@ -263,6 +263,8 @@ public final class VoiceClient {
     public var transcriptRevision: UInt64 { projection.transcriptRevision }
     public var structureRevision: UInt64 { projection.structureRevision }
     public var pendingApprovals: [PermissionAsk] { projection.pendingApprovals }
+    public var fileEdits: [FileEdit] { projection.fileEdits }
+    public var fileEditRevision: UInt64 { projection.fileEditRevision }
     public var hasPendingApprovals: Bool { projection.pendingApprovalCount > 0 }
     public var claudeSessionID: String? { projection.claudeSessionID }
     public var activeModel: String? { projection.activeModel }

@@ -42,6 +42,10 @@ public final class ConversationViewModel: ObservableObject {
     /// approval card and the CLI renderer both key off it, and it changes
     /// only when an ask arrives or is answered.
     @Published public private(set) var pendingApprovals: [PermissionAsk]
+    /// The file changes the agent asked for, oldest first — the Changes
+    /// window's list (ADR 0017). Published only when one is added.
+    @Published public private(set) var fileEdits: [FileEdit]
+    public private(set) var fileEditRevision: UInt64
 
     /// Deliberately NOT @Published: nothing renders it, and publishing it
     /// would fire objectWillChange on every volatile STT update — SwiftUI
@@ -101,6 +105,8 @@ public final class ConversationViewModel: ObservableObject {
         claudeSessionID = seed.claudeSessionID
         activeModel = seed.activeModel
         pendingApprovals = seed.pendingApprovals
+        fileEdits = seed.fileEdits
+        fileEditRevision = seed.fileEditRevision
         pendingSpeechText = seed.pendingSpeechText
         lastAppliedSeq = seed.seq
     }
@@ -204,6 +210,10 @@ public final class ConversationViewModel: ObservableObject {
         if claudeSessionID != s.claudeSessionID { claudeSessionID = s.claudeSessionID }
         if activeModel != s.activeModel { activeModel = s.activeModel }
         if pendingApprovals != s.pendingApprovals { pendingApprovals = s.pendingApprovals }
+        if fileEditRevision != s.fileEditRevision {        // O(1), like the transcript's
+            fileEditRevision = s.fileEditRevision
+            fileEdits = s.fileEdits
+        }
         pendingSpeechText = s.pendingSpeechText           // plain var, no publish
     }
 
