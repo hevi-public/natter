@@ -153,10 +153,15 @@ struct ConversationMessagesCodableTests {
         // natter#202 phase A: no producer builds this yet — see
         // `ServerMessage.display`'s doc comment — but the codec has to be
         // lossless for it regardless.
-        // `path: nil` encodes as an absent key, the same rule as
-        // `leaseHolderChanged`'s `holder` above.
+        // `PanelID` conforms to `RawRepresentable` with a `String` raw
+        // value, so its SYNTHESIZED `Codable` encodes as the bare string,
+        // not `{"rawValue":…}` — unlike every UUID-backed identity newtype
+        // in this file (`ConversationID` etc.), which is a plain struct and
+        // encodes its one stored property under that name. `path: nil`
+        // encodes as an absent key, the same rule as `leaseHolderChanged`'s
+        // `holder` above.
         Case(message: .display(PanelID(rawValue: "p1"), .showDiff(path: nil)),
-             json: #"{"display":{"_0":{"rawValue":"p1"},"_1":{"showDiff":{}}}}"#),
+             json: #"{"display":{"_0":"p1","_1":{"showDiff":{}}}}"#),
     ]
 
     @Test("every ServerMessage case encodes to its pinned JSON", arguments: serverCases)

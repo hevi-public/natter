@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A)
 
 ## Purpose
 
@@ -60,6 +60,8 @@ change: `ConversationMessagesCodableTests` pins the new JSON and
 
 *As implemented 2026-09-27 (ADR 0017, natter#190):* `FileEdit` is the wire form of a file change the agent asked for: the tool_use id, the path, and one `old → new` replacement per edit, with a Write as a replacement from empty text. `ToolActivity.fileEdit` carries it, and it is nil for every other tool. When it is nil the message encodes exactly as before, because the optional key is omitted. `Projection.fileEdits` folds the edits, oldest first and once per id, and deliberately keeps them outside `State`. `ConversationSnapshot` does not carry them, so a client that caught up by snapshot has none of the earlier ones, and the snapshot-fallback equivalence is unaffected. `Projection.Change.fileEdits` reports an addition.
 
+*As implemented 2026-09-28 (ADR 0018, natter#202 phase A):* `DisplayCommand.swift` adds the agent-driven display channel's wire vocabulary — `PanelID`, `DisplayCommand` (one case, `showDiff`, this phase), `DisplayCommandResult`, and the `DisplayMCP` server/tool-name constants — and `ServerMessage` gains a `display(PanelID, DisplayCommand)` case. No producer builds one yet: this phase wires the channel from the agent to `NatterDisplay`'s socket server only, not into the conversation reducer, so `Projection.apply` folds the case as a no-op (`// natter#202 phase B` marks the spot) and every codec/transport test that must handle every `ServerMessage` case gained a fixture. Every other message's encoding is unchanged.
+
 ## Public surface
 
 Wire envelopes/transport: `ClientEnvelope`, `ServerEnvelope`, `Ack`,
@@ -76,6 +78,11 @@ Domain types: `ConversationConfig`, `ChatTurn`, `ChatStatus`/`ConversationPhase`
 `WithdrawReason`, `HarnessInfo`, `InstallProgress`,
 `ExchangeAccepted`, `PromptOverrides`, `Subscribe`, `LeaseClaim`/`LeaseGrant`/
 `LeaseRevoked`/`LeaseHolder`, `ClientRole`, `StateCore`.
+The agent-driven display channel (ADR 0018, natter#202 phase A):
+`PanelID`, `DisplayCommand`, `DisplayCommandResult`, `DisplayMCP` (the
+`mcp__natter-display` server name and the `show_diff` tool name, shared
+between `NatterAgent`'s launch flags and the `NatterDisplay` module without
+either importing the other).
 
 ## What it must never depend on
 
