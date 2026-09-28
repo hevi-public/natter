@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the quality workflow's own logic: scripts/lib/swift_source.py,
-scripts/lib/pr_checks.py and scripts/lib/quality_delta.py.
+scripts/lib/pr_checks.py, scripts/lib/quality_delta.py, and (since
+2026-09-28, natter#210) `forbidden_pair_violations` in
+scripts/check-architecture.py — the architecture gate's rule 9
+(ADR 0018 / natter#202), and the `verified_by` for
+docs/invariants/INV-DISPLAY-no-approval-reach.md.
 
 The checks guard security properties (CONVENTIONS §6–7), and they can fail
 quietly in both directions. A checker that misreads a table passes a PR that
@@ -17,6 +21,7 @@ everything passes, 1 otherwise.
     python3 scripts/test-quality-checks.py [-v]
 """
 
+import importlib.util
 import os
 import sys
 import unittest
@@ -28,6 +33,21 @@ sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
 import pr_checks  # noqa: E402
 import quality_delta as qd  # noqa: E402
 import swift_source  # noqa: E402
+
+
+def _load_script_module(name, relative_path):
+    # check-architecture.py is a hyphenated script, not a package under
+    # scripts/lib, so it cannot be `import`ed by name — load it from its
+    # path instead. Its module top level is side-effect-free (constants and
+    # compiled regexes only; `dump_package()`/`main()` are never called at
+    # import time), so this is safe to do at test-collection time.
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, relative_path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+check_architecture = _load_script_module("check_architecture", "scripts/check-architecture.py")
 
 
 def read(relative):
@@ -300,6 +320,90 @@ class MeasurementTests(unittest.TestCase):
         src = 'public static let allKindNames = ["raw", "engine.start", "engine.stop"]'
         path = "Sources/NatterTrace/RecordedEvent.swift"
         self.assertEqual(qd.typed_event_kinds({path: src}), 2)
+
+
+# --------------------------------------------- architecture gate: forbidden pairs
+
+class ForbiddenPairTests(unittest.TestCase):
+    """check-architecture.py's rule 9 (natter#210, ADR 0018): a module listed
+    in modules.json's "forbidden" map must never reach a banned module,
+    directly or transitively, in either the actual or the declared graph.
+    This is the negative self-test docs/invariants/README.md's 2026-09-28
+    note calls for, and INV-DISPLAY-no-approval-reach.md's `verified_by`."""
+
+    def violations(self, forbidden, actual_edges, allowed_edges=None):
+        return check_architecture.forbidden_pair_violations(
+            forbidden, actual_edges, allowed_edges if allowed_edges is not None else actual_edges)
+
+    def test_direct_forbidden_edge_fires(self):
+        forbidden = {"NatterDisplay": ["NatterApprovals"]}
+        edges = {"NatterDisplay": ["NatterApprovals"], "NatterApprovals": []}
+        self.assertEqual(len(self.violations(forbidden, edges)), 1)
+
+    def test_transitive_forbidden_edge_fires(self):
+        # Display -> X -> Approvals: no direct edge, but rule 9 must still
+        # fire on the transitive reach — the case an ordinary "is it in my
+        # dependency list" check would miss.
+        forbidden = {"NatterDisplay": ["NatterApprovals"]}
+        edges = {
+            "NatterDisplay": ["X"],
+            "X": ["NatterApprovals"],
+            "NatterApprovals": [],
+        }
+        violations = self.violations(forbidden, edges)
+        self.assertEqual(len(violations), 1)
+        self.assertIn("transitively", violations[0])
+
+    def test_reverse_direction_fires_independently(self):
+        # The pair is declared both ways in modules.json; each direction is
+        # its own check, so Approvals -> Display must fire even when
+        # Display -> Approvals does not exist at all.
+        forbidden = {"NatterApprovals": ["NatterDisplay"]}
+        edges = {
+            "NatterApprovals": ["Y"],
+            "Y": ["NatterDisplay"],
+            "NatterDisplay": [],
+        }
+        violations = self.violations(forbidden, edges)
+        self.assertEqual(len(violations), 1)
+
+    def test_no_violation_without_a_forbidden_reach(self):
+        forbidden = {"NatterDisplay": ["NatterApprovals"]}
+        edges = {
+            "NatterDisplay": ["NatterProtocol"],
+            "NatterProtocol": ["NatterSupport"],
+            "NatterSupport": [],
+            "NatterApprovals": [],
+        }
+        self.assertEqual(self.violations(forbidden, edges), [])
+
+    def test_fires_through_declared_allowed_graph_even_if_actual_graph_is_clean(self):
+        # modules.json's own "allowed" section is checked too (rule 9's
+        # second branch): a forbidden pair that "allowed" would otherwise
+        # permit reaching fails even though no real target currently builds
+        # that edge.
+        forbidden = {"NatterDisplay": ["NatterApprovals"]}
+        actual_edges = {"NatterDisplay": [], "NatterApprovals": []}
+        allowed_edges = {
+            "NatterDisplay": ["Z"],
+            "Z": ["NatterApprovals"],
+            "NatterApprovals": [],
+        }
+        violations = self.violations(forbidden, actual_edges, allowed_edges)
+        self.assertEqual(len(violations), 1)
+        self.assertIn("\"allowed\"", violations[0])
+
+    def test_real_modules_json_forbidden_pair_is_clean_today(self):
+        # The actual repo state: NatterDisplay/NatterApprovals must not
+        # reach each other in either graph, right now.
+        import json
+        with open(os.path.join(ROOT, "architecture", "modules.json"), encoding="utf-8") as handle:
+            rules = json.load(handle)
+        allowed = rules["allowed"]
+        forbidden = rules.get("forbidden", {})
+        self.assertTrue(forbidden, "modules.json should still declare a forbidden pair")
+        allowed_edges = {k: list(v) for k, v in allowed.items()}
+        self.assertEqual(self.violations(forbidden, allowed_edges, allowed_edges), [])
 
 
 if __name__ == "__main__":

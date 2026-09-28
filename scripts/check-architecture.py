@@ -27,6 +27,14 @@ auto-approved and never touch `can_use_tool` (ADR 0018 decision 5), and "the
 display code cannot see the approval queue" is the property the separate MCP
 channel exists to make enforceable rather than a matter of care.
 
+Since 2026-09-28 (natter#210) rule 9's own logic lives in the pure function
+`forbidden_pair_violations` below, specifically so it can be unit-tested
+without a `swift package dump-package` round trip — see
+`scripts/test-quality-checks.py`'s `ForbiddenPairTests`, which is also this
+rule's honest `verified_by` for `docs/invariants/INV-DISPLAY-no-approval-reach.md`.
+Do not inline it back into `main()`; the invariant card's `enforced_in`
+points at this symbol by name.
+
 Exit 0 with a one-line summary when every rule holds; otherwise prints one
 line per violation and exits 1.
 """
@@ -113,6 +121,31 @@ def reachable(edges, start):
         seen.add(node)
         stack.extend(edges.get(node, []))
     return seen
+
+
+def forbidden_pair_violations(forbidden, actual_edges, allowed_edges):
+    """Rule 9 (natter#210, ADR 0018): for every `name -> [banned...]` pair in
+    `forbidden`, fail if `name` reaches a banned module transitively, either
+    in the actual dependency graph or in the declared "allowed" graph (a
+    banned edge is a violation whether or not modules.json's own "allowed"
+    section would otherwise permit reaching it through some other path).
+    Pure function of the three graphs/maps already built by `main()`, so it
+    can be driven directly by a test without a `swift package dump-package`
+    round trip. Returns a list of problem strings, empty when nothing fires."""
+    problems = []
+    for name, banned in forbidden.items():
+        actual_reach = reachable(actual_edges, name)
+        declared_reach = reachable(allowed_edges, name)
+        for target in banned:
+            if target in actual_reach:
+                problems.append(
+                    f"{name} reaches {target} transitively in the actual dependency graph; "
+                    f"architecture/modules.json's \"forbidden\" list forbids this pair")
+            elif target in declared_reach:
+                problems.append(
+                    f"{name} reaches {target} transitively through \"allowed\" in "
+                    f"architecture/modules.json; its own \"forbidden\" list forbids this pair")
+    return problems
 
 
 def find_cycle(edges):
@@ -345,21 +378,11 @@ def main():
     #    reach, and even if "allowed" also lists the edge somewhere along the
     #    path — checked against both the actual graph (built above, which
     #    already includes test targets) and the declared "allowed" graph, the
-    #    same two graphs rule 2's cycle check uses.
+    #    same two graphs rule 2's cycle check uses. Logic lives in
+    #    forbidden_pair_violations so it is unit-testable on its own.
     forbidden = rules.get("forbidden", {})
     allowed_edges = {k: list(v) for k, v in allowed.items()}
-    for name, banned in forbidden.items():
-        actual_reach = reachable(edges, name)
-        declared_reach = reachable(allowed_edges, name)
-        for target in banned:
-            if target in actual_reach:
-                problems.append(
-                    f"{name} reaches {target} transitively in the actual dependency graph; "
-                    f"architecture/modules.json's \"forbidden\" list forbids this pair")
-            elif target in declared_reach:
-                problems.append(
-                    f"{name} reaches {target} transitively through \"allowed\" in "
-                    f"architecture/modules.json; its own \"forbidden\" list forbids this pair")
+    problems.extend(forbidden_pair_violations(forbidden, edges, allowed_edges))
 
     if problems:
         for problem in problems:
