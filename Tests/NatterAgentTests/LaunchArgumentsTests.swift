@@ -115,4 +115,43 @@ struct LaunchArgumentsTests {
         #expect((voiceSystemPrompt + voiceCodingAddendum)
             .contains("emoji. You may use your tools"))
     }
+
+    // MARK: the display channel (ADR 0018, natter#202)
+
+    @Test("a nil displayMCPConfigPath (the default) leaves the argv byte-identical to before it existed")
+    func nilDisplayMCPConfigPathIsInvisible() {
+        let spec = HarnessLaunchSpec(
+            model: "sonnet", resumeSessionID: "7c1c7d3e", workspaceDirectory: "/tmp",
+            capability: .readOnly, privateFolders: [], systemPrompt: "PROMPT")
+        #expect(arguments(spec) == [
+            "-p",
+            "--model", "sonnet",
+            "--resume", "7c1c7d3e",
+            "--permission-prompt-tool", "stdio",
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            "--include-partial-messages",
+            "--verbose",
+            "--append-system-prompt", "PROMPT",
+        ])
+    }
+
+    @Test("a displayMCPConfigPath adds --mcp-config right after --permission-prompt-tool stdio")
+    func displayMCPConfigPathAddsTheFlagInPlace() {
+        let spec = HarnessLaunchSpec(
+            capability: .readOnly, privateFolders: [], systemPrompt: "P",
+            displayMCPConfigPath: "/private/tmp/nd-1/mcp-config.json")
+        let args = arguments(spec)
+        #expect(args == [
+            "-p",
+            "--permission-prompt-tool", "stdio",
+            "--mcp-config", "/private/tmp/nd-1/mcp-config.json",
+            "--allowedTools", "mcp__natter-display",
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            "--include-partial-messages",
+            "--verbose",
+            "--append-system-prompt", "P",
+        ])
+    }
 }

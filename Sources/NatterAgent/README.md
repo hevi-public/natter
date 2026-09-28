@@ -1,6 +1,6 @@
 # NatterAgent
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A)
 
 ## Purpose
 
@@ -36,6 +36,20 @@ which passes on an `ApprovalResponse`, and `scripts/check-architecture.py`
 rule 8 keeps it the only one.
 
 *As implemented 2026-09-27 (ADR 0017):* `HarnessEvent.toolUse` gained `fileEdit: FileEdit? = nil`. `ClaudeFileEdit.fileEdit(id:toolName:input:)` fills it from an Edit, MultiEdit or Write call's `input`, keyed by the block's `tool_use` id. It returns nil for any other tool, for a call without an id, and for a MultiEdit with any malformed replacement, which is dropped whole rather than shown in part. The Edit and Write fixtures are real lines captured from CLI 2.1.274 on 2026-09-27. The MultiEdit fixture is hand-built from the tool's schema, because the capture's model never chose MultiEdit.
+
+*As implemented 2026-09-28 (natter#202 phase A, ADR 0018):* `HarnessLaunchSpec`
+gained `displayMCPConfigPath: String?`, defaulting to nil so every existing
+launch site's argv is byte-identical (`LaunchArgumentsTests.
+nilDisplayMCPConfigPathIsInvisible`). When set, `restrictionArguments` adds
+`--mcp-config <path>` right after `--permission-prompt-tool stdio` and folds
+`mcp__natter-display` (the server-level form — no per-tool suffix — which
+suppresses `can_use_tool` for the whole server) into `--allowedTools`, never
+`--strict-mcp-config` (that flag drops the user's own MCP servers, verified
+against CLI 2.1.274, 2026-09-28). The constant the flag and the display
+server's own name are both built from, `NatterProtocol.DisplayMCP.
+serverName`, lives in `NatterProtocol` rather than either module importing
+the other — this module must not depend on `NatterDisplay` (see that
+module's README on why the two are kept apart architecturally).
 
 ## Public surface
 

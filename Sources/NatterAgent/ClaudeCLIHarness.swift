@@ -202,7 +202,8 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
         arguments += ClaudeCLIHarness.restrictionArguments(
             capability: spec.capability,
             privateFolders: spec.privateFolders,
-            workspaceDirectory: spec.workspaceDirectory
+            workspaceDirectory: spec.workspaceDirectory,
+            displayMCPConfigPath: spec.displayMCPConfigPath
         )
         arguments += [
             "--input-format", "stream-json",
@@ -219,10 +220,16 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
     /// Enforcement is done by Claude Code's permission engine and the macOS
     /// Seatbelt sandbox, not by prompt instructions. All restriction flags
     /// live in this one function.
+    /// `displayMCPConfigPath` is natter#202/ADR 0018's one addition: the
+    /// `--mcp-config` file `DisplayChannel` wrote for this session's display
+    /// socket. nil (the default) adds NO flags at all — the byte-identity
+    /// guarantee `goldenPerCapability` pins — so every existing call site is
+    /// unaffected until a caller opts in.
     public static func restrictionArguments(
         capability: CapabilityLevel,
         privateFolders: [String],
-        workspaceDirectory: String?
+        workspaceDirectory: String?,
+        displayMCPConfigPath: String? = nil
     ) -> [String] {
         // Route every permission ASK to this app instead of letting the CLI
         // auto-deny it (the dead-end this flow exists to fix). This is the
@@ -231,6 +238,20 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
         // CLI drops it, asks revert to today's silent auto-deny: a behavior
         // regression, not a crash.
         var arguments: [String] = ["--permission-prompt-tool", "stdio"]
+        if let displayMCPConfigPath {
+            // ADR 0018 decision 1 (natter#202): the display server rides its
+            // own `--mcp-config`, never `--strict-mcp-config` — verified
+            // against CLI 2.1.274, 2026-09-28: `--strict-mcp-config` drops
+            // every one of the user's OWN MCP servers, an unasked behavior
+            // change this flow does not want (ClaudeOneShot keeps its strict
+            // flag; that is a different, single-purpose context).
+            arguments += ["--mcp-config", displayMCPConfigPath]
+        }
+        // `allowedTools` is built once and emitted after the switch (rather
+        // than each case emitting its own `--allowedTools`) so folding in
+        // the display server is one line instead of three — see the append
+        // below.
+        var allowedTools: [String] = []
         switch capability {
         case .readOnly:
             // Nothing is pre-granted: every permission-needing tool call
@@ -245,11 +266,24 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
             // scope is the working directory + session temp dir, and
             // allowUnsandboxedCommands:false forbids escaping to an
             // unsandboxed shell. Destructive rm is belt-and-braces denied.
-            arguments += [
-                "--permission-mode", "acceptEdits",
-                "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep",
-                "--disallowedTools", "Bash(rm -rf *)",
-            ]
+            arguments += ["--permission-mode", "acceptEdits"]
+            allowedTools = ["Bash", "Read", "Edit", "Write", "Glob", "Grep"]
+        }
+        if displayMCPConfigPath != nil {
+            // The SERVER-level form — `mcp__natter-display`, no per-tool
+            // suffix — suppresses `can_use_tool` for every tool that server
+            // exposes. Verified against CLI 2.1.274, 2026-09-28
+            // (`scratchpad/mcp-probe/exp1-server.stdout.jsonl`): with this
+            // in `--allowedTools`, the CLI never sends a `can_use_tool` for
+            // `mcp__natter-display__show_diff` (ADR 0018 decision 5 — the
+            // display tools never reach the approval path).
+            allowedTools.append("mcp__\(DisplayMCP.serverName)")
+        }
+        if !allowedTools.isEmpty {
+            arguments += ["--allowedTools", allowedTools.joined(separator: ",")]
+        }
+        if capability == .fullAgent {
+            arguments += ["--disallowedTools", "Bash(rm -rf *)"]
         }
 
         // Private folders: denied for reading at every level. A workspace
