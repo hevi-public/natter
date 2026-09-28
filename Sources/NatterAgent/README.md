@@ -1,20 +1,22 @@
 # NatterAgent
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0019, child-stdin writes)
 
 ## Purpose
 
 Everything about running `claude -p` as a subprocess and turning its
 `stream-json` output into typed events: `ClaudeCLIHarness` (the launch spec →
-argv construction, the process lifecycle, `parse(line:into:)` as a pure static
+argv construction, the process lifecycle, `parse(line:)` as a pure static
 function over one stream-json line), `HarnessEvent`/`HarnessKind`/
 `HarnessCapabilities`/`HarnessLaunchSpec`, `LineSplitter` (buffering partial
 lines off a pipe), `ClaudePermissionRequest` (the `can_use_tool` payload the
 harness reports — since natter#136 `rawArgument(input:toolName:)` skips its
 key scan for an `mcp__*` tool and hands the whole argument object over, because
 an MCP server names its own keys and matching one threw the rest away), `ChatTitler` (asking the model for a short conversation
-title) and `ClaudeOneShot`/`OneShotModel` (single-turn, non-streaming calls —
-`natter narrate`'s on-device-narrator fallback path). This is the module that
+title) and `ClaudeOneShot`/`OneShotModel` (single-turn, non-streaming calls; on
+2026-09-28 grep found one production caller, `ChatTitler`. An earlier version of
+this README called it `natter narrate`'s fallback path, and nothing in `Sources`
+supports that). This is the module that
 owns the one `restrictionArguments`-style security surface tested outside the
 approval path proper: the launch-spec → argv golden.
 
@@ -60,12 +62,23 @@ cannot drift. The argv is byte-identical: `RestrictionArgumentsTests`,
 `goldenPerCapability` included, passed unchanged. `show_file` needs no new
 launch flag; the server-level `mcp__natter-display` allow rule covers it.
 
+*As implemented 2026-09-28 (ADR 0019):* both writers to `claude`'s stdin go
+through `NatterSupport.ChildStdin`. Before, a write after `claude` had exited
+killed the whole process with SIGPIPE. Foundation's `Pipe` leaves SIGPIPE on,
+measured that day. A write after `shutdown()` raised from `FileHandle.write(_:)`.
+Now `ClaudeCLIHarness` drops a line the child cannot read. `AgentHarness` writes
+are fire-and-forget, and the exit reaches the engine as `.died`. `ClaudeOneShot`
+drops an undeliverable prompt and reports the child's exit status
+(`Failure.exited`). `ClaudeOneShot` also has an internal `init(standIn:)` for
+tests, like the harness.
+
 ## Public surface
 
 `AgentHarness`/`AgentHarnessFactory`, `ClaudeCLIHarness`/
 `ClaudeCLIHarnessFactory`, `HarnessEvent`, `HarnessKind`, `HarnessCapabilities`,
 `HarnessLaunchSpec`, `ClaudePermissionRequest`, `LineSplitter`, `ChatTitler`,
-`ClaudeOneShot`, `OneShotModel`.
+`ClaudeOneShot`, `OneShotModel`, `NatterAgentModule`, and the prompt constants
+`voiceSystemPrompt` and `voiceCodingAddendum`.
 
 ## What it must never depend on
 
@@ -88,8 +101,10 @@ module produces, not by this module itself.
 fixtures; since natter#167 also that a tool call's line and its ask read the
 same argument), `RestrictionArgumentsTests` (the security goldens),
 `LaunchArgumentsTests` (launch-spec → argv), `LineSplitterTests`,
-`HarnessLifecycleTests` (process lifecycle against a stand-in subprocess),
-`ChatTitlerTests`.
+`HarnessLifecycleTests` (process lifecycle against a stand-in subprocess; since
+2026-09-28 also exit tests showing that a line written after the child exits, or
+after `shutdown()`, is dropped), `ClaudeOneShotDeadChildTests` (an exit test: a
+prompt the child never reads ends in `.exited(status)`), `ChatTitlerTests`.
 
 *Added 2026-10-03 (natter#205):* `ReadScopeAgreementTests` (`.security`):
 for the same private folders and workspace, `restrictionArguments` denies
