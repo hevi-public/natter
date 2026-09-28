@@ -60,6 +60,8 @@ public struct Projection: Sendable {
         public static let stateCore = Change(rawValue: 1 << 3)
         /// A file edit was added to `fileEdits`.
         public static let fileEdits = Change(rawValue: 1 << 4)
+        /// A new `displayRequest` arrived.
+        public static let displayRequest = Change(rawValue: 1 << 5)
     }
 
     public private(set) var state = State()
@@ -89,6 +91,15 @@ public struct Projection: Sendable {
     /// snapshot-fallback equivalence false. They are a display convenience
     /// folded from `toolActivity`, not part of what two clients must agree on.
     public private(set) var fileEdits: [FileEdit] = []
+    /// The latest thing the agent asked to have shown (ADR 0018, natter#202
+    /// phase B), or nil before the first one. Outside `State` for the same
+    /// reason as `fileEdits`: not part of `ConversationSnapshot`, so a
+    /// client that caught up by snapshot has none of it, and it is a
+    /// display convenience, not something two clients must agree on. Unlike
+    /// `fileEdits` this is the LATEST request only, not a history — nothing
+    /// today needs a list of every panel ever shown, and `ClientProjection`
+    /// carries the revision counter that tells a view a new one arrived.
+    public private(set) var displayRequest: DisplayRequest?
 
     /// The exchange in flight, as indices (the wire carries no row id — see
     /// `TranscriptEntry`): its user row, every assistant row its reply has opened
@@ -305,12 +316,15 @@ public struct Projection: Sendable {
             // Session-scoped: about this device, not about the conversation.
             return []
 
-        case .display:
-            // natter#202 phase B: no producer builds this case yet (see
-            // `ServerMessage.display`'s doc comment), so there is nothing for
-            // the projection to fold. A future renderer is a client
-            // responsibility, not a transcript row.
-            return []
+        case .display(let panel, let command):
+            // ADR 0018, natter#202 phase B: SessionServer.showDisplay is the
+            // one producer. Replaces whatever was showing — this is "what to
+            // show NOW", not a log of every panel ever shown — and appends
+            // no transcript row: a future renderer (the Changes window
+            // today) is a client responsibility, not something the
+            // transcript records.
+            displayRequest = DisplayRequest(panel: panel, command: command)
+            return [.displayRequest]
         }
     }
 

@@ -44,6 +44,15 @@ public struct PanelID: Codable, Sendable, Hashable, RawRepresentable {
     public init(rawValue: String) {
         self.rawValue = rawValue
     }
+
+    /// The one display surface phase B renders (the Changes window,
+    /// `NatterApp/ChangesWindow.swift`'s `id`). `SessionServer.showDisplay`
+    /// assigns every `showDiff` command this constant id rather than minting
+    /// a fresh one per call: there is exactly one panel today, so two
+    /// `showDiff` calls in a row update the same panel, not two different
+    /// ones. A second panel (natter#204's `present`, natter#205's
+    /// `show_file`) is a later issue's problem — see ADR 0018 decision 4.
+    public static let changes = PanelID(rawValue: "changes")
 }
 
 /// What the agent asked to have shown (ADR 0018 decision 6). One case this
@@ -67,4 +76,19 @@ public enum DisplayCommand: Codable, Sendable, Equatable {
 public enum DisplayCommandResult: Codable, Sendable, Equatable {
     case shown(PanelID)
     case failed(String)
+}
+
+/// `Projection.displayRequest`'s payload: which panel, showing what — the
+/// pair `ServerMessage.display` carries, folded (ADR 0018, natter#202 phase
+/// B). A named struct rather than a bare tuple because `Projection` stores
+/// it and `ClientProjection`/`ConversationViewModel` pass it along; a tuple
+/// is not `Equatable`-by-default-usable the way call sites here need.
+public struct DisplayRequest: Sendable, Equatable {
+    public let panel: PanelID
+    public let command: DisplayCommand
+
+    public init(panel: PanelID, command: DisplayCommand) {
+        self.panel = panel
+        self.command = command
+    }
 }
