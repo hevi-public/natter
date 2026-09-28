@@ -1115,7 +1115,7 @@ public actor VoiceSession {
         // alongside. `stop()` covers every path that ends this session:
         // explicit stop, teardown, and a config-change relaunch, which
         // replaces this whole actor with a fresh one (`AppModel`) rather
-        // than reusing it, so a relaunch's fresh `VoiceSession.init` mints a
+        // than reusing it, so a relaunch's fresh `VoiceSession` mints a
         // fresh token as a side effect of existing at all.
         displaySocketServer?.stop()
         displaySocketServer = nil
