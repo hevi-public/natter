@@ -905,41 +905,53 @@ public actor VoiceSession {
             let channel = try DisplayChannel(
                 directory: options.socketDirectory,
                 helperExecutablePath: options.helperExecutablePath)
-            let socketServer = try channel.startServer(handler: { [weak self] command in
-                guard let self else {
-                    return .failure(.failed("display unavailable: session ended"))
-                }
-                // Raced against a fixed timeout so a stuck or backed-up
-                // event loop can never wedge the socket connection behind
-                // it. The timeout does not undo a command already being
-                // applied: `handleDisplayCommand` is not cancellation-aware,
-                // so a late one may still open the window after the agent
-                // was told it timed out.
-                return await withTaskGroup(of: Result<PanelID, DisplayError>.self) { group in
-                    group.addTask { await self.handleDisplayCommand(command) }
-                    group.addTask {
-                        try? await Task.sleep(nanoseconds: 3_000_000_000)
-                        return .failure(.failed("display unavailable: timed out"))
-                    }
-                    let result = await group.next() ?? .failure(.failed("display unavailable: timed out"))
-                    group.cancelAll()
-                    return result
-                }
-            }, presenter: { [weak self] script in
-                guard let self else {
-                    return .failure(.failed("display unavailable: session ended"))
-                }
-                // No 3 s race here (natter#204): a presentation is answered when
-                // its narration ends. What bounds it is its own wall-clock cap
-                // (`PresentationLimits.wallClockCap`, applied on the tick) and
-                // `stopInternal`, which answers a call still waiting.
-                return await self.present(script)
-            })
+            let socketServer = try channel.startServer(
+                handler: Self.showHandler(for: self), presenter: Self.presenter(for: self))
             displayMCPConfigPathBox.set(channel.configFilePath)
             displayChannel = channel
             displaySocketServer = socketServer
         } catch {
             log("display channel: setup failed, continuing without it (\(error))")
+        }
+    }
+
+    /// The display socket's `show_diff` handler. Weak, so the socket server
+    /// never keeps a stopped session alive.
+    ///
+    /// Raced against a fixed timeout so a stuck or backed-up event loop can
+    /// never wedge the socket connection behind it. The timeout does not undo
+    /// a command already being applied: `handleDisplayCommand` is not
+    /// cancellation-aware, so a late one may still open the window after the
+    /// agent was told it timed out.
+    private nonisolated static func showHandler(for session: VoiceSession) -> DisplaySocketServer.Handler {
+        { [weak session] command in
+            guard let session else {
+                return .failure(.failed("display unavailable: session ended"))
+            }
+            return await withTaskGroup(of: Result<PanelID, DisplayError>.self) { group in
+                group.addTask { await session.handleDisplayCommand(command) }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    return .failure(.failed("display unavailable: timed out"))
+                }
+                let result = await group.next() ?? .failure(.failed("display unavailable: timed out"))
+                group.cancelAll()
+                return result
+            }
+        }
+    }
+
+    /// The display socket's `present` handler (natter#204). No 3 s race, unlike
+    /// `showHandler`: a presentation is answered when its narration ends. What
+    /// bounds it is its own wall-clock cap (`PresentationLimits.wallClockCap`,
+    /// applied on the tick) and `stopInternal`, which answers a call still
+    /// waiting.
+    private nonisolated static func presenter(for session: VoiceSession) -> DisplaySocketServer.Presenter {
+        { [weak session] script in
+            guard let session else {
+                return .failure(.failed("display unavailable: session ended"))
+            }
+            return await session.present(script)
         }
     }
 
