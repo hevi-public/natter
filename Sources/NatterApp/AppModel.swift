@@ -795,25 +795,26 @@ final class AppModel: ObservableObject {
         lastDisplayCommand = nil
         displayRequestSink = viewModel.$displayRequest
             .compactMap { $0 }
-            .sink { [weak self] request in
-                guard let self else { return }
-                switch request.command {
-                case .showDiff(let path, let lines):
-                    self.displayRequestToken += 1
-                    // natter#204: a presentation step's range travels with its
-                    // path, as one request, to the diff that highlights it.
-                    self.workspaceDiffSelectionRequest = WorkspaceDiffSelectionRequest(
-                        path: path, lines: lines.map { $0.start...$0.end },
-                        token: self.displayRequestToken)
-                }
-                let effects = Self.displayRequestEffects(
-                    for: request.command, previous: self.lastDisplayCommand,
-                    diffLoaded: self.workspaceChanges.hasLoadedDiff,
-                    windowVisible: self.changesWindowVisible)
-                self.lastDisplayCommand = request.command
-                if effects.refresh { self.workspaceChanges.refreshNow() }
-                if effects.open { self.changesOpenRequest += 1 }
-            }
+            .sink { [weak self] request in self?.show(request) }
+    }
+
+    /// One agent display request: select (and highlight) always; refresh and
+    /// open as `displayRequestEffects` decides.
+    private func show(_ request: DisplayRequest) {
+        switch request.command {
+        case .showDiff(let path, let lines):
+            displayRequestToken += 1
+            // natter#204: a presentation step's range travels with its path,
+            // as one request, to the diff that highlights it.
+            workspaceDiffSelectionRequest = WorkspaceDiffSelectionRequest(
+                path: path, lines: lines.map { $0.start...$0.end }, token: displayRequestToken)
+        }
+        let effects = Self.displayRequestEffects(
+            for: request.command, previous: lastDisplayCommand,
+            diffLoaded: workspaceChanges.hasLoadedDiff, windowVisible: changesWindowVisible)
+        lastDisplayCommand = request.command
+        if effects.refresh { workspaceChanges.refreshNow() }
+        if effects.open { changesOpenRequest += 1 }
     }
 
     /// What an agent display request does besides selecting (natter#204 QA,
