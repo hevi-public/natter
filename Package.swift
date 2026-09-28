@@ -586,13 +586,16 @@ let package = Package(
         // `ChatStore` a test hands `AppModel` so it never opens the real chat list.
         // DiffViewKit since 2026-09-28, for the `FileDiff` values the Changes
         // window's git reader (`GitWorkspace`, in NatterApp) returns.
+        // NatterDisplay since 2026-09-28 (ADR 0018, natter#202 phase B):
+        // VoiceSessionDisplayChannelTests drives a real DisplayChannel
+        // through VoiceSession with a DisplaySocketClient.
         .testTarget(
             name: "NatterCompositionTests",
             dependencies: [
                 "NatterComposition", "NatterApp", "NatterTestSupport",
                 "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals",
                 "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport",
-                "NatterPersistence", "DiffViewKit",
+                "NatterPersistence", "DiffViewKit", "NatterDisplay",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
