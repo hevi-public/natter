@@ -31,7 +31,7 @@ Three facts shape the decision:
    - So does all control: timing, the `present` scheduler, approvals and panel lifecycle.
    - A page renders what natter hands it and nothing else. It owns no timer that drives narration, and it makes no decision natter acts on.
 
-2. **Containment.** Every rule below is written as a bypass a test attempts, not only as a setting. A `.security` test or a verify-script check asserts that the attempt fails.
+2. **Containment.** Every rule below is written as a bypass a test attempts, not only as a setting. A `.security` test or a verify-script check asserts that the attempt fails. In v1, which is templates only (item 3), those tests are the benign checks in item 9. The full adversarial corpus listed under (a), and WebRTC, belong to natter#220, which gates `show_html`.
    - **(a) No network.** A `WKContentRuleList` blocks every load except the custom `natter-canvas:` scheme. The bypass corpus:
      - requests: `fetch`/XHR, `WebSocket`, `EventSource`, `navigator.sendBeacon`, `<a ping>`;
      - subresources and navigation: `<img>`/`<script>`/`<link>`/`import()` from `https:`, `<iframe src=https:>`, `<form action=https:>`, `meta refresh`, and assigning `location`.
@@ -55,7 +55,8 @@ Three facts shape the decision:
 
 3. **Templates.**
    - **The kit.** `DisplayKit/templates/` holds `diff`, `code`, `markdown`, `graph`, `chart` and `timeline`. Each takes a JSON `data` object and exposes `step(payload)` for `present`. The agent chooses a template and supplies data.
-   - **The escape hatch: raw agent-written HTML** (`show_html`). It runs in the same containment, with inline scripts allowed there. It ships only after the spike confirms every rule in item 2 holds, WebRTC included (item 9). If any exfiltration path remains open, `show_html` waits and the templates ship alone.
+   - **The escape hatch: raw agent-written HTML** (`show_html`). It runs in the same containment, with inline scripts allowed there. It ships only after a spike of its own (natter#220 — see below) confirms that every rule in item 2 holds against deliberate escape attempts, WebRTC included. If any path remains open, `show_html` waits.
+   - **v1 is templates only (Hevi, 2026-09-29).** The agent sends data, never code. The only JavaScript on a page is natter's bundled templates and vendored libraries, and markdown renders with raw HTML disabled. Item 2's containment is therefore a second line of defence in v1, not the only one. No agent-written script exists to attempt an escape. That is why v1 can proceed on the reduced spike in item 9, while the adversarial corpus (every exfiltration path, TURN credentials and so on) moves to natter#220 and gates only `show_html`. The first attempt at the full corpus was stopped on 2026-09-28 by a safety classifier partway through writing the probes, and Hevi chose not to push through it for v1.
 
 4. **Third-party libraries ship in the bundle.**
    - They live in `DisplayKit/vendor/` with a pinned version, the licence file, and a SHA-256 checksum that a test verifies.
@@ -83,13 +84,14 @@ Three facts shape the decision:
    - The first implementation step sets the cap, and decides whether display payloads get their own byte budget in the ring, then records both here.
    - The display socket's per-line limit (64 KiB, `DisplayLineCodec.maxLineBytes`) rises to the same cap.
 
-9. **A spike comes first.** Before step 1, a scratch harness answers the facts this ADR relies on and records them here with the date:
-   - whether a content rule list blocks every path in item 2(a) from a scheme-handler page;
-   - whether **WebRTC** (`RTCPeerConnection` data channels) can reach a local listener. Content blockers do not cover it, it needs no permission, and there is no public switch for it. If it can, that is recorded as a residual risk with a mitigation or as the reason `show_html` waits;
-   - whether a CSP header on a scheme-handler response is honoured;
-   - that `callAsyncJavaScript` passes a JSON dictionary unchanged;
-   - **whether a WKWebView can run under `swift test` at all.** It needs the main thread and a pumped run loop, and this machine builds without Xcode. If not, the containment checks live in a `natter canvas-check` subcommand driven by a verify script, and the `.security` tests cover what can run headless.
-   Template logic that needs no DOM is tested through `JavaScriptCore.JSContext` from `swift test`.
+9. **A spike comes first** (natter#213, reduced on 2026-09-29 to what templates-only v1 needs). Before step 1, a scratch harness answers these benign questions, and the answers are recorded here with the date:
+   - whether a `Content-Security-Policy` header on a scheme-handler response is honoured, and whether a stricter `<meta>` applies on top;
+   - whether the content rule list blocks a plain fetch and a plain `<img>` aimed at a local port;
+   - whether the WebRTC off-switch (`peerConnectionEnabled`, private) leaves `RTCPeerConnection` undefined, and what Lockdown Mode and the engine-level network switches change for a plain fetch;
+   - that `callAsyncJavaScript` passes a JSON dictionary unchanged, and that a message handler in an isolated content world is unreachable from page script;
+   - whether a runaway page freezes the host, and whether the panel can be reloaded;
+   - **where the tests can run:** whether a WKWebView runs under `swift test`. This machine has Xcode 27 (verified 2026-09-28), so the no-Xcode case needs its own run on the Neo. Template logic that needs no DOM is tested through `JavaScriptCore.JSContext` from `swift test`.
+   The adversarial corpus (every exfiltration path, WebRTC ICE and TURN, workers) is natter#220 and gates only `show_html`.
 
 ## Alternatives rejected
 
@@ -117,8 +119,9 @@ Three facts shape the decision:
 
 Each step is an issue under natter#190:
 
-0. natter#213: the spike (item 9). It records its answers in this ADR and flips `status` to `accepted` or amends the decision.
+0. natter#213: the reduced spike (item 9). It records its answers in this ADR and flips `status` to `accepted` or amends the decision.
 1. natter#206 (reshaped): the canvas host: `NatterCanvas`, the scheme handler, content rules, CSP, bridges, theming, the Display window shell, and the `markdown` template. Every containment rule gets its bypass test.
 2. natter#214: the `diff` template reaches parity with DiffViewKit (highlight, scroll to lines, large diffs), and `present` drives it through `step()`. The SwiftUI diff rendering is retired.
 3. natter#205 (reshaped): the `code` template, with `show_file` on top of it.
-4. natter#215: the d3 templates (`graph`, `chart`, `timeline`), the generic `show`, and `show_html` if the spike allows it.
+4. natter#215: the d3 templates (`graph`, `chart`, `timeline`) and the generic `show`.
+5. natter#220: the adversarial containment spike, then `show_html` if it passes.
