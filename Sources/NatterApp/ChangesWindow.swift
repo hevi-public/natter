@@ -119,8 +119,12 @@ private struct ChangesToolbar: View {
 /// SAME path are still two distinct events (a repeated open, or the same
 /// file after a refresh), and an `Equatable` value that compares equal does
 /// not by itself re-fire a SwiftUI `onChange`.
+///
+/// `lines` (natter#204) is a presentation step's new-file range, to
+/// highlight and scroll to in `path`'s diff; nil shows the file plain.
 struct WorkspaceDiffSelectionRequest: Equatable {
     let path: String?
+    var lines: ClosedRange<Int>? = nil
     let token: Int
 }
 
@@ -135,10 +139,36 @@ struct WorkspaceDiffView: View {
     /// nil follows the first file; a click pins one, until it disappears
     /// from the diff (committed or reverted).
     @State private var pinnedPath: String?
+    /// The token of the last `selectionRequest` applied. A request that
+    /// arrives while the diff is still loading, empty, or before this view
+    /// existed at all (the window opening for it) is applied when the loaded
+    /// list first appears — until natter#204 the only hook was an `onChange`
+    /// inside the loaded state, and such a request was lost.
+    @State private var appliedToken: Int?
+    /// The range the last request asked to highlight, and in which file.
+    @State private var highlight: Highlight?
+
+    private struct Highlight: Equatable {
+        let path: String
+        let lines: ClosedRange<Int>
+    }
 
     private var selected: FileDiff? {
         let files = workspace.files
         return files.first { $0.path == pinnedPath } ?? files.first
+    }
+
+    /// Selects and scrolls to what `request` names, once per request.
+    private func apply(
+        _ request: WorkspaceDiffSelectionRequest?, files: [FileDiff], proxy: ScrollViewProxy
+    ) {
+        guard let request, request.token != appliedToken else { return }
+        appliedToken = request.token
+        pinnedPath = request.path
+        highlight = request.path.flatMap { path in request.lines.map { Highlight(path: path, lines: $0) } }
+        if let path = request.path, files.contains(where: { $0.path == path }) {
+            withAnimation { proxy.scrollTo(path, anchor: .center) }
+        }
     }
 
     var body: some View {
@@ -179,7 +209,9 @@ struct WorkspaceDiffView: View {
                                         "Binary File", systemImage: "doc",
                                         description: Text("There is no text diff to show."))
                                 } else {
-                                    DiffView(hunks: file.hunks)
+                                    DiffView(
+                                        hunks: file.hunks,
+                                        highlight: highlight?.path == file.path ? highlight?.lines : nil)
                                 }
                             }
                         } else {
@@ -193,13 +225,13 @@ struct WorkspaceDiffView: View {
                 // pin (follow the newest, today's `selected` fallback) —
                 // either way, a path this diff does not have is simply not
                 // found and `selected` falls back to the first file rather
-                // than crashing or showing nothing.
+                // than crashing or showing nothing. A `present` step's
+                // `lines` (natter#204) are highlighted in that file's diff.
+                // `onAppear` applies a request that arrived before the list
+                // was showing; `apply` skips one already applied.
+                .onAppear { apply(selectionRequest, files: files, proxy: proxy) }
                 .onChange(of: selectionRequest) { _, newValue in
-                    guard let newValue else { return }
-                    pinnedPath = newValue.path
-                    if let path = newValue.path, files.contains(where: { $0.path == path }) {
-                        withAnimation { proxy.scrollTo(path, anchor: .center) }
-                    }
+                    apply(newValue, files: files, proxy: proxy)
                 }
             }
         }

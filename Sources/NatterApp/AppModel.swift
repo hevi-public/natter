@@ -792,10 +792,13 @@ final class AppModel: ObservableObject {
             .sink { [weak self] request in
                 guard let self else { return }
                 switch request.command {
-                case .showDiff(let path, _):
+                case .showDiff(let path, let lines):
                     self.displayRequestToken += 1
+                    // natter#204: a presentation step's range travels with its
+                    // path, as one request, to the diff that highlights it.
                     self.workspaceDiffSelectionRequest = WorkspaceDiffSelectionRequest(
-                        path: path, token: self.displayRequestToken)
+                        path: path, lines: lines.map { $0.start...$0.end },
+                        token: self.displayRequestToken)
                     self.workspaceChanges.refreshNow()
                     self.changesOpenRequest += 1
                 }

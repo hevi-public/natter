@@ -58,6 +58,25 @@ struct AppModelDisplayRequestTests {
         }
     }
 
+    /// natter#204: a presentation step's `showDiff` carries its new-file
+    /// range; the Changes window highlights what the selection request says.
+    @Test("a display request with lines reaches the workspace selection with its range")
+    func linesReachTheSelection() async {
+        await withModel { model in
+            let request = DisplayRequest(
+                panel: .changes, command: .showDiff(path: "a.swift", lines: LineRange(start: 12, end: 18)))
+            model.viewModel?.apply(frame(seq: 1, request: request, revision: 1), via: .pump)
+
+            #expect(model.workspaceDiffSelectionRequest?.path == "a.swift")
+            #expect(model.workspaceDiffSelectionRequest?.lines == 12...18)
+            #expect(model.changesOpenRequest == 1)
+
+            let plain = DisplayRequest(panel: .changes, command: .showDiff(path: "a.swift"))
+            model.viewModel?.apply(frame(seq: 2, request: plain, revision: 2), via: .pump)
+            #expect(model.workspaceDiffSelectionRequest?.lines == nil, "a later plain request clears the range")
+        }
+    }
+
     @Test("two requests for the same path both register as distinct events")
     func repeatedSamePathStillRegisters() async {
         await withModel { model in
