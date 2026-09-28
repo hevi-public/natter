@@ -98,6 +98,11 @@ struct EventKindNamesTests {
             .raw("x"),
             .engineStart(capability: "full", tts: "kokoro", aecRequested: true, thinkCueScale: 1),
             .engineStop,
+            .presentStart(steps: 3),
+            .presentStep(step: 1, of: 3, file: "a.swift", lines: "4-9"),
+            .presentPause(beforeStep: 2, of: 3),
+            .presentResume(step: 2, of: 3),
+            .presentFinish(completed: true, result: "completed: spoke all 3 steps"),
         ]
         #expect(Set(samples.map(\.name)) == Set(EventKind.allKindNames))
     }

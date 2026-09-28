@@ -32,12 +32,35 @@ public enum EventKind: Sendable, Hashable {
     case engineStart(capability: String, tts: String, aecRequested: Bool, thinkCueScale: Double)
     case engineStop
 
+    // MARK: presentations (natter#204, 2026-09-28 — typed from the start)
+    //
+    // One `present` call's life: its start, each step's audio starting (with
+    // what it showed), a step held for a pending approval and released, and
+    // the one finish, carrying the same sentence the agent was given. Step
+    // numbers are 1-based, as the result sentence counts them.
+
+    case presentStart(steps: Int)
+    /// A step's audio started. `file`/`lines` are its display action, both
+    /// nil when the step showed nothing new.
+    case presentStep(step: Int, of: Int, file: String?, lines: String?)
+    /// A due step was held because an approval was pending.
+    case presentPause(beforeStep: Int, of: Int)
+    /// The held step was enqueued once nothing was pending.
+    case presentResume(step: Int, of: Int)
+    /// `result` is the tool result sentence (`PresentationResult.text`).
+    case presentFinish(completed: Bool, result: String)
+
     /// The JSONL discriminator, dotted by family (`engine.start`, `perm.ask`).
     public var name: String {
         switch self {
         case .raw: "raw"
         case .engineStart: "engine.start"
         case .engineStop: "engine.stop"
+        case .presentStart: "present.start"
+        case .presentStep: "present.step"
+        case .presentPause: "present.pause"
+        case .presentResume: "present.resume"
+        case .presentFinish: "present.finish"
         }
     }
 }
@@ -48,7 +71,10 @@ extension EventKind {
     /// rather than enumerating the `switch` themselves. Kept in lockstep with
     /// `name`'s cases by `KindNamesTests`; add to both in the same PR that adds
     /// a case.
-    public static let allKindNames = ["raw", "engine.start", "engine.stop"]
+    public static let allKindNames = [
+        "raw", "engine.start", "engine.stop",
+        "present.start", "present.step", "present.pause", "present.resume", "present.finish",
+    ]
 }
 
 // MARK: - Codable
@@ -76,6 +102,22 @@ extension EventKind {
             try container.encode(thinkCueScale, forKey: DataKey("thinkCueScale"))
         case .engineStop:
             break
+        case .presentStart(let steps):
+            try container.encode(steps, forKey: DataKey("steps"))
+        case .presentStep(let step, let of, let file, let lines):
+            try container.encode(step, forKey: DataKey("step"))
+            try container.encode(of, forKey: DataKey("of"))
+            try container.encodeIfPresent(file, forKey: DataKey("file"))
+            try container.encodeIfPresent(lines, forKey: DataKey("lines"))
+        case .presentPause(let beforeStep, let of):
+            try container.encode(beforeStep, forKey: DataKey("beforeStep"))
+            try container.encode(of, forKey: DataKey("of"))
+        case .presentResume(let step, let of):
+            try container.encode(step, forKey: DataKey("step"))
+            try container.encode(of, forKey: DataKey("of"))
+        case .presentFinish(let completed, let result):
+            try container.encode(completed, forKey: DataKey("completed"))
+            try container.encode(result, forKey: DataKey("result"))
         }
     }
 
@@ -91,6 +133,26 @@ extension EventKind {
                 thinkCueScale: try data.decode(Double.self, forKey: DataKey("thinkCueScale")))
         case "engine.stop":
             self = .engineStop
+        case "present.start":
+            self = .presentStart(steps: try data.decode(Int.self, forKey: DataKey("steps")))
+        case "present.step":
+            self = .presentStep(
+                step: try data.decode(Int.self, forKey: DataKey("step")),
+                of: try data.decode(Int.self, forKey: DataKey("of")),
+                file: try data.decodeIfPresent(String.self, forKey: DataKey("file")),
+                lines: try data.decodeIfPresent(String.self, forKey: DataKey("lines")))
+        case "present.pause":
+            self = .presentPause(
+                beforeStep: try data.decode(Int.self, forKey: DataKey("beforeStep")),
+                of: try data.decode(Int.self, forKey: DataKey("of")))
+        case "present.resume":
+            self = .presentResume(
+                step: try data.decode(Int.self, forKey: DataKey("step")),
+                of: try data.decode(Int.self, forKey: DataKey("of")))
+        case "present.finish":
+            self = .presentFinish(
+                completed: try data.decode(Bool.self, forKey: DataKey("completed")),
+                result: try data.decode(String.self, forKey: DataKey("result")))
         default:
             throw DecodingError.dataCorrupted(.init(
                 codingPath: data.codingPath,

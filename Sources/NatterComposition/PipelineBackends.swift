@@ -2,6 +2,7 @@ import Foundation
 import NatterAgent
 import NatterAudio
 import NatterClient
+import NatterProtocol
 import NatterSpeech
 import NatterSupport
 
@@ -101,9 +102,7 @@ public struct PipelineBackends: Sendable {
                 workspaceDirectory: config.workspaceDirectory,
                 capability: config.capability,
                 privateFolders: config.privateFolders,
-                systemPrompt: config.capability == .fullAgent
-                    ? voiceSystemPrompt + voiceCodingAddendum
-                    : voiceSystemPrompt,
+                systemPrompt: systemPrompt(for: config),
                 // ADR 0018, natter#202 phase B: nil unless `VoiceSession.startPipeline`
                 // resolved a `DisplayChannel` from `config.displayOptions` —
                 // see `HarnessLaunchSpec.displayMCPConfigPath`'s own doc
@@ -112,6 +111,33 @@ public struct PipelineBackends: Sendable {
             ))
         }
     )
+
+    /// The system prompt a launch gets: `voiceSystemPrompt`, plus
+    /// `voiceCodingAddendum` for `.fullAgent` (both `ClaudeCLIHarness`'s,
+    /// unchanged), plus `displayToolsAddendum` when this launch has a display
+    /// channel. Pure, so it is tested without launching `claude`.
+    static func systemPrompt(for config: ChatConfig) -> String {
+        var prompt = config.capability == .fullAgent
+            ? voiceSystemPrompt + voiceCodingAddendum
+            : voiceSystemPrompt
+        if config.displayMCPConfigPath != nil { prompt += displayToolsAddendum }
+        return prompt
+    }
+
+    /// One sentence telling the agent the display tools exist (natter#204,
+    /// 2026-09-28). By their full `mcp__natter-display__…` names, because the
+    /// CLI defers MCP tools behind ToolSearch, and a model that does not know a
+    /// tool's name does not go looking for it (the probe's model searched
+    /// before its first call). Appended, never woven into the voice rules: it
+    /// adds tools, it does not change how replies are written. Only when
+    /// `displayMCPConfigPath` is set — without a channel the tools do not exist.
+    static let displayToolsAddendum = """
+         You can show the user the workspace diff with \
+        \(DisplayMCP.qualifiedName(DisplayMCP.showDiffToolName)), and walk them through \
+        changes with \(DisplayMCP.qualifiedName(DisplayMCP.presentToolName)), which speaks \
+        each short step aloud while its lines are highlighted; prefer present when \
+        explaining changes you made.
+        """
 
     /// No microphone, no speakers, no local voices — and the real `claude`.
     /// What `scripts/verify-typed.sh --headless` runs.

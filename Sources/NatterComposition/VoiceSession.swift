@@ -138,6 +138,16 @@ public actor VoiceSession {
     /// The socket server bound to `displayChannel`'s path, if setup
     /// succeeded. Stopped in `stopInternal`.
     private var displaySocketServer: DisplaySocketServer?
+    /// The presentation in progress, if any (ADR 0018 decision 6, natter#204):
+    /// `NatterDisplay.PresentationScheduler`, a pure value this actor feeds with
+    /// the pipeline's signals and the approval queue's state and whose effects
+    /// it applies — hosted the way the server hosts `ApprovalQueue`.
+    private var presentation = PresentationScheduler()
+    /// The `present` socket call waiting for its presentation to end. Resumed
+    /// exactly once, only through `resumePresentationWaiter`, which takes it
+    /// before resuming: by the scheduler's `.finish` or `.refused`, or by
+    /// `stopInternal`. The wall-clock cap is a `.finish` too.
+    private var presentationWaiter: CheckedContinuation<Result<String, DisplayError>, Never>?
     /// What the harness factory closure (built in `init`) reads for
     /// `HarnessLaunchSpec.displayMCPConfigPath` — see that closure's doc
     /// comment for why a box, not a captured value. Never re-assigned;
@@ -895,7 +905,7 @@ public actor VoiceSession {
             let channel = try DisplayChannel(
                 directory: options.socketDirectory,
                 helperExecutablePath: options.helperExecutablePath)
-            let socketServer = try channel.startServer { [weak self] command in
+            let socketServer = try channel.startServer(handler: { [weak self] command in
                 guard let self else {
                     return .failure(.failed("display unavailable: session ended"))
                 }
@@ -915,7 +925,16 @@ public actor VoiceSession {
                     group.cancelAll()
                     return result
                 }
-            }
+            }, presenter: { [weak self] script in
+                guard let self else {
+                    return .failure(.failed("display unavailable: session ended"))
+                }
+                // No 3 s race here (natter#204): a presentation is answered when
+                // its narration ends. What bounds it is its own wall-clock cap
+                // (`PresentationLimits.wallClockCap`, applied on the tick) and
+                // `stopInternal`, which answers a call still waiting.
+                return await self.present(script)
+            })
             displayMCPConfigPathBox.set(channel.configFilePath)
             displayChannel = channel
             displaySocketServer = socketServer
@@ -1095,6 +1114,10 @@ public actor VoiceSession {
         // A stall whose ticks never resumed before stop would otherwise leave
         // no trace (the watchdog logs on the NEXT tick, which never came).
         apply(client.stallLineAtStop())
+        // A presentation still running ends with the session, and its `present`
+        // call is answered here — synchronously (G3), and before the recorder
+        // closes below, so the finish is in the trace (natter#181's lesson).
+        endPresentation(.sessionEnded)
         record(.engineStop)
         tickHandle?.cancel()
         tickHandle = nil
@@ -1175,6 +1198,9 @@ public actor VoiceSession {
         // the waiters below, so whoever a stop wakes reads a finished trace.
         recorder?.close()
         recorder = nil
+        // Belt and braces for the presentation ended above: whatever else, a
+        // stopped session never leaves a `present` call waiting.
+        resumePresentationWaiter(.failure(.failed("display unavailable: session ended")))
         // The event loop is gone, so no sentinel will ever be handled: resume
         // whoever is waiting rather than leave a replay hung on a stopped
         // engine. Ordering is still honest — the queue is finished.
@@ -1271,8 +1297,14 @@ public actor VoiceSession {
     private func handle(_ event: Event) {
         // Emit at most one coalesced UI snapshot per event, on EVERY return
         // path — the switch below has ~18 early returns and a post-switch
-        // emit would be skipped by all of them. (H8)
-        defer { flushSnapshotIfDirty() }
+        // emit would be skipped by all of them. (H8) A presentation is
+        // re-checked on the same every-path basis (natter#204): whichever
+        // event settled the last pending approval releases a held step, and
+        // the tick applies the wall-clock cap.
+        defer {
+            recheckPresentation()
+            flushSnapshotIfDirty()
+        }
         logEvent(event)
         switch event {
         case .transcript(let text, let isFinal):
@@ -1377,27 +1409,39 @@ public actor VoiceSession {
             guard running else { return }
             apply(client.handleAudioConfigChange())
 
-        case .spokenStart:
+        case .spokenStart(let id):
             // `speaking`, cutting a working cue that is still sounding under the
             // reply's opening words, and the barge-in-off mute are all the client's
             // (`VoiceClient.spokenStart`, PR 6.2).
             apply(client.spokenStart())
+            // A presentation step's display action fires here, at its own start
+            // (ADR 0018 decision 6), and the next step is enqueued.
+            feedPresentation(.stepStarted(id))
 
-        case .spokenEnd(_, let cancelled, let type):
+        case .spokenEnd(let id, let cancelled, let type):
             // An approval announcement is the ONE utterance the user is meant to
             // answer the instant it stops, so it does not get the mute tail. The
             // tail keeps the mic off a REPLY: `speaking` flaps per sentence, and
             // unmuting in every inter-sentence gap would let exactly the echo the
-            // mute exists to prevent back in. A parked ask ends the turn's speech,
-            // so the announcement is always the last thing queued and there is no
-            // next sentence to protect — while 0.4s of tail plus up to a tick of
-            // granularity swallowed the whole of an immediate "yes". Not quietly,
-            // either: the tap feeds the recognizer SILENCE while gated, so the
-            // answer did not arrive faint, it never existed. Same reasoning and the
-            // same line as interruptPlayback() — the user is talking NOW, not 0.4s
-            // from now. Whether an ask is parked was the server's fact handed in here
-            // until PR 6.3; the client reads its own view of the queue now, so the
-            // whole decision is one step on the client.
+            // mute exists to prevent back in. While its ask is parked the
+            // announcement is the last thing queued, so there is no next sentence
+            // to protect: a parked ask ends the turn's reply speech, and since
+            // natter#204 (2026-09-28) a presentation holds its next step until no
+            // ask is pending (the INV-PRESENT-no-step-enqueued-during-approval
+            // card) — the one step that can still play after the ask landed was
+            // queued BEFORE the announcement, not behind it. Once the ask is
+            // settled a resumed step may queue behind a still-playing
+            // announcement, but then no answer is expected (the client reads the
+            // parked asks at this end), so the tail applies as after any reply,
+            // and so do the hold-cue lead-in and the echo cooldown below it.
+            // Without the skip, 0.4s of tail plus up to a tick of granularity
+            // swallowed the whole of an immediate "yes". Not quietly, either: the
+            // tap feeds the recognizer SILENCE while gated, so the answer did not
+            // arrive faint, it never existed. Same reasoning and the same line as
+            // interruptPlayback() — the user is talking NOW, not 0.4s from now.
+            // Whether an ask is parked was the server's fact handed in here until
+            // PR 6.3; the client reads its own view of the queue now, so the whole
+            // decision is one step on the client.
             apply(client.spokenEnd(cancelled: cancelled, type: type, facts: turnFacts))
             // A cancelled sentence was not heard — crediting it disabled
             // legitimate continuations (audited).
@@ -1405,9 +1449,13 @@ public actor VoiceSession {
                 server.noteReplyAudioFinished()
                 cueIfSpeechFinished()
             }
+            // The last step's end completes a presentation; a cancelled one stops it.
+            feedPresentation(.stepEnded(id, cancelled: cancelled))
 
-        case .speechDropped:
-            break
+        case .speechDropped(let id):
+            // A step the pipeline let go stops the presentation rather than
+            // leaving its `present` call waiting for a start that never comes.
+            feedPresentation(.stepDropped(id))
 
         case .appNote(let line):
             log("app  \(line)")
@@ -1453,6 +1501,13 @@ public actor VoiceSession {
     /// by the reducer's `.stopSpeaking`, so its position in the trace is
     /// unchanged) and forgetting what was last sent, which is the assembler's.
     private func bargeIn(cause: String) {
+        // ADR 0018 decision 7: a barge-in stops a presentation. Ended BEFORE the
+        // interrupt goes out (the reducer's `.stopSpeaking`, deny-all,
+        // `.harnessInterrupt`), so the `present` call is answered first. The CLI
+        // discards that answer when the interrupt lands (verified 2026-09-28, CLI
+        // 2.1.274), so it reaches the trace, not the agent; this is belt and
+        // braces for the stop the interrupt already causes.
+        endPresentation(.bargeIn)
         send(.interrupt(Interrupt(
             conversationID: server.primaryConversationID, reason: .bargeIn(cause: cause))))
         client.forgetLastSent()
@@ -1472,6 +1527,8 @@ public actor VoiceSession {
     /// same commit as the cutover. `SessionServer.execute` refuses a wire
     /// continuation explicitly, so the gap is stated in code rather than implied.
     private func continueUtterance(cause: String) {
+        // Same as `bargeIn`: the presentation ends before the interrupt goes out.
+        endPresentation(.continuation)
         // The server half — the `CONTINUE` line, deny-all, the interrupt, the
         // ack accounting and withdrawing the exchange's two transcript turns —
         // is `ConversationReducer.continuation` since PR 5.3. Playback is
@@ -1652,6 +1709,8 @@ public actor VoiceSession {
                 interruptPlayback()
 
             case .turnEnded:
+                // A presentation belongs to the turn that called it.
+                endPresentation(.turnEnded)
                 // lastSentUtterance deliberately survives turn completion: the
                 // reply audio may still be synthesizing/queued, and speech that
                 // resumes before any of it is heard reclaims the utterance as a
@@ -1857,6 +1916,123 @@ public actor VoiceSession {
         client.playFailureCue()
         stopInternal()
         clientPhase = .failed(EngineFailure(kind: kind, message: message))
+    }
+
+    // MARK: - presentations (ADR 0018 decisions 6–7, natter#204)
+
+    /// One `present` call, from the display socket's presenter. Returns when the
+    /// narration ends — completed or stopped — with the sentence the agent gets
+    /// back. A refusal ("already presenting", a script over a limit, a session
+    /// that is not running) is a failure, which the helper turns into an
+    /// `isError` result.
+    ///
+    /// `internal` so tests can drive it without a socket. The one suspension is
+    /// the continuation itself: its body runs synchronously on this actor, so
+    /// nothing can slip between the `running` check and the start.
+    func present(_ script: PresentationScript) async -> Result<String, DisplayError> {
+        guard running else { return .failure(.failed("display unavailable: session ended")) }
+        return await withCheckedContinuation { continuation in
+            beginPresentation(script, answering: continuation)
+        }
+    }
+
+    private func beginPresentation(
+        _ script: PresentationScript,
+        answering continuation: CheckedContinuation<Result<String, DisplayError>, Never>
+    ) {
+        // Refused here, before the waiter is stored: a second call must never
+        // replace the first one's waiter, which would leave the first hanging.
+        guard !presentation.isActive, presentationWaiter == nil else {
+            continuation.resume(returning: .failure(.failed("already presenting")))
+            return
+        }
+        presentationWaiter = continuation
+        feedPresentation(.start(script))
+        // Called from the socket's task, not from `handle`, so nothing else
+        // would publish what the start changed until the next event.
+        flushSnapshotIfDirty()
+    }
+
+    /// What the scheduler is told about the world, read fresh for every input.
+    /// `approvalsPending` is the server's queue — the one the approval
+    /// announcement comes from — reduced to the one Bool NatterDisplay may see.
+    private var presentationFacts: PresentationFacts {
+        PresentationFacts(
+            approvalsPending: !server.pendingApprovals.isEmpty,
+            inTurn: server.inTurn,
+            turnEpoch: server.turnEpoch,
+            speechEpoch: client.speechEpoch,
+            now: clock.now)
+    }
+
+    /// Hands one input to the scheduler and carries out what comes back. A
+    /// no-op without a presentation, except `.start`, so the pipeline signals
+    /// of every ordinary sentence cost one Bool check.
+    private func feedPresentation(_ input: PresentationInput) {
+        switch input {
+        case .start: break
+        default: guard presentation.isActive else { return }
+        }
+        apply(presentation.handle(input, facts: presentationFacts))
+    }
+
+    /// The host's end conditions: barge-in, continuation, the turn ending, the
+    /// session ending.
+    private func endPresentation(_ reason: PresentationStopReason) {
+        feedPresentation(.ended(reason))
+    }
+
+    /// After every handled event: releases a held step once nothing is pending,
+    /// and applies the wall-clock cap.
+    private func recheckPresentation() {
+        feedPresentation(.recheck)
+    }
+
+    /// Carries out one `PresentationEffect` list, in order. Synchronous
+    /// throughout, like the other appliers: its callers are inside `handle`,
+    /// `stopInternal` or `beginPresentation`, none of which may await (G2/G3).
+    private func apply(_ effects: [PresentationEffect]) {
+        for effect in effects {
+            switch effect {
+            case .began(let count):
+                record(.presentStart(steps: count))
+            case .enqueue(_, let text, let id):
+                // A reply utterance, whole, under the turn's epoch like reply
+                // text: a barge-in's epoch bump drops it in the pipeline
+                // (INV-EPOCH-double-check), and it counts toward the
+                // end-of-speech cue like any reply sentence. The scheduler has
+                // already checked this epoch is the one it started under.
+                speak(text, as: .reply, epoch: server.turnEpoch, id: id)
+            case .stepStarted(let step, let count, let display):
+                var file: String?
+                var lines: String?
+                if case .showDiff(let path, let range)? = display {
+                    file = path
+                    lines = range?.description
+                }
+                record(.presentStep(step: step, of: count, file: file, lines: lines))
+                // One command per step, file and range together:
+                // `displayRequest` is latest-only on the client.
+                if let display { _ = server.showDisplay(display, now: clock.now) }
+            case .paused(let beforeStep, let count):
+                record(.presentPause(beforeStep: beforeStep, of: count))
+            case .resumed(let step, let count):
+                record(.presentResume(step: step, of: count))
+            case .finish(let result):
+                record(.presentFinish(completed: result.completed, result: result.text))
+                resumePresentationWaiter(.success(result.text))
+            case .refused(let message):
+                resumePresentationWaiter(.failure(.failed(message)))
+            }
+        }
+    }
+
+    /// The only place `presentationWaiter` is resumed, and it takes the waiter
+    /// first, so no path can resume it twice.
+    private func resumePresentationWaiter(_ result: Result<String, DisplayError>) {
+        guard let waiter = presentationWaiter else { return }
+        presentationWaiter = nil
+        waiter.resume(returning: result)
     }
 
     // MARK: - lease seam (PR 6.3, `internal` on purpose)

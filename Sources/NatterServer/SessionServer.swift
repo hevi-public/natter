@@ -704,9 +704,14 @@ public final class SessionServer {
     /// resolves to `PanelID.changes`, the one display surface this phase
     /// renders (ADR 0018 decision 4: "the Changes window becomes one
     /// renderer of these messages, not their owner") — a second panel
-    /// (`present`, `show_file`) is a later issue's problem, and this
-    /// `switch` is exhaustive so adding one is a compile error here until
-    /// it is taught what panel it belongs to.
+    /// (`show_file`) is a later issue's problem, and this `switch` is
+    /// exhaustive so adding one is a compile error here until it is taught
+    /// what panel it belongs to.
+    ///
+    /// Since natter#204 (2026-09-28) a presentation step reaches the display
+    /// through here too, at that step's own playback start, as one `showDiff`
+    /// carrying its `lines` — the same Changes panel, so `present` needed no
+    /// second panel after all.
     public func showDisplay(_ command: DisplayCommand, now: Date) -> PanelID {
         let panel: PanelID
         switch command {
