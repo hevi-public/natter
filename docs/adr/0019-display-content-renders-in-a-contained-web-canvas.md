@@ -41,8 +41,9 @@ Three facts shape the decision:
      - The scheme handler attaches `Content-Security-Policy` to each document it serves, agent HTML included: `default-src 'none'`, with script, style and font from `natter-canvas:`, and `img-src natter-canvas: data:`.
      - `data:` is allowed for images only, so inline images in agent markdown work.
      - A `<meta>` policy inside agent HTML can only tighten this.
-     - If the spike (item 9) shows that WebKit ignores a CSP header on a scheme-handler response, natter serves every document inside a shell page whose own policy governs it, and this item is amended with the date.
-   - **(d) No persistence.** Each panel gets a non-persistent `WKWebsiteDataStore`: no cookies, storage or IndexedDB survive the panel. Each panel also gets its own `WKProcessPool`, so one panel's page cannot share a process with another's.
+     - *Spike, 2026-09-29:* WebKit honours the header on a scheme-handler response. It blocks inline scripts and inline handlers, runs kit scripts, loads `data:` images, and lets a stricter `<meta>` tighten the policy but a looser one not loosen it. No shell page is needed.
+     - **Consequences for templates.** `script-src natter-canvas:` also blocks inline event-handler attributes, so templates attach listeners from script. `connect-src` falls back to `'none'`, so a template cannot `fetch()` anything, kit files included. Kit code loads as `<script src>` or as ES modules with static imports, and data arrives only through the bridge (h). The policy keeps `connect-src 'none'`.
+   - **(d) No persistence.** Each panel gets a non-persistent `WKWebsiteDataStore`: no cookies, storage or IndexedDB survive the panel. Each panel is its own `WKWebView`. *Spike, 2026-09-29:* a `WKProcessPool` per panel was dropped. The macOS 27 SDK marks multiple pools as having "no longer any effect", and two web views sharing one pool still ran in separate WebContent processes. That separation is observed behaviour (read through a private getter), not a documented guarantee.
    - **(e) No navigation.** `decidePolicyFor` cancels everything but the initial load. A link opens only on an explicit click, and only after native UI shows its URL (ADR 0018's rule, carried over).
    - **(f) No device or window access.** The `WKUIDelegate` denies `window.open`, media capture (`getUserMedia`: the microphone is natter's), downloads, geolocation and file pickers.
    - **(g) Clipboard.** A page may write the pasteboard on a user click, the same as copying text from the transcript. It may not read it. The test reads the pasteboard from script and expects nothing.
@@ -50,8 +51,14 @@ Three facts shape the decision:
      - *natter → page:* only `callAsyncJavaScript(_:arguments:in:contentWorld:)`, with JSON arguments. JavaScript is never assembled from strings.
      - *page → natter:* one `WKScriptMessageHandler`, installed in an isolated `WKContentWorld`. It accepts `{type: "ready" | "rendered" | "error", …}` only, validated and length-capped. It reports status and can command nothing.
      - What a page sends is never spoken, never shown verbatim in native UI, and never reaches the approval path. INV-DISPLAY-no-approval-reach extends to the canvas module (item 7).
+     - *Spike, 2026-09-29: the shape.* No page-world message handler is registered, so `window.webkit` does not exist in the page at all. A relay user script in the named `natter` world listens for a CustomEvent whose `detail` is a JSON string. It caps the length, checks `type`, and posts; Swift validates again. `callAsyncJavaScript` passed a nested payload through unchanged, except integers above 2^53, which travel as strings. It needs no `'unsafe-eval'`.
    - **(i) Spoofing.** Approvals are never rendered in, or answerable from, web content. The native approval card and the voice remain the only places. The canvas sits inside a persistent native frame, so agent content always looks like agent content.
-   - **(j) Resource bounds.** WebKit already runs page content out of process. A panel that stops responding (a runaway script, a huge DOM) can be reloaded from native UI without affecting any other panel or the voice. A display failure never becomes a voice failure (ADR 0018).
+   - **(j) Resource bounds.** A display failure never becomes a voice failure (ADR 0018). *Spike, 2026-09-29:*
+     - A runaway page (`while(true){}`) does not freeze natter or other panels: the main thread's worst gap was 11 ms, and another panel loaded in 50–63 ms.
+     - **With public API alone, a runaway page cannot be recovered.** `reload()` never completes, and the spinning process outlives its released `WKWebView` until natter quits.
+     - So natter detects a hung panel with a heartbeat (`callAsyncJavaScript` with a timeout). It kills the panel's WebContent process with the **private** `_killWebContentProcessAndResetState`, falling back to SIGKILL of the private `_webProcessIdentifier`. The public `webViewWebContentProcessDidTerminate` confirms it, and the reload takes about 50 ms.
+     - Closing a panel kills its process first.
+     - `_killWebContentProcess` is not used: on macOS 27.0 it neither kills the process nor leaves the view usable.
 
 3. **Templates.**
    - **The kit.** `DisplayKit/templates/` holds `diff`, `code`, `markdown`, `graph`, `chart` and `timeline`. Each takes a JSON `data` object and exposes `step(payload)` for `present`. The agent chooses a template and supplies data.
@@ -92,6 +99,19 @@ Three facts shape the decision:
    - whether a runaway page freezes the host, and whether the panel can be reloaded;
    - **where the tests can run:** whether a WKWebView runs under `swift test`. This machine has Xcode 27 (verified 2026-09-28), so the no-Xcode case needs its own run on the Neo. Template logic that needs no DOM is tested through `JavaScriptCore.JSContext` from `swift test`.
    The adversarial corpus (every exfiltration path, WebRTC ICE and TURN, workers) is natter#220 and gates only `show_html`.
+
+   **Spike results, 2026-09-29** (macOS 27.0 26A428, WebKit 22625.1.29.11.27, Swift 6.4 from Xcode 27.0). The full tables and the exact configurations are in `docs/design/2026-09-29-canvas-spike-results.md`.
+   - **CSP header:** honoured; see 2(c).
+   - **Plain requests to a local port** (one `fetch` and one `<img>` to a listener on 127.0.0.1): they reached it with no protections, and also under Lockdown Mode. The content rule list blocked both, as did CSP `connect-src`/`img-src` alone, `loadsFromNetwork = NO` and `allowedNetworkHosts = []` (both private). Kit subresources loaded under every arm, except where that arm's own CSP forbade them.
+   - **WebRTC off-switch:** `peerConnectionEnabled = false` (private, via KVC) leaves `RTCPeerConnection`, `RTCDataChannel` and `RTCSessionDescription` undefined. Lockdown Mode does the same. Only their presence was checked.
+   - **Bridges:** see 2(h). **Runaway page:** see 2(j).
+   - **Tests:** a `@MainActor` swift-testing test loads a `natter-canvas:` page and awaits JavaScript under `swift test`, with no app and no window, provided it waits with `await` and never pumps `RunLoop.main` (that deadlocked). `JSContext` works under `swift test`. Six harness runs in a row agreed. **Not measured:** the Neo, which has no Xcode.
+   - **Adopted switches.**
+     - Public: the content rule list and the CSP header.
+     - **Private**, each set only after `responds(to:)` and each with a test that fails loudly if WebKit stops honouring it: `peerConnectionEnabled = false`, `loadsFromNetwork = NO` (defence in depth), and the kill selector for 2(j).
+     - Not adopted: Lockdown Mode (it does not block requests, and its effects on templates are unmeasured), and a `WKProcessPool` per panel (no effect).
+   - **Where the tests live.** CSP, the bridges, the WebRTC off-switch and each template's text-not-HTML test go in `swift test` (`.security`). The rule list against a local listener and the runaway recovery go in a `natter canvas-check` verify-script subcommand first.
+
 
 ## Alternatives rejected
 
