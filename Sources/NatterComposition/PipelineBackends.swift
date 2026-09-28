@@ -104,7 +104,7 @@ public struct PipelineBackends: Sendable {
                 systemPrompt: config.capability == .fullAgent
                     ? voiceSystemPrompt + voiceCodingAddendum
                     : voiceSystemPrompt,
-                // ADR 0018, natter#202 phase B: nil unless `VoiceSession.init`
+                // ADR 0018, natter#202 phase B: nil unless `VoiceSession.startPipeline`
                 // resolved a `DisplayChannel` from `config.displayOptions` —
                 // see `HarnessLaunchSpec.displayMCPConfigPath`'s own doc
                 // comment for why nil here adds no launch flag at all.

@@ -66,9 +66,9 @@ public struct ChatConfig: Sendable, Equatable {
     /// location and a binary on THIS machine, which means nothing on
     /// another one or in a stored conversation record. nil (the `natter`
     /// CLI's choice) means no display channel for the session; `AppModel`
-    /// is the only caller that sets it today. See `VoiceSession.init`.
+    /// is the only caller that sets it today. See `VoiceSession.startPipeline`.
     public var displayOptions: DisplayOptions?
-    /// The `--mcp-config` file path `VoiceSession.init` resolves from
+    /// The `--mcp-config` file path `VoiceSession.startPipeline` resolves from
     /// `displayOptions` once its `DisplayChannel` exists, or nil if
     /// `displayOptions` was nil or setup failed. Also seed-adjacent, but in
     /// the OTHER direction from every other field here: nothing constructs
