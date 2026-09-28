@@ -80,10 +80,11 @@ which it is today.
 
 ## Where this does not hold
 
-Nothing yet. If a future issue needs `NatterDisplay` to read an approval
-state (for example, greying out a panel while an approval is pending), that
-is new information flowing the *other* direction — through `NatterServer`,
-which already imports both `NatterConversation`/`NatterApprovals` and
-`NatterDisplay` (see `architecture/modules.json`'s
-`_comment_2026_09_28_NatterComposition_NatterDisplay`) — not a new edge
-between the two leaves, and this card's property would still hold.
+Nothing yet. A future display feature may need to know about approval
+state, for example greying out a panel while an approval is pending. That
+information reaches the display the way everything else does: `NatterServer`
+(which imports `NatterApprovals`) puts it in a `ServerMessage`, and clients
+render it. `NatterComposition` is the one module that imports both
+`NatterDisplay` and `NatterApprovals` (see `architecture/modules.json`),
+and it only wires the channel to the session. Neither leaf gains an edge to
+the other, so this card's property still holds.
