@@ -1,6 +1,6 @@
 # NatterTrace
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-28, commit 7cb4443, by Claude (natter#200 review, F2)
 
 ## Purpose
 
@@ -11,9 +11,13 @@ added one log family per PR, and the `.raw` count is reported by
 `natter trace stats` and must only go down (CONVENTIONS.md §5). `TraceSink`
 is the fan-out point (`InMemorySink` for tests, `MultiSink`, `JSONLSink` for
 the durable trace, `LegacyProseSink` for the human-readable prose a probe used
-to grep). `FlightRecorder` stamps a kind with `t = at - epoch` and hands it to
-every sink; it holds no clock of its own. Since PR 8.5 this module also holds
-the pure logic behind `natter trace` (`Sources/natter/TraceCommand.swift`):
+to grep). `JSONLSink` and `LegacyProseSink` swallow their own failures: a
+path that will not open leaves the sink silent, and since natter#200's review
+(F2) a failed write (a full disk) is dropped rather than raised, so the trace
+gets a gap instead of the app crashing (`FileHandle.write(_:)` raises an
+Objective-C exception Swift cannot catch). `FlightRecorder` stamps a kind with
+`t = at - epoch` and hands it to every sink; it holds no clock of its own.
+Since PR 8.5 this module also holds the pure logic behind `natter trace` (`Sources/natter/TraceCommand.swift`):
 `TraceFile` (JSONL read/write), `TraceValidation` (schema/monotonic-t/header),
 `TraceStats` (counts per kind), `TraceQuery` (kind-glob/grep filtering), and
 `LegacyConverter` (prose → JSONL, the minimal counterpart to
@@ -24,7 +28,8 @@ dependency budget).
 
 `RecordedEvent`, `EventKind` (+ `EventKind.allKindNames`), `TraceSink`,
 `InMemorySink`, `MultiSink`, `JSONLSink`, `LegacyProseSink`, `FlightRecorder`,
-`TraceFile`, `TraceValidation`, `TraceStats`, `TraceQuery`, `LegacyConverter`.
+`TraceFile`, `TraceValidation`, `TraceStats`, `TraceQuery`, `LegacyConverter`,
+and `NatterTraceModule` (a version marker, nothing else).
 
 ## What it must never depend on
 
@@ -47,7 +52,11 @@ one; the one production call site that turns a prose line into a
 ## Tests that cover it
 
 `Tests/NatterTraceTests`: `LegacyLineFormatTests`/`LegacyProseSinkFileTests`
-(the `"%8.2f <text>"` formatter and rotation-by-deletion), `JSONLRoundTripTests`,
+(the `"%8.2f <text>"` formatter, rotation-by-deletion, and the two failure
+cases below), `JSONLRoundTripTests`, `JSONLSinkFileTests` (the two failure
+cases for `JSONLSink`: an unopenable path costs nothing, and a write that fails
+after a good open is dropped. The second is an exit test on a broken pipe,
+`BrokenPipe.swift`, whose EPIPE stands in for a full disk),
 `InMemorySinkTests`/`MultiSinkTests`, `RecorderClockTests`,
 `EngineLifecycleKindTests`/`EventKindNamesTests` (the one converted family),
 `LegacyConverterTests` (round-trips both `docs/traces/*.log` files
