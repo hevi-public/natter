@@ -70,3 +70,24 @@ Each step is an issue under natter#190:
 5. natter#206: `show_markdown`, with the renderer dependency decision.
 
 1 and 2 may land as one PR if 1 turns out small. 3 depends on both, and 4 and 5 depend on 2.
+
+*As implemented 2026-09-28 (natter#202 phases A+B):* 1 turned out small,
+and both landed as one PR, in two chapters — phase A (the channel, in
+isolation: `NatterDisplay`, `natter-display-mcp`, the launch flags, the
+architecture-gate rule) and phase B (wiring it end to end: `VoiceSession`
+owns one `DisplayChannel` per session, `SessionServer.showDisplay` assigns
+the panel and broadcasts, the client fold reaches `AppModel`, which opens
+and selects the Changes window). `show_diff` reaches the Changes window
+exactly as decision 4 describes, resolving to one constant `PanelID.changes`
+— there is exactly one display surface today, so no id-minting scheme was
+needed yet; that question returns with `present`'s second panel (natter#204).
+Every item under "Consequences" that this phase touches held: setup or
+socket failure is traced and swallowed (never a voice failure), the token
+is per-session and never persisted, and the display tools never reach
+`can_use_tool` (`--allowedTools`'s server-level form, verified against real
+CLI 2.1.274). Items 7 and 8's `.security` tests and invariant card are for
+`present` and `show_file` respectively, when those land — this phase's own
+security-relevant properties (the token check, the architecture gate's
+forbidden pair) are `.security`-tested without needing a new invariant
+card: the property fits an architecture-gate rule more naturally than the
+card mechanism, which expects a `Sources/` symbol to grep for.

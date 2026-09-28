@@ -9,11 +9,11 @@ import Darwin
 /// over a real `pipe()` so it exercises the actual `read`/`write` syscalls
 /// rather than a stand-in.
 struct DisplayLineCodecTests {
-    @Test("a DisplayRequest round-trips through encode/decode")
+    @Test("a DisplaySocketRequest round-trips through encode/decode")
     func requestRoundTrips() throws {
-        let request = DisplayRequest(token: "abc123", command: .showDiff(path: "Sources/A.swift"))
+        let request = DisplaySocketRequest(token: "abc123", command: .showDiff(path: "Sources/A.swift"))
         let data = try DisplayLineCodec.encode(request)
-        let decoded = try DisplayLineCodec.decode(DisplayRequest.self, from: data)
+        let decoded = try DisplayLineCodec.decode(DisplaySocketRequest.self, from: data)
         #expect(decoded == request)
     }
 

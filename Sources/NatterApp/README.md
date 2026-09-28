@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018)
 
 ## Purpose
 
@@ -68,6 +68,25 @@ opens by itself.
 - **Reading the workspace.** `WorkspaceChanges.swift` holds `WorkspaceChanges`, owned by `AppModel` as `workspaceChanges`, and `GitWorkspace`, which runs `/usr/bin/git --no-optional-locks` off the main actor. `bindEngine` points it at each new engine's workspace, and every transcript update schedules a coalesced refresh.
 - **Opening by itself.** With `AppPreferences.openChangesAutomatically` on, a changed diff bumps `changesOpenRequest`, and `ChatView` opens the window. The setting is off by default and is set from the window's checkbox or from View ▸ Open Changes Automatically.
 - **Toolbar badge removed.** The button no longer badges the edit-call count, which undercounted.
+
+*As implemented 2026-09-28 (natter#202 phase B, ADR 0018):* the agent's own
+display requests reach the Changes window too, and always open/select it —
+`AppModel` binds `displayRequestSink` on `viewModel.$displayRequest`
+(`bindEngine`, per-engine like the sinks above) and publishes
+`workspaceDiffSelectionRequest` (path + a monotonic token).
+`ChangesWindowRoot` switches to Workspace on a new request;
+`WorkspaceDiffView` wraps its file list in a `ScrollViewReader` and
+selects/scrolls to the path (a path not in the diff is simply not found —
+the existing `selected` fallback to the first file already handles that
+without special-casing). Unlike the auto-open sink above, this ignores
+`openChangesAutomatically` entirely: that preference gates a passive signal
+(the working tree changed on its own); an explicit agent request is a
+different thing. `engineReadyConfig` fills in `ChatConfig.displayOptions`
+when the caller left it nil — `AppSupportLocator`'s `display/` subfolder for
+the socket directory, `natter-display-mcp` built alongside this
+executable's own binary (`Bundle.main.executableURL`'s sibling) for the
+helper — nil (no display channel) when that binary is missing or not
+executable, the normal case for a `swift test`/`swift run` dev build.
 
 ## What it must never depend on
 

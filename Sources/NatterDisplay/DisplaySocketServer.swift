@@ -25,7 +25,7 @@ public enum DisplaySocketError: Error, Sendable, Equatable {
     case systemError(String)
 }
 
-/// Binds a Unix domain socket and answers one `DisplayRequest` per
+/// Binds a Unix domain socket and answers one `DisplaySocketRequest` per
 /// connection (ADR 0018 decision 2). The transport half of the display
 /// channel: token verification and line framing live here; the MCP/JSON-RPC
 /// shape lives in `DisplayMCPServer`; what a `DisplayCommand` actually DOES
@@ -184,7 +184,7 @@ public final class DisplaySocketServer: @unchecked Sendable {
             close(fd)
             return
         }
-        guard let request = try? DisplayLineCodec.decode(DisplayRequest.self, from: line) else {
+        guard let request = try? DisplayLineCodec.decode(DisplaySocketRequest.self, from: line) else {
             respond(.error("malformed request"), to: fd)
             return
         }

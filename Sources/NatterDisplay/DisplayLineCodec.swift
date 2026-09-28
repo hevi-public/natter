@@ -5,7 +5,7 @@ import Darwin
 /// One request over the display socket: the one-time token plus the command.
 /// One request per connection (ADR 0018 decision 2's transport): the client
 /// connects, sends exactly one line, reads exactly one line, and closes.
-public struct DisplayRequest: Codable, Sendable, Equatable {
+public struct DisplaySocketRequest: Codable, Sendable, Equatable {
     public let token: String
     public let command: DisplayCommand
 
@@ -15,12 +15,14 @@ public struct DisplayRequest: Codable, Sendable, Equatable {
     }
 }
 
-/// The one response to a `DisplayRequest`. Deliberately not
-/// `NatterProtocol.DisplayCommandResult`: that type is the wire form a
-/// `ServerMessage` carries once phase B has a producer, and the socket's own
-/// success/failure shape only needs an id or a message — using the same enum
-/// for both would make a future "let the wire carry more than the socket
-/// does" question look like a breaking change to this one instead.
+/// The one response to a `DisplaySocketRequest`. Deliberately not
+/// `NatterProtocol.DisplayRequest` (the `ServerMessage.display` payload,
+/// panel + command — a different type, deliberately named similarly but
+/// kept apart, see `DisplaySocketRequest`'s own name): the socket's own
+/// success/failure shape only needs an id or a message, and using the
+/// wire's own type for both would make a future "let the wire carry more
+/// than the socket does" question look like a breaking change to this one
+/// instead.
 public enum DisplayResponse: Codable, Sendable, Equatable {
     case ok(PanelID)
     case error(String)

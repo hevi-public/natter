@@ -2,7 +2,7 @@ import Foundation
 import NatterProtocol
 import Darwin
 
-/// Connects to `DisplaySocketServer`, sends one `DisplayRequest`, reads one
+/// Connects to `DisplaySocketServer`, sends one `DisplaySocketRequest`, reads one
 /// `DisplayResponse`, with a timeout — the client half of ADR 0018 decision
 /// 2's "stateless … reconnects to the socket on every call".
 public struct DisplaySocketClient: Sendable {
@@ -53,7 +53,7 @@ public struct DisplaySocketClient: Sendable {
         }
 
         guard let requestData = try? DisplayLineCodec.encode(
-            DisplayRequest(token: token, command: command))
+            DisplaySocketRequest(token: token, command: command))
         else {
             return .error("display unavailable: could not encode request")
         }

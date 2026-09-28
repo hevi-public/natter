@@ -365,15 +365,12 @@ public enum ServerMessage: Codable, Sendable, Equatable {
     /// never auto-assigns it (§D.3).
     case leaseHolderChanged(role: ClientRole, holder: LeaseHolder?)
 
-    // MARK: agent-driven display (ADR 0018, natter#202 phase A)
+    // MARK: agent-driven display (ADR 0018, natter#202)
 
-    /// The agent showed something. `NatterServer` does not build one of these
-    /// yet — phase A wires the channel from the agent to `NatterDisplay`'s
-    /// socket server only, so nothing on the conversation side constructs
-    /// this case. It exists on the wire now so `Projection`'s fold and every
-    /// codec/transport test that must handle every `ServerMessage` case stay
-    /// honest about what is coming. `// natter#202 phase B` wires a real
-    /// producer and consumer.
+    /// The agent showed something. `SessionServer.showDisplay` (natter#202
+    /// phase B) is the one producer: it assigns the panel and broadcasts
+    /// this case; `Projection.apply`'s `.display` case is the one client-side
+    /// fold.
     case display(PanelID, DisplayCommand)
 }
 

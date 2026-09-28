@@ -1,6 +1,6 @@
 # NatterServer
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018)
 
 ## Purpose
 
@@ -55,6 +55,18 @@ producer); the `.stream` subscriber sink, the `AsyncStream`-returning
 synchronous hand-off the in-process client uses is reachable). `claim`,
 `holds`, `holder(of:)`, the `.direct` `subscribe`, and the replay ring are
 unchanged — see ADR 0003's "As implemented" entry.
+
+*As implemented 2026-09-28 (natter#202 phase B, ADR 0018):* `showDisplay(_:
+now:)` is the agent-driven display channel's one entry point, called only
+from `VoiceSession`'s own actor-isolated code, synchronously, after
+`NatterDisplay`'s socket server has already verified the request's token —
+this class never sees the socket, the token, or anything `NatterDisplay`
+owns, only the already-authorized `DisplayCommand` value (`NatterProtocol`,
+already a dependency). Assigns the command's panel (`showDiff` always
+resolves to `PanelID.changes`, the one display surface this phase renders)
+and broadcasts `ServerMessage.display`. No new architecture edge:
+`PanelID`/`DisplayCommand`/`ServerMessage.display` all live in
+`NatterProtocol`.
 
 ## Public surface
 

@@ -1,6 +1,6 @@
 # NatterDisplay
 
-> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018)
+> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR)
 
 ## Purpose
 
@@ -30,14 +30,31 @@ case or tool here would be a claim about code that does not exist.
 phase wires the channel from the agent to the socket server only, not into
 the conversation reducer (`// natter#202 phase B` marks the no-op spots).
 
+*As implemented 2026-09-28 (natter#202 phase B, ADR 0018):* the rest of the
+wiring landed in the same PR (issues #202 and #203 together, per ADR 0018's
+own "1 and 2 may land as one PR if 1 turns out small" — it did). `VoiceSession`
+(`NatterComposition`) is the one caller: it builds a `DisplayChannel` per
+session, starts its `DisplaySocketServer` with a handler that calls
+`SessionServer.showDisplay`, and tears both down on stop. Nothing in THIS
+module changed — the wiring is entirely the composition layer's — except
+that `Projection.displayRequest`/`ServerMessage.display` now have a real
+producer and consumer, so the "phase B" pointers in this module's own
+comments describe code that exists now, not a future issue.
+
 ## Public surface
 
-`DisplayToken`, `DisplayRequest`, `DisplayResponse`, `DisplayLineCodec`,
+`DisplayToken`, `DisplaySocketRequest`, `DisplayResponse`, `DisplayLineCodec`,
 `DisplaySocketServer`, `DisplaySocketError`, `DisplayError`,
 `DisplaySocketClient`, `DisplayMCPServer`, `DisplayChannel`,
-`DisplayChannelError`. `PanelID`/`DisplayCommand`/`DisplayCommandResult`/
-`DisplayMCP` are declared in `NatterProtocol`, not here — both this module and
-a server module need them, and `NatterProtocol` is the one leaf both reach.
+`DisplayChannelError`. `PanelID`/`DisplayCommand`/`DisplayMCP` are declared
+in `NatterProtocol`, not here — both this module and a server module need
+them, and `NatterProtocol` is the one leaf both reach. Named
+`DisplaySocketRequest` rather than `DisplayRequest` deliberately: phase B
+added `NatterProtocol.DisplayRequest` (the `ServerMessage.display` payload,
+panel + command) and the two are different types with different fields —
+same-named types in two modules a caller might import together (phase B's
+`VoiceSession` imports both) is confusing even where Swift's own name
+resolution keeps them apart.
 
 ## What it must never depend on
 

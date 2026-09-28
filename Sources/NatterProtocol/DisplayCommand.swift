@@ -68,16 +68,6 @@ public enum DisplayCommand: Codable, Sendable, Equatable {
     case showDiff(path: String?)
 }
 
-/// What answering a `DisplayCommand` produced: the panel that now shows it,
-/// or why it could not be shown ("display unavailable: …", ADR 0018
-/// consequences — a display failure must never become a voice failure, so
-/// this is a value the MCP tool call turns into a tool-level `isError`
-/// result, never a thrown error that would abort the turn).
-public enum DisplayCommandResult: Codable, Sendable, Equatable {
-    case shown(PanelID)
-    case failed(String)
-}
-
 /// `Projection.displayRequest`'s payload: which panel, showing what — the
 /// pair `ServerMessage.display` carries, folded (ADR 0018, natter#202 phase
 /// B). A named struct rather than a bare tuple because `Projection` stores
