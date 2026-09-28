@@ -6,6 +6,10 @@ import Synchronization
 /// deleted (ADR 0006). Per-session file naming and retention arrive with the
 /// `JSONLFileSink` of the verification design §2.2; this is the minimal sink
 /// the migration needs so the typed stream can be inspected at all.
+///
+/// A failed open leaves the sink silent, and a failed write (a full disk) is
+/// dropped, not raised: `FileHandle.write(_:)` would throw an Objective-C
+/// exception Swift cannot catch and take the app down (natter#200 review, F2).
 public final class JSONLSink: TraceSink {
     private let handle: Mutex<FileHandle?>
     private let encoder: JSONEncoder
@@ -71,7 +75,7 @@ public final class JSONLSink: TraceSink {
     public func write(_ event: RecordedEvent) {
         guard var data = try? encoder.encode(event) else { return }
         data.append(UInt8(ascii: "\n"))
-        handle.withLock { $0?.write(data) }
+        handle.withLock { try? $0?.write(contentsOf: data) }
     }
 
     public func close() {

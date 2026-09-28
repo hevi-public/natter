@@ -59,3 +59,31 @@ struct JSONLRoundTripTests {
         #expect(back == [a, b])
     }
 }
+
+/// A trace file that cannot be written costs the session nothing.
+struct JSONLSinkFileTests {
+    @Test("an unopenable path costs nothing: writes are dropped, not raised")
+    func unopenablePathIsHarmless() throws {
+        // The parent "directory" is a regular file, so neither the folder nor
+        // the file can be created.
+        let blocker = FileManager.default.temporaryDirectory
+            .appendingPathComponent("natter-jsonl-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: blocker) }
+        try Data("not a folder".utf8).write(to: blocker)
+        let sink = JSONLSink(url: blocker.appendingPathComponent("events.jsonl"))
+        sink.write(RecordedEvent(t: 1, at: Date(), kind: .raw("dropped")))
+        sink.write(RecordedEvent(t: 2, at: Date(), kind: .engineStop))
+        sink.close()
+        #expect(try Data(contentsOf: blocker) == Data("not a folder".utf8))
+    }
+
+    @Test("a write that fails after a good open is dropped, not raised (EPIPE standing in for a full disk)")
+    func failedWriteIsDropped() async {
+        await #expect(processExitsWith: .success) {
+            let sink = JSONLSink(url: BrokenPipe.url())
+            sink.write(RecordedEvent(t: 1, at: Date(), kind: .raw("dropped")))
+            sink.write(RecordedEvent(t: 2, at: Date(), kind: .engineStop))
+            sink.close()
+        }
+    }
+}

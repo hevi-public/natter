@@ -15,7 +15,9 @@ import Synchronization
 /// parent directory, DELETE the file if it is over 2 MB (rotation by deletion
 /// is why a probe must own its recorder outright — `TraceConfig`), create it
 /// if missing, open for writing and seek to the end. A failed open leaves the
-/// sink silent rather than failing the engine, as before.
+/// sink silent rather than failing the engine, as before. A failed write (a
+/// full disk) is dropped too: `FileHandle.write(_:)` would throw an
+/// Objective-C exception Swift cannot catch (natter#200 review, F2).
 public final class LegacyProseSink: TraceSink {
     public static let rotationThresholdBytes = 2_000_000
 
@@ -39,7 +41,7 @@ public final class LegacyProseSink: TraceSink {
 
     public func write(_ event: RecordedEvent) {
         let line = FlightRecorder.legacyLine(for: event)
-        handle.withLock { $0?.write(Data(line.utf8)) }
+        handle.withLock { try? $0?.write(contentsOf: Data(line.utf8)) }
     }
 
     public func close() {
