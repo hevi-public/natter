@@ -42,6 +42,18 @@ final class WorkspaceChanges: ObservableObject {
         return []
     }
 
+    /// A diff has been read for this directory — possibly an empty one. The
+    /// agent display sink refreshes when this is false (natter#204 QA).
+    var hasLoadedDiff: Bool {
+        if case .loaded = state { return true }
+        return false
+    }
+
+    /// How many refreshes were asked for, whether or not each ran git (one
+    /// already in flight coalesces). Read by `AppModelDisplayRequestTests` to
+    /// pin that a presentation's steps do not each re-read the diff.
+    private(set) var refreshRequests = 0
+
     /// A new workspace (another conversation, or a changed setting) starts over:
     /// no baseline, no stale files from the previous one.
     func setDirectory(_ path: String?) {
@@ -65,6 +77,7 @@ final class WorkspaceChanges: ObservableObject {
     }
 
     func refreshNow() {
+        refreshRequests += 1
         guard let directory else { return }
         guard !inFlight else { refreshAgain = true; return }
         inFlight = true

@@ -62,6 +62,14 @@ timeout. `DisplayMCPServer` lists `present` beside `show_diff`, neither with
 `readOnlyHint` — deliberately, see its `tools()` doc — and refuses a
 malformed call with an `isError` result.
 
+*Changed 2026-09-28 (natter#204 QA):* a step's display action is its
+effective file — its own `file`, else the script's — with its `lines` if
+any (`PresentationScript.displayCommand(forStep:)`; the first build showed
+something only for a step naming its own file or lines). The scheduler
+fires it only when it differs from the last command the presentation fired
+(`PresentationScheduler.newDisplay`), so a run of steps about the same
+lines fires once.
+
 ## Public surface
 
 `DisplayToken`, `DisplaySocketRequest`, `DisplayResponse`, `DisplayLineCodec`,

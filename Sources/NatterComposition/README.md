@@ -134,7 +134,10 @@ interrupt; the `.security` approval hold through the real queue; a dropped
 step; stop; a second call refused; the 120 s cap under `ManualClock`; the
 turn ending), `VoiceSessionDisplayChannelTests.presentOverTheSocket` (the
 presenter end to end), `SystemPromptCompositionTests`, and
-`AppModelDisplayRequestTests.linesReachTheSelection`.
+`AppModelDisplayRequestTests.linesReachTheSelection`. After natter#204's QA
+(2026-09-28) the same suite also pins the display sink's per-step side
+effects: `effectsRule` (pure), `visibleWindowIsNotReopened`, and
+`samePathDoesNotRefresh` (against a temp git repository).
 
 ## Open hazards
 

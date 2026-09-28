@@ -51,6 +51,18 @@ token: until then only an `onChange` inside the loaded state applied one,
 so a request that arrived while the diff was loading, empty, or before the
 window existed (the window opening for that very request) was lost.
 
+*Changed 2026-09-28 (natter#204 QA):* a presentation sends one display
+request per step, so `AppModel`'s display sink no longer re-reads and
+re-fronts on each. Every request still selects (and highlights). The diff
+is re-read only when the requested path differs from the previous request
+of this engine binding, or no diff has been read yet
+(`WorkspaceChanges.hasLoadedDiff`) — otherwise it is already current,
+because the transcript sink refreshes it on the agent's activity and every
+tool call, the display call included, appends a transcript row
+(`Projection.apply`'s `.toolActivity`). `changesOpenRequest` is bumped only
+when `changesWindowVisible` is false, the rule the auto-open sink already
+followed. The decision is `AppModel.displayRequestEffects`, pure.
+
 ## Public surface
 
 Not a library — nothing here is `public`. The internally-significant types:

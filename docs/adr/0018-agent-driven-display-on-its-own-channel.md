@@ -77,7 +77,13 @@ The first proposal, in conversation on 2026-09-28, put the display tools on that
      `highlight` tool, because the client keeps only the latest display
      request and a step's file and range must arrive together. It shows in
      the same Changes panel `show_diff` uses, so no second panel id was
-     needed.
+     needed. A step shows its effective file — its own `file`, else the
+     call's — with its `lines` if it gives any, and a step that would show
+     the same file and lines as the last one fired shows nothing new; the
+     app re-reads the diff only when the path changes (or nothing has been
+     read yet) and brings the Changes window up only when it is not already
+     open (natter#204 QA, 2026-09-28), so a presentation does not re-run
+     `git diff` or pull the window forward on every step.
 
 8. **natter's reads obey the agent's read rules.** When a display tool reads a file (`show_file`, `show_diff` for a path), natter applies the conversation's `privateFolders` deny list and confines the read to the workspace, the same limits the agent's own Read tool has. Without this, `show_file("~/.ssh/id_ed25519")` would read through natter a file the agent itself is denied.
 
