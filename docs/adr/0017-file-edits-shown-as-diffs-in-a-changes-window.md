@@ -5,6 +5,8 @@ deciders: Hevi (direction: "a diff view, in a different panel"), with Claude
 ---
 # 0017. The agent's file edits are shown as diffs in a separate Changes window, built from the tool call's own input
 
+*Amended 2026-09-28 by ADR 0019:* the Changes window becomes the Display window. The workspace diff renders through the web canvas's `diff` template, fed the same parsed data, and this ADR's SwiftUI diff rendering (`DiffViewKit`'s views) retires once the template reaches parity. The git reading, the parsing and the decisions below stand.
+
 ## Context
 
 Natter can only speak. natter#190 (2026-09-26) sets the direction: a second, additive display channel beside the voice, which stays untouched. It asks for a separate window rather than a pane, stable ids from the first version, finished content rather than streamed, and no weakening of the approval path. Its first phase is a general markdown `show` tool.
