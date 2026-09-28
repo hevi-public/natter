@@ -260,6 +260,33 @@ let package = Package(
         natterTarget("NatterServer", dependencies: shared + [
             "NatterConversation", "NatterPersistence", "NatterApprovals", "NatterAgent",
         ]),
+        // The agent-driven display channel (ADR 0018, natter#202 phase A): the
+        // socket server/client, the token and the stdio MCP server logic. Its
+        // own leaf, not `shared` (which pulls in NatterTrace) — the ADR
+        // itself sets its allowed edges to NatterProtocol and NatterSupport
+        // only (architecture/modules.json), and NatterTrace is not on that
+        // list. Never touch `shared` for this target without re-reading the
+        // ADR's architecture-gate requirement.
+        natterTarget("NatterDisplay", dependencies: ["NatterSupport", "NatterProtocol"]),
+        // The stateless executable the CLI launches over `--mcp-config`
+        // (`--allowedTools mcp__natter-display`, never `--strict-mcp-config`
+        // — see `NatterAgent/ClaudeCLIHarness.swift`). Lowercase, like
+        // `natter`: its `main` reads NATTER_DISPLAY_SOCKET/NATTER_DISPLAY_TOKEN
+        // from the process environment, which check-architecture.py's rule 6
+        // only walks `Sources/Natter*` for — the same reason `natter`'s own
+        // main is unlisted there. No product declaration (see the comment atop
+        // this file on why not): the binary lands at
+        // `.build/<config>/natter-display-mcp` by target name alone. New
+        // target, so Swift 6 like every other one here (rule 3 defaults new
+        // targets to `.v6`; only `natter` is grandfathered onto legacyV5).
+        .executableTarget(
+            name: "natter-display-mcp",
+            dependencies: ["NatterDisplay", "NatterSupport", "NatterProtocol"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .treatAllWarnings(as: .error),
+            ]
+        ),
         // client
         natterTarget("NatterAudio", dependencies: shared),
         natterTarget("NatterVoiceGate", dependencies: shared),
@@ -341,6 +368,20 @@ let package = Package(
         .testTarget(
             name: "NatterAudioTests",
             dependencies: ["NatterAudio", "NatterTestSupport"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterDisplay (ADR 0018, natter#202 phase A): the token's
+        // constant-time comparison, the socket's mode-0600 and stale-socket
+        // rules, the codec round trip, and DisplayMCPServer fed the captured
+        // CLI 2.1.274 fixture lines. `.security`-tagged rows cover the
+        // unauthorized-request refusal (Tags.swift, same pattern as every
+        // other test target that needs the tag).
+        .testTarget(
+            name: "NatterDisplayTests",
+            dependencies: ["NatterDisplay", "NatterSupport", "NatterProtocol"],
+            resources: [.copy("Fixtures")],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

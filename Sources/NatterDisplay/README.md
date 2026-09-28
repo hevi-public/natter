@@ -1,0 +1,86 @@
+# NatterDisplay
+
+> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018)
+
+## Purpose
+
+The agent-driven display channel: everything that turns a `show_diff` MCP
+tool call from the `claude` subprocess into a command the app can act on,
+kept off the approval pipe entirely (ADR 0018's reason for the whole module —
+head-of-line blocking behind `can_use_tool`, and an enforceable rather than
+merely careful separation from `NatterApprovals`).
+
+`DisplayToken` (a random one-time, constant-time-compared token),
+`DisplayLineCodec` (the one-line-per-connection request/response framing,
+plus the raw-fd read/write helpers both the server and the client use),
+`DisplaySocketServer` (binds a Unix domain socket, mode 0600, verifies every
+request's token before the handler ever sees the command), `DisplaySocketClient`
+(connects, sends one request, reads one response, with a timeout — "display
+unavailable" on any failure), `DisplayMCPServer` (the newline-delimited
+JSON-RPC 2.0 logic: `initialize`, `tools/list`, `tools/call` for `show_diff`,
+testable as a pure line-in/line-out function) and `DisplayChannel` (the setup
+helper: mints a token, picks a socket path, writes the `--mcp-config` JSON
+file `NatterAgent`'s launch flags point `claude` at).
+
+*As implemented 2026-09-28 (natter#202 phase A):* only `show_diff` exists.
+`present`, `show_file`, `show_markdown`, `highlight` and `close` are ADR 0018
+decision 6's vocabulary for later issues (natter#204/#205/#206) — an unused
+case or tool here would be a claim about code that does not exist.
+`ServerMessage.display` (`NatterProtocol`) has no producer yet either: this
+phase wires the channel from the agent to the socket server only, not into
+the conversation reducer (`// natter#202 phase B` marks the no-op spots).
+
+## Public surface
+
+`DisplayToken`, `DisplayRequest`, `DisplayResponse`, `DisplayLineCodec`,
+`DisplaySocketServer`, `DisplaySocketError`, `DisplayError`,
+`DisplaySocketClient`, `DisplayMCPServer`, `DisplayChannel`,
+`DisplayChannelError`. `PanelID`/`DisplayCommand`/`DisplayCommandResult`/
+`DisplayMCP` are declared in `NatterProtocol`, not here — both this module and
+a server module need them, and `NatterProtocol` is the one leaf both reach.
+
+## What it must never depend on
+
+Only `NatterSupport` and `NatterProtocol` (`architecture/modules.json`) —
+**not** `NatterTrace`, unlike most `Natter*` leaves (`shared` in
+`Package.swift` is deliberately not used for this target). Most importantly:
+`architecture/modules.json`'s `"forbidden"` list, enforced by
+`scripts/check-architecture.py` rule 9, fails the build if this module ever
+gains an edge to `NatterApprovals` — even a transitive one, even if
+`"allowed"` would otherwise permit reaching it through some other path. The
+display tools are auto-approved and never reach `can_use_tool` (ADR 0018
+decision 5); this module existing at all is what makes "the display code
+cannot see the approval queue" a property the architecture gate checks
+instead of a matter of reviewer care.
+
+`natter-display-mcp` (the executable this module's `DisplayMCPServer` and
+`DisplaySocketClient` run inside) depends on this module and nothing else —
+not `NatterApprovals`, not `NatterComposition`. It reads
+`NATTER_DISPLAY_SOCKET`/`NATTER_DISPLAY_TOKEN` from its own `main`, which is
+outside this module (`ProcessInfo.processInfo.environment` stays confined to
+`NatterSupport` and an executable's own `main`, `scripts/check-architecture.py`
+rule 6).
+
+## Events it emits
+
+None. No typed `EventKind`, no flight-recorder line — the socket server and
+client are new local IPC, not part of the conversation's event stream. A
+display command reaching the wire as `ServerMessage.display` (phase B) is
+where tracing, if any, would start.
+
+## Tests that cover it
+
+`Tests/NatterDisplayTests`: token round trip and constant-time comparison,
+the socket's mode-0600 and stale-socket rules, an unauthorized request being
+refused before the handler runs (`.security`-tagged), the line codec's
+round trip, and `DisplayMCPServer` fed the captured CLI 2.1.274 fixture lines
+(`Tests/NatterDisplayTests/Fixtures/README.md` says what was captured and
+what was re-derived).
+
+## Open hazards
+
+None carded yet. The stale-socket removal (`removeStaleSocketIfAny`) is the
+nearest candidate for a future invariant card: it is the one place this
+module unlinks a file it did not just create, and getting the "is anyone
+actually listening" probe wrong either strands every future session behind a
+dead socket or, worse, removes something live.
