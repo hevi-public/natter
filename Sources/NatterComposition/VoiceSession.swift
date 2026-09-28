@@ -862,6 +862,55 @@ public actor VoiceSession {
         line.count <= 48 ? line : String(line.prefix(47)) + "…"
     }
 
+    /// The agent-driven display channel (ADR 0018, natter#202), opened from
+    /// `startPipeline` before the harness launches. It lives in an `async`
+    /// path rather than `init` because the socket handler calls back into
+    /// this actor, and an actor's synchronous `init` cannot capture `self`
+    /// in an escaping closure while stored properties still need assigning.
+    /// `displayChannel == nil` keeps it to one per session: a harness
+    /// relaunch within the session (natter#165) reuses it through
+    /// `displayMCPConfigPathBox`, which already holds its path.
+    ///
+    /// Setup failure (no `displayOptions`, the helper missing, a path too
+    /// long, a bind error) is traced and swallowed: the harness launches
+    /// without the display flags and the session proceeds as if there were
+    /// no display channel at all (ADR 0018: "a display failure must never
+    /// become a voice failure").
+    private func openDisplayChannelIfNeeded() {
+        guard displayChannel == nil, let options = config.displayOptions else { return }
+        do {
+            let channel = try DisplayChannel(
+                directory: options.socketDirectory,
+                helperExecutablePath: options.helperExecutablePath)
+            let socketServer = try channel.startServer { [weak self] command in
+                guard let self else {
+                    return .failure(.failed("display unavailable: session ended"))
+                }
+                // Raced against a fixed timeout so a stuck or backed-up
+                // event loop can never wedge the socket connection behind
+                // it. The timeout does not undo a command already being
+                // applied: `handleDisplayCommand` is not cancellation-aware,
+                // so a late one may still open the window after the agent
+                // was told it timed out.
+                return await withTaskGroup(of: Result<PanelID, DisplayError>.self) { group in
+                    group.addTask { await self.handleDisplayCommand(command) }
+                    group.addTask {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        return .failure(.failed("display unavailable: timed out"))
+                    }
+                    let result = await group.next() ?? .failure(.failed("display unavailable: timed out"))
+                    group.cancelAll()
+                    return result
+                }
+            }
+            displayMCPConfigPathBox.set(channel.configFilePath)
+            displayChannel = channel
+            displaySocketServer = socketServer
+        } catch {
+            log("display channel: setup failed, continuing without it (\(error))")
+        }
+    }
+
     private func startPipeline(generation gen: Int) async throws {
         // Before anything else: a first install is a multi-minute download,
         // and holding an open mic and a warmed analyzer through it would be
@@ -910,55 +959,7 @@ public actor VoiceSession {
         // spawning the claude/TTS subprocesses.
         try checkStillStarting(gen)
 
-        // Agent-driven display channel (ADR 0018, natter#202 phase B), set
-        // up here — an `async` actor method, not `init` — because it needs
-        // `self` (the socket handler below calls back into this actor) and
-        // an actor's synchronous `init` cannot safely capture `self` in an
-        // escaping closure while other stored properties still need
-        // assigning (tried; see the git history for why). `displayChannel
-        // == nil` guards against building a second one on any later call —
-        // `startPipeline` runs once per generation, but only the FIRST
-        // display channel this session ever gets should exist; a harness
-        // relaunch within this session (natter#165) reuses it via
-        // `displayMCPConfigPathBox`, which already holds its path.
-        //
-        // Setup failure (no `displayOptions`, the helper missing, a path
-        // too long, a bind error) is traced and swallowed: the harness
-        // launches without the display flags and the voice session
-        // proceeds exactly as it would with no display channel at all (ADR
-        // 0018 consequences: "a display failure must never become a voice
-        // failure").
-        if displayChannel == nil, let options = config.displayOptions {
-            do {
-                let channel = try DisplayChannel(
-                    directory: options.socketDirectory,
-                    helperExecutablePath: options.helperExecutablePath)
-                let socketServer = try channel.startServer { [weak self] command in
-                    guard let self else {
-                        return .failure(.failed("display unavailable: session ended"))
-                    }
-                    // Raced against a fixed timeout so a stuck or backed-up
-                    // event loop can never wedge the socket connection
-                    // behind it — the socket handler must never block
-                    // indefinitely.
-                    return await withTaskGroup(of: Result<PanelID, DisplayError>.self) { group in
-                        group.addTask { await self.handleDisplayCommand(command) }
-                        group.addTask {
-                            try? await Task.sleep(nanoseconds: 3_000_000_000)
-                            return .failure(.failed("display unavailable: timed out"))
-                        }
-                        let result = await group.next() ?? .failure(.failed("display unavailable: timed out"))
-                        group.cancelAll()
-                        return result
-                    }
-                }
-                displayMCPConfigPathBox.set(channel.configFilePath)
-                displayChannel = channel
-                displaySocketServer = socketServer
-            } catch {
-                log("display channel: setup failed, continuing without it (\(error))")
-            }
-        }
+        openDisplayChannelIfNeeded()
 
         // The server owns the agent session since PR 6.1; this is still the same
         // `backends.harness(config)` call, made through the factory it was handed
