@@ -244,6 +244,8 @@ public struct PresentationScheduler: Sendable {
         guard facts.inTurn, facts.turnEpoch == current.epoch, facts.speechEpoch == current.epoch else {
             return finish(.stopped(duringStep: current.heard + 1, reason: .turnEnded))
         }
+        // INV-PRESENT-no-step-enqueued-during-approval: see docs/invariants/INV-PRESENT-no-step-enqueued-during-approval.md
+        // A due step waits while any ask is pending; it goes out once none is.
         if facts.approvalsPending {
             guard !current.holding else { return [] }
             current.holding = true

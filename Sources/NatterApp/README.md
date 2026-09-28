@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
 
 ## Purpose
 
@@ -41,6 +41,15 @@ waker is older (commit 2b853f8, 2026-08-25). The two meet in one place
 only: #32 moved the follow scroll onto the main queue, which the waker
 drains during a freeze (the "trade" comment in
 `TranscriptViewKit/TranscriptView.swift`).
+
+*As implemented 2026-09-28 (natter#204):* the Changes window's Workspace tab
+highlights a presentation step's lines. `WorkspaceDiffSelectionRequest`
+carries a `lines` range from `AppModel`'s display sink, and
+`WorkspaceDiffView` passes it to `DiffView` for the requested file only. A
+request is now also applied when the loaded file list appears, once per
+token: until then only an `onChange` inside the loaded state applied one,
+so a request that arrived while the diff was loading, empty, or before the
+window existed (the window opening for that very request) was lost.
 
 ## Public surface
 

@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
 
 ## Purpose
 
@@ -52,6 +52,22 @@ voice failure"). `ChatConfig` gained `DisplayOptions` (seed-only, like
 `resumeSessionID`) and `displayMCPConfigPath` (resolved internally, read by
 `PipelineBackends.harness`).
 
+*As implemented 2026-09-28 (natter#204):* `VoiceSession` hosts the
+presentation scheduler (`NatterDisplay.PresentationScheduler`) the way the
+server hosts `ApprovalQueue`. `present(_:)` stores a `CheckedContinuation`
+and starts it; the display socket's presenter awaits that with no 3 s race
+(show_diff keeps its race). The pipeline's three signals, now carrying a
+`SpeechID`, feed it; a step is spoken as one whole `.reply` utterance under
+the turn epoch, and its `showDiff` goes through `SessionServer.showDisplay`
+at the step's own `spokenStart`. It ends on barge-in and continuation
+(before the interrupt goes out), `.turnEnded`, the 120 s cap (the tick,
+through the recheck in `handle`'s defer), a dropped or cancelled step, and
+`stopInternal`, which answers a call still waiting. The waiter is resumed
+only through `resumePresentationWaiter`, which takes it first.
+`PipelineBackends.systemPrompt(for:)` composes the launch prompt and appends
+one sentence naming both display tools when the launch has a display
+channel; the prompt constants in NatterAgent are unchanged.
+
 ## Public surface
 
 `VoiceSession`, `ChatConfig`, `DisplayOptions`, `PipelineBackends`,
@@ -80,6 +96,12 @@ both halves meet" property stops being true by construction.
 `ClientEffect.log`/`ApprovalEffect.log`/`ConversationEffect.log` across the
 whole engine.
 
+*Added 2026-09-28 (natter#204):* the typed `present.*` family
+(`presentStart`, `presentStep`, `presentPause`, `presentResume`,
+`presentFinish`) from `VoiceSession`'s presentation applier. A TTS request
+the pipeline drops is deliberately not traced (every barge-in drops the
+queued sentences); `play start`/`play end` are byte-identical.
+
 ## Tests that cover it
 
 `Tests/NatterCompositionTests` (`NatterCharacterizationTests` until PR
@@ -104,6 +126,15 @@ harness launch (`ChatModelPersistsTests`, natter#22), and
 the SAME `VoiceSession` through `TraceReplayer` for the golden-pinned
 scenario suite (`ReplayScenarioTests`, `LegacyTraceReplayTests`) and is
 where the G2/G3/epoch invariants get their integration-level proof.
+
+*Added 2026-09-28 (natter#204):* `VoiceSessionPresentationTests` (a
+presentation completing with its displays in step order, each only after its
+step started; barge-in and continuation answering the call before the
+interrupt; the `.security` approval hold through the real queue; a dropped
+step; stop; a second call refused; the 120 s cap under `ManualClock`; the
+turn ending), `VoiceSessionDisplayChannelTests.presentOverTheSocket` (the
+presenter end to end), `SystemPromptCompositionTests`, and
+`AppModelDisplayRequestTests.linesReachTheSelection`.
 
 ## Open hazards
 

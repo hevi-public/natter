@@ -1,6 +1,6 @@
 # NatterTrace
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
 
 ## Purpose
 
@@ -19,6 +19,14 @@ the pure logic behind `natter trace` (`Sources/natter/TraceCommand.swift`):
 `LegacyConverter` (prose → JSONL, the minimal counterpart to
 `NatterTestSupport.LegacyTraceParser` that stays inside this module's own
 dependency budget).
+
+*Added 2026-09-28 (natter#204):* the `present.*` family, typed from the start
+— `presentStart(steps:)`, `presentStep(step:of:file:lines:)`,
+`presentPause(beforeStep:of:)`, `presentResume(step:of:)`,
+`presentFinish(completed:result:)` — rendered as `present …` prose lines,
+outside the golden decision vocabulary. `LegacyConverter` inverts only the
+engine-lifecycle pair, so a prose log's `present …` lines convert to `.raw`
+(losslessly, as `.raw` carries the line verbatim).
 
 ## Public surface
 
@@ -53,6 +61,10 @@ one; the one production call site that turns a prose line into a
 `LegacyConverterTests` (round-trips both `docs/traces/*.log` files
 byte-identically through `natter trace timeline`), `TraceValidationTests`,
 `TraceStatsTests`, `TraceQueryTests`, `TraceFileTests`.
+
+*Added 2026-09-28 (natter#204):* `PresentationKindTests` (each kind's prose,
+none starting like a decision, the JSONL round trip) and the new kinds in
+`EventKindNamesTests`' samples.
 
 ## Open hazards
 

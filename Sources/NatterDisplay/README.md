@@ -1,6 +1,6 @@
 # NatterDisplay
 
-> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR)
+> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
 
 ## Purpose
 
@@ -41,6 +41,27 @@ that `Projection.displayRequest`/`ServerMessage.display` now have a real
 producer and consumer, so the "phase B" pointers in this module's own
 comments describe code that exists now, not a future issue.
 
+*As implemented 2026-09-28 (natter#204):* the second tool, `present`
+(ADR 0018 decision 6). `Presentation.swift` holds the typed call —
+`PresentationScript`/`PresentationStep`, parsed from the MCP arguments by
+`PresentationScript.parse(arguments:)` and validated on both sides of the
+socket (at most 8 steps; `say` required, non-empty, at most 240 characters;
+`lines` strictly `"12"` or `"12-18"`; `lines` needs a file) — and
+`PresentationLimits` (the 120 s wall-clock cap, the helper's 180 s socket
+wait). `PresentationScheduler.swift` is the rule-holder: a pure value type
+the host feeds `PresentationFacts` (approvals pending as one Bool, the turn,
+both epochs, the clock) and pipeline signals, and which returns effects —
+enqueue a step, a step started with its display action, paused, resumed,
+finish with the result sentence, refused. Its rules are at the top of that
+file; the hold rule is `INV-PRESENT-no-step-enqueued-during-approval`. The
+socket carries a `DisplaySocketCall` (`show` or `present`): a present call
+goes to a second closure, `presenter`, after the same token check, and is
+answered with `DisplayResponse.presented(String)` when the narration ends. A
+show request's JSON is unchanged. `DisplaySocketClient` takes a per-call
+timeout. `DisplayMCPServer` lists `present` beside `show_diff`, neither with
+`readOnlyHint` — deliberately, see its `tools()` doc — and refuses a
+malformed call with an `isError` result.
+
 ## Public surface
 
 `DisplayToken`, `DisplaySocketRequest`, `DisplayResponse`, `DisplayLineCodec`,
@@ -55,6 +76,13 @@ panel + command) and the two are different types with different fields —
 same-named types in two modules a caller might import together (phase B's
 `VoiceSession` imports both) is confusing even where Swift's own name
 resolution keeps them apart.
+
+*Added 2026-09-28 (natter#204):* `DisplaySocketCall`, `PresentationScript`,
+`PresentationStep`, `PresentationScriptError`, `PresentationLimits`,
+`PresentationScheduler`, `PresentationFacts`, `PresentationInput`,
+`PresentationEffect`, `PresentationResult`, `PresentationStopReason`;
+`DisplaySocketServer.Handler`/`.Presenter`/`.noPresenter`. `LineRange` and
+`SpeechID`, which the scheduler uses, are NatterProtocol's.
 
 ## What it must never depend on
 
@@ -85,6 +113,11 @@ client are new local IPC, not part of the conversation's event stream. A
 display command reaching the wire as `ServerMessage.display` (phase B) is
 where tracing, if any, would start.
 
+*Updated 2026-09-28 (natter#204):* still none from this module. The
+scheduler's effects include the trace-worthy ones (began, step started,
+paused, resumed, finish), and the host records them as the typed
+`present.*` family (`NatterTrace`).
+
 ## Tests that cover it
 
 `Tests/NatterDisplayTests`: token round trip and constant-time comparison,
@@ -94,6 +127,18 @@ round trip, and `DisplayMCPServer` fed the captured CLI 2.1.274 fixture lines
 (`Tests/NatterDisplayTests/Fixtures/README.md` says what was captured and
 what was re-derived).
 
+*Added 2026-09-28 (natter#204):* `PresentationSchedulerTests` (the whole rule
+set with no audio or clock, including the `.security` hold-rule tests
+`noStepEnqueuedWhileApprovalPending` and `pendingAtStartHoldsStepOne`),
+`PresentationScriptParseTests` (every refusal message, the exact limits),
+`DisplayMCPServerTests` (both tools listed, no `readOnlyHint`, a real CLI
+`present` call with bare-string steps refused, `notifications/cancelled`
+ignored), `DisplaySocketTests` (a presentation round trip, and a
+`.security` test that a wrong-token presentation never reaches the
+presenter), `DisplayLineCodecTests` (the show form unchanged, the present
+form). The same flow through a real `VoiceSession` is
+`NatterCompositionTests/VoiceSessionPresentationTests`.
+
 ## Open hazards
 
 None carded yet. The stale-socket removal (`removeStaleSocketIfAny`) is the
@@ -101,3 +146,12 @@ nearest candidate for a future invariant card: it is the one place this
 module unlinks a file it did not just create, and getting the "is anyone
 actually listening" probe wrong either strands every future session behind a
 dead socket or, worse, removes something live.
+
+*Added 2026-09-28 (natter#204):* carded — `INV-PRESENT-no-step-enqueued-during-approval`
+(`PresentationScheduler.enqueueNextStep`). Not carded, and worth knowing:
+`natter-display-mcp`'s stdin loop is sequential, so while a `present` call
+waits nothing else is read. That matched CLI 2.1.274 as probed on
+2026-09-28 (no ping during a 150 s call), and after an interrupt the next
+`tools/call` waits only until natter answers the cancelled one, which it
+does at the barge-in itself. A CLI that starts pinging mid-call would need a
+concurrent loop.

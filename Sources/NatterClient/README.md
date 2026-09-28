@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
 
 ## Purpose
 
@@ -37,6 +37,15 @@ gets there first (the op is never abandoned). A repeated Stop while
 `ConversationViewModel`) — one bit for "a new display request arrived",
 never a log of every one. `AppModel` observes `ConversationViewModel
 .$displayRequest` to open the Changes window.
+
+*As implemented 2026-09-28 (natter#204):* `VoiceClient.Hooks`' speech
+callbacks carry the utterance's `SpeechID` (`onSpokenStart(id)`,
+`onSpokenEnd(id, cancelled, type)`) and gain `onSpeechDropped(id)`, wired
+straight to `SpeechPipeline`. `speak(_:as:epoch:id:)` takes an optional id;
+every existing caller leaves it to the default, so reply sentences and
+announcements are queued as before. Exercised through `VoiceSession` by
+`NatterCompositionTests/VoiceSessionPresentationTests`, not by a
+NatterClient test of its own.
 
 ## Public surface
 
