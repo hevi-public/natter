@@ -107,7 +107,14 @@ struct ConfigSplitTests {
         }
         let conversation = labels(ConversationConfig())
         let audio = labels(ClientAudioConfig())
-        let seed: Set<String> = ["resumeSessionID", "alwaysAllowedTools"]
+        // displayOptions/displayMCPConfigPath (ADR 0018, natter#202 phase
+        // B) are seed-only for the same reason the other two are: they name
+        // a filesystem location and a binary on THIS machine, never
+        // persisted, never sent on the wire (see their doc comments on
+        // `ChatConfig`).
+        let seed: Set<String> = [
+            "resumeSessionID", "alwaysAllowedTools", "displayOptions", "displayMCPConfigPath",
+        ]
 
         #expect(labels(ChatConfig()) == Set(["conversation", "audio"]).union(seed))
         #expect(conversation == [

@@ -64,13 +64,16 @@ let package = Package(
         // and NatterVoiceGate were imported here through NatterClient and are
         // declared since 2026-09-24, when every import became a direct edge
         // (scripts/check-architecture.py rule 7).
+        // NatterDisplay added 2026-09-28 (ADR 0018, natter#202 phase B):
+        // VoiceSession.init builds a DisplayChannel and starts its
+        // DisplaySocketServer; stopInternal tears it down.
         .target(
             name: "NatterComposition",
             dependencies: [
                 "NatterSupport", "NatterProtocol", "NatterTrace",
                 "NatterAgent", "NatterApprovals", "NatterConversation", "NatterServer",
                 "NatterClient", "NatterCues", "NatterSpeech",
-                "NatterAudio", "NatterUtterance", "NatterVoiceGate",
+                "NatterAudio", "NatterUtterance", "NatterVoiceGate", "NatterDisplay",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6),

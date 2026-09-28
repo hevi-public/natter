@@ -103,7 +103,12 @@ public struct PipelineBackends: Sendable {
                 privateFolders: config.privateFolders,
                 systemPrompt: config.capability == .fullAgent
                     ? voiceSystemPrompt + voiceCodingAddendum
-                    : voiceSystemPrompt
+                    : voiceSystemPrompt,
+                // ADR 0018, natter#202 phase B: nil unless `VoiceSession.init`
+                // resolved a `DisplayChannel` from `config.displayOptions` —
+                // see `HarnessLaunchSpec.displayMCPConfigPath`'s own doc
+                // comment for why nil here adds no launch flag at all.
+                displayMCPConfigPath: config.displayMCPConfigPath
             ))
         }
     )

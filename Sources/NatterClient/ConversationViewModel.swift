@@ -46,6 +46,12 @@ public final class ConversationViewModel: ObservableObject {
     /// window's list (ADR 0017). Published only when one is added.
     @Published public private(set) var fileEdits: [FileEdit]
     public private(set) var fileEditRevision: UInt64
+    /// The latest thing the agent asked to have shown, or nil (ADR 0018,
+    /// natter#202 phase B). Published only when a new one arrives, same
+    /// rule as `fileEdits`. `AppModel` observes it to open/refresh the
+    /// Changes window.
+    @Published public private(set) var displayRequest: DisplayRequest?
+    public private(set) var displayRequestRevision: UInt64
 
     /// Deliberately NOT @Published: nothing renders it, and publishing it
     /// would fire objectWillChange on every volatile STT update — SwiftUI
@@ -107,6 +113,8 @@ public final class ConversationViewModel: ObservableObject {
         pendingApprovals = seed.pendingApprovals
         fileEdits = seed.fileEdits
         fileEditRevision = seed.fileEditRevision
+        displayRequest = seed.displayRequest
+        displayRequestRevision = seed.displayRequestRevision
         pendingSpeechText = seed.pendingSpeechText
         lastAppliedSeq = seed.seq
     }
@@ -213,6 +221,10 @@ public final class ConversationViewModel: ObservableObject {
         if fileEditRevision != s.fileEditRevision {        // O(1), like the transcript's
             fileEditRevision = s.fileEditRevision
             fileEdits = s.fileEdits
+        }
+        if displayRequestRevision != s.displayRequestRevision {
+            displayRequestRevision = s.displayRequestRevision
+            displayRequest = s.displayRequest
         }
         pendingSpeechText = s.pendingSpeechText           // plain var, no publish
     }

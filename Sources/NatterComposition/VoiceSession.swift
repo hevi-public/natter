@@ -6,6 +6,7 @@ import NatterAudio
 import NatterClient
 import NatterConversation
 import NatterCues
+import NatterDisplay
 import NatterProtocol
 import NatterServer
 import NatterSpeech
@@ -121,6 +122,27 @@ public actor VoiceSession {
     /// engine must still return the restored transcript. What `startPipeline` owns is
     /// the harness and the lease claim, both of which need a live pipeline.
     private let server: SessionServer
+    /// The agent-driven display channel for this session's whole life (ADR
+    /// 0018, natter#202 phase B): nil when `config.displayOptions` was nil
+    /// (the `natter` CLI's choice) or when setup failed (a traced, non-fatal
+    /// failure — see `startPipeline`, where setup happens: it needs `self`,
+    /// which an actor's synchronous `init` cannot safely capture). One
+    /// `DisplayChannel`, reused across any harness RELAUNCH within this
+    /// same `VoiceSession` (natter#165's resume-after-death path) rather
+    /// than minted fresh per launch: the token authorizes this SESSION's
+    /// socket, not one particular subprocess, and a settings change that
+    /// really does need a fresh token tears down this whole actor and
+    /// builds a new one (`AppModel`), which is where "a relaunch mints a
+    /// new token" (the task's wording) actually happens.
+    private var displayChannel: DisplayChannel?
+    /// The socket server bound to `displayChannel`'s path, if setup
+    /// succeeded. Stopped in `stopInternal`.
+    private var displaySocketServer: DisplaySocketServer?
+    /// What the harness factory closure (built in `init`) reads for
+    /// `HarnessLaunchSpec.displayMCPConfigPath` — see that closure's doc
+    /// comment for why a box, not a captured value. Never re-assigned;
+    /// `startPipeline` calls its own `.set(_:)`, not this property.
+    private let displayMCPConfigPathBox: LockedBox<String?>
     /// What the last published frame was built from: the client's device facts
     /// (`VoiceClient.viewVersion`) and its view of the conversation
     /// (`ClientProjection.version`). Both are monotone counters compared here, which
@@ -236,12 +258,28 @@ public actor VoiceSession {
             cues: cues,
             restoredPendingSpeech: Self.normalizePending(restoredPendingSpeech),
             restoredTranscript: Self.normalizeRestored(restoredTranscript))
+
         // The harness factory, not a harness: `startPipeline` asks the server to
         // launch one (and `stopInternal` to shut it down), so the server owns the
         // agent session for the whole of its life (§1.4). `config.resumeSessionID`
         // only seeds the server; which session a launch resumes is the server's call,
         // made at each launch, so a restart of this engine resumes the session its
         // first start began (natter#165) — see `SessionServer.launchHarness`.
+        //
+        // `displayMCPConfigPathBox` (ADR 0018, natter#202 phase B): the
+        // harness factory closure is built here, once, and `SessionServer`
+        // may call it more than once over this session's life (a harness
+        // restart resumes the SAME session, natter#165) — but the display
+        // channel's socket and token are set up later, in `startPipeline`
+        // (see there for why: it needs `self`, which an actor's synchronous
+        // `init` cannot safely capture in an escaping closure once other
+        // isolated properties still need to be assigned). A `LockedBox` lets
+        // this closure read whatever `startPipeline` resolved without
+        // capturing a mutable `var` in an `@Sendable` escaping closure —
+        // nil until then, which is exactly "no display channel", the
+        // existing safe default.
+        let displayMCPConfigPathBox = LockedBox<String?>(nil)
+        self.displayMCPConfigPathBox = displayMCPConfigPathBox
         self.server = SessionServer(
             conversation: ConversationState(
                 restoredTranscript: Self.normalizeRestored(restoredTranscript),
@@ -251,9 +289,20 @@ public actor VoiceSession {
             harnessFactory: { resumeSessionID in
                 var launch = config
                 launch.resumeSessionID = resumeSessionID
+                launch.displayMCPConfigPath = displayMCPConfigPathBox.get()
                 return try backends.harness(launch)
             }
         )
+    }
+
+    /// The actual, synchronous-once-inside-the-actor call into
+    /// `SessionServer.showDisplay` (ADR 0018, natter#202 phase B) — G2/G3:
+    /// no `await` in the body. Called only from the display socket's
+    /// handler closure (`startPipeline`), which races it against a fixed
+    /// timeout so a stuck or backed-up event loop can never wedge the
+    /// socket connection behind it.
+    private func handleDisplayCommand(_ command: DisplayCommand) -> Result<PanelID, DisplayError> {
+        .success(server.showDisplay(command, now: clock.now))
     }
 
     // H2 — "the snapshot stream is finished only in deinit" — is now
@@ -861,6 +910,56 @@ public actor VoiceSession {
         // spawning the claude/TTS subprocesses.
         try checkStillStarting(gen)
 
+        // Agent-driven display channel (ADR 0018, natter#202 phase B), set
+        // up here — an `async` actor method, not `init` — because it needs
+        // `self` (the socket handler below calls back into this actor) and
+        // an actor's synchronous `init` cannot safely capture `self` in an
+        // escaping closure while other stored properties still need
+        // assigning (tried; see the git history for why). `displayChannel
+        // == nil` guards against building a second one on any later call —
+        // `startPipeline` runs once per generation, but only the FIRST
+        // display channel this session ever gets should exist; a harness
+        // relaunch within this session (natter#165) reuses it via
+        // `displayMCPConfigPathBox`, which already holds its path.
+        //
+        // Setup failure (no `displayOptions`, the helper missing, a path
+        // too long, a bind error) is traced and swallowed: the harness
+        // launches without the display flags and the voice session
+        // proceeds exactly as it would with no display channel at all (ADR
+        // 0018 consequences: "a display failure must never become a voice
+        // failure").
+        if displayChannel == nil, let options = config.displayOptions {
+            do {
+                let channel = try DisplayChannel(
+                    directory: options.socketDirectory,
+                    helperExecutablePath: options.helperExecutablePath)
+                let socketServer = try channel.startServer { [weak self] command in
+                    guard let self else {
+                        return .failure(.failed("display unavailable: session ended"))
+                    }
+                    // Raced against a fixed timeout so a stuck or backed-up
+                    // event loop can never wedge the socket connection
+                    // behind it — the socket handler must never block
+                    // indefinitely.
+                    return await withTaskGroup(of: Result<PanelID, DisplayError>.self) { group in
+                        group.addTask { await self.handleDisplayCommand(command) }
+                        group.addTask {
+                            try? await Task.sleep(nanoseconds: 3_000_000_000)
+                            return .failure(.failed("display unavailable: timed out"))
+                        }
+                        let result = await group.next() ?? .failure(.failed("display unavailable: timed out"))
+                        group.cancelAll()
+                        return result
+                    }
+                }
+                displayMCPConfigPathBox.set(channel.configFilePath)
+                displayChannel = channel
+                displaySocketServer = socketServer
+            } catch {
+                log("display channel: setup failed, continuing without it (\(error))")
+            }
+        }
+
         // The server owns the agent session since PR 6.1; this is still the same
         // `backends.harness(config)` call, made through the factory it was handed
         // in `init`, in the same position — with the resume id the server picks at
@@ -1008,6 +1107,19 @@ public actor VoiceSession {
             note: nil
         )
         server.shutdownHarness()
+        // Display channel teardown (ADR 0018, natter#202 phase B): stop
+        // accepting new socket connections (unlinks the socket file, see
+        // `DisplaySocketServer.stop`'s cancel handler) and delete the
+        // `--mcp-config` file — same lifetime as the harness it was launched
+        // alongside. `stop()` covers every path that ends this session:
+        // explicit stop, teardown, and a config-change relaunch, which
+        // replaces this whole actor with a fresh one (`AppModel`) rather
+        // than reusing it, so a relaunch's fresh `VoiceSession.init` mints a
+        // fresh token as a side effect of existing at all.
+        displaySocketServer?.stop()
+        displaySocketServer = nil
+        displayChannel?.teardown()
+        displayChannel = nil
         client.shutdownSynthesizer()
         // Unconditional, unlike the denyPendingApprovals call above: an ask
         // withdrawn mid-narration leaves nothing parked but the model call
@@ -1131,6 +1243,8 @@ public actor VoiceSession {
             pendingSpeechText: pendingSpeechText,
             fileEdits: client.fileEdits,
             fileEditRevision: client.fileEditRevision,
+            displayRequest: client.displayRequest,
+            displayRequestRevision: client.displayRequestRevision,
             seq: seq,
             emittedAt: clock.now
         )
