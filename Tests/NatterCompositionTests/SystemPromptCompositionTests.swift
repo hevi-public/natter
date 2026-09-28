@@ -18,7 +18,7 @@ struct SystemPromptCompositionTests {
         #expect(PipelineBackends.systemPrompt(for: config) == voiceSystemPrompt + voiceCodingAddendum)
     }
 
-    @Test("with a display channel one sentence is appended after the voice rules, naming both tools in full")
+    @Test("with a display channel the display sentences are appended after the voice rules, naming both tools in full")
     func channelAppendsTheSentence() {
         var config = ChatConfig()
         config.displayMCPConfigPath = "/tmp/natter-display/mcp-config.json"
@@ -34,6 +34,7 @@ struct SystemPromptCompositionTests {
         #expect(sentence.hasPrefix(" "), "appended to a sentence that ends with a full stop")
         #expect(sentence.contains("mcp__natter-display__show_diff"))
         #expect(sentence.contains("mcp__natter-display__present"))
+        #expect(sentence.contains("already showed"), "a question about something shown is answered by showing it again")
         #expect(!sentence.contains("\n"))
     }
 }

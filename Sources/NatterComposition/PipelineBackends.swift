@@ -124,8 +124,10 @@ public struct PipelineBackends: Sendable {
         return prompt
     }
 
-    /// One sentence telling the agent the display tools exist (natter#204,
-    /// 2026-09-28). By their full `mcp__natter-display__…` names, because the
+    /// Two sentences telling the agent the display tools exist and when to use
+    /// them (natter#204, 2026-09-28). The second came from Hevi's live test the
+    /// same day: asked "what did you say in step two?" after a presentation, the
+    /// agent answered in words and re-showed the lines only when asked to. By their full `mcp__natter-display__…` names, because the
     /// CLI defers MCP tools behind ToolSearch, and a model that does not know a
     /// tool's name does not go looking for it (the probe's model searched
     /// before its first call). Appended, never woven into the voice rules: it
@@ -136,7 +138,8 @@ public struct PipelineBackends: Sendable {
         \(DisplayMCP.qualifiedName(DisplayMCP.showDiffToolName)), and walk them through \
         changes with \(DisplayMCP.qualifiedName(DisplayMCP.presentToolName)), which speaks \
         each short step aloud while its lines are highlighted; prefer present when \
-        explaining changes you made.
+        explaining changes you made. When the user asks about something you already \
+        showed, show it again with present instead of only answering in words.
         """
 
     /// No microphone, no speakers, no local voices — and the real `claude`.

@@ -65,8 +65,10 @@ through the recheck in `handle`'s defer), a dropped or cancelled step, and
 `stopInternal`, which answers a call still waiting. The waiter is resumed
 only through `resumePresentationWaiter`, which takes it first.
 `PipelineBackends.systemPrompt(for:)` composes the launch prompt and appends
-one sentence naming both display tools when the launch has a display
-channel; the prompt constants in NatterAgent are unchanged.
+two sentences when the launch has a display channel: one names both display
+tools, and one (added after the owner's live test on 2026-09-28) says to show
+a thing again with `present` when the user asks about something already
+shown. The prompt constants in NatterAgent are unchanged.
 
 ## Public surface
 
