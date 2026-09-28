@@ -36,6 +36,10 @@ public struct DisplaySocketClient: Sendable {
             tv_usec: Int32((timeout - timeout.rounded(.down)) * 1_000_000))
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeoutValue, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeoutValue, socklen_t(MemoryLayout<timeval>.size))
+        // See `DisplaySocketServer.handleConnection`'s comment: a write to a
+        // peer that already hung up would otherwise raise SIGPIPE.
+        var noSigPipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
         var address = unixSocketAddress(for: socketPath)
         let addressLength = socklen_t(MemoryLayout<sockaddr_un>.size)

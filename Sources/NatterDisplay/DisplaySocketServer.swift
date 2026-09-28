@@ -162,9 +162,23 @@ public final class DisplaySocketServer: @unchecked Sendable {
         token: DisplayToken,
         handler: @escaping @Sendable (DisplayCommand) async -> Result<PanelID, DisplayError>
     ) {
+        // `accept()` on a non-blocking listener hands back a non-blocking
+        // client fd on Darwin (verified empirically, 2026-09-28: a
+        // non-blocking read here raced the client's own write and returned
+        // EAGAIN instead of waiting). Cleared explicitly so `SO_RCVTIMEO`
+        // below actually bounds a BLOCKING read instead of being silently
+        // meaningless on a non-blocking one.
+        let flags = fcntl(fd, F_GETFL, 0)
+        _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
+
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        // A client that connects and vanishes before we respond would raise
+        // SIGPIPE on the `write` in `respond` otherwise — Darwin's per-write
+        // opt-out, so a write failure comes back as EPIPE instead.
+        var noSigPipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
         guard let line = DisplayLineCodec.readLine(fd: fd) else {
             close(fd)
