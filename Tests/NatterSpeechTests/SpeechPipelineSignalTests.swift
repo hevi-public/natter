@@ -187,11 +187,15 @@ struct SpeechPipelineSignalTests {
 
     /// The playback stage's first check. Line A plays (parked), line B is
     /// synthesized under a live epoch and handed to the playback stage, which
-    /// is busy with A. Line C's synthesis — which runs only after B has passed
-    /// the synthesis stage's own re-check, the stage being sequential — bumps
-    /// the epoch. So when A is let go, B is refused at the playback stage's
-    /// door, before any conversion: no timing assumption, the order is the
-    /// stages' own.
+    /// is busy with A. Line C is enqueued only once A has started, and its
+    /// synthesis — which runs only after B has passed the synthesis stage's
+    /// own re-check, the stage being sequential — bumps the epoch. So when A
+    /// is let go, B is refused at the playback stage's door, before any
+    /// conversion: no timing assumption, the order is the stages' own.
+    ///
+    /// (The first version enqueued C together with A and B, which under a
+    /// loaded full-suite run let C's bump land before the slower playback
+    /// stage had started A — seen once, 2026-09-28.)
     @Test("an epoch bump while an earlier line plays drops the queued line at the playback stage's first check")
     func staleAtPlaybackEntryIsDropped() async throws {
         let gate = FirstPlayGate()
@@ -205,6 +209,7 @@ struct SpeechPipelineSignalTests {
         let bumping = SpeechID()
         running.pipeline.enqueue(request("playing", id: playing))
         running.pipeline.enqueue(request("queued behind it", id: queued))
+        #expect(await running.recorder.waitFor(count: 1) == [.started(playing)])
         running.pipeline.enqueue(request("bump during synthesis", id: bumping))
         let before = await running.recorder.waitFor(count: 2)
         #expect(before == [.started(playing), .dropped(bumping)])
