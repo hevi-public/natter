@@ -62,6 +62,13 @@ and "Latest" resumes following. It opens from `ChatView`'s toolbar button,
 which badges the edit count, or from View ▸ Show Changes (⇧⌘D), and never
 opens by itself.
 
+*Amended 2026-09-28 (ADR 0017's amendment):*
+- **Tabs.** The window now has two tabs. **Workspace**, the default, shows the conversation workspace's `git diff`. **Agent edits** is the per-call list described above.
+- **Why.** The first build stayed empty when the agent edited a README through Bash.
+- **Reading the workspace.** `WorkspaceChanges.swift` holds `WorkspaceChanges`, owned by `AppModel` as `workspaceChanges`, and `GitWorkspace`, which runs `/usr/bin/git --no-optional-locks` off the main actor. `bindEngine` points it at each new engine's workspace, and every transcript update schedules a coalesced refresh.
+- **Opening by itself.** With `AppPreferences.openChangesAutomatically` on, a changed diff bumps `changesOpenRequest`, and `ChatView` opens the window. The setting is off by default and is set from the window's checkbox or from View ▸ Open Changes Automatically.
+- **Toolbar badge removed.** The button no longer badges the edit-call count, which undercounted.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -104,6 +111,14 @@ diff walk and row identity under it are tested in `Tests/DiffViewKitTests`. The
 window itself was checked on 2026-09-27 by rendering `ChangesView`, copied
 verbatim with a stand-in view model, in a scratchpad harness (`NSHostingView`
 plus `cacheDisplay`, light and dark). The app itself was not launched.
+`GitWorkspaceTests` (2026-09-28, in `Tests/NatterCompositionTests`) runs
+`GitWorkspace` against a real repository in a temp folder:
+- a file rewritten outside any edit tool shows as modified;
+- an untracked file shows as new;
+- a clean tree and a non-repository are told apart;
+- the auto-open counter ignores the first reading and counts a later change.
+
+The same day, Hevi ran the first build and it showed the empty window.
 
 `AppModel.init` takes all three of its stores (`permissions`, `store`,
 `preferencesStore`) as optional parameters; the app passes none and gets the

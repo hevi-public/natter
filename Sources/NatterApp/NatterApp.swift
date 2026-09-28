@@ -122,6 +122,9 @@ struct NatterApp: App {
                 Button("Toggle Barge-in") { model.toggleBargeIn() }
                     .keyboardShortcut("b", modifiers: [.command])
                 ShowChangesButton()
+                Toggle("Open Changes Automatically", isOn: Binding(
+                    get: { model.preferences.openChangesAutomatically },
+                    set: { model.setOpenChangesAutomatically($0) }))
             }
         }
 

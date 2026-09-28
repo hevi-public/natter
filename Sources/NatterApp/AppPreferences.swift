@@ -27,6 +27,11 @@ struct AppPreferences: Codable, Equatable, Sendable {
     /// here in a test that constructs `AppPreferences()` directly.
     var audioConfig: ClientAudioConfig { audio ?? ClientAudioConfig() }
 
+    /// Open the Changes window by itself when the workspace diff changes
+    /// during a conversation (ADR 0017, amended 2026-09-28). Off by default:
+    /// it takes focus, which is unwelcome while typing.
+    var openChangesAutomatically: Bool = false
+
     /// Tolerant field by field, not value by value: a corrupt or
     /// future-shaped `audio` block must not cost the user their default model,
     /// and an unreadable `defaultModel` must not cost them their voice. A single
@@ -37,6 +42,8 @@ struct AppPreferences: Codable, Equatable, Sendable {
         defaultModel = (try? container.decodeIfPresent(String.self, forKey: .defaultModel))
             .flatMap { $0 } ?? ModelCatalog.fallbackDefault
         audio = try? container.decodeIfPresent(ClientAudioConfig.self, forKey: .audio)
+        openChangesAutomatically = (try? container.decodeIfPresent(
+            Bool.self, forKey: .openChangesAutomatically)).flatMap { $0 } ?? false
     }
 
     init(defaultModel: String = ModelCatalog.fallbackDefault, audio: ClientAudioConfig? = nil) {

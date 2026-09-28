@@ -540,13 +540,15 @@ let package = Package(
         // only fixture this target had, and it moved to NatterApprovalsTests with
         // NarrationTests.swift. NatterPersistence since 2026-09-24, for the
         // `ChatStore` a test hands `AppModel` so it never opens the real chat list.
+        // DiffViewKit since 2026-09-28, for the `FileDiff` values the Changes
+        // window's git reader (`GitWorkspace`, in NatterApp) returns.
         .testTarget(
             name: "NatterCompositionTests",
             dependencies: [
                 "NatterComposition", "NatterApp", "NatterTestSupport",
                 "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals",
                 "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport",
-                "NatterPersistence",
+                "NatterPersistence", "DiffViewKit",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

@@ -85,8 +85,7 @@ struct ChatView: View {
                 } label: {
                     Label("Changes", systemImage: "plusminus")
                 }
-                .badge(viewModel.fileEdits.count)
-                .help("Show the file changes the agent made (⇧⌘D)")
+                .help("Show the workspace diff and the agent's edits (⇧⌘D)")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -107,6 +106,9 @@ struct ChatView: View {
                 model.apply(config: newConfig, defaultModel: newDefaultModel)
             }
         }
+        // The Changes window's "open automatically" (ADR 0017, amended
+        // 2026-09-28): AppModel decides when; only a view can open a window.
+        .onChange(of: model.changesOpenRequest) { openWindow(id: ChangesWindow.id) }
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
     }

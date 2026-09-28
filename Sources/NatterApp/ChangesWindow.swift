@@ -4,9 +4,9 @@ import NatterClient
 import NatterProtocol
 import SwiftUI
 
-/// The Changes window: every file change the agent asked for in the selected
-/// conversation, with the selected one rendered as a diff (natter#190's
-/// display channel, first slice; ADR 0017).
+/// The Changes window: the selected conversation's file changes as diffs —
+/// the working tree's, and each edit call's (natter#190's display channel,
+/// first slice; ADR 0017).
 ///
 /// Its own window rather than a pane, as #190 decided: it can sit on another
 /// monitor, it does not cramp the chat, and nothing tall and variable-height
@@ -17,21 +17,231 @@ enum ChangesWindow {
 
 /// Follows the app's selected conversation: the window shows whichever
 /// conversation the main window has selected, the way the detail pane does.
+///
+/// Two tabs (ADR 0017, amended 2026-09-28). **Workspace** is the working
+/// tree's `git diff`, and the default, because it is the only view that
+/// catches a change made through Bash. **Agent edits** is the per-call list of
+/// Edit/MultiEdit/Write inputs, which can be looked at before an approval is
+/// answered, when the working tree does not have the change yet.
 struct ChangesWindowRoot: View {
+    enum Tab: String, CaseIterable, Identifiable {
+        case workspace = "Workspace"
+        case agentEdits = "Agent edits"
+        var id: Self { self }
+    }
+
+    @EnvironmentObject var model: AppModel
+    @State private var tab: Tab = .workspace
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ChangesToolbar(tab: $tab, workspace: model.workspaceChanges)
+            Divider()
+            Group {
+                switch tab {
+                case .workspace:
+                    WorkspaceDiffView(workspace: model.workspaceChanges)
+                case .agentEdits:
+                    if let viewModel = model.viewModel {
+                        ChangesView(viewModel: viewModel)
+                            .id(model.selectedConversationID)
+                    } else {
+                        ContentUnavailableView(
+                            "No Conversation", systemImage: "doc.text.magnifyingglass",
+                            description: Text("Select a conversation to see the changes its agent made."))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: 640, minHeight: 360)
+        .onAppear {
+            model.changesWindowVisible = true
+            model.workspaceChanges.refreshNow()
+        }
+        .onDisappear { model.changesWindowVisible = false }
+    }
+}
+
+private struct ChangesToolbar: View {
+    @Binding var tab: ChangesWindowRoot.Tab
+    @ObservedObject var workspace: WorkspaceChanges
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        Group {
-            if let viewModel = model.viewModel {
-                ChangesView(viewModel: viewModel)
-                    .id(model.selectedConversationID)
-            } else {
-                ContentUnavailableView(
-                    "No Conversation", systemImage: "doc.text.magnifyingglass",
-                    description: Text("Select a conversation to see the changes its agent made."))
+        HStack(spacing: 10) {
+            Picker("View", selection: $tab) {
+                ForEach(ChangesWindowRoot.Tab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            if let directory = workspace.directory {
+                Text((directory as NSString).abbreviatingWithTildeInPath)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .help(directory)
+            }
+            Spacer()
+            Toggle("Open automatically", isOn: Binding(
+                get: { model.preferences.openChangesAutomatically },
+                set: { model.setOpenChangesAutomatically($0) }))
+                .toggleStyle(.checkbox)
+                .help("Open this window by itself when the workspace changes during a conversation")
+            Button {
+                workspace.refreshNow()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(.borderless)
+            .help("Refresh the workspace diff")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+    }
+}
+
+/// The working tree's diff: changed files on the left, the selected one's
+/// hunks on the right, with real file line numbers.
+struct WorkspaceDiffView: View {
+    @ObservedObject var workspace: WorkspaceChanges
+    /// nil follows the first file; a click pins one, until it disappears
+    /// from the diff (committed or reverted).
+    @State private var pinnedPath: String?
+
+    private var selected: FileDiff? {
+        let files = workspace.files
+        return files.first { $0.path == pinnedPath } ?? files.first
+    }
+
+    var body: some View {
+        switch workspace.state {
+        case .idle:
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .notARepository:
+            ContentUnavailableView(
+                "Not a Git Repository", systemImage: "folder.badge.questionmark",
+                description: Text("The workspace diff needs git. Edits the agent makes through its edit tools still appear under Agent edits."))
+        case .failed(let message):
+            ContentUnavailableView(
+                "Couldn't Read the Workspace", systemImage: "exclamationmark.triangle",
+                description: Text(message))
+        case .loaded(let files) where files.isEmpty:
+            ContentUnavailableView(
+                "No Uncommitted Changes", systemImage: "checkmark.circle",
+                description: Text("The workspace matches its last commit."))
+        case .loaded(let files):
+            HSplitView {
+                List(selection: Binding(
+                    get: { selected?.path },
+                    set: { pinnedPath = $0 })
+                ) {
+                    ForEach(files) { file in
+                        WorkspaceFileRow(file: file).tag(file.path)
+                    }
+                }
+                .frame(minWidth: 200, idealWidth: 260, maxWidth: 380)
+                Group {
+                    if let file = selected {
+                        VStack(alignment: .leading, spacing: 0) {
+                            WorkspaceFileHeader(file: file, directory: workspace.directory)
+                            Divider()
+                            if file.status == .binary {
+                                ContentUnavailableView(
+                                    "Binary File", systemImage: "doc",
+                                    description: Text("There is no text diff to show."))
+                            } else {
+                                DiffView(hunks: file.hunks)
+                            }
+                        }
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(minWidth: 640, minHeight: 360)
+    }
+}
+
+private struct WorkspaceFileRow: View {
+    let file: FileDiff
+
+    var body: some View {
+        let lines = file.lines
+        VStack(alignment: .leading, spacing: 2) {
+            Text(file.fileName).lineLimit(1)
+            HStack(spacing: 6) {
+                Text(file.status.label).foregroundStyle(.secondary)
+                if !lines.isEmpty {
+                    Text("+\(lines.addedCount)").foregroundStyle(.green)
+                    Text("−\(lines.removedCount)").foregroundStyle(.red)
+                }
+                if !file.directory.isEmpty {
+                    Text(file.directory)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+            }
+            .font(.caption.monospacedDigit())
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct WorkspaceFileHeader: View {
+    let file: FileDiff
+    let directory: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(file.fileName).font(.headline)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .textSelection(.enabled)
+            }
+            Spacer()
+            if let url {
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                } label: {
+                    Image(systemName: "folder")
+                }
+                .buttonStyle(.borderless)
+                .help("Reveal in Finder")
+            }
+        }
+        .padding(10)
+    }
+
+    private var subtitle: String {
+        if case .renamed(let from) = file.status { return "\(from) → \(file.path)" }
+        return file.path
+    }
+
+    private var url: URL? {
+        guard let directory, file.status != .deleted else { return nil }
+        return URL(fileURLWithPath: directory).appendingPathComponent(file.path)
+    }
+}
+
+extension FileDiff.Status {
+    var label: String {
+        switch self {
+        case .modified: return "Modified"
+        case .added: return "Added"
+        case .deleted: return "Deleted"
+        case .renamed: return "Renamed"
+        case .untracked: return "New"
+        case .binary: return "Binary"
+        }
     }
 }
 
@@ -50,8 +260,8 @@ struct ChangesView: View {
     var body: some View {
         if viewModel.fileEdits.isEmpty {
             ContentUnavailableView(
-                "No Changes Yet", systemImage: "doc.text.magnifyingglass",
-                description: Text("File edits the agent makes in this conversation appear here."))
+                "No Edit Calls Yet", systemImage: "doc.text.magnifyingglass",
+                description: Text("Edits the agent makes with its Edit and Write tools appear here, before they run. Changes made through shell commands show under Workspace."))
         } else {
             HSplitView {
                 list

@@ -60,6 +60,20 @@ final class AppModel: ObservableObject {
     private let preferencesStore: PreferencesStore
     private var transcriptSink: AnyCancellable?
     private var sessionIDSink: AnyCancellable?
+    private var workspaceRefreshSink: AnyCancellable?
+    private var changesAutoOpenSink: AnyCancellable?
+
+    /// The selected conversation's working tree as `git diff` sees it — the
+    /// Changes window's Workspace tab (ADR 0017, amended 2026-09-28). Follows
+    /// the selection: `bindEngine` points it at each new engine's workspace.
+    let workspaceChanges = WorkspaceChanges()
+    /// Bumped when the Changes window should open by itself: the workspace diff
+    /// changed, the preference is on, and the window is not already showing.
+    /// `ChatView` watches it, because only a view can call `openWindow`.
+    @Published private(set) var changesOpenRequest = 0
+    /// Kept by the Changes window's `onAppear`/`onDisappear`, so an auto-open
+    /// never re-fronts a window that is already on screen.
+    var changesWindowVisible = false
     /// AirPods stem / media-key routing for gated mic modes. Activated while
     /// the engine runs with a non-open mic mode, released otherwise.
     private let stemControl = StemControl()
@@ -224,6 +238,14 @@ final class AppModel: ObservableObject {
 
         store.scheduleSave(conversations)
 
+        changesAutoOpenSink = workspaceChanges.$changeCount
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self, self.preferences.openChangesAutomatically,
+                      !self.changesWindowVisible else { return }
+                self.changesOpenRequest += 1
+            }
+
         lifecycle.onStopPhaseChange = { [weak self] phase in self?.stopPhase = phase }
         lifecycle.onStopTimedOut = { deadline in
             Self.lifecycleLog.error(
@@ -347,6 +369,14 @@ final class AppModel: ObservableObject {
     /// and the engine follows, so this is correct in both states — and it is
     /// what the mic-mode / model / capability pickers already read.
     var currentBargeIn: BargeInMode { effectiveConfig.bargeIn }
+
+    /// The Changes window's "open automatically" setting (Hevi, 2026-09-28:
+    /// "should be configurable"). Off by default.
+    func setOpenChangesAutomatically(_ on: Bool) {
+        guard preferences.openChangesAutomatically != on else { return }
+        preferences.openChangesAutomatically = on
+        preferencesStore.save(preferences)
+    }
 
     /// ⌘B / menu: straight to off and back, skipping `.speechOnly` — the
     /// picker in the controls row is right there for the middle setting, and
@@ -730,6 +760,14 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 self.updateConversation(conversationID) { $0.claudeSessionID = sessionID }
             }
+
+        // The Changes window's Workspace tab. Every tool call and reply moves the
+        // transcript, so its updates are the refresh signal; `refreshSoon`
+        // coalesces a streaming reply's burst into one git run.
+        workspaceChanges.setDirectory(Self.withDefaultWorkspace(effectiveConfig).workspaceDirectory)
+        workspaceRefreshSink = viewModel.$transcript
+            .dropFirst()
+            .sink { [weak self] _ in self?.workspaceChanges.refreshSoon() }
     }
 
     private func updateConversation(_ id: UUID, mutate: (inout Conversation) -> Void) {

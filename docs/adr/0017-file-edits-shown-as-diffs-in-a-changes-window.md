@@ -38,3 +38,29 @@ Two things were already true of the code (verified in `ClaudeCLIHarness.swift` a
 - NotebookEdit and other file-touching tools (Bash `sed`, for example) are not shown. Only calls whose input *is* the change can be shown this way.
 - The approval card does not link to the diff. Doing so would put the change on the approval path (`docs/SECURITY-REVIEW-CHECKLIST.md`), which this slice deliberately stays off. Since the window is open beside the card, the user can already look before answering.
 - `HarnessEvent.toolUse` gained an associated value. Pattern matches on it name four bindings now.
+
+## Amendment, 2026-09-28: the working tree is the primary source
+
+**What happened.** On 2026-09-28 Hevi tried the first build. The agent rewrote the README with a Bash command (a `the` → `train` substitution across 51 lines), and the Changes window stayed empty. That was the design working as written: the Consequences above listed Bash edits as not shown. The call was wrong for this agent, which uses the shell as freely as it uses Edit. The tool-call input is exact but incomplete.
+
+**Decision.** The window's default tab, **Workspace**, is now the conversation workspace's `git diff`:
+- It covers staged and unstaged changes against `HEAD`, plus untracked files shown as new.
+- Paths are relative to the workspace (`--relative`).
+- Line numbers are the file's real ones.
+
+It is read by the app (`GitWorkspace`, NatterApp) with `/usr/bin/git --no-optional-locks`, so a refresh never takes `index.lock` from the agent. The refresh is event-driven, with no polling. Every transcript update schedules one, coalesced over 600 ms: every tool call and reply moves the transcript, so the diff is re-read as the agent works and after it finishes. The window also refreshes when it appears and from a button.
+
+The per-call view from the original decision stays as the second tab, **Agent edits**. It is still the only one that can show an edit before an approval lets it run.
+
+**Open automatically.** Hevi's answer to the PR's question was "should be configurable". So it is `AppPreferences.openChangesAutomatically`, off by default, set from a checkbox in the window and from View ▸ Open Changes Automatically. When it is on, the window opens the first time the workspace diff *changes* after the conversation's workspace was first read. A tree that was already dirty when the chat opened does not open it, and the window is never re-fronted while it is already showing.
+
+**Alternatives rejected.**
+- *Snapshot files before each Bash call and diff after.* This needs to know which files a command will touch, and it cannot.
+- *Poll git on a timer.* It costs a git run every few seconds for a window that is usually closed. The transcript already signals every moment the agent acts.
+- *Run git through the server.* Today there is one in-process client on the same Mac as the workspace. Once the workspace moves server-side (natter#30), this reader belongs there, behind the protocol, and the window would show what the server sends.
+
+**Consequences.**
+- The Workspace tab shows *all* uncommitted changes, including the user's own and ones made before the conversation, not only the agent's. Anything else would need a baseline to be taken, and to survive, per conversation.
+- A workspace that is not a git repository gets a message instead of a diff. The Agent edits tab still works there.
+- Untracked files are read only up to 50 files and 256 KB each. Beyond that, or when a file is not UTF-8 text, it is listed as binary.
+- Whether edits should survive a relaunch is still open. Hevi deferred it on 2026-09-28 until this works.

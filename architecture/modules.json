@@ -43,8 +43,9 @@
   "unsafeFlagsAllowed": ["natter", "NatterApp"],
   "testExtra": {
     "_comment_NatterCompositionTests": "PR 8.1: `NatterCharacterizationTests` renamed with the module it is about. Still the only test target allowed to depend on an executable (`NatterApp`, `SpeechChatApp` until 8.2), for the AppModel half of the approval-recording tests; the rest is a whole `VoiceSession` over null backends and a ScriptedHarness, which needs the backend-protocol modules and the trace/support leaves, plus NatterApprovals/NatterClient/NatterProtocol now that the façade's typealiases are gone.",
+    "_comment_NatterCompositionTests_DiffViewKit": "2026-09-28 (ADR 0017, amended): DiffViewKit for FileDiff, the value the Changes window's git reader (GitWorkspace, in NatterApp) returns; WorkspaceChangesTests asserts on it. NatterApp already imports DiffViewKit, so nothing reaches anywhere new.",
     "_comment_NatterCompositionTests_persistence": "2026-09-24: NatterPersistence for ChatStore. AppModel now takes its ChatStore and PreferencesStore as it already took its PermissionRuleStore, and every AppModel a test builds gets all three over a temp folder (TempAppSupport); before this, a test's AppModel loaded the developer's real conversations.json and could write it back. NatterApp imports NatterPersistence itself, so nothing reaches anywhere new.",
-    "NatterCompositionTests": ["NatterComposition", "NatterApp", "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals", "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport", "NatterPersistence"],
+    "NatterCompositionTests": ["NatterComposition", "NatterApp", "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals", "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport", "NatterPersistence", "DiffViewKit"],
     "NatterAgentTests": ["NatterProtocol"],
     "_comment_NatterSupportTests": "PR 6.3: NatterProtocol for PermissionDecision — ApprovalVoiceAnswerTests moved here with the classifier and pins which decision each answer maps to. NatterProtocol imports NatterSupport itself.",
     "NatterSupportTests": ["NatterProtocol"],
