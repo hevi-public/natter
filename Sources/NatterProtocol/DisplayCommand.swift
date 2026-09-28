@@ -30,6 +30,79 @@ public enum DisplayMCP {
     /// `ClaudeCLIHarnessParseTests.mcpToolUseParsesAsOrdinaryToolActivity`
     /// pins the second half).
     public static let showDiffToolName = "show_diff"
+
+    /// Narration and display together (ADR 0018 decision 6, natter#204): the
+    /// model calls it as `mcp__natter-display__present`. Each step is spoken
+    /// while its lines are highlighted, and the call returns when the
+    /// narration ends.
+    public static let presentToolName = "present"
+
+    /// The name the model sees a tool of this server as — `mcp__<server>__<tool>`,
+    /// the form the CLI's own stream-json reports it in (verified 2026-09-28,
+    /// CLI 2.1.274; `ClaudeCLIHarnessParseTests.mcpToolUseParsesAsOrdinaryToolActivity`).
+    /// The system prompt names the tools this way because they are deferred
+    /// behind ToolSearch until first use.
+    public static func qualifiedName(_ tool: String) -> String {
+        "mcp__\(serverName)__\(tool)"
+    }
+}
+
+/// A 1-based, inclusive range of NEW-file line numbers — the lines a
+/// presentation step highlights in the workspace diff (natter#204). "New
+/// file" because that is the side of a diff the working tree has: an added
+/// or context row carries one, a removed row does not.
+///
+/// Only a valid range can exist: `start >= 1` and `start <= end`, checked by
+/// both initialisers and by decoding, so a hand-built or hostile socket
+/// payload cannot carry `0` or a reversed range past the codec.
+public struct LineRange: Codable, Sendable, Hashable, CustomStringConvertible {
+    public let start: Int
+    public let end: Int
+
+    public init?(start: Int, end: Int) {
+        guard start >= 1, start <= end else { return nil }
+        self.start = start
+        self.end = end
+    }
+
+    /// `"12"` or `"12-18"`, strictly: ASCII digits only, no spaces, no sign,
+    /// no open end, and the range must be valid. The tool's argument is
+    /// agent-written text, so anything looser would be a guess about what it
+    /// meant.
+    public init?(parsing text: String) {
+        let parts = text.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        func number(_ part: Substring) -> Int? {
+            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+            return Int(part)
+        }
+        guard let first = parts.first.flatMap(number) else { return nil }
+        let last: Int
+        if parts.count == 2 {
+            guard let parsed = number(parts[1]) else { return nil }
+            last = parsed
+        } else {
+            last = first
+        }
+        self.init(start: first, end: last)
+    }
+
+    public var description: String { start == end ? "\(start)" : "\(start)-\(end)" }
+
+    public func contains(_ line: Int) -> Bool { line >= start && line <= end }
+
+    private enum CodingKeys: String, CodingKey { case start, end }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let start = try container.decode(Int.self, forKey: .start)
+        let end = try container.decode(Int.self, forKey: .end)
+        guard let range = LineRange(start: start, end: end) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .end, in: container,
+                debugDescription: "not a valid line range: \(start)-\(end)")
+        }
+        self = range
+    }
 }
 
 /// Stable identity for one open display panel (ADR 0018 decision 4: "so any
@@ -62,10 +135,21 @@ public struct PanelID: Codable, Sendable, Hashable, RawRepresentable {
 /// — an unused case here would be a claim about a tool that does not exist
 /// yet, the same rule `NatterAgent/README.md` states for
 /// `HarnessKind.copilotCLI`.
+///
+/// natter#204 (2026-09-28) gave `showDiff` an optional `lines` range rather
+/// than adding a `highlight` case: `displayRequest` is latest-only on the
+/// client (`Projection.displayRequest`), so a presentation step's file and
+/// its lines must travel as ONE command or the second would overwrite the
+/// first. An absent `lines` encodes exactly as before (`{"showDiff":{}}` for
+/// a nil path), and a message without it decodes as nil — pinned by
+/// `ConversationMessagesCodableTests`.
 public enum DisplayCommand: Codable, Sendable, Equatable {
     /// Show the workspace's git diff, or one file's when `path` is given
     /// (relative to the workspace root; nil shows the whole workspace).
-    case showDiff(path: String?)
+    /// `lines` highlights a range of that file's NEW-file line numbers and
+    /// scrolls to it; lines outside any changed hunk show the file without a
+    /// highlight, which is not an error.
+    case showDiff(path: String?, lines: LineRange? = nil)
 }
 
 /// `Projection.displayRequest`'s payload: which panel, showing what — the

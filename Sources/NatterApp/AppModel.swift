@@ -792,7 +792,7 @@ final class AppModel: ObservableObject {
             .sink { [weak self] request in
                 guard let self else { return }
                 switch request.command {
-                case .showDiff(let path):
+                case .showDiff(let path, _):
                     self.displayRequestToken += 1
                     self.workspaceDiffSelectionRequest = WorkspaceDiffSelectionRequest(
                         path: path, token: self.displayRequestToken)

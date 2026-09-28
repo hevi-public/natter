@@ -8,6 +8,9 @@ import Darwin
 public struct DisplaySocketClient: Sendable {
     public let socketPath: String
     public let token: String
+    /// The default for a call that names none — `show_diff`'s. A `present`
+    /// call passes its own, longer one (natter#204): it is answered when the
+    /// narration ends, not at once.
     public let timeout: TimeInterval
 
     public init(socketPath: String, token: String, timeout: TimeInterval = 5) {
@@ -22,6 +25,18 @@ public struct DisplaySocketClient: Sendable {
     /// than aborting the turn (ADR 0018 consequences: "a display failure
     /// must never become a voice failure").
     public func send(_ command: DisplayCommand) -> DisplayResponse {
+        send(.show(command), timeout: timeout)
+    }
+
+    /// One presentation; blocks until the app answers or `timeout` passes.
+    public func present(
+        _ script: PresentationScript, timeout: TimeInterval = PresentationLimits.helperSocketTimeout
+    ) -> DisplayResponse {
+        send(.present(script), timeout: timeout)
+    }
+
+    /// Either kind of call, with its own receive/send timeout.
+    public func send(_ call: DisplaySocketCall, timeout: TimeInterval) -> DisplayResponse {
         guard socketPath.utf8.count < 104 else {
             return .error("display unavailable: socket path too long")
         }
@@ -53,7 +68,7 @@ public struct DisplaySocketClient: Sendable {
         }
 
         guard let requestData = try? DisplayLineCodec.encode(
-            DisplaySocketRequest(token: token, command: command))
+            DisplaySocketRequest(token: token, call: call))
         else {
             return .error("display unavailable: could not encode request")
         }

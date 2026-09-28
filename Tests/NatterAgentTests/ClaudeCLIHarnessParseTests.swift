@@ -215,6 +215,43 @@ struct ClaudeCLIHarnessParseTests {
         #expect(try parse("unknown-type") == nil)
     }
 
+    /// `tool-progress-heartbeat.json` is a real line from CLI 2.1.274,
+    /// captured 2026-09-28 (natter#204's probe: a stub MCP server holding a
+    /// `present` call for 150 s). While an MCP call is in flight the CLI
+    /// writes one every 30 s; it carries `parent_tool_use_id` and the tool's
+    /// name, and is not a turn event. It must stay harmless — nothing for the
+    /// host to act on mid-presentation.
+    @Test("the CLI's tool_progress heartbeat during a long MCP call yields nothing")
+    func toolProgressHeartbeatIgnored() throws {
+        let line = try Fixtures.data("stream-json/tool-progress-heartbeat.json", in: .module)
+        let json = try #require(try JSONSerialization.jsonObject(with: line) as? [String: Any])
+        #expect(json["type"] as? String == "tool_progress")
+        #expect(json["heartbeat"] as? Bool == true)
+        #expect(json["tool_name"] as? String == "mcp__natter-display__present")
+        #expect(try parse("tool-progress-heartbeat") == nil)
+    }
+
+    /// The four lines CLI 2.1.274 wrote, in order, when an interrupt
+    /// control_request arrived while a `present` MCP call was in flight
+    /// (captured 2026-09-28, natter#204's probe): the interrupt's ack, the
+    /// tool_result it synthesized ("The user doesn't want to proceed…",
+    /// `is_error: true`) — the MCP server's own late answer never reaches the
+    /// model — the "[Request interrupted by user for tool use]" text, and a
+    /// `result` with `is_error: true`, `terminal_reason: aborted_tools` and no
+    /// `result` string. Only the last is a turn event; natter reads it as the
+    /// ack of its own interrupt.
+    @Test("an interrupt mid-MCP-call: the ack, the synthesized tool_result and the text are silent; the result ends the turn as an error")
+    func interruptedMCPCall() throws {
+        #expect(try parse("interrupted-mcp-call-control-response") == nil)
+        #expect(try parse("interrupted-mcp-call-tool-result") == nil)
+        #expect(try parse("interrupted-mcp-call-user-text") == nil)
+        guard case .turnDone(let isError, let message)? = try parse("interrupted-mcp-call-result") else {
+            Issue.record("expected .turnDone"); return
+        }
+        #expect(isError)
+        #expect(message == nil)
+    }
+
     @Test("garbage and empty lines yield nothing", arguments: ["", "not json", "[1,2]", "{\"no\":\"type\"}"])
     func garbage(line: String) {
         #expect(ClaudeCLIHarness.parse(line: Data(line.utf8)) == nil)

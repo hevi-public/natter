@@ -39,19 +39,34 @@ func logWireLine(_ prefix: String, _ data: Data) {
 }
 
 let sender: DisplayMCPServer.Sender
+let presenter: DisplayMCPServer.Presenter
 if let socketPath, let token {
     let client = DisplaySocketClient(socketPath: socketPath, token: token)
     sender = { command in client.send(command) }
+    // A presentation is answered when its narration ends, so its socket read
+    // waits far longer than show_diff's (natter#204).
+    presenter = { script in
+        client.present(script, timeout: PresentationLimits.helperSocketTimeout)
+    }
 } else {
     sender = { _ in .error("display unavailable: not configured") }
+    presenter = { _ in .error("display unavailable: not configured") }
 }
 
-let server = DisplayMCPServer(sender: sender)
+let server = DisplayMCPServer(sender: sender, presenter: presenter)
 
 // A blocking read loop over stdin, one line at a time — the same shape as
 // every other line-oriented stdio protocol in this codebase
 // (`NatterAgent/LineSplitter.swift`), except this process has nothing else
 // to do while it waits, so there is no reason to hop onto Dispatch for it.
+//
+// Sequential, so while a `present` call waits (up to the app's 120 s cap)
+// nothing else on stdin is read. Checked against CLI 2.1.274 on 2026-09-28:
+// during a 150 s call the CLI sent nothing at all, no ping; after an
+// interrupt it sends `notifications/cancelled` (no reply needed) and can send
+// the next `tools/call` at once. That next call waits here until the app has
+// answered the cancelled one, which the app does at the barge-in itself,
+// before it interrupts the agent (`VoiceSession.bargeIn`).
 while let line = readLine(strippingNewline: true) {
     guard let lineData = line.data(using: .utf8) else { continue }
     logWireLine("<", lineData)

@@ -17,9 +17,41 @@ struct DisplayLineCodecTests {
         #expect(decoded == request)
     }
 
-    @Test("a DisplayResponse round-trips through encode/decode, both cases")
+    /// natter#204 moved the command under `call`; the show form's JSON keeps
+    /// the `command` key it always had.
+    @Test("a show request written in the pre-present form decodes as a show call")
+    func preexistingShowFormDecodes() throws {
+        let line = Data(#"{"token":"abc123","command":{"showDiff":{"path":"Sources/A.swift"}}}"#.utf8)
+        let decoded = try DisplayLineCodec.decode(DisplaySocketRequest.self, from: line)
+        #expect(decoded == DisplaySocketRequest(token: "abc123", call: .show(.showDiff(path: "Sources/A.swift"))))
+        let encoded = try JSONSerialization.jsonObject(with: DisplayLineCodec.encode(decoded)) as? [String: Any]
+        #expect(encoded?.keys.sorted() == ["command", "token"])
+    }
+
+    @Test("a present request round-trips, its script under `present`")
+    func presentRequestRoundTrips() throws {
+        let request = DisplaySocketRequest(token: "abc123", call: .present(PresentationScript(
+            file: "a.swift",
+            steps: [PresentationStep(say: "Here.", lines: LineRange(start: 3, end: 9))])))
+        let data = try DisplayLineCodec.encode(request)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(object?.keys.sorted() == ["present", "token"])
+        #expect(try DisplayLineCodec.decode(DisplaySocketRequest.self, from: data) == request)
+    }
+
+    @Test("a request with neither a command nor a presentation does not decode")
+    func emptyRequestIsRefused() {
+        #expect(throws: DecodingError.self) {
+            _ = try DisplayLineCodec.decode(DisplaySocketRequest.self, from: Data(#"{"token":"abc"}"#.utf8))
+        }
+    }
+
+    @Test("a DisplayResponse round-trips through encode/decode, every case")
     func responseRoundTrips() throws {
-        for response: DisplayResponse in [.ok(PanelID(rawValue: "p1")), .error("display unavailable: x")] {
+        for response: DisplayResponse in [
+            .ok(PanelID(rawValue: "p1")), .presented("completed: spoke all 2 steps"),
+            .error("display unavailable: x"),
+        ] {
             let data = try DisplayLineCodec.encode(response)
             #expect(try DisplayLineCodec.decode(DisplayResponse.self, from: data) == response)
         }

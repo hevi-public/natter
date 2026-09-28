@@ -42,3 +42,16 @@ mcpToolUseParsesAsOrdinaryToolActivity` feeds this file's `assistant` line
 through `ClaudeCLIHarness.parse` and asserts it becomes a plain
 `HarnessEvent.toolUse` with `fileEdit: nil` — the display tool shows up as
 tool activity in the transcript, never as a file edit.
+
+## `cli-present-interrupt.jsonl` (added 2026-09-28, natter#204)
+
+Two request lines the real CLI 2.1.274 sent to a stub MCP server during the
+`present` probe (`claude -p` driven over stream-json, the stub sleeping 60 s
+on the call, then an interrupt control_request on stdin): the `tools/call`
+for `present`, and the `notifications/cancelled` the CLI sent about 12 ms
+after the interrupt. The stub's schema allowed bare-string steps, so the
+model's `{"steps": ["draft", "review", "ship"]}` is a real shape the real
+validator has to refuse — `DisplayMCPServerTests.realBareStringCallIsRefused`
+feeds it to `DisplayMCPServer` and asserts on its own output. The CLI's
+stdout side of the same interrupt is
+`Tests/NatterAgentTests/Fixtures/stream-json/interrupted-mcp-call-*.json`.
