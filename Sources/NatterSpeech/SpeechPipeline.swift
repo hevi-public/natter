@@ -38,51 +38,80 @@ public final class SpeechPipeline: Sendable {
     /// `NatterAudio.convertWavToBuffer`. `onSpokenStart`/`onSpokenEnd` are
     /// what used to be `eventBuilder.yield(.spokenStart)`/
     /// `.spokenEnd(cancelled:type:)` — the caller still owns that event.
+    ///
+    /// Since natter#204 (2026-09-28) each signal carries the request's
+    /// `SpeechID`, and `onSpeechDropped` fires at every place a request used to
+    /// vanish silently — a stale epoch at any of the three checks, a synthesis
+    /// failure, a conversion failure — so a caller waiting for one particular
+    /// line's start or end hears that it is never coming instead of waiting
+    /// forever. Every request that reaches a stage ends in exactly one of
+    /// `onSpokenEnd` or `onSpeechDropped`. The exception is teardown: requests
+    /// still buffered when the caller cancels the two tasks are not reported,
+    /// because the caller is the one tearing down.
     public static func start(
         synthesizer: any Synthesizer,
         epoch: Epoch,
         playbackFormat: AVAudioFormat,
         convert: @escaping @Sendable (_ wav: URL, _ format: AVAudioFormat) -> AVAudioPCMBuffer?,
         play: @escaping @Sendable (_ buffer: AVAudioPCMBuffer, _ isCurrent: @escaping @Sendable () -> Bool) async -> Void,
-        onSpokenStart: @escaping @Sendable () -> Void,
-        onSpokenEnd: @escaping @Sendable (_ cancelled: Bool, _ type: SpeechType) -> Void
+        onSpokenStart: @escaping @Sendable (_ id: SpeechID) -> Void,
+        onSpokenEnd: @escaping @Sendable (_ id: SpeechID, _ cancelled: Bool, _ type: SpeechType) -> Void,
+        onSpeechDropped: @escaping @Sendable (_ id: SpeechID) -> Void
     ) -> (pipeline: SpeechPipeline, tasks: [Task<Void, Never>]) {
         let (sentences, sentenceBuilder) = AsyncStream<SpeechRequest>.makeStream()
-        let (wavs, wavBuilder) = AsyncStream<(URL, Int, SpeechType)>.makeStream()
+        let (wavs, wavBuilder) = AsyncStream<SynthesizedSpeech>.makeStream()
 
         let synthTask = Task.detached(priority: .userInitiated) {
             for await request in sentences {
-                guard request.epoch == epoch.current() else { continue }
+                guard request.epoch == epoch.current() else {
+                    onSpeechDropped(request.id)
+                    continue
+                }
                 let generated = try? await synthesizer.generate(text: request.text, voice: request.voice)
-                guard let wav = generated else { continue }
+                guard let wav = generated else {
+                    onSpeechDropped(request.id)
+                    continue
+                }
                 if request.epoch == epoch.current() {
-                    wavBuilder.yield((wav, request.epoch, request.type))
+                    wavBuilder.yield(SynthesizedSpeech(
+                        wav: wav, epoch: request.epoch, type: request.type, id: request.id))
                 } else {
                     try? FileManager.default.removeItem(at: wav)
+                    onSpeechDropped(request.id)
                 }
             }
             wavBuilder.finish()
         }
 
         let playbackTask = Task.detached(priority: .userInitiated) {
-            for await (wav, wavEpoch, type) in wavs {
-                defer { try? FileManager.default.removeItem(at: wav) }
-                guard wavEpoch == epoch.current() else { continue }
-                guard let buffer = convert(wav, playbackFormat) else { continue }
+            for await speech in wavs {
+                let wavEpoch = speech.epoch
+                defer { try? FileManager.default.removeItem(at: speech.wav) }
+                guard wavEpoch == epoch.current() else {
+                    onSpeechDropped(speech.id)
+                    continue
+                }
+                guard let buffer = convert(speech.wav, playbackFormat) else {
+                    onSpeechDropped(speech.id)
+                    continue
+                }
                 // INV-EPOCH-double-check: see docs/invariants/INV-EPOCH-double-check.md
                 // Re-check after the conversion (file read + resample took
                 // real time): a barge-in landing in that window has already
                 // stopped the player, and play() here would audibly restart
                 // the very sentence the user just cancelled (audited race).
-                guard wavEpoch == epoch.current() else { continue }
-                onSpokenStart()
+                guard wavEpoch == epoch.current() else {
+                    onSpeechDropped(speech.id)
+                    continue
+                }
+                onSpokenStart(speech.id)
                 // Schedules, plays, and waits out the buffer's duration in
                 // 100 ms steps while the epoch holds (AVAudioBackend.play).
                 await play(buffer) { wavEpoch == epoch.current() }
                 // cancelled = the epoch bumped mid-sentence; the user did NOT
                 // hear this sentence to completion and it must not count as a
                 // heard reply (that wrongly disabled continuations, audited).
-                onSpokenEnd(wavEpoch != epoch.current(), type)
+                onSpokenEnd(speech.id, wavEpoch != epoch.current(), speech.type)
             }
         }
 
@@ -92,6 +121,16 @@ public final class SpeechPipeline: Sendable {
     /// Queues one utterance for synthesis.
     public func enqueue(_ request: SpeechRequest) {
         sentenceBuilder.yield(request)
+    }
+
+    /// What the synthesis stage hands the playback stage: a named struct
+    /// since natter#204 added the id, which a four-element tuple would have
+    /// made unreadable at the destructuring site.
+    private struct SynthesizedSpeech: Sendable {
+        let wav: URL
+        let epoch: Int
+        let type: SpeechType
+        let id: SpeechID
     }
 
     /// Signals no more sentences are coming — matches `sentenceBuilder?.finish()`

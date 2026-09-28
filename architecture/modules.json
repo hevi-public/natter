@@ -60,6 +60,8 @@
     "NatterAgentTests": ["NatterProtocol"],
     "_comment_NatterDisplayTests": "2026-09-28 (natter#202 phase A): NatterProtocol for DisplayCommand/PanelID/DisplayCommandResult and NatterSupport for the same helpers NatterDisplay itself is allowed — both declared directly because the test files import them (rule 7). NatterDisplay imports both itself.",
     "NatterDisplayTests": ["NatterProtocol", "NatterSupport"],
+    "_comment_NatterSpeechTests": "2026-09-28 (natter#204): NatterProtocol for SpeechID/SpeechType and NatterSupport for Epoch — SpeechPipelineSignalTests builds a real SpeechPipeline and checks the id each of its three signals carries. NatterSpeech imports both itself, so nothing here reaches anywhere new.",
+    "NatterSpeechTests": ["NatterProtocol", "NatterSupport"],
     "_comment_NatterSupportTests": "PR 6.3: NatterProtocol for PermissionDecision — ApprovalVoiceAnswerTests moved here with the classifier and pins which decision each answer maps to. NatterProtocol imports NatterSupport itself.",
     "NatterSupportTests": ["NatterProtocol"],
     "_comment_NatterApprovalsTests": "PR 5.1: NatterProtocol for PermissionAsk; NatterAgent for ClaudePermissionRequest, because the narration fixture rows are can_use_tool input objects and the test must build the ask exactly as `natter narrate` does. A test target reaching across to a sibling server module is allowed here and nowhere in the product: NatterApprovals itself does not import NatterAgent.",

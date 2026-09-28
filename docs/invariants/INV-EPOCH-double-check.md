@@ -3,9 +3,9 @@ id: INV-EPOCH-double-check
 title: The TTS playback pipeline re-checks the epoch after wav conversion, not only before it, so a barge-in mid-conversion cannot restart a cancelled sentence
 status: enforced
 incident: audited race — a barge-in landing during the file-read-plus-resample window between a synthesis result and playback previously let a cancelled sentence start playing anyway
-enforced_in: NatterSpeech/SpeechPipeline.swift#start(synthesizer:epoch:playbackFormat:convert:play:onSpokenStart:onSpokenEnd:)
+enforced_in: NatterSpeech/SpeechPipeline.swift#start(synthesizer:epoch:playbackFormat:convert:play:onSpokenStart:onSpokenEnd:onSpeechDropped:)
 verified_by: NatterReplayTests/ReplayScenarioTests/speechBargeIn
-last_verified: 2026-09-13 by test run (local)
+last_verified: 2026-09-28 by test run (local), natter#204
 ---
 ## Why
 
@@ -31,3 +31,13 @@ in-flight sentence and a barge-in, and pins that the sentence is cancelled
 rather than heard. `SpeechPipeline` has no narrower unit test of its own
 yet — the gap between what this test proves end to end and a direct test of
 the double-check itself is worth naming rather than hiding.
+
+*Added 2026-09-28 (natter#204):* the gap above is now narrower. Since
+natter#204 a request the pipeline lets go is reported (`onSpeechDropped`)
+instead of vanishing, and that made the re-check observable on its own:
+`NatterSpeechTests/SpeechPipelineSignalTests/staleAfterConversionIsDropped`
+bumps the epoch inside the conversion closure and shows the line is dropped
+at the re-check and never started. It is the direct test this card lacked;
+`verified_by` still names the end-to-end golden, because that is the one
+that proves a barge-in, not a stand-in, is what trips it. The re-check
+itself did not change — only what happens at its `continue`.

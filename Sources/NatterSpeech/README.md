@@ -1,6 +1,6 @@
 # NatterSpeech
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); pipeline-signal notes added 2026-09-28 over cf07dcc by Claude (natter#204 phase A)
 
 ## Purpose
 
@@ -34,6 +34,19 @@ No typed `EventKind`; `.spokenStart`/`.spokenEnd` are events the CALLER
 raises once `onSpokenStart`/`onSpokenEnd` fire, not something this module
 records itself.
 
+*Added 2026-09-28 (natter#204):* every `SpeechRequest` carries a `SpeechID`
+(defined in NatterProtocol, generated when the caller names none), and the
+three callbacks carry it back: `onSpokenStart(id)`, `onSpokenEnd(id,
+cancelled, type)`, and a new `onSpeechDropped(id)`, which fires at each of
+the five places the pipeline used to `continue` silently — a stale epoch
+before synthesis, after synthesis and at both playback checks, a synthesis
+failure, and a conversion failure. A request that enters a stage ends in
+exactly one of `onSpokenEnd` or `onSpeechDropped`, except at teardown, when
+the caller cancels the stage tasks itself. The presentation scheduler
+(`NatterDisplay`) is the consumer that needed this: it waits for one
+particular step's start and end, and a step that never plays must not leave
+it waiting.
+
 ## Tests that cover it
 
 `Tests/NatterSpeechTests`: `NullSynthesizerOutputTests` (writes a decodable
@@ -42,6 +55,11 @@ worker fails every pending waiter, not just the newest). `SpeechPipeline`
 itself has no dedicated unit test yet — its epoch double-check
 (`INV-EPOCH-double-check`) is exercised end to end by
 `NatterReplayTests/ReplayScenarioTests/speechBargeIn` instead.
+
+*Added 2026-09-28 (natter#204):* `SpeechPipelineSignalTests` is now that
+dedicated test. It drives the real pipeline over stand-in synthesis,
+conversion and playback closures and reaches each dropped path in turn,
+including the double-check itself (an epoch bump inside the conversion).
 
 ## Open hazards
 

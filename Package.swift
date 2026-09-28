@@ -390,9 +390,11 @@ let package = Package(
             ]
         ),
         // NatterSpeech: NullSynthesizer writes a decodable silent WAV (PR 0.6).
+        // NatterProtocol/NatterSupport since natter#204 (2026-09-28):
+        // SpeechPipelineSignalTests names SpeechID and Epoch directly (rule 7).
         .testTarget(
             name: "NatterSpeechTests",
-            dependencies: ["NatterSpeech", "NatterTestSupport"],
+            dependencies: ["NatterSpeech", "NatterTestSupport", "NatterProtocol", "NatterSupport"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

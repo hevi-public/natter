@@ -386,8 +386,12 @@ public actor VoiceSession {
         case claudeFailed(String)
         case sttFailed(String)
         case audioConfigChanged
-        case spokenStart
-        case spokenEnd(cancelled: Bool, type: SpeechType)
+        /// The three pipeline signals carry the utterance's id since natter#204,
+        /// so a presentation can tell its own step's playback from any other
+        /// sentence's (`SpeechPipeline.start`'s doc).
+        case spokenStart(SpeechID)
+        case spokenEnd(SpeechID, cancelled: Bool, type: SpeechType)
+        case speechDropped(SpeechID)
         case appNote(String)
         /// (`server(ServerEnvelope)` was here in PR 6.2, because the fan-out arrived
         /// on a pump's own task and had to be re-serialized through this stream. The
@@ -563,9 +567,18 @@ public actor VoiceSession {
         case .audioConfigChanged:
             log("AUDIO CONFIG CHANGED (device/route switch)")
         case .spokenStart:
+            // The id is deliberately not in the line: `play start`/`play end` are
+            // golden vocabulary (`DecisionTrace`), and their bytes are unchanged
+            // by natter#204.
             log("play start")
-        case .spokenEnd(let cancelled, let type):
+        case .spokenEnd(_, let cancelled, let type):
             log("play end \(type.rawValue)\(cancelled ? " (cancelled)" : "")")
+        case .speechDropped:
+            // Not traced: every barge-in drops the sentences still queued, so a
+            // line per drop would be routine noise in every interrupted turn. The
+            // one drop that matters — a presentation step's — is recorded by the
+            // presentation's own finish event.
+            break
         case .appNote:
             break                      // the handler logs it; don't double-log
         }
@@ -946,10 +959,11 @@ public actor VoiceSession {
         let hooks = VoiceClient.Hooks(
             onLevel: { eventBuilder.yield(.micLevel($0)) },
             onAudioConfigChanged: { eventBuilder.yield(.audioConfigChanged) },
-            onSpokenStart: { eventBuilder.yield(.spokenStart) },
-            onSpokenEnd: { cancelled, type in
-                eventBuilder.yield(.spokenEnd(cancelled: cancelled, type: type))
-            })
+            onSpokenStart: { id in eventBuilder.yield(.spokenStart(id)) },
+            onSpokenEnd: { id, cancelled, type in
+                eventBuilder.yield(.spokenEnd(id, cancelled: cancelled, type: type))
+            },
+            onSpeechDropped: { id in eventBuilder.yield(.speechDropped(id)) })
         apply(try await staged(.audio) { try client.attach(audio: try backends.audio(), speech: speechSource, hooks: hooks) })
 
         try await staged(.audio) { try client.startAudio() }
@@ -1369,7 +1383,7 @@ public actor VoiceSession {
             // (`VoiceClient.spokenStart`, PR 6.2).
             apply(client.spokenStart())
 
-        case .spokenEnd(let cancelled, let type):
+        case .spokenEnd(_, let cancelled, let type):
             // An approval announcement is the ONE utterance the user is meant to
             // answer the instant it stops, so it does not get the mute tail. The
             // tail keeps the mic off a REPLY: `speaking` flaps per sentence, and
@@ -1391,6 +1405,9 @@ public actor VoiceSession {
                 server.noteReplyAudioFinished()
                 cueIfSpeechFinished()
             }
+
+        case .speechDropped:
+            break
 
         case .appNote(let line):
             log("app  \(line)")
@@ -1487,8 +1504,10 @@ public actor VoiceSession {
     /// exactly here — the single place — so the end-of-speech cue's accounting
     /// cannot drift from what was actually queued, the approval announcement
     /// included.
-    private func speak(_ text: String, as type: SpeechType, epoch queuedEpoch: Int) {
-        apply(client.speak(text, as: type, epoch: queuedEpoch))
+    private func speak(
+        _ text: String, as type: SpeechType, epoch queuedEpoch: Int, id: SpeechID = SpeechID()
+    ) {
+        apply(client.speak(text, as: type, epoch: queuedEpoch, id: id))
         server.noteSentenceQueued()
     }
 

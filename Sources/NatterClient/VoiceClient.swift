@@ -65,22 +65,29 @@ public final class VoiceClient {
     /// What the mic tap, the device-change observer and the TTS pipeline yield
     /// into. The host supplies them from its event-stream continuation, so each
     /// closure captures a `Sendable` continuation and never the actor (L1/G1).
+    ///
+    /// The three speech hooks carry the utterance's `SpeechID` since natter#204
+    /// (`SpeechPipeline.start`'s doc), and `onSpeechDropped` is the one that
+    /// reports a request the pipeline let go without playing it.
     public struct Hooks: Sendable {
         public var onLevel: @Sendable (Float) -> Void
         public var onAudioConfigChanged: @Sendable () -> Void
-        public var onSpokenStart: @Sendable () -> Void
-        public var onSpokenEnd: @Sendable (Bool, SpeechType) -> Void
+        public var onSpokenStart: @Sendable (SpeechID) -> Void
+        public var onSpokenEnd: @Sendable (SpeechID, Bool, SpeechType) -> Void
+        public var onSpeechDropped: @Sendable (SpeechID) -> Void
 
         public init(
             onLevel: @escaping @Sendable (Float) -> Void,
             onAudioConfigChanged: @escaping @Sendable () -> Void,
-            onSpokenStart: @escaping @Sendable () -> Void,
-            onSpokenEnd: @escaping @Sendable (Bool, SpeechType) -> Void
+            onSpokenStart: @escaping @Sendable (SpeechID) -> Void,
+            onSpokenEnd: @escaping @Sendable (SpeechID, Bool, SpeechType) -> Void,
+            onSpeechDropped: @escaping @Sendable (SpeechID) -> Void
         ) {
             self.onLevel = onLevel
             self.onAudioConfigChanged = onAudioConfigChanged
             self.onSpokenStart = onSpokenStart
             self.onSpokenEnd = onSpokenEnd
+            self.onSpeechDropped = onSpeechDropped
         }
     }
 
@@ -373,7 +380,8 @@ public final class VoiceClient {
             convert: { wav, format in convertWavToBuffer(at: wav, format: format) },
             play: { buffer, isCurrent in await audio.play(buffer, whileCurrent: isCurrent) },
             onSpokenStart: hooks.onSpokenStart,
-            onSpokenEnd: hooks.onSpokenEnd)
+            onSpokenEnd: hooks.onSpokenEnd,
+            onSpeechDropped: hooks.onSpeechDropped)
         speechPipeline = pipeline
         return tasks
     }
@@ -1147,7 +1155,12 @@ public final class VoiceClient {
     /// keeps the end-of-speech cue's accounting from drifting from what was
     /// actually queued — including the approval announcement, which plays through
     /// the same pipeline.
-    public func speak(_ text: String, as type: SpeechType, epoch queuedEpoch: Int) -> [ClientEffect] {
+    ///
+    /// `id` comes back on the pipeline's started/ended/dropped hooks (natter#204);
+    /// a caller that does not track its line leaves it to the default.
+    public func speak(
+        _ text: String, as type: SpeechType, epoch queuedEpoch: Int, id: SpeechID = SpeechID()
+    ) -> [ClientEffect] {
         let voice = self.voice(for: type)
         // Our own question, for as long as its echo may still be arriving. Here and
         // not at a call site because this is the ONE place a line reaches the
@@ -1163,7 +1176,7 @@ public final class VoiceClient {
         }
         speechPipeline?.enqueue(SpeechRequest(
             text: SentenceChunker.cleanForSpeech(text), type: type, voice: voice,
-            epoch: queuedEpoch))
+            epoch: queuedEpoch, id: id))
         return effects
     }
 

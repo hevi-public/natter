@@ -62,7 +62,7 @@ extension SpeechType {
 }
 
 /// One utterance queued for synthesis: what to say, why (which picks the
-/// voice), and the interruption epoch that invalidates it.
+/// voice), the interruption epoch that invalidates it, and its identity.
 public struct SpeechRequest: Sendable {
     public let text: String
     public let type: SpeechType
@@ -71,11 +71,15 @@ public struct SpeechRequest: Sendable {
     /// on the synthesis stage for every sentence of a reply.
     public let voice: String?
     public let epoch: Int
+    /// Comes back on `SpeechPipeline`'s started/ended/dropped signals
+    /// (natter#204). Generated when the caller does not name one.
+    public let id: SpeechID
 
-    public init(text: String, type: SpeechType, voice: String?, epoch: Int) {
+    public init(text: String, type: SpeechType, voice: String?, epoch: Int, id: SpeechID = SpeechID()) {
         self.text = text
         self.type = type
         self.voice = voice
         self.epoch = epoch
+        self.id = id
     }
 }
