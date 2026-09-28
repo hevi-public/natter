@@ -7,6 +7,7 @@ import NatterApprovals
 import NatterClient
 import NatterComposition
 import NatterProtocol
+import NatterSupport
 
 /// Owns the conversation list and the single live `VoiceSession` for whichever
 /// conversation is currently selected. Switching selection stops the old
@@ -62,6 +63,10 @@ final class AppModel: ObservableObject {
     private var sessionIDSink: AnyCancellable?
     private var workspaceRefreshSink: AnyCancellable?
     private var changesAutoOpenSink: AnyCancellable?
+    /// The agent's own display requests, forwarded into
+    /// `workspaceDiffSelectionRequest` (ADR 0018, natter#202 phase B).
+    private var displayRequestSink: AnyCancellable?
+    private var displayRequestToken = 0
 
     /// The selected conversation's working tree as `git diff` sees it — the
     /// Changes window's Workspace tab (ADR 0017, amended 2026-09-28). Follows
@@ -71,6 +76,13 @@ final class AppModel: ObservableObject {
     /// changed, the preference is on, and the window is not already showing.
     /// `ChatView` watches it, because only a view can call `openWindow`.
     @Published private(set) var changesOpenRequest = 0
+    /// The agent's latest "show this" request, or nil (ADR 0018,
+    /// natter#202 phase B): `ChangesWindowRoot`/`WorkspaceDiffView` switch
+    /// to the Workspace tab and select/scroll to `path` (nil = the whole
+    /// diff) when this changes. `token` makes two requests for the SAME
+    /// path distinct, since an equal `Equatable` value does not by itself
+    /// re-fire a SwiftUI `onChange`.
+    @Published private(set) var workspaceDiffSelectionRequest: WorkspaceDiffSelectionRequest?
     /// Kept by the Changes window's `onAppear`/`onDisappear`, so an auto-open
     /// never re-fronts a window that is already on screen.
     var changesWindowVisible = false
@@ -768,6 +780,26 @@ final class AppModel: ObservableObject {
         workspaceRefreshSink = viewModel.$transcript
             .dropFirst()
             .sink { [weak self] _ in self?.workspaceChanges.refreshSoon() }
+
+        // The agent's own display requests (ADR 0018, natter#202 phase B).
+        // Always opens/refreshes/selects, REGARDLESS of "Open
+        // automatically": that preference gates a passive signal (the
+        // working tree changed); this is the agent explicitly asking to
+        // show something, which the user's "don't pop this open on every
+        // Bash-made change" preference was never about.
+        displayRequestSink = viewModel.$displayRequest
+            .compactMap { $0 }
+            .sink { [weak self] request in
+                guard let self else { return }
+                switch request.command {
+                case .showDiff(let path):
+                    self.displayRequestToken += 1
+                    self.workspaceDiffSelectionRequest = WorkspaceDiffSelectionRequest(
+                        path: path, token: self.displayRequestToken)
+                    self.workspaceChanges.refreshNow()
+                    self.changesOpenRequest += 1
+                }
+            }
     }
 
     private func updateConversation(_ id: UUID, mutate: (inout Conversation) -> Void) {
@@ -801,7 +833,32 @@ final class AppModel: ObservableObject {
         // than stored: the snapshot keeps saying "not pinned", so the chat
         // follows a later change of the default instead of freezing today's.
         if cfg.model == nil { cfg.model = preferences.defaultModel }
+        // ADR 0018, natter#202 phase B: same "nil means follow the
+        // platform default" rule as `model` above — a caller (a test) that
+        // sets `displayOptions` explicitly is never overridden.
+        if cfg.displayOptions == nil { cfg.displayOptions = Self.defaultDisplayOptions() }
         return cfg
+    }
+
+    /// The display channel options every real app launch uses: a per-app
+    /// socket directory under Application Support (`AppSupportLocator`,
+    /// mode 0700, minted per session inside it — see `DisplayChannel`) and
+    /// the `natter-display-mcp` helper built alongside this executable
+    /// (`.build/debug/`, or `Contents/MacOS/` inside the bundle — both are
+    /// "next to `Bundle.main.executableURL`"). nil — no display channel for
+    /// the session — when the helper is not there or is not executable
+    /// (a `swift test`/`swift run` dev build, most CI): ADR 0018's rule
+    /// that a display-channel failure never becomes a voice failure starts
+    /// here, before there is even an attempt.
+    private static func defaultDisplayOptions() -> DisplayOptions? {
+        guard let helperURL = Bundle.main.executableURL?
+            .deletingLastPathComponent()
+            .appendingPathComponent("natter-display-mcp"),
+            FileManager.default.isExecutableFile(atPath: helperURL.path)
+        else { return nil }
+        let socketDirectory = AppSupportLocator.fromProcessEnvironment().directory
+            .appendingPathComponent("display", isDirectory: true).path
+        return DisplayOptions(socketDirectory: socketDirectory, helperExecutablePath: helperURL.path)
     }
 
     /// The claude subprocess keys its session store to its working
