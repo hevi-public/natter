@@ -7,11 +7,12 @@ import Synchronization
 import Testing
 
 /// `SpeechPipeline`'s three signals and the id each carries (natter#204,
-/// 2026-09-28). The pipeline used to `continue` past a request in five places
+/// 2026-09-28). The pipeline used to `continue` past a request in six places
 /// without telling anyone; a presentation waiting for its step's start or end
 /// would then wait forever. Each of those places now reports the request as
-/// dropped, and these tests reach them one at a time with stand-ins for the
-/// synthesizer, the wav→buffer conversion and the player — no audio device.
+/// dropped, and these tests reach all six, one at a time, with stand-ins for
+/// the synthesizer, the wav→buffer conversion and the player — no audio
+/// device.
 ///
 /// They are also the first direct test of `INV-EPOCH-double-check`: the last
 /// one bumps the epoch inside the conversion and shows the line is dropped at
@@ -62,6 +63,38 @@ struct SpeechPipelineSignalTests {
         var texts: [String] { generated.withLock { $0 } }
     }
 
+    /// Parks the FIRST `play` until `release()`, so a second line can be
+    /// synthesized and left waiting at the playback stage's door.
+    final class FirstPlayGate: Sendable {
+        private struct State {
+            var plays = 0
+            var parked: CheckedContinuation<Void, Never>?
+            var released = false
+        }
+        private let state = Mutex(State())
+
+        func play() async {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let resumeNow = state.withLock { state -> Bool in
+                    state.plays += 1
+                    guard state.plays == 1, !state.released else { return true }
+                    state.parked = continuation
+                    return false
+                }
+                if resumeNow { continuation.resume() }
+            }
+        }
+
+        func release() {
+            let parked = state.withLock { state -> CheckedContinuation<Void, Never>? in
+                state.released = true
+                defer { state.parked = nil }
+                return state.parked
+            }
+            parked?.resume()
+        }
+    }
+
     private struct Running {
         let pipeline: SpeechPipeline
         let tasks: [Task<Void, Never>]
@@ -75,7 +108,7 @@ struct SpeechPipelineSignalTests {
         }
     }
 
-    private func start() -> Running {
+    private func start(gate: FirstPlayGate? = nil) -> Running {
         let epoch = Epoch()
         let synthesizer = StubSynthesizer(epoch: epoch)
         let recorder = Recorder()
@@ -91,7 +124,7 @@ struct SpeechPipelineSignalTests {
                 buffer?.frameLength = 16
                 return buffer
             },
-            play: { _, _ in },
+            play: { _, _ in await gate?.play() },
             onSpokenStart: { recorder.record(.started($0)) },
             onSpokenEnd: { id, cancelled, type in
                 recorder.record(.ended(id, cancelled: cancelled, type: type))
@@ -150,6 +183,37 @@ struct SpeechPipelineSignalTests {
         running.pipeline.enqueue(request("bump during synthesis", id: id))
         let signals = await running.recorder.waitFor(count: 1)
         #expect(signals == [.dropped(id)])
+    }
+
+    /// The playback stage's first check. Line A plays (parked), line B is
+    /// synthesized under a live epoch and handed to the playback stage, which
+    /// is busy with A. Line C's synthesis — which runs only after B has passed
+    /// the synthesis stage's own re-check, the stage being sequential — bumps
+    /// the epoch. So when A is let go, B is refused at the playback stage's
+    /// door, before any conversion: no timing assumption, the order is the
+    /// stages' own.
+    @Test("an epoch bump while an earlier line plays drops the queued line at the playback stage's first check")
+    func staleAtPlaybackEntryIsDropped() async throws {
+        let gate = FirstPlayGate()
+        let running = start(gate: gate)
+        defer {
+            gate.release()
+            running.stop()
+        }
+        let playing = SpeechID()
+        let queued = SpeechID()
+        let bumping = SpeechID()
+        running.pipeline.enqueue(request("playing", id: playing))
+        running.pipeline.enqueue(request("queued behind it", id: queued))
+        running.pipeline.enqueue(request("bump during synthesis", id: bumping))
+        let before = await running.recorder.waitFor(count: 2)
+        #expect(before == [.started(playing), .dropped(bumping)])
+        gate.release()
+        let signals = await running.recorder.waitFor(count: 4)
+        #expect(signals == [
+            .started(playing), .dropped(bumping), .ended(playing, cancelled: true, type: .reply),
+            .dropped(queued),
+        ])
     }
 
     @Test("a conversion failure reports the line as dropped")

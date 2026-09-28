@@ -41,7 +41,7 @@ public final class SpeechPipeline: Sendable {
     ///
     /// Since natter#204 (2026-09-28) each signal carries the request's
     /// `SpeechID`, and `onSpeechDropped` fires at every place a request used to
-    /// vanish silently — a stale epoch at any of the three checks, a synthesis
+    /// vanish silently — a stale epoch at any of the four checks, a synthesis
     /// failure, a conversion failure — so a caller waiting for one particular
     /// line's start or end hears that it is never coming instead of waiting
     /// forever. Every request that reaches a stage ends in exactly one of

@@ -117,6 +117,34 @@ struct DisplaySocketTests {
         #expect(client.present(script, timeout: 5) == .presented("completed: spoke all 1 steps"))
     }
 
+    /// A presentation is answered when its narration ends, so its call waits
+    /// with its own timeout rather than the client's show_diff default: here
+    /// the default is 0.5 s and the presenter takes 1 s.
+    @Test("a presentation's own timeout outlasts the client's default, so a slow narration still answers")
+    func presentUsesItsOwnTimeout() throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let socketPath = directory + "/d.sock"
+        let token = DisplayToken()
+        let server = try DisplaySocketServer.bind(
+            path: socketPath, token: token,
+            handler: { _ in
+                try? await Task.sleep(for: .seconds(1))
+                return .success(PanelID(rawValue: "late"))
+            },
+            presenter: { _ in
+                try? await Task.sleep(for: .seconds(1))
+                return .success("completed: spoke all 1 steps")
+            })
+        defer { server.stop() }
+
+        let client = DisplaySocketClient(socketPath: socketPath, token: token.rawValue, timeout: 0.5)
+        let script = PresentationScript(steps: [PresentationStep(say: "Slow.")])
+        #expect(client.present(script, timeout: 3) == .presented("completed: spoke all 1 steps"))
+        // The control arm: the same wait on the default timeout gives up.
+        #expect(client.send(.showDiff(path: nil)) == .error("display unavailable: no response"))
+    }
+
     /// The token check comes before EITHER closure: a presentation with the
     /// wrong token never reaches the presenter, exactly as a show call never
     /// reaches the handler (`wrongTokenIsRefusedBeforeTheHandlerRuns`).

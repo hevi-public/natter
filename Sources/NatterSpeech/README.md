@@ -38,7 +38,7 @@ records itself.
 (defined in NatterProtocol, generated when the caller names none), and the
 three callbacks carry it back: `onSpokenStart(id)`, `onSpokenEnd(id,
 cancelled, type)`, and a new `onSpeechDropped(id)`, which fires at each of
-the five places the pipeline used to `continue` silently — a stale epoch
+the six places the pipeline used to `continue` silently — a stale epoch
 before synthesis, after synthesis and at both playback checks, a synthesis
 failure, and a conversion failure. A request that enters a stage ends in
 exactly one of `onSpokenEnd` or `onSpeechDropped`, except at teardown, when
