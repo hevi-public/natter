@@ -117,8 +117,8 @@ Three facts shape the decision:
 
 Each step is an issue under natter#190:
 
-0. The spike (item 9). It records its answers in this ADR and flips `status` to `accepted` or amends the decision.
-1. The canvas host: `NatterCanvas`, the scheme handler, content rules, CSP, bridges, theming, the Display window shell, and the `markdown` template. Every containment rule gets its bypass test. This is #206, reshaped.
-2. The `diff` template reaches parity with DiffViewKit (highlight, scroll to lines, large diffs), and `present` drives it through `step()`. The SwiftUI diff rendering is retired.
-3. The `code` template, with `show_file` on top of it. This is #205, reshaped.
-4. The d3 templates (`graph`, `chart`, `timeline`), the generic `show`, and `show_html` if the spike allows it.
+0. natter#213: the spike (item 9). It records its answers in this ADR and flips `status` to `accepted` or amends the decision.
+1. natter#206 (reshaped): the canvas host: `NatterCanvas`, the scheme handler, content rules, CSP, bridges, theming, the Display window shell, and the `markdown` template. Every containment rule gets its bypass test.
+2. natter#214: the `diff` template reaches parity with DiffViewKit (highlight, scroll to lines, large diffs), and `present` drives it through `step()`. The SwiftUI diff rendering is retired.
+3. natter#205 (reshaped): the `code` template, with `show_file` on top of it.
+4. natter#215: the d3 templates (`graph`, `chart`, `timeline`), the generic `show`, and `show_html` if the spike allows it.
