@@ -90,9 +90,10 @@ public struct DisplayMCPServer: Sendable {
             plain sentences, and never read code aloud — say what the lines do. \
             `lines` are new-file line numbers in the diff, "12" or "12-18"; \
             lines outside a changed hunk show the file without a highlight, \
-            which is not an error. A step may name its own `file`; the \
-            top-level `file` is used by steps that give `lines` without one, \
-            and a step with neither leaves the display as it is. Every step \
+            which is not an error. Each step shows its own `file`, or the \
+            top-level `file` when it names none, with its `lines` \
+            highlighted if it gives any; a step that would show the same \
+            file and lines as the step before it changes nothing. Every step \
             must have a `say`. At most \(maxSteps) steps of at most \(maxSay) \
             characters each. The call returns when the narration ends, and \
             says whether every step was spoken.
@@ -103,7 +104,7 @@ public struct DisplayMCPServer: Sendable {
                     "file": [
                         "type": "string",
                         "description":
-                            "file path relative to the workspace, for steps that give lines without a file",
+                            "file path relative to the workspace, shown by every step that names no file of its own",
                     ],
                     "steps": [
                         "type": "array",

@@ -19,7 +19,11 @@ import NatterProtocol
 //   reply audio. The next step is enqueued once nothing is pending. There is
 //   no mid-step cut and no restart: the speech epoch is the only cancel
 //   mechanism, and bumping it mutes the rest of the turn's reply as well.
-// - A step's display action fires at that step's own start, never at enqueue.
+// - A step's display action fires at that step's own start, never at enqueue,
+//   and only when it differs from the last one this presentation fired: a
+//   step that would show the same file and lines again fires nothing, so
+//   the window is not re-selected, re-scrolled and its diff re-read for
+//   every sentence about the same lines (natter#204 QA, 2026-09-28).
 // - The presentation finishes exactly once: completed when the last step's
 //   audio ends; stopped on a barge-in, a continuation, the turn ending, the
 //   session ending, the wall-clock cap, a step the pipeline dropped, or a
@@ -82,9 +86,10 @@ public enum PresentationEffect: Sendable, Equatable {
     case began(stepCount: Int)
     /// Speak `text` as one reply utterance with this id (1-based `step`).
     case enqueue(step: Int, text: String, id: SpeechID)
-    /// Step `step`'s audio started. `display` is what to show now, if the
-    /// step shows anything: the display action travels on the start effect
-    /// itself, so it cannot fire at enqueue time by construction.
+    /// Step `step`'s audio started. `display` is what to show now — nil when
+    /// the step has no file to show or would repeat the last command fired.
+    /// The display action travels on the start effect itself, so it cannot
+    /// fire at enqueue time by construction.
     case stepStarted(step: Int, of: Int, display: DisplayCommand?)
     /// A step was held back because an approval is pending.
     case paused(beforeStep: Int, of: Int)
@@ -172,6 +177,8 @@ public struct PresentationScheduler: Sendable {
         /// The next step is due but held for a pending approval.
         var holding = false
         var pauses = 0
+        /// The last display command this presentation fired.
+        var lastDisplay: DisplayCommand?
 
         var stepCount: Int { script.steps.count }
     }
@@ -198,10 +205,12 @@ public struct PresentationScheduler: Sendable {
         case .stepStarted(let id):
             guard var current = active, let index = current.ids.firstIndex(of: id) else { return [] }
             current.started = max(current.started, index + 1)
+            let display = Self.newDisplay(
+                current.script.displayCommand(forStep: index), after: current.lastDisplay)
+            if let display { current.lastDisplay = display }
             active = current
             let started = PresentationEffect.stepStarted(
-                step: index + 1, of: current.stepCount,
-                display: current.script.displayCommand(forStep: index))
+                step: index + 1, of: current.stepCount, display: display)
             return [started] + enqueueNextStep(facts)
 
         case .stepEnded(let id, let cancelled):
@@ -263,6 +272,13 @@ public struct PresentationScheduler: Sendable {
         active = current
         effects.append(.enqueue(step: next + 1, text: current.script.steps[next].say, id: id))
         return effects
+    }
+
+    /// The command to fire for a step, or nil when it has none or it repeats
+    /// `last` — the same file and the same lines, `nil` lines included.
+    static func newDisplay(_ command: DisplayCommand?, after last: DisplayCommand?) -> DisplayCommand? {
+        guard let command, command != last else { return nil }
+        return command
     }
 
     private mutating func finish(_ outcome: PresentationResult.Outcome) -> [PresentationEffect] {

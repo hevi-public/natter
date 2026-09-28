@@ -86,16 +86,63 @@ struct PresentationSchedulerTests {
             display: .showDiff(path: "Sources/A.swift", lines: LineRange(start: 12, end: 18))))
     }
 
-    @Test("a step shows its own file, falls back to the script's for lines alone, and shows nothing when it names neither")
+    /// natter#204 QA (2026-09-28): a step's effective file is its own `file`
+    /// or else the script's, and a step with one shows it.
+    @Test("a step shows its effective file — its own, else the script's — with its lines if it gives any")
     func displayCommandRules() {
         #expect(Self.three.displayCommand(forStep: 0)
             == .showDiff(path: "Sources/A.swift", lines: LineRange(start: 12, end: 18)))
         #expect(Self.three.displayCommand(forStep: 1)
             == .showDiff(path: "Sources/B.swift", lines: LineRange(start: 40, end: 40)))
-        #expect(Self.three.displayCommand(forStep: 2) == nil)
-        let fileOnly = PresentationScript(steps: [PresentationStep(say: "Look.", file: "c.swift")])
-        #expect(fileOnly.displayCommand(forStep: 0) == .showDiff(path: "c.swift", lines: nil))
-        #expect(fileOnly.displayCommand(forStep: 5) == nil)
+        #expect(Self.three.displayCommand(forStep: 2) == .showDiff(path: "Sources/A.swift", lines: nil),
+                "a step naming nothing shows the script's file")
+        let sayOnly = PresentationScript(file: "x.swift", steps: [PresentationStep(say: "Here is x.")])
+        #expect(sayOnly.displayCommand(forStep: 0) == .showDiff(path: "x.swift", lines: nil))
+        let noFile = PresentationScript(steps: [PresentationStep(say: "Look.")])
+        #expect(noFile.displayCommand(forStep: 0) == nil, "no effective file, nothing to show")
+        #expect(noFile.displayCommand(forStep: 5) == nil)
+    }
+
+    @Test("a command fires unless it repeats the last one fired: same file and same lines, nil lines included")
+    func newDisplayDedup() {
+        let a12 = DisplayCommand.showDiff(path: "a.swift", lines: LineRange(start: 1, end: 2))
+        let a12Again = DisplayCommand.showDiff(path: "a.swift", lines: LineRange(start: 1, end: 2))
+        let a34 = DisplayCommand.showDiff(path: "a.swift", lines: LineRange(start: 3, end: 4))
+        let aPlain = DisplayCommand.showDiff(path: "a.swift", lines: nil)
+        let b12 = DisplayCommand.showDiff(path: "b.swift", lines: LineRange(start: 1, end: 2))
+        #expect(PresentationScheduler.newDisplay(a12, after: nil) == a12, "the first always fires")
+        #expect(PresentationScheduler.newDisplay(a12Again, after: a12) == nil)
+        #expect(PresentationScheduler.newDisplay(a34, after: a12) == a34, "other lines, same file")
+        #expect(PresentationScheduler.newDisplay(aPlain, after: a12) == aPlain, "the highlight cleared")
+        #expect(PresentationScheduler.newDisplay(aPlain, after: aPlain) == nil)
+        #expect(PresentationScheduler.newDisplay(b12, after: a12) == b12, "same lines, other file")
+        #expect(PresentationScheduler.newDisplay(nil, after: a12) == nil)
+    }
+
+    @Test("a step that repeats the previous step's file and lines fires no display; a later change fires again")
+    func repeatedDisplayIsNotRefired() throws {
+        let script = PresentationScript(file: "a.swift", steps: [
+            PresentationStep(say: "This function.", lines: LineRange(start: 5, end: 9)),
+            PresentationStep(say: "Still this one.", lines: LineRange(start: 5, end: 9)),
+            PresentationStep(say: "Same lines, named in full.", file: "a.swift", lines: LineRange(start: 5, end: 9)),
+            PresentationStep(say: "And the whole file."),
+        ])
+        var scheduler = PresentationScheduler()
+        let facts = Self.facts()
+        var id = try #require(Self.enqueued(scheduler.handle(.start(script), facts: facts)).first?.id)
+        var displays: [DisplayCommand?] = []
+        for step in 1...4 {
+            let effects = scheduler.handle(.stepStarted(id), facts: facts)
+            guard case .stepStarted(let number, _, let display)? = effects.first, number == step else {
+                Issue.record("expected step \(step) to start, got \(effects)"); return
+            }
+            displays.append(display)
+            if step < 4 { id = try #require(Self.enqueued(effects).first?.id) }
+        }
+        #expect(displays == [
+            .showDiff(path: "a.swift", lines: LineRange(start: 5, end: 9)), nil, nil,
+            .showDiff(path: "a.swift", lines: nil),
+        ])
     }
 
     /// INV-PRESENT-no-step-enqueued-during-approval. The discriminating case:

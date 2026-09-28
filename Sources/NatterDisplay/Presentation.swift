@@ -36,8 +36,7 @@ public enum PresentationLimits {
 public struct PresentationStep: Codable, Sendable, Equatable {
     /// Spoken as one utterance, whole (no sentence chunking), trimmed.
     public let say: String
-    /// Relative to the workspace; nil falls back to the script's `file` when
-    /// `lines` is given.
+    /// Relative to the workspace; nil falls back to the script's `file`.
     public let file: String?
     /// New-file line numbers to highlight.
     public let lines: LineRange?
@@ -51,7 +50,7 @@ public struct PresentationStep: Codable, Sendable, Equatable {
 
 /// A whole `present` call: the default file and the steps.
 public struct PresentationScript: Codable, Sendable, Equatable {
-    /// The file a step's `lines` refer to when the step names no `file`.
+    /// The file a step shows when it names no `file` of its own.
     public let file: String?
     public let steps: [PresentationStep]
 
@@ -60,20 +59,20 @@ public struct PresentationScript: Codable, Sendable, Equatable {
         self.steps = steps
     }
 
-    /// What a step shows when its audio starts, or nil for a step that shows
-    /// nothing new.
+    /// What a step shows when its audio starts, or nil for a step with no
+    /// file to show.
     ///
-    /// A step that names neither `file` nor `lines` fires no display action:
-    /// the window keeps whatever the previous step showed (decided 2026-09-28
-    /// for natter#204 — a step that is "and that is why the tests pass" should
-    /// not clear the highlight the step before it set). A step that names
-    /// only `lines` uses the script's `file`; validation has already refused
-    /// `lines` with no file anywhere.
+    /// A step's effective file is its own `file`, or else the script's; a step
+    /// with an effective file shows it, with its `lines` highlighted if it
+    /// gives any (decided 2026-09-28 in natter#204's QA, replacing the first
+    /// build's "only a step naming its own file or lines shows anything", so
+    /// that `{file: X, steps: [{say: …}]}` shows X on step 1). A step with no
+    /// effective file shows nothing; validation has already refused `lines`
+    /// with no file anywhere. Whether the command actually fires is the
+    /// scheduler's call: it skips one that repeats the previous step's.
     public func displayCommand(forStep index: Int) -> DisplayCommand? {
-        guard steps.indices.contains(index) else { return nil }
-        let step = steps[index]
-        guard step.file != nil || step.lines != nil else { return nil }
-        return .showDiff(path: step.file ?? file, lines: step.lines)
+        guard steps.indices.contains(index), let path = steps[index].file ?? file else { return nil }
+        return .showDiff(path: path, lines: steps[index].lines)
     }
 
     /// The first thing wrong with this script, or nil when it is within every

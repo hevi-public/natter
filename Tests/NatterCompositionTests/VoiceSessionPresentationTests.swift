@@ -124,10 +124,12 @@ struct VoiceSessionPresentationTests {
         var displayed: DisplayRequest? { engine.latestSnapshot.get()?.displayRequest }
     }
 
+    /// Step 3 repeats step 2's file and lines, so it fires no display.
     static let script = PresentationScript(file: "Sources/A.swift", steps: [
         PresentationStep(say: "First, the parser.", lines: LineRange(start: 12, end: 18)),
         PresentationStep(say: "Then its caller.", file: "Sources/B.swift", lines: LineRange(start: 40, end: 40)),
-        PresentationStep(say: "And that is why the tests pass."),
+        PresentationStep(
+            say: "And that is why the tests pass.", file: "Sources/B.swift", lines: LineRange(start: 40, end: 40)),
     ])
 
     @Test("a presentation completes, and each step's display arrives in order, only once that step has started playing")
@@ -162,7 +164,7 @@ struct VoiceSessionPresentationTests {
         synthesizer.release()
         await rig.finishPlaying()
         try await rig.waitForPlaying("step 3 to play")
-        // Step 3 names neither file nor lines: the display stays as it was.
+        // Step 3 repeats step 2's file and lines: nothing is fired again.
         #expect(rig.displayed?.command == .showDiff(path: "Sources/B.swift", lines: LineRange(start: 40, end: 40)))
         #expect(rig.result.get() == nil, "not finished while the last step plays")
 

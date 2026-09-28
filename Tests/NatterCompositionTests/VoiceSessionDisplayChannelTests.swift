@@ -82,8 +82,9 @@ struct VoiceSessionDisplayChannelTests {
 
     /// natter#204: the presenter half of the socket, end to end — the call is
     /// answered when the narration ends (NullAudioBackend really waits out
-    /// each short silent line), and the step's display reaches the client
-    /// with its lines.
+    /// each short silent line), and the steps' displays reach the client:
+    /// step 1 with its lines, then step 2, which names no file, showing the
+    /// script's file plain.
     @Test("an authorized present over the real socket plays through and answers with the result")
     func presentOverTheSocket() async throws {
         let directory = shortTempDirectory()
@@ -119,7 +120,7 @@ struct VoiceSessionDisplayChannelTests {
         let response = await Task.detached { client.present(script, timeout: 10) }.value
         #expect(response == .presented("completed: spoke all 2 steps"))
         #expect(engine.latestSnapshot.get()?.displayRequest
-            == DisplayRequest(panel: .changes, command: .showDiff(path: "a.swift", lines: LineRange(start: 3, end: 4))))
+            == DisplayRequest(panel: .changes, command: .showDiff(path: "a.swift", lines: nil)))
     }
 
     @Test("a wrong token over the real socket is refused, and reaches nothing")
