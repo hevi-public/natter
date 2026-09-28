@@ -91,3 +91,19 @@ security-relevant properties (the token check, the architecture gate's
 forbidden pair) are `.security`-tested without needing a new invariant
 card: the property fits an architecture-gate rule more naturally than the
 card mechanism, which expects a `Sources/` symbol to grep for.
+
+*As implemented 2026-09-28 (natter#210):* the paragraph above turned out to
+be wrong about the card mechanism, not about the property. The owner
+decided (2026-09-28) that a script-enforced property still gets a card —
+cards are where someone looks for "what must never happen", and a security
+rule missing from them gets lost even when a script, not a `Sources/`
+symbol, is what actually enforces it. `docs/invariants/README.md` and
+`scripts/check-invariant-refs.sh` gained a second `enforced_in`/`verified_by`
+form for exactly this case: `scripts/<path>#name`, resolved against a
+script's own declarations instead of a Swift file's. The forbidden pair now
+has a card, `docs/invariants/INV-DISPLAY-no-approval-reach.md`, pointing at
+`scripts/check-architecture.py#forbidden_pair_violations` (rule 9's logic,
+pulled out into its own function so it has a name to point at and a
+self-test — `scripts/test-quality-checks.py`'s `ForbiddenPairTests` — can
+drive directly, including the transitive case a direct-edge check alone
+would miss).

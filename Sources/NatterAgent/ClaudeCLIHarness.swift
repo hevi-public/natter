@@ -289,6 +289,8 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
             // the CLI's own stream-json side is
             // `Tests/NatterAgentTests/Fixtures/stream-json/` (pinned by
             // `ClaudeCLIHarnessParseTests.mcpToolUseParsesAsOrdinaryToolActivity`).
+            // INV-DISPLAY: the allow-rule half of "display tool calls never
+            // reach can_use_tool" — see docs/invariants/INV-DISPLAY-no-approval-reach.md.
             allowedTools.append("mcp__\(DisplayMCP.serverName)")
         }
         if !allowedTools.isEmpty {
