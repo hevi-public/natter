@@ -272,11 +272,23 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
         if displayMCPConfigPath != nil {
             // The SERVER-level form — `mcp__natter-display`, no per-tool
             // suffix — suppresses `can_use_tool` for every tool that server
-            // exposes. Verified against CLI 2.1.274, 2026-09-28
-            // (`scratchpad/mcp-probe/exp1-server.stdout.jsonl`): with this
-            // in `--allowedTools`, the CLI never sends a `can_use_tool` for
-            // `mcp__natter-display__show_diff` (ADR 0018 decision 5 — the
-            // display tools never reach the approval path).
+            // exposes. Verified against CLI 2.1.274, 2026-09-28: a stub MCP
+            // server driven through a real `claude` subprocess showed all
+            // three allow-rule forms (server-level, exact tool name, `*`)
+            // suppress the ask, a negative control with none of them still
+            // asks, a repeated `--allowedTools` flag is additive, and
+            // `--mcp-config`'s `env` reaches the server — the server-level
+            // form is used here because ADR 0018 decision 5 wants every tool
+            // this ONE server ever serves off the approval path, not a list
+            // that has to grow with each new tool. Without
+            // `--strict-mcp-config`, the user's own MCP servers stayed
+            // loaded alongside it, and `tools/list` ran at startup, before
+            // `system/init` — both load-bearing for `NatterDisplay`'s design
+            // (see its README). ADR 0018 records the method; the request
+            // side of the capture is `Tests/NatterDisplayTests/Fixtures/`,
+            // the CLI's own stream-json side is
+            // `Tests/NatterAgentTests/Fixtures/stream-json/` (pinned by
+            // `ClaudeCLIHarnessParseTests.mcpToolUseParsesAsOrdinaryToolActivity`).
             allowedTools.append("mcp__\(DisplayMCP.serverName)")
         }
         if !allowedTools.isEmpty {

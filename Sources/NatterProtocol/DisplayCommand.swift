@@ -23,7 +23,12 @@ public enum DisplayMCP {
 
     /// The one tool this phase serves. The model calls it as
     /// `mcp__natter-display__show_diff` — verified against CLI 2.1.274,
-    /// 2026-09-28 (`scratchpad/mcp-probe/fixture-stream.jsonl`).
+    /// 2026-09-28, by driving a stub MCP server through
+    /// `--mcp-config`/`--allowedTools` and capturing both sides of the
+    /// wire (`Tests/NatterDisplayTests/Fixtures/`, `Tests/NatterAgentTests/
+    /// Fixtures/stream-json/` for the CLI's own stream-json side —
+    /// `ClaudeCLIHarnessParseTests.mcpToolUseParsesAsOrdinaryToolActivity`
+    /// pins the second half).
     public static let showDiffToolName = "show_diff"
 }
 
