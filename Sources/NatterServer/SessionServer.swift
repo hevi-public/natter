@@ -690,6 +690,33 @@ public final class SessionServer {
                   now: now)
     }
 
+    /// The agent-driven display channel's one entry point (ADR 0018,
+    /// natter#202 phase B). Called only from `VoiceSession`'s own
+    /// actor-isolated code, synchronously, after `NatterDisplay`'s socket
+    /// server has already verified the request's token — this class never
+    /// sees the socket, the token, or anything `NatterDisplay` owns, only
+    /// the already-authorized `DisplayCommand` value (`NatterProtocol`,
+    /// which this class already depends on). `NatterServer` gains no new
+    /// edge for this: `PanelID`/`DisplayCommand`/`ServerMessage.display` all
+    /// live in `NatterProtocol`.
+    ///
+    /// Assigns the command's panel and broadcasts it. `showDiff` always
+    /// resolves to `PanelID.changes`, the one display surface this phase
+    /// renders (ADR 0018 decision 4: "the Changes window becomes one
+    /// renderer of these messages, not their owner") — a second panel
+    /// (`present`, `show_file`) is a later issue's problem, and this
+    /// `switch` is exhaustive so adding one is a compile error here until
+    /// it is taught what panel it belongs to.
+    public func showDisplay(_ command: DisplayCommand, now: Date) -> PanelID {
+        let panel: PanelID
+        switch command {
+        case .showDiff:
+            panel = .changes
+        }
+        broadcast(.display(panel, command), now: now)
+        return panel
+    }
+
     /// Teardown's deny-all. It keeps its own entry point rather than going through
     /// the reducer because `ChatEngine.stopInternal` is a field-by-field teardown
     /// the pivot deletes, and the one thing about its order that must not move —
