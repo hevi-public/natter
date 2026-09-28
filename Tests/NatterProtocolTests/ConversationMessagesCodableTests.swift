@@ -53,6 +53,7 @@ struct ConversationMessagesCodableTests {
         case toolActivity, approvalRequested, approvalPhrased, approvalCancelled
         case approvalResolved, notice, stateCore, conversationFailed
         case ack, snapshot, leaseGranted, leaseRevoked, leaseHolderChanged
+        case display
     }
 
     static func kind(_ message: ServerMessage) -> ServerKind {
@@ -75,6 +76,7 @@ struct ConversationMessagesCodableTests {
         case .leaseGranted: return .leaseGranted
         case .leaseRevoked: return .leaseRevoked
         case .leaseHolderChanged: return .leaseHolderChanged
+        case .display: return .display
         }
     }
 
@@ -148,6 +150,13 @@ struct ConversationMessagesCodableTests {
         // free is the default state and a decoder must read it from the gap.
         Case(message: .leaseHolderChanged(role: .audio, holder: nil),
              json: #"{"leaseHolderChanged":{"role":"audio"}}"#),
+        // natter#202 phase A: no producer builds this yet — see
+        // `ServerMessage.display`'s doc comment — but the codec has to be
+        // lossless for it regardless.
+        // `path: nil` encodes as an absent key, the same rule as
+        // `leaseHolderChanged`'s `holder` above.
+        Case(message: .display(PanelID(rawValue: "p1"), .showDiff(path: nil)),
+             json: #"{"display":{"_0":{"rawValue":"p1"},"_1":{"showDiff":{}}}}"#),
     ]
 
     @Test("every ServerMessage case encodes to its pinned JSON", arguments: serverCases)

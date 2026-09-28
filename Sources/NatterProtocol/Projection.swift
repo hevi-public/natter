@@ -304,6 +304,13 @@ public struct Projection: Sendable {
         case .ack, .leaseGranted, .leaseRevoked, .leaseHolderChanged:
             // Session-scoped: about this device, not about the conversation.
             return []
+
+        case .display:
+            // natter#202 phase B: no producer builds this case yet (see
+            // `ServerMessage.display`'s doc comment), so there is nothing for
+            // the projection to fold. A future renderer is a client
+            // responsibility, not a transcript row.
+            return []
         }
     }
 
