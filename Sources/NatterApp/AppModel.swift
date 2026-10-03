@@ -808,6 +808,9 @@ final class AppModel: ObservableObject {
             // as one request, to the diff that highlights it.
             workspaceDiffSelectionRequest = WorkspaceDiffSelectionRequest(
                 path: path, lines: lines.map { $0.start...$0.end }, token: displayRequestToken)
+        case .show, .showElided:
+            // natter#206 phase B: canvas panels arrive with the Display window.
+            return
         }
         let effects = Self.displayRequestEffects(
             for: request.command, previous: lastDisplayCommand,
@@ -843,10 +846,14 @@ final class AppModel: ObservableObject {
     ) -> DisplayRequestEffects {
         let pathChanged: Bool
         switch (command, previous) {
+        case (.show, _), (.showElided, _):
+            return DisplayRequestEffects(refresh: false, open: !windowVisible)
         case (_, nil):
             pathChanged = true
         case (.showDiff(let path, _), .showDiff(let previousPath, _)?):
             pathChanged = path != previousPath
+        case (.showDiff, _?):
+            pathChanged = true
         }
         return DisplayRequestEffects(refresh: pathChanged || !diffLoaded, open: !windowVisible)
     }

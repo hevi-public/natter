@@ -310,9 +310,10 @@ public actor VoiceSession {
     /// no `await` in the body. Called only from the display socket's
     /// handler closure (`startPipeline`), which races it against a fixed
     /// timeout so a stuck or backed-up event loop can never wedge the
-    /// socket connection behind it.
-    private func handleDisplayCommand(_ command: DisplayCommand) -> Result<PanelID, DisplayError> {
-        .success(server.showDisplay(command, now: clock.now))
+    /// socket connection behind it. `panel` is the canvas panel the socket
+    /// server resolved for a `show` (natter#206 phase B), nil for `showDiff`.
+    private func handleDisplayCommand(_ command: DisplayCommand, panel: PanelID?) -> Result<PanelID, DisplayError> {
+        .success(server.showDisplay(command, on: panel, now: clock.now))
     }
 
     // H2 — "the snapshot stream is finished only in deinit" — is now
@@ -915,7 +916,7 @@ public actor VoiceSession {
         }
     }
 
-    /// The display socket's `show_diff` handler. Weak, so the socket server
+    /// The display socket's `show_diff` and `show` handler. Weak, so the socket server
     /// never keeps a stopped session alive.
     ///
     /// Raced against a fixed timeout so a stuck or backed-up event loop can
@@ -924,12 +925,12 @@ public actor VoiceSession {
     /// cancellation-aware, so a late one may still open the window after the
     /// agent was told it timed out.
     private nonisolated static func showHandler(for session: VoiceSession) -> DisplaySocketServer.Handler {
-        { [weak session] command in
+        { [weak session] command, panel in
             guard let session else {
                 return .failure(.failed("display unavailable: session ended"))
             }
             return await withTaskGroup(of: Result<PanelID, DisplayError>.self) { group in
-                group.addTask { await session.handleDisplayCommand(command) }
+                group.addTask { await session.handleDisplayCommand(command, panel: panel) }
                 group.addTask {
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
                     return .failure(.failed("display unavailable: timed out"))

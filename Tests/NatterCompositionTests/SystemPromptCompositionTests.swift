@@ -5,8 +5,9 @@ import Testing
 @testable import NatterComposition
 
 /// `PipelineBackends.systemPrompt(for:)` (natter#204, 2026-09-28): the voice
-/// rules exactly as `ClaudeCLIHarness` states them, and one appended sentence
-/// naming the display tools — only when this launch has a display channel.
+/// rules exactly as `ClaudeCLIHarness` states them, and appended sentences
+/// naming the display tools (`show` since natter#206 phase B) — only when this
+/// launch has a display channel.
 struct SystemPromptCompositionTests {
     @Test("without a display channel the prompt is the voice prompt, unchanged, at every capability")
     func noChannelNoSentence() {
@@ -18,7 +19,7 @@ struct SystemPromptCompositionTests {
         #expect(PipelineBackends.systemPrompt(for: config) == voiceSystemPrompt + voiceCodingAddendum)
     }
 
-    @Test("with a display channel the display sentences are appended after the voice rules, naming both tools in full")
+    @Test("with a display channel the display sentences are appended after the voice rules, naming every tool in full")
     func channelAppendsTheSentence() {
         var config = ChatConfig()
         config.displayMCPConfigPath = "/tmp/natter-display/mcp-config.json"
@@ -35,6 +36,8 @@ struct SystemPromptCompositionTests {
         #expect(sentence.contains("mcp__natter-display__show_diff"))
         #expect(sentence.contains("mcp__natter-display__present"))
         #expect(sentence.contains("already showed"), "a question about something shown is answered by showing it again")
+        #expect(sentence.contains("mcp__natter-display__show with the markdown template"),
+                "natter#206 phase B: show is named in full, with the template to use for reading matter")
         #expect(!sentence.contains("\n"))
     }
 }

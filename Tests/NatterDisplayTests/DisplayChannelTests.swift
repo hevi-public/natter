@@ -45,7 +45,7 @@ struct DisplayChannelTests {
         let directory = try shortTempDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let channel = try DisplayChannel(directory: directory, helperExecutablePath: "/bin/true")
-        let server = try channel.startServer { _ in .success(PanelID(rawValue: "p1")) }
+        let server = try channel.startServer { _, _ in .success(PanelID(rawValue: "p1")) }
         defer { server.stop() }
 
         let client = DisplaySocketClient(socketPath: channel.socketPath, token: channel.token.rawValue)

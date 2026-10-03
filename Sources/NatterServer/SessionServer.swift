@@ -712,11 +712,18 @@ public final class SessionServer {
     /// through here too, at that step's own playback start, as one `showDiff`
     /// carrying its `lines` — the same Changes panel, so `present` needed no
     /// second panel after all.
-    public func showDisplay(_ command: DisplayCommand, now: Date) -> PanelID {
+    ///
+    /// natter#206 phase B (2026-10-03): a canvas `show` draws into `requested`,
+    /// the panel the socket server resolved (the agent's own, already
+    /// validated, or one it minted), or a fresh one when none is given.
+    /// `requested` is ignored for `showDiff`, which is always the Workspace tab.
+    public func showDisplay(_ command: DisplayCommand, on requested: PanelID? = nil, now: Date) -> PanelID {
         let panel: PanelID
         switch command {
         case .showDiff:
             panel = .changes
+        case .show, .showElided:
+            panel = requested ?? .mintCanvas()
         }
         broadcast(.display(panel, command), now: now)
         return panel

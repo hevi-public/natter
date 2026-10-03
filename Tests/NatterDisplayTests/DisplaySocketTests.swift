@@ -29,7 +29,7 @@ struct DisplaySocketTests {
         let socketPath = directory + "/d.sock"
         let token = DisplayToken()
 
-        let server = try DisplaySocketServer.bind(path: socketPath, token: token) { command in
+        let server = try DisplaySocketServer.bind(path: socketPath, token: token) { command, _ in
             #expect(command == .showDiff(path: "a.swift"))
             return .success(PanelID(rawValue: "p1"))
         }
@@ -47,7 +47,7 @@ struct DisplaySocketTests {
         let socketPath = directory + "/d.sock"
         let token = DisplayToken()
 
-        let server = try DisplaySocketServer.bind(path: socketPath, token: token) { _ in
+        let server = try DisplaySocketServer.bind(path: socketPath, token: token) { _, _ in
             .failure(.failed("no such file"))
         }
         defer { server.stop() }
@@ -61,7 +61,7 @@ struct DisplaySocketTests {
         let directory = try shortTempDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let socketPath = directory + "/d.sock"
-        let server = try DisplaySocketServer.bind(path: socketPath, token: DisplayToken()) { _ in
+        let server = try DisplaySocketServer.bind(path: socketPath, token: DisplayToken()) { _, _ in
             .failure(.failed("unused"))
         }
         defer { server.stop() }
@@ -78,7 +78,7 @@ struct DisplaySocketTests {
         let socketPath = directory + "/d.sock"
         let handlerCalled = LockedBox(false)
 
-        let server = try DisplaySocketServer.bind(path: socketPath, token: DisplayToken()) { _ in
+        let server = try DisplaySocketServer.bind(path: socketPath, token: DisplayToken()) { _, _ in
             handlerCalled.set(true)
             return .success(PanelID(rawValue: "should-not-happen"))
         }
@@ -106,7 +106,7 @@ struct DisplaySocketTests {
 
         let server = try DisplaySocketServer.bind(
             path: socketPath, token: token,
-            handler: { _ in .failure(.failed("not a show call")) },
+            handler: { _, _ in .failure(.failed("not a show call")) },
             presenter: { received in
                 #expect(received == script)
                 return .success("completed: spoke all 1 steps")
@@ -128,7 +128,7 @@ struct DisplaySocketTests {
         let token = DisplayToken()
         let server = try DisplaySocketServer.bind(
             path: socketPath, token: token,
-            handler: { _ in
+            handler: { _, _ in
                 try? await Task.sleep(for: .seconds(1))
                 return .success(PanelID(rawValue: "late"))
             },
@@ -157,7 +157,7 @@ struct DisplaySocketTests {
 
         let server = try DisplaySocketServer.bind(
             path: socketPath, token: DisplayToken(),
-            handler: { _ in .failure(.failed("unused")) },
+            handler: { _, _ in .failure(.failed("unused")) },
             presenter: { _ in
                 presenterCalled.set(true)
                 return .success("should-not-happen")
@@ -176,7 +176,7 @@ struct DisplaySocketTests {
         let longPath = "/private/tmp/" + String(repeating: "x", count: 100) + ".sock"
         #expect(longPath.utf8.count >= 104)
         #expect(throws: DisplaySocketError.pathTooLong(longPath)) {
-            _ = try DisplaySocketServer.bind(path: longPath, token: DisplayToken()) { _ in
+            _ = try DisplaySocketServer.bind(path: longPath, token: DisplayToken()) { _, _ in
                 .failure(.failed("unused"))
             }
         }
@@ -190,7 +190,7 @@ struct DisplaySocketTests {
         FileManager.default.createFile(atPath: path, contents: Data("hello".utf8))
 
         #expect(throws: DisplaySocketError.self) {
-            _ = try DisplaySocketServer.bind(path: path, token: DisplayToken()) { _ in
+            _ = try DisplaySocketServer.bind(path: path, token: DisplayToken()) { _, _ in
                 .failure(.failed("unused"))
             }
         }
@@ -217,7 +217,7 @@ struct DisplaySocketTests {
         #expect(bound == 0)
         close(fd)   // nothing is listening any more; the file is now stale
 
-        let server = try DisplaySocketServer.bind(path: path, token: DisplayToken()) { _ in
+        let server = try DisplaySocketServer.bind(path: path, token: DisplayToken()) { _, _ in
             .failure(.failed("unused"))
         }
         defer { server.stop() }

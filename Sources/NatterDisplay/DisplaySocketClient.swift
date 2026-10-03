@@ -24,8 +24,8 @@ public struct DisplaySocketClient: Sendable {
     /// `DisplayMCPServer` needs to answer with a tool-level error rather
     /// than aborting the turn (ADR 0018 consequences: "a display failure
     /// must never become a voice failure").
-    public func send(_ command: DisplayCommand) -> DisplayResponse {
-        send(.show(command), timeout: timeout)
+    public func send(_ command: DisplayCommand, panel: PanelID? = nil) -> DisplayResponse {
+        send(.show(command, panel: panel), timeout: timeout)
     }
 
     /// One presentation; blocks until the app answers or `timeout` passes.

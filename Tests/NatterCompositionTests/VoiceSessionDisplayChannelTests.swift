@@ -123,6 +123,57 @@ struct VoiceSessionDisplayChannelTests {
             == DisplayRequest(panel: .changes, command: .showDiff(path: "a.swift", lines: nil)))
     }
 
+    /// natter#206 phase B: a canvas `show` end to end. The helper's request
+    /// crosses the real socket with its panel, `SessionServer.showDisplay`
+    /// broadcasts it, and the client sees it as `ServerMessage.display(panel,
+    /// .show(...))` folded into `displayRequest` — the value `AppModel`
+    /// turns into a tab (`AppModelCanvasTests`). A call naming no panel gets
+    /// a minted one, and the agent is told which.
+    @Test("an authorized show over the real socket reaches the client as a displayRequest for its panel")
+    func showOverTheSocket() async throws {
+        let directory = shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let harness = ScriptedHarness { _, _ in [] }
+        let backends = PipelineBackends(
+            microphoneAuthorization: {},
+            provisionsLocalVoices: false,
+            speechSource: { _ in NullSpeechSource() },
+            audio: { NullAudioBackend() },
+            harness: { _ in harness },
+            synthesizer: { _ in NullSynthesizer(secondsPerWord: 0, silentDuration: 0.05) }
+        )
+        var config = ChatConfig()
+        config.auditoryCues = false
+        config.displayOptions = DisplayOptions(
+            socketDirectory: directory, helperExecutablePath: "/bin/true")
+        let engine = VoiceSession(config: config, backends: backends)
+
+        await engine.start()
+        defer { Task { await engine.stop() } }
+
+        let configPath = directory + "/mcp-config.json"
+        await waitUntil(5) { FileManager.default.fileExists(atPath: configPath) }
+        let credentials = try readSocketCredentials(configPath: configPath)
+        let client = DisplaySocketClient(socketPath: credentials.socket, token: credentials.token)
+        let command = DisplayCommand.show(
+            template: .markdown, data: .object(["markdown": .string("# Notes")]), title: "Notes")
+
+        let named = await Task.detached { client.send(command, panel: PanelID(rawValue: "notes")) }.value
+        #expect(named == .ok(PanelID(rawValue: "notes")))
+        await waitUntil(5) { engine.latestSnapshot.get()?.displayRequest?.panel == PanelID(rawValue: "notes") }
+        #expect(engine.latestSnapshot.get()?.displayRequest
+            == DisplayRequest(panel: PanelID(rawValue: "notes"), command: command))
+
+        let fresh = await Task.detached { client.send(command) }.value
+        guard case .ok(let minted) = fresh else {
+            Issue.record("expected a minted panel, got \(fresh)")
+            return
+        }
+        #expect(minted.isCanvasPanel && minted != PanelID(rawValue: "notes"))
+        await waitUntil(5) { engine.latestSnapshot.get()?.displayRequest?.panel == minted }
+        #expect(engine.latestSnapshot.get()?.displayRequest == DisplayRequest(panel: minted, command: command))
+    }
+
     @Test("a wrong token over the real socket is refused, and reaches nothing")
     func wrongTokenReachesNothing() async throws {
         let directory = shortTempDirectory()

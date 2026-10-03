@@ -31,6 +31,51 @@ struct JSONValueTests {
     }
 }
 
+/// `DisplayCommand.show` and `showElided` (natter#206 phase B, 2026-10-03):
+/// pinned wire forms, like `DisplayCommandLinesCodableTests` for `showDiff`.
+struct DisplayShowCodableTests {
+    static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return encoder
+    }()
+
+    static let cases: [(DisplayCommand, String)] = [
+        (.show(template: .markdown, data: .object(["markdown": .string("# Hi")]), title: "Notes"),
+         ##"{"show":{"data":{"markdown":"# Hi"},"template":"markdown","title":"Notes"}}"##),
+        (.show(template: .markdown, data: .object(["markdown": .string("x")])),
+         #"{"show":{"data":{"markdown":"x"},"template":"markdown"}}"#),
+        (.showElided(template: .markdown, title: "Notes"),
+         #"{"showElided":{"template":"markdown","title":"Notes"}}"#),
+        (.showElided(template: .markdown),
+         #"{"showElided":{"template":"markdown"}}"#),
+    ]
+
+    @Test("show and showElided encode to their pinned JSON and round-trip", arguments: 0..<cases.count)
+    func pinnedForms(_ index: Int) throws {
+        let (command, json) = Self.cases[index]
+        #expect(String(decoding: try Self.encoder.encode(command), as: UTF8.self) == json)
+        #expect(try JSONDecoder().decode(DisplayCommand.self, from: Data(json.utf8)) == command)
+    }
+
+    @Test("a show inside ServerMessage.display carries its panel as a bare string")
+    func insideServerMessage() throws {
+        let message = ServerMessage.display(
+            PanelID(rawValue: "notes"), .show(template: .markdown, data: .object(["markdown": .string("x")])))
+        let json = String(decoding: try Self.encoder.encode(message), as: UTF8.self)
+        #expect(json == #"{"display":{"_0":"notes","_1":{"show":{"data":{"markdown":"x"},"template":"markdown"}}}}"#)
+        #expect(try JSONDecoder().decode(ServerMessage.self, from: Data(json.utf8)) == message)
+    }
+
+    @Test("an unknown template does not decode")
+    func unknownTemplateDoesNotDecode() {
+        #expect(throws: DecodingError.self) {
+            _ = try JSONDecoder().decode(
+                DisplayCommand.self, from: Data(#"{"show":{"data":{},"template":"html"}}"#.utf8))
+        }
+    }
+}
+
 /// The canvas panel-name rule `show` and NatterCanvas's document names share.
 struct PanelIDCanvasNameTests {
     @Test("names drawn from the alphabet are canvas panels",
