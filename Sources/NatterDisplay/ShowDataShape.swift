@@ -23,6 +23,7 @@ enum ShowDataShape {
         // refuses these names (`isAgentSelectable`) before it asks for a shape.
         case .diff, .code: return nil
         case .graph: return graph(fields)
+        case .chart: return chart(fields)
         }
     }
 
@@ -54,6 +55,100 @@ enum ShowDataShape {
             if let problem = optionalText(fields["label"], "edges[\(at)].label") { return problem }
         }
         return nil
+    }
+
+    // MARK: - chart
+
+    private static func chart(_ data: [String: JSONValue]) -> String? {
+        var kind = "line"
+        if let rawKind = data["kind"], !isAbsent(rawKind) {
+            guard case .string(let named) = rawKind, named == "line" || named == "bar" else {
+                return #"data.kind must be "line" or "bar""#
+            }
+            kind = named
+        }
+        for axis in ["x", "y"] {
+            if let problem = axisProblem(data[axis], axis) { return problem }
+        }
+        guard case .array(let series)? = data["series"] else { return "data.series must be an array" }
+        if series.isEmpty { return "data.series is empty" }
+        if let problem = tooMany(series.count, of: "series", limit: CanvasDataLimits.chartSeries) { return problem }
+        var names = Set<[UInt8]>()
+        var xKind: String?
+        for (at, entry) in series.enumerated() {
+            guard case .object(let fields) = entry else { return "series[\(at)] must be an object" }
+            guard case .string(let name)? = fields["name"], !name.isEmpty else {
+                return "series[\(at)].name must be a non-empty string"
+            }
+            if !names.insert(exact(name)).inserted { return "series[\(at)].name repeats \(quote(name))" }
+            guard case .array(let points)? = fields["points"] else { return "series[\(at)].points must be an array" }
+            if points.isEmpty { return "series[\(at)].points is empty" }
+            if points.count > CanvasDataLimits.chartPointsPerSeries {
+                return "series[\(at)].points has \(points.count) entries; the limit is \(CanvasDataLimits.chartPointsPerSeries)"
+            }
+            var seen = Set<XValue>()
+            for (index, point) in points.enumerated() {
+                let place = "series[\(at)].points[\(index)]"
+                guard case .array(let pair) = point, pair.count == 2 else { return "\(place) must be [x, y]" }
+                let x: XValue
+                switch pair[0] {
+                case .number(let value): x = .number(value)
+                case .string(let value): x = .text(exact(value), shown: value)
+                default: return "\(place)[0] must be a number or a string"
+                }
+                if let xKind, xKind != x.kind { return "\(place)[0] must be a \(xKind), like the first x" }
+                guard case .number = pair[1] else { return "\(place)[1] must be a number" }
+                xKind = xKind ?? x.kind
+                if (kind == "bar" || xKind == "string"), !seen.insert(x).inserted {
+                    return "series[\(at)] repeats the x value \(quote(x.shown))"
+                }
+            }
+        }
+        return nil
+    }
+
+    /// A chart x value: a number or a string, compared as the page compares
+    /// them (strings by their exact bytes), and shown as the page shows them.
+    private enum XValue: Hashable {
+        case number(Double)
+        case text([UInt8], shown: String)
+
+        var kind: String {
+            if case .number = self { return "number" }
+            return "string"
+        }
+
+        /// As JavaScript's `String(x)` writes it for the numbers an agent sends:
+        /// 5, not 5.0. (Exotic magnitudes may differ in the message, never in the verdict.)
+        var shown: String {
+            switch self {
+            case .number(let value):
+                return value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
+            case .text(_, let shown): return shown
+            }
+        }
+
+        func hash(into hasher: inout Hasher) {
+            switch self {
+            case .number(let value): hasher.combine(value)
+            case .text(let bytes, _): hasher.combine(bytes)
+            }
+        }
+
+        static func == (left: XValue, right: XValue) -> Bool {
+            switch (left, right) {
+            case (.number(let a), .number(let b)): return a == b
+            case (.text(let a, _), .text(let b, _)): return a == b
+            default: return false
+            }
+        }
+    }
+
+    /// `x` or `y`: absent, null, or an object whose label is absent, null or a string.
+    private static func axisProblem(_ axis: JSONValue?, _ name: String) -> String? {
+        guard let axis, !isAbsent(axis) else { return nil }
+        guard case .object(let fields) = axis else { return "data.\(name) must be an object" }
+        return optionalText(fields["label"], "data.\(name).label")
     }
 
     // MARK: - what the templates share

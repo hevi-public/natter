@@ -1,0 +1,88 @@
+/* The chart template's layout. Colour comes only from theme.css's variables,
+   so natter's injected tokens restyle it; a series' colour is --s, set by the
+   .s1 to .s8 classes there. */
+#stage {
+  box-sizing: border-box;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 16px 20px 28px;
+}
+
+[hidden] { display: none !important; }
+
+.toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 10px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--natter-secondary-text);
+}
+.legend li { display: flex; align-items: center; gap: 6px; }
+.key { display: inline-block; background: var(--s); }
+.key.line-key { width: 16px; height: 2px; border-radius: 1px; }
+.key.bar-key { width: 10px; height: 10px; border-radius: 3px; }
+
+.toggle {
+  flex: none;
+  font: 12px var(--natter-font);
+  color: var(--natter-secondary-text);
+  background: none;
+  border: 1px solid var(--natter-separator);
+  border-radius: 6px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.toggle:hover { color: var(--natter-text); }
+
+svg { display: block; width: 100%; height: auto; }
+
+/* Hairline, solid, recessive: the grid and the axes are one step off the surface. */
+.axis text, .axis-title { fill: var(--natter-secondary-text); font: 11px var(--natter-font); }
+.axis-title { font-size: 12px; }
+.axis .domain { stroke: var(--natter-separator); }
+.axis .tick line { stroke: var(--natter-separator); stroke-width: 1; }
+.y-axis .domain { display: none; }
+
+.series .line {
+  fill: none;
+  stroke: var(--s);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.series .mark { fill: var(--s); stroke: var(--natter-background); stroke-width: 2; }
+.series .hit { fill: transparent; }
+.series .bar { fill: var(--s); }
+
+/* A step: the named series stands out, in the plot, the legend and the table. */
+.has-highlight .is-dimmed { opacity: 0.25; }
+.has-highlight .legend .is-dimmed, .has-highlight .table .is-dimmed { opacity: 0.55; }
+.series.is-highlighted .line { stroke-width: 3.5; }
+.legend li.is-highlighted { color: var(--natter-text); font-weight: 600; }
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 12px var(--natter-font);
+  color: var(--natter-text);
+}
+.table th, .table td {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--natter-separator);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.table th:first-child { text-align: left; }
+.table thead th { color: var(--natter-secondary-text); font-weight: 600; }
+.table th.is-highlighted, .table td.is-highlighted { font-weight: 600; }

@@ -25,6 +25,7 @@ struct CanvasShapeAgreementTests {
 
     static let pages: [CanvasTemplateName: PageSide] = [
         .graph: PageSide(files: ["canvas-logic.js", "templates/graph/graph-logic.js"], global: "natterGraphLogic"),
+        .chart: PageSide(files: ["canvas-logic.js", "templates/chart/chart-logic.js"], global: "natterChartLogic"),
     ]
 
     /// A bare JavaScriptCore context with a template's logic loaded: no DOM, no timers.
@@ -130,7 +131,65 @@ struct CanvasShapeAgreementTests {
             """),
     ]
 
-    @Test("for every case the tool and the page accept or refuse together, and say the same thing", arguments: table)
+    static func chartSeries(_ count: Int, points: Int = 1) -> String {
+        (0..<count).map { s in
+            #"{"name":"s\#(s)","points":[\#((0..<points).map { "[\($0),1]" }.joined(separator: ","))]}"#
+        }.joined(separator: ",")
+    }
+
+    static let chartTable: [Case] = [
+        // chart: accepted
+        Case(template: .chart, name: "one point", data: #"{"series":[{"name":"a","points":[[1,2]]}]}"#),
+        Case(template: .chart, name: "every optional given", data: #"{"kind":"line","x":{"label":"t"},"y":{"label":"ms"},"series":[{"name":"a","points":[[1,2],[3,4]]}]}"#),
+        Case(template: .chart, name: "null optionals", data: #"{"kind":null,"x":null,"y":{"label":null},"series":[{"name":"a","points":[[1,2]]}]}"#),
+        Case(template: .chart, name: "a bar chart over categories", data: #"{"kind":"bar","series":[{"name":"a","points":[["x",1],["y",2]]},{"name":"b","points":[["y",3]]}]}"#),
+        Case(template: .chart, name: "a line over categories", data: #"{"series":[{"name":"a","points":[["x",1],["y",2]]}]}"#),
+        Case(template: .chart, name: "a numeric x repeated on a line", data: #"{"series":[{"name":"a","points":[[1,2],[1,3]]}]}"#),
+        Case(template: .chart, name: "negative and fractional values", data: #"{"series":[{"name":"a","points":[[-1.5,-2.25],[0,0]]}]}"#),
+        Case(template: .chart, name: "a series named for Object.prototype", data: #"{"series":[{"name":"__proto__","points":[[1,1]]},{"name":"constructor","points":[[1,1]]}]}"#),
+        Case(template: .chart, name: "eight series", data: #"{"series":[\#(chartSeries(8))]}"#),
+        Case(template: .chart, name: "1000 points", data: #"{"series":[\#(chartSeries(1, points: 1000))]}"#),
+        Case(template: .chart, name: "canonically equivalent series names are two names", data: """
+            {"series":[{"name":"\u{E9}","points":[[1,1]]},{"name":"e\u{301}","points":[[1,1]]}]}
+            """),
+        Case(template: .chart, name: "canonically equivalent categories are two categories", data: """
+            {"kind":"bar","series":[{"name":"a","points":[["\u{E9}",1],["e\u{301}",2]]}]}
+            """),
+        // chart: refused
+        Case(template: .chart, name: "no series", data: "{}"),
+        Case(template: .chart, name: "series null", data: #"{"series":null}"#),
+        Case(template: .chart, name: "an empty series list", data: #"{"series":[]}"#),
+        Case(template: .chart, name: "an unknown kind", data: #"{"kind":"area","series":[{"name":"a","points":[[1,1]]}]}"#),
+        Case(template: .chart, name: "a kind that is a number", data: #"{"kind":1,"series":[{"name":"a","points":[[1,1]]}]}"#),
+        Case(template: .chart, name: "an x axis that is a list", data: #"{"x":[],"series":[{"name":"a","points":[[1,1]]}]}"#),
+        Case(template: .chart, name: "a y label that is a number", data: #"{"y":{"label":3},"series":[{"name":"a","points":[[1,1]]}]}"#),
+        Case(template: .chart, name: "a series that is null", data: #"{"series":[null]}"#),
+        Case(template: .chart, name: "a nameless series", data: #"{"series":[{"points":[[1,1]]}]}"#),
+        Case(template: .chart, name: "an empty series name", data: #"{"series":[{"name":"","points":[[1,1]]}]}"#),
+        Case(template: .chart, name: "a repeated series name", data: #"{"series":[{"name":"a","points":[[1,1]]},{"name":"a","points":[[2,2]]}]}"#),
+        Case(template: .chart, name: "points null", data: #"{"series":[{"name":"a","points":null}]}"#),
+        Case(template: .chart, name: "no points", data: #"{"series":[{"name":"a","points":[]}]}"#),
+        Case(template: .chart, name: "a point that is a number", data: #"{"series":[{"name":"a","points":[1]}]}"#),
+        Case(template: .chart, name: "a point of one", data: #"{"series":[{"name":"a","points":[[1]]}]}"#),
+        Case(template: .chart, name: "a point of three", data: #"{"series":[{"name":"a","points":[[1,2,3]]}]}"#),
+        Case(template: .chart, name: "an x that is null", data: #"{"series":[{"name":"a","points":[[null,1]]}]}"#),
+        Case(template: .chart, name: "an x that is a list", data: #"{"series":[{"name":"a","points":[[[1],1]]}]}"#),
+        Case(template: .chart, name: "a y that is a string", data: #"{"series":[{"name":"a","points":[[1,"1"]]}]}"#),
+        Case(template: .chart, name: "a y that is true", data: #"{"series":[{"name":"a","points":[[1,true]]}]}"#),
+        Case(template: .chart, name: "x kinds mixed in one series", data: #"{"series":[{"name":"a","points":[["a",1],[2,2]]}]}"#),
+        Case(template: .chart, name: "x kinds mixed across series", data: #"{"series":[{"name":"a","points":[[1,1]]},{"name":"b","points":[["x",1]]}]}"#),
+        Case(template: .chart, name: "the same category twice", data: #"{"series":[{"name":"a","points":[["x",1],["x",2]]}]}"#),
+        Case(template: .chart, name: "the same number twice on a bar", data: #"{"kind":"bar","series":[{"name":"a","points":[[2,1],[2,2]]}]}"#),
+        Case(template: .chart, name: "a long repeated category", data: """
+            {"kind":"bar","series":[{"name":"a","points":[["\(String(repeating: "word ", count: 20))",1],["\(String(repeating: "word ", count: 20))",2]]}]}
+            """),
+        Case(template: .chart, name: "nine series", data: #"{"series":[\#(chartSeries(9))]}"#),
+        Case(template: .chart, name: "1001 points", data: #"{"series":[\#(chartSeries(1, points: 1001))]}"#),
+    ]
+
+    static let cases = table + chartTable
+
+    @Test("for every case the tool and the page accept or refuse together, and say the same thing", arguments: cases)
     func verdictsAndWordsAgree(_ sample: Case) throws {
         let side = try #require(Self.pages[sample.template])
         let page = try Page(side)
@@ -143,7 +202,7 @@ struct CanvasShapeAgreementTests {
     func everyTemplateIsCovered() {
         for template in CanvasTemplateName.agentSelectable where template != .markdown {
             #expect(Self.pages[template] != nil, "pages: \(template)")
-            #expect(Self.table.contains { $0.template == template }, "table: \(template)")
+            #expect(Self.cases.contains { $0.template == template }, "table: \(template)")
         }
     }
 
@@ -154,6 +213,9 @@ struct CanvasShapeAgreementTests {
         let graph = try Page(try #require(Self.pages[.graph])).evaluate("natterGraphLogic.limits")
         #expect(graph["nodes"] == .number(Double(CanvasDataLimits.graphNodes)))
         #expect(graph["edges"] == .number(Double(CanvasDataLimits.graphEdges)))
+        let chart = try Page(try #require(Self.pages[.chart])).evaluate("natterChartLogic.limits")
+        #expect(chart["series"] == .number(Double(CanvasDataLimits.chartSeries)))
+        #expect(chart["points"] == .number(Double(CanvasDataLimits.chartPointsPerSeries)))
     }
 
     // MARK: - random mutations of valid data
@@ -162,6 +224,11 @@ struct CanvasShapeAgreementTests {
         .graph: """
             {"nodes":[{"id":"a","label":"A","group":"g"},{"id":"b"},{"id":"c","group":"h"}],
              "edges":[{"from":"a","to":"b","label":"x"},{"from":"b","to":"c"},{"from":"c","to":"a"}]}
+            """,
+        .chart: """
+            {"kind":"bar","x":{"label":"phase"},"y":{"label":"ms"},
+             "series":[{"name":"a","points":[["parse",1],["layout",2],["render",3]]},
+                       {"name":"b","points":[["parse",4],["layout",5]]}]}
             """,
     ]
 

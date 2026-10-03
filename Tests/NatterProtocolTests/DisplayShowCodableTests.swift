@@ -51,6 +51,11 @@ struct DisplayShowCodableTests {
             "edges": .array([.object(["from": .string("a"), "to": .string("b")])]),
         ]), title: "Modules"),
          ##"{"show":{"data":{"edges":[{"from":"a","to":"b"}],"nodes":[{"id":"a"},{"group":"g","id":"b"}]},"template":"graph","title":"Modules"}}"##),
+        (.show(template: .chart, data: .object([
+            "kind": .string("bar"),
+            "series": .array([.object(["name": .string("n"), "points": .array([.array([.string("a"), .number(1)])])])]),
+        ])),
+         ##"{"show":{"data":{"kind":"bar","series":[{"name":"n","points":[["a",1]]}]},"template":"chart"}}"##),
         (.showElided(template: .graph), #"{"showElided":{"template":"graph"}}"#),
         (.showElided(template: .markdown, title: "Notes"),
          #"{"showElided":{"template":"markdown","title":"Notes"}}"#),

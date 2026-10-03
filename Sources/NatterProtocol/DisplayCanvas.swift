@@ -26,13 +26,14 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
     /// A workspace file natter read itself (natter#205), opened by `show_file`.
     case code
     case graph
+    case chart
 
     /// Whether the agent may name this template in `show`. A template natter
     /// feeds itself is not: an agent drawing into it could pass its own
     /// data off as natter's reading of the workspace.
     public var isAgentSelectable: Bool {
         switch self {
-        case .markdown, .graph: return true
+        case .markdown, .graph, .chart: return true
         case .diff, .code: return false
         }
     }
@@ -47,6 +48,7 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
         case .diff: return "Diff"
         case .code: return "File"
         case .graph: return "Graph"
+        case .chart: return "Chart"
         }
     }
 
@@ -66,6 +68,12 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
                 + "drawn top to bottom: an edge points down from `from` to `to`, so the dependent or caller is "
                 + "`from`; nodes sharing a group share a colour; at most \(CanvasDataLimits.graphNodes) nodes and "
                 + "\(CanvasDataLimits.graphEdges) edges"
+        case .chart:
+            return #"{"kind"?: "line" | "bar", "x"?: {"label": string}, "y"?: {"label": string}, "#
+                + #""series": [{"name": string, "points": [[x, y], ...]}]} — timings, counts or any numbers by x; "#
+                + "x is a number or a string category (one kind throughout; bars treat every x as a category) "
+                + "and y a number; at most \(CanvasDataLimits.chartSeries) series of "
+                + "\(CanvasDataLimits.chartPointsPerSeries) points each"
         }
     }
 
@@ -77,7 +85,7 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
         case .markdown: return ["markdown"]
         case .diff: return ["json"]
         case .code: return ["path"]
-        case .graph: return []
+        case .graph, .chart: return []
         }
     }
 }

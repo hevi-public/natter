@@ -16,4 +16,7 @@ import Foundation
 public enum CanvasDataLimits {
     public static let graphNodes = 200
     public static let graphEdges = 800
+    /// The palette has eight categorical slots and never cycles a ninth.
+    public static let chartSeries = 8
+    public static let chartPointsPerSeries = 1_000
 }

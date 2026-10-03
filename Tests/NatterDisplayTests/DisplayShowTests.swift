@@ -103,13 +103,15 @@ struct DisplayShowToolTests {
             #expect(description.contains("\(template.rawValue): \(template.dataDescription)"), "\(template)")
         }
         for phrase in [#"graph: {"nodes": [{"id": string, "label"?: string, "group"?: string}]"#,
-                       "an edge points down from `from` to `to`", "at most 200 nodes and 800 edges"] {
+                       "an edge points down from `from` to `to`", "at most 200 nodes and 800 edges",
+                       #"chart: {"kind"?: "line" | "bar", "x"?: {"label": string}"#, #""series": [{"name": string, "points": [[x, y], ...]}]"#,
+                       "bars treat every x as a category", "at most 8 series of 1000 points each"] {
             #expect(description.contains(phrase), "description lacks \"\(phrase)\"")
         }
         let schema = try #require(show["inputSchema"] as? [String: Any])
         #expect(schema["required"] as? [String] == ["template", "data"])
         let properties = try #require(schema["properties"] as? [String: Any])
-        #expect((properties["template"] as? [String: Any])?["enum"] as? [String] == ["markdown", "graph"])
+        #expect((properties["template"] as? [String: Any])?["enum"] as? [String] == ["markdown", "graph", "chart"])
         #expect((properties["title"] as? [String: Any])?["maxLength"] as? Int == 80)
         #expect((properties["panel"] as? [String: Any])?["pattern"] as? String == "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$")
     }

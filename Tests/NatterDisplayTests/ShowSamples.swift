@@ -37,6 +37,14 @@ enum ShowSamples {
         ShowCase(name: "a lone node, null optionals", template: .graph, data: """
             {"nodes":[{"id":"a","label":null,"group":null}],"edges":null}
             """),
+        ShowCase(name: "two timings over iterations", template: .chart, data: """
+            {"kind":"line","x":{"label":"iteration"},"y":{"label":"ms"},
+             "series":[{"name":"parse","points":[[0,12],[1,15]]},{"name":"layout","points":[[0,40],[1,38]]}]}
+            """),
+        ShowCase(name: "bars over categories, null optionals", template: .chart, data: """
+            {"kind":"bar","x":null,"y":{"label":null},
+             "series":[{"name":"count","points":[["parse",12],["layout",40]]}]}
+            """),
     ]
 
     private static func graphNodes(_ count: Int) -> String {
@@ -67,13 +75,46 @@ enum ShowSamples {
         ShowCase(name: "801 edges", template: .graph, data: """
             {"nodes":[{"id":"a"}],"edges":[\(Array(repeating: #"{"from":"a","to":"a"}"#, count: 801).joined(separator: ","))]}
             """, message: "data.edges has 801 entries; the limit is 800"),
+        ShowCase(name: "no series key", template: .chart, data: "{}", message: "data.series must be an array"),
+        ShowCase(name: "an empty series list", template: .chart, data: #"{"series":[]}"#, message: "data.series is empty"),
+        ShowCase(name: "an unknown kind", template: .chart, data: #"{"kind":"pie","series":[{"name":"a","points":[[1,1]]}]}"#,
+                 message: #"data.kind must be "line" or "bar""#),
+        ShowCase(name: "an axis that is a string", template: .chart, data: #"{"x":"time","series":[{"name":"a","points":[[1,1]]}]}"#,
+                 message: "data.x must be an object"),
+        ShowCase(name: "a series without a name", template: .chart, data: #"{"series":[{"points":[[1,1]]}]}"#,
+                 message: "series[0].name must be a non-empty string"),
+        ShowCase(name: "a repeated series name", template: .chart,
+                 data: #"{"series":[{"name":"a","points":[[1,1]]},{"name":"a","points":[[1,1]]}]}"#, message: #"series[1].name repeats "a""#),
+        ShowCase(name: "points that are a string", template: .chart, data: #"{"series":[{"name":"a","points":"1,2"}]}"#,
+                 message: "series[0].points must be an array"),
+        ShowCase(name: "a point that is not a pair", template: .chart, data: #"{"series":[{"name":"a","points":[[1,2,3]]}]}"#,
+                 message: "series[0].points[0] must be [x, y]"),
+        ShowCase(name: "a y that is text", template: .chart, data: #"{"series":[{"name":"a","points":[[1,"2"]]}]}"#,
+                 message: "series[0].points[0][1] must be a number"),
+        ShowCase(name: "numbers and categories mixed on x", template: .chart,
+                 data: #"{"series":[{"name":"a","points":[[1,1],["b",2]]}]}"#,
+                 message: "series[0].points[1][0] must be a number, like the first x"),
+        ShowCase(name: "a category repeated in a series", template: .chart,
+                 data: #"{"series":[{"name":"a","points":[["x",1],["x",2]]}]}"#, message: #"series[0] repeats the x value "x""#),
+        ShowCase(name: "nine series", template: .chart, data: #"{"series":[\#(chartSeries(9))]}"#,
+                 message: "data.series has 9 entries; the limit is 8"),
+        ShowCase(name: "1001 points in one series", template: .chart, data: """
+            {"series":[{"name":"a","points":[\((0..<1001).map { "[\($0),1]" }.joined(separator: ","))]}]}
+            """, message: "series[0].points has 1001 entries; the limit is 1000"),
     ]
+
+    private static func chartSeries(_ count: Int) -> String {
+        (0..<count).map { #"{"name":"s\#($0)","points":[[1,1]]}"# }.joined(separator: ",")
+    }
 
     /// Calls of the right shape and too many bytes: one long text, so no count
     /// limit is what refuses them.
     static let oversized: [ShowCase] = [
         ShowCase(name: "one node with a 240 KiB label", template: .graph, data: """
             {"nodes":[{"id":"a","label":"\(String(repeating: "x", count: DisplayLimits.maxShowDataBytes))"}]}
+            """, message: "the limit is 245760 bytes"),
+        ShowCase(name: "one point with a 240 KiB category", template: .chart, data: """
+            {"series":[{"name":"a","points":[["\(String(repeating: "x", count: DisplayLimits.maxShowDataBytes))",1]]}]}
             """, message: "the limit is 245760 bytes"),
     ]
 }
