@@ -32,8 +32,10 @@ struct TempAppSupport {
     /// permission store it holds so a test can read what was recorded. Its
     /// canvas panels are `StubCanvasHost`s unless a test passes a store
     /// (natter#206 phase B): no `AppModel` test starts a WebContent process.
+    /// The two diff panels likewise (natter#214).
     func makeModel(
-        config: ChatConfig = ChatConfig(), canvasPanels: CanvasPanels? = nil
+        config: ChatConfig = ChatConfig(), canvasPanels: CanvasPanels? = nil,
+        workspaceDiffPanel: DiffCanvasPanel? = nil, agentEditsPanel: DiffCanvasPanel? = nil
     ) -> (AppModel, PermissionRuleStore) {
         let permissions = PermissionRuleStore(fileURL: locator.permissionRulesFile)
         let model = AppModel(
@@ -41,7 +43,9 @@ struct TempAppSupport {
             permissions: permissions,
             store: ChatStore(fileURL: locator.conversationsFile),
             preferencesStore: PreferencesStore(fileURL: locator.preferencesFile),
-            canvasPanels: canvasPanels ?? StubCanvasHost.store())
+            canvasPanels: canvasPanels ?? StubCanvasHost.store(),
+            workspaceDiffPanel: workspaceDiffPanel ?? StubCanvasHost.diffPanel("workspace"),
+            agentEditsPanel: agentEditsPanel ?? StubCanvasHost.diffPanel("agent-edits"))
         return (model, permissions)
     }
 
@@ -51,9 +55,13 @@ struct TempAppSupport {
     func withModel(
         config: ChatConfig = ChatConfig(),
         canvasPanels: CanvasPanels? = nil,
+        workspaceDiffPanel: DiffCanvasPanel? = nil,
+        agentEditsPanel: DiffCanvasPanel? = nil,
         _ body: @MainActor (AppModel, PermissionRuleStore) async throws -> Void
     ) async rethrows {
-        let (model, permissions) = makeModel(config: config, canvasPanels: canvasPanels)
+        let (model, permissions) = makeModel(
+            config: config, canvasPanels: canvasPanels,
+            workspaceDiffPanel: workspaceDiffPanel, agentEditsPanel: agentEditsPanel)
         defer {
             model.flushStoreNow()
             try? FileManager.default.removeItem(at: base)

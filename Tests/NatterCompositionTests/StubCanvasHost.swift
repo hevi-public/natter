@@ -12,6 +12,7 @@ final class StubCanvasHost: CanvasPanelHosting {
     var onEvent: (CanvasPanelEvent) -> Void = { _ in }
     private(set) var loaded: [String] = []
     private(set) var rendered: [JSONValue] = []
+    private(set) var steps: [JSONValue] = []
     private(set) var themesApplied = 0
     private(set) var isMonitoring = false
     private(set) var isClosed = false
@@ -27,6 +28,11 @@ final class StubCanvasHost: CanvasPanelHosting {
         return .null
     }
 
+    func step(_ payload: JSONValue, timeout: Duration) async throws -> JSONValue {
+        steps.append(payload)
+        return .null
+    }
+
     func applyTheme(_ tokens: [String: String], timeout: Duration) async throws -> Bool {
         themesApplied += 1
         return true
@@ -39,6 +45,15 @@ final class StubCanvasHost: CanvasPanelHosting {
     /// A store whose every panel is a stub, each kept in `made` in order.
     static func store(recording made: StubCanvasHosts = StubCanvasHosts()) -> CanvasPanels {
         CanvasPanels(factory: {
+            let host = StubCanvasHost()
+            made.hosts.append(host)
+            return host
+        }, theme: { ["appearance": "light"] })
+    }
+
+    /// A diff panel over stubs (natter#214), each kept in `made` in order.
+    static func diffPanel(_ name: String, recording made: StubCanvasHosts = StubCanvasHosts()) -> DiffCanvasPanel {
+        DiffCanvasPanel(name: name, factory: {
             let host = StubCanvasHost()
             made.hosts.append(host)
             return host

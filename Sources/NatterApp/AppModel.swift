@@ -67,6 +67,9 @@ final class AppModel: ObservableObject {
     /// The agent's own display requests, forwarded into
     /// `workspaceDiffSelectionRequest` (ADR 0018, natter#202 phase B).
     private var displayRequestSink: AnyCancellable?
+    /// The workspace diff and the edit calls, into their diff panels (natter#214).
+    private var workspaceDiffSink: AnyCancellable?
+    private var fileEditsSink: AnyCancellable?
     private var displayRequestToken = 0
     /// The previous display request this engine binding handled, for
     /// `displayRequestEffects`; reset by `bindEngine`.
@@ -81,9 +84,10 @@ final class AppModel: ObservableObject {
     /// `ChatView` watches it, because only a view can call `openWindow`.
     @Published private(set) var changesOpenRequest = 0
     /// The agent's latest "show this" request, or nil (ADR 0018,
-    /// natter#202 phase B): `ChangesWindowRoot`/`WorkspaceDiffView` switch
-    /// to the Workspace tab and select/scroll to `path` (nil = the whole
-    /// diff) when this changes. `token` makes two requests for the SAME
+    /// natter#202 phase B): `ChangesWindowRoot` switches
+    /// to the Workspace tab when this changes; since natter#214 the diff
+    /// template selects and scrolls to `path` (nil = the whole diff),
+    /// through `workspaceDiffPanel.step`. `token` makes two requests for the SAME
     /// path distinct, since an equal `Equatable` value does not by itself
     /// re-fire a SwiftUI `onChange`.
     @Published private(set) var workspaceDiffSelectionRequest: WorkspaceDiffSelectionRequest?
@@ -96,6 +100,13 @@ final class AppModel: ObservableObject {
     /// The canvas tab the agent's latest `show` should select, or nil.
     /// `token` makes a repeat `show` of the same panel a new event.
     @Published private(set) var canvasSelectionRequest: CanvasSelectionRequest?
+    /// The Display window's Workspace tab, rendered by the `diff` template
+    /// (natter#214): fed `workspaceChanges`' parsed diff, and driven by
+    /// `show_diff` and each `present` step through the template's `step`.
+    let workspaceDiffPanel: DiffCanvasPanel
+    /// The Agent edits tab (ADR 0017's per-call diffs), through the same
+    /// template since natter#214, so both diff tabs look and behave alike.
+    let agentEditsPanel: DiffCanvasPanel
     /// AirPods stem / media-key routing for gated mic modes. Activated while
     /// the engine runs with a non-open mic mode, released otherwise.
     private let stemControl = StemControl()
@@ -207,12 +218,17 @@ final class AppModel: ObservableObject {
         permissions: PermissionRuleStore? = nil,
         store: ChatStore? = nil,
         preferencesStore: PreferencesStore? = nil,
-        canvasPanels: CanvasPanels? = nil
+        canvasPanels: CanvasPanels? = nil,
+        workspaceDiffPanel: DiffCanvasPanel? = nil,
+        agentEditsPanel: DiffCanvasPanel? = nil
     ) {
         self.config = config
         // natter#206 phase B: a test passes a store over stand-in panels, so
-        // no WebContent process starts; nil is the real one.
+        // no WebContent process starts; nil is the real one. The same for
+        // the two diff panels (natter#214).
         self.canvasPanels = canvasPanels ?? CanvasPanels()
+        self.workspaceDiffPanel = workspaceDiffPanel ?? DiffCanvasPanel(name: "workspace")
+        self.agentEditsPanel = agentEditsPanel ?? DiffCanvasPanel(name: "agent-edits")
         // `permissions: PermissionRuleStore = PermissionRuleStore()` as the
         // parameter's own default cannot be written here: default-argument
         // expressions are evaluated outside this init's @MainActor isolation,
@@ -263,6 +279,14 @@ final class AppModel: ObservableObject {
         isRestoring = false
 
         store.scheduleSave(conversations)
+
+        // natter#214: every diff read reaches the Workspace tab's template.
+        // Only a loaded diff: the other states are native messages.
+        workspaceDiffSink = workspaceChanges.$state
+            .sink { [weak self] state in
+                guard case .loaded(let files) = state else { return }
+                self?.workspaceDiffPanel.setDocument(DiffTemplateData.workspace(files))
+            }
 
         changesAutoOpenSink = workspaceChanges.$changeCount
             .dropFirst()
@@ -334,6 +358,8 @@ final class AppModel: ObservableObject {
         waker.stop()
         stemControl.deactivate()
         canvasPanels.closeAll()
+        workspaceDiffPanel.close()
+        agentEditsPanel.close()
     }
 
     /// Terminal engine shutdown: joins the FIFO chain (so an in-flight swap
@@ -795,6 +821,9 @@ final class AppModel: ObservableObject {
         workspaceRefreshSink = viewModel.$transcript
             .dropFirst()
             .sink { [weak self] _ in self?.workspaceChanges.refreshSoon() }
+        // The Agent edits tab follows this engine's edit calls (natter#214).
+        fileEditsSink = viewModel.$fileEdits
+            .sink { [weak self] edits in self?.agentEditsPanel.setDocument(DiffTemplateData.edits(edits)) }
 
         // The agent's own display requests (ADR 0018, natter#202 phase B).
         // Every one selects, REGARDLESS of "Open automatically": that
@@ -823,6 +852,9 @@ final class AppModel: ObservableObject {
             // as one request, to the diff that highlights it.
             workspaceDiffSelectionRequest = WorkspaceDiffSelectionRequest(
                 path: path, lines: lines.map { $0.start...$0.end }, token: displayRequestToken)
+            // natter#214: the template selects, highlights and scrolls. A
+            // `present` step lands here at its playback start, as before.
+            workspaceDiffPanel.step(DiffStep.payload(path: path, lines: lines))
         case .show, .showElided:
             showOnCanvas(request)
         }
@@ -832,6 +864,15 @@ final class AppModel: ObservableObject {
         if case .showDiff = request.command { lastDisplayCommand = request.command }
         if effects.refresh { workspaceChanges.refreshNow() }
         if effects.open { changesOpenRequest += 1 }
+    }
+
+    /// natter's theme tokens to every canvas page: the agent's panels and
+    /// the two diff tabs (natter#214). The Display window calls it when it
+    /// appears and when the appearance changes.
+    func applyCanvasTheme() {
+        canvasPanels.applyTheme()
+        workspaceDiffPanel.applyTheme()
+        agentEditsPanel.applyTheme()
     }
 
     /// A canvas `show` (natter#206 phase B): render it in its panel and
