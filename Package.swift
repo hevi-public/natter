@@ -392,7 +392,10 @@ let package = Package(
         // NatterSpeech: NullSynthesizer writes a decodable silent WAV (PR 0.6).
         .testTarget(
             name: "NatterSpeechTests",
-            dependencies: ["NatterSpeech", "NatterTestSupport"],
+            // NatterSupport for ManualClock/Epoch and NatterProtocol for
+            // SpeechType (SpeechPipelineTimingTests, natter#191); listed in
+            // modules.json testExtra.
+            dependencies: ["NatterSpeech", "NatterSupport", "NatterProtocol", "NatterTestSupport"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

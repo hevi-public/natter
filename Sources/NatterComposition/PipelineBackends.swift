@@ -79,6 +79,7 @@ public struct PipelineBackends: Sendable {
     // the split and the per-device half is selected in one place.
     var microphoneAuthorization: @Sendable () async throws -> Void { client.microphoneAuthorization }
     var provisionsLocalVoices: Bool { client.provisionsLocalVoices }
+    var recordsSpeechTiming: Bool { client.recordsSpeechTiming }
     func speechSource(_ config: ChatConfig) async throws -> any SpeechSource {
         try await client.speechSource(config.audio)
     }

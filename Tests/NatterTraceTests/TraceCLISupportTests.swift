@@ -98,6 +98,9 @@ struct EventKindNamesTests {
             .raw("x"),
             .engineStart(capability: "full", tts: "kokoro", aecRequested: true, thinkCueScale: 1),
             .engineStop,
+            .ttsSynth(sentence: 1, type: "reply", voice: nil, characters: 1, words: 1,
+                      seconds: 0, outcome: "rendered"),
+            .ttsPlay(sentence: 1, type: "reply", audioSeconds: 0, playedSeconds: 0, cancelled: false),
         ]
         #expect(Set(samples.map(\.name)) == Set(EventKind.allKindNames))
     }

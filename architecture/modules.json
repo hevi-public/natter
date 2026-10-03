@@ -73,6 +73,8 @@
     "_comment_NatterPersistenceTests": "PR 7.4: NatterProtocol for ChatTurn and ConversationConfig \u2014 the persisted conversation record is built from them, and NatterPersistence imports NatterProtocol itself.",
     "NatterPersistenceTests": ["NatterProtocol"],
     "NatterTraceTests": ["NatterSupport"],
+    "_comment_NatterSpeechTests": "2026-09-26 (natter#191): NatterSupport for ManualClock and Epoch, NatterProtocol for SpeechType \u2014 SpeechPipelineTimingTests drives the pipeline on a hand-turned clock so every measured duration is exact. NatterSpeech imports both itself, so nothing reaches anywhere new.",
+    "NatterSpeechTests": ["NatterSupport", "NatterProtocol"],
     "NatterCuesTests": ["NatterSupport"],
     "NatterReplayTests": ["NatterComposition", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterApprovals", "NatterCues", "NatterAudio", "NatterSpeech"]
   }
