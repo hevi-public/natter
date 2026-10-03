@@ -74,6 +74,11 @@ final class AppModel: ObservableObject {
     /// The previous display request this engine binding handled, for
     /// `displayRequestEffects`; reset by `bindEngine`.
     private var lastDisplayCommand: DisplayCommand?
+    /// The bound engine's workspace and private folders, for natter's own
+    /// reads for the display (`show_file`, natter#205); set by `bindEngine`
+    /// from the config the engine runs with.
+    private var displayReadWorkspace: String?
+    private var displayReadPrivateFolders: [String] = []
 
     /// The selected conversation's working tree as `git diff` sees it — the
     /// Changes window's Workspace tab (ADR 0017, amended 2026-09-28). Follows
@@ -818,6 +823,8 @@ final class AppModel: ObservableObject {
         // transcript, so its updates are the refresh signal; `refreshSoon`
         // coalesces a streaming reply's burst into one git run.
         workspaceChanges.setDirectory(Self.withDefaultWorkspace(effectiveConfig).workspaceDirectory)
+        displayReadWorkspace = Self.withDefaultWorkspace(effectiveConfig).workspaceDirectory
+        displayReadPrivateFolders = effectiveConfig.privateFolders
         workspaceRefreshSink = viewModel.$transcript
             .dropFirst()
             .sink { [weak self] _ in self?.workspaceChanges.refreshSoon() }
@@ -845,6 +852,9 @@ final class AppModel: ObservableObject {
     /// One agent display request: select (and highlight) always; refresh and
     /// open as `displayRequestEffects` decides.
     private func show(_ request: DisplayRequest) {
+        // natter#205: a step for a panel the app does not have is ignored —
+        // no selection, no window. The server cannot know which panels exist.
+        if case .step(let panel, _) = request.command, !canvasPanels.contains(panel) { return }
         displayRequestToken += 1
         switch request.command {
         case .showDiff(let path, let lines):
@@ -855,7 +865,7 @@ final class AppModel: ObservableObject {
             // natter#214: the template selects, highlights and scrolls. A
             // `present` step lands here at its playback start, as before.
             workspaceDiffPanel.step(DiffStep.payload(path: path, lines: lines))
-        case .show, .showElided:
+        case .show, .showElided, .showFile, .step:
             showOnCanvas(request)
         }
         let effects = Self.displayRequestEffects(
@@ -883,10 +893,28 @@ final class AppModel: ObservableObject {
             canvasPanels.show(request.panel, template: template, data: data, title: title)
         case .showElided(let template, let title):
             canvasPanels.showElided(request.panel, template: template, title: title)
+        case .showFile(let path, let lines):
+            showFile(path, lines: lines, in: request.panel)
+        case .step(let panel, let focus):
+            canvasPanels.step(panel, focus: focus)
         case .showDiff:
             return
         }
         canvasSelectionRequest = CanvasSelectionRequest(panel: request.panel, token: displayRequestToken)
+    }
+
+    /// `show_file` (natter#205): a code panel titled by the file's name, its
+    /// data natter's own read of the file, through the conversation's read
+    /// rules again (`WorkspaceFile.read`, off the main actor).
+    private func showFile(_ path: String, lines: LineRange?, in panel: PanelID) {
+        let workspace = displayReadWorkspace
+        let privateFolders = displayReadPrivateFolders
+        canvasPanels.show(panel, template: .code, title: (path as NSString).lastPathComponent) {
+            await Task.detached {
+                WorkspaceFile.templateData(path: path, lines: lines, contents: WorkspaceFile.read(
+                    path, workspaceDirectory: workspace, privateFolders: privateFolders))
+            }.value
+        }
     }
 
     /// What an agent display request does besides selecting (natter#204 QA,
@@ -919,7 +947,7 @@ final class AppModel: ObservableObject {
     ) -> DisplayRequestEffects {
         let pathChanged: Bool
         switch (command, previous) {
-        case (.show, _), (.showElided, _):
+        case (.show, _), (.showElided, _), (.showFile, _), (.step, _):
             return DisplayRequestEffects(refresh: false, open: !windowVisible)
         case (_, nil):
             pathChanged = true

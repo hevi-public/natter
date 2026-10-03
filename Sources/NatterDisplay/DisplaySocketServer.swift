@@ -241,7 +241,8 @@ public final class DisplaySocketServer: @unchecked Sendable {
     }
 
     /// The panel a command draws into, or why it is refused before the
-    /// handler runs (natter#206 phase B, 2026-10-03). `showDiff` names none
+    /// handler runs (natter#206 phase B, 2026-10-03; `showFile` and `step`
+    /// added by natter#205). `showDiff` names none
     /// (the server's Workspace tab). A `show` is held to `ShowCall`'s rules,
     /// the same the MCP helper applies, and gets a fresh panel when it names
     /// none. `showElided` is the replay ring's own marker and is never
@@ -255,6 +256,17 @@ public final class DisplaySocketServer: @unchecked Sendable {
         case .show:
             if let problem = ShowCall.validate(command, panel: requested) { return .failure(.failed(problem.message)) }
             return .success(requested ?? .mintCanvas())
+        case .showFile:
+            // natter#205: the call's shape here; whether the path may be read
+            // is the handler's (`ReadScope.resolve`, in VoiceSession).
+            if let problem = ShowFileCall.validate(command, panel: requested) {
+                return .failure(.failed(problem.message))
+            }
+            return .success(requested ?? .mintCanvas())
+        case .step:
+            // natter#205: a panel step comes only from a presentation's
+            // scheduler, after `present`'s own validation; never from outside.
+            return .failure(.failed("display unavailable: a step is not accepted"))
         }
     }
 

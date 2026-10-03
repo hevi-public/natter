@@ -58,7 +58,7 @@ struct DisplayMCPServerTests {
         #expect(response["id"] as? Int == 1)
         let result = try #require(response["result"] as? [String: Any])
         let tools = try #require(result["tools"] as? [[String: Any]])
-        #expect(tools.map { $0["name"] as? String } == ["show_diff", "present", "show"])
+        #expect(tools.map { $0["name"] as? String } == ["show_diff", "present", "show", "show_file"])
         let showDiff = tools[0]
         let description = try #require(showDiff["description"] as? String)
         #expect(description.contains("diff"))
@@ -125,7 +125,7 @@ struct DisplayMCPServerTests {
         let server = DisplayMCPServer { _ in .error("unused") }
         let result = try #require(try await object(server.handle(line: lines[2]))["result"] as? [String: Any])
         let tools = try #require(result["tools"] as? [[String: Any]])
-        #expect(tools.count == 3)
+        #expect(tools.count == 4)
         for tool in tools {
             let annotations = tool["annotations"] as? [String: Any]
             #expect(annotations?["readOnlyHint"] == nil, "\(tool["name"] ?? "?") must not be read-only")
