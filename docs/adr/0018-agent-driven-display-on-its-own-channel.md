@@ -105,6 +105,13 @@ The first proposal, in conversation on 2026-09-28, put the display tools on that
      `--input-format stream-json`. The CLI accepted the message, its session
      jsonl stored the two blocks unmerged, and the model quoted the note and
      the user's words back separately. No single-block fallback was needed.
+     A second probe resumed that session (`--resume`, same day) and asked
+     whether the note had been in the same block as the user's words. The
+     model answered that they were "all together, no line break between
+     them". Whether the model sees two blocks joined with no separator was
+     not established, and a model's account of its own input is weak
+     evidence. So the note does not rely on the block boundary to be told
+     apart: it is bracketed and starts with `natter:`.
      The note reads, for example, `[natter: the user interrupted your
      presentation during step 2 of 4, while the user was hearing: "…". Steps
      3–4 were not spoken.]`. It is bracketed and signed so it never reads as
