@@ -11,15 +11,23 @@ import NatterSupport
 /// Renders text to a temp audio file with AVSpeechSynthesizer; caller deletes it.
 func appleGenerateWav(text: String, voiceID: String?) async throws -> URL {
     let utterance = AVSpeechUtterance(string: text)
-    if let voiceID, let voice = AVSpeechSynthesisVoice(identifier: voiceID) {
-        utterance.voice = voice
-    } else if let voice = bestFemaleVoice() {
+    if let voice = appleVoice(for: voiceID) {
         utterance.voice = voice
     }
     let url = FileManager.default.temporaryDirectory
         .appendingPathComponent("natter-reply-\(UUID().uuidString).caf")
     try await renderToFile(utterance, url: url)
     return url
+}
+
+/// The voice `appleGenerateWav` speaks `voiceID` in: that voice when it is
+/// installed, else the best female one. One function so the voice a timing
+/// record names (`AppleSynthesizer.resolvedVoice`) is the one that was heard.
+func appleVoice(for voiceID: String?) -> AVSpeechSynthesisVoice? {
+    if let voiceID, let voice = AVSpeechSynthesisVoice(identifier: voiceID) {
+        return voice
+    }
+    return bestFemaleVoice()
 }
 
 /// Best installed female voice: premium > enhanced > compact, preferring en-US.
@@ -133,6 +141,10 @@ public final class AppleSynthesizer: Synthesizer {
 
     public func generate(text: String, voice: String?) async throws -> URL {
         try await appleGenerateWav(text: text, voiceID: voice)
+    }
+
+    public func resolvedVoice(_ voice: String?) -> String? {
+        appleVoice(for: voice)?.identifier
     }
 
     public func shutdown() {}
