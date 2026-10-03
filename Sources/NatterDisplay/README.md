@@ -1,6 +1,6 @@
 # NatterDisplay
 
-> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
+> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8)
 
 ## Purpose
 
@@ -70,6 +70,26 @@ fires it only when it differs from the last command the presentation fired
 (`PresentationScheduler.newDisplay`), so a run of steps about the same
 lines fires once.
 
+*As implemented 2026-10-03 (natter#206 phase B, ADR 0019 items 6 and 8):*
+the third tool, `show(template, data, panel?, title?)`, one generic tool for
+the canvas (the orchestrator's decision, 2026-10-03, rather than a
+`show_markdown`). `ShowCall` holds a call to every rule — a known
+`CanvasTemplateName`, a panel from the canvas alphabet and not `changes`, a
+title of at most 80 characters, data that is an object with the template's
+string keys, and encoded data of at most 240 KiB — and is applied twice: by
+`DisplayMCPServer` before the socket (a broken call is an `isError` naming
+the rule) and by `DisplaySocketServer` before the handler, so a token holder
+that skips the helper is held to the same limits. The socket request carries
+the agent's panel beside the command (`DisplaySocketCall.show(_:panel:)`,
+key `panel`); the server mints one (`PanelID.mintCanvas()`) when the call
+names none, refuses `showElided` (the replay ring's own marker), and hands
+the handler `(command, panel?)`. `DisplayLineCodec.maxLineBytes` rose from
+64 KiB to 256 KiB so the largest legal show fits with its token, template,
+panel and title (`DisplaySocketShowTests.largestShowFits`). The tool's
+description is built from `CanvasTemplateName`, so a new template describes
+itself without editing `DisplayMCPServer`. Like the other two tools it has
+no `readOnlyHint`.
+
 ## Public surface
 
 `DisplayToken`, `DisplaySocketRequest`, `DisplayResponse`, `DisplayLineCodec`,
@@ -91,6 +111,11 @@ resolution keeps them apart.
 `PresentationEffect`, `PresentationResult`, `PresentationStopReason`;
 `DisplaySocketServer.Handler`/`.Presenter`/`.noPresenter`. `LineRange` and
 `SpeechID`, which the scheduler uses, are NatterProtocol's.
+
+*Added 2026-10-03 (natter#206 phase B):* `ShowCall` (`parse(arguments:)`,
+`validate(_:panel:)`, `Problem`), `DisplayMCPServer.Shower`; the socket
+server's `Handler` now takes `(DisplayCommand, PanelID?)` and
+`DisplaySocketClient.send` takes an optional panel.
 
 ## What it must never depend on
 
@@ -147,6 +172,14 @@ presenter), `DisplayLineCodecTests` (the show form unchanged, the present
 form). The same flow through a real `VoiceSession` is
 `NatterCompositionTests/VoiceSessionPresentationTests`.
 
+*Added 2026-10-03 (natter#206 phase B):* `DisplayShowTests.swift` —
+`DisplayShowToolTests` (the `.security` `refusedBeforeTheSocket`, one case
+per rule, asserting nothing reaches the socket; a valid call reaches it with
+its panel; the tool listing), `DisplaySocketShowTests` (the `.security`
+`refusedBeforeTheHandler` for the same rules and an elided show; panel
+minting; the largest legal show crossing the socket) and
+`DisplayLineCapTests` (a 200 KiB line passes, one over 256 KiB is refused).
+
 ## Open hazards
 
 None carded yet. The stale-socket removal (`removeStaleSocketIfAny`) is the
@@ -163,3 +196,12 @@ waits nothing else is read. That matched CLI 2.1.274 as probed on
 `tools/call` waits only until natter answers the cancelled one, which it
 does at the barge-in itself. A CLI that starts pinging mid-call would need a
 concurrent loop.
+
+*Added 2026-10-03 (natter#206 phase B):* the socket tests call the blocking
+`DisplaySocketClient` from swift-testing tasks. Run on the test's own task,
+enough of them in parallel held every cooperative thread while the server's
+handler `Task` waited for one, and the client timed out after 5 s (seen once
+while writing `DisplaySocketShowTests`; the older `presentUsesItsOwnTimeout`
+failed in the same run). The new tests make their calls on GCD; the older
+ones still block their task, and are a candidate to move the same way if the
+suite grows.

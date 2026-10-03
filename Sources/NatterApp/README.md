@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (the Display window and its canvas tabs)
 
 ## Purpose
 
@@ -109,6 +109,38 @@ executable's own binary (`Bundle.main.executableURL`'s sibling) for the
 helper — nil (no display channel) when that binary is missing or not
 executable, the normal case for a `swift test`/`swift run` dev build.
 
+*As implemented 2026-10-03 (natter#206 phase B, ADR 0019 item 5):* the
+Changes window is the **Display** window (`ChangesWindow.title`; menu View ▸
+Show Display, toolbar "Display"). The scene id stays `changes`, so every
+`openWindow` call site is unchanged. Its tabs are Workspace and Agent edits,
+as before (Agent edits is ADR 0017's and was kept), then one tab per canvas
+panel the agent showed, titled with the agent's `title` as verbatim plain
+`Text`, never markdown. `CanvasPanels.swift` holds the store, owned by
+`AppModel` as `canvasPanels`:
+- one `NatterCanvas.CanvasPanel` per `PanelID`, made through an injectable
+  factory (`CanvasPanelHosting`), at most `DisplayLimits.maxCanvasPanels`
+  (8), the least recently shown closed first;
+- closing kills the panel's WebContent process (`CanvasPanel.close`); every
+  panel is closed when `bindEngine` binds a new engine and at quit
+  (`stopAncillary`); panels are not persisted, as ADR 0017 decided for edits;
+- each panel loads its template once, is themed with natter's colour tokens
+  (`CanvasTheme`, from `NSColor` under the app's appearance) on load and on
+  every appearance change, and runs its heartbeat while it exists; after a
+  recovery it is themed and rendered again from its last data;
+- `receive` is the one consumer of a panel's events
+  (INV-CANVAS-status-never-speaks-or-approves): they move the panel between
+  `CanvasPanelPhase`s and are logged by `traceName`, and nothing else reads
+  them. A failed panel shows `CanvasPanelPhase.failedText`; an elided one
+  (`DisplayCommand.showElided`, the replay ring's marker) shows
+  `CanvasPanels.unavailableText`. The page's own message is never shown.
+
+`AppModel.show(_:)` routes `show` to the store and publishes
+`canvasSelectionRequest` (panel + token), which `ChangesWindowRoot` turns into
+the selected tab. `displayRequestEffects` treats a `show` like any request
+for opening (only when the window is not visible) and never re-reads the git
+diff for one; `lastDisplayCommand` now remembers the previous `showDiff`
+only.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -116,7 +148,9 @@ executable, the normal case for a `swift test`/`swift run` dev build.
 since 2026-09-27 `DiffViewKit` (the Changes window, ADR 0017), and
 since 2026-09-24 `NatterSupport` (`architecture/modules.json`), which
 `AppPreferences.swift` and `ChatStore.swift` always imported but reached only
-transitively until every import had to be a direct edge. It is one of only two targets allowed
+transitively until every import had to be a direct edge, and since
+2026-10-03 `NatterCanvas` (the Display window's canvas tabs, ADR 0019; it
+needs no WebKit import of its own, since a panel is hosted as an `NSView`). It is one of only two targets allowed
 `unsafeFlags` (the Info.plist embedding for TCC prompts) and the only
 non-`Natter*`-named target required to be Swift 6 regardless (the naming
 glob catches it anyway).
@@ -129,6 +163,13 @@ itself. One line goes to the unified log instead: a Stop not confirmed within
 the coordinator's deadline (`Logger` subsystem `local.natter.app`, category
 `lifecycle`), because the wedged engine is the one holding the recorder
 (ADR 0015).
+
+*Added 2026-10-03 (natter#206 phase B):* canvas panel events go to the
+unified log at debug level (`local.natter.app`, category `canvas`), as the
+panel id and `CanvasPanelEvent.traceName` only. Not the flight recorder:
+NatterApp cannot import NatterTrace, and `VoiceSession.noteExternal` would
+add `.raw` lines, which CONVENTIONS §5 says may only go down. A typed canvas
+`EventKind` is left for a later issue.
 
 ## Tests that cover it
 
@@ -168,9 +209,23 @@ folder. One left unset would read the developer's real file, and for the chat
 list write it back one debounce later (verified in `AppModel.swift` and by the
 tests above, 2026-09-24).
 
+*Added 2026-10-03 (natter#206 phase B):* `AppModelCanvasTests` over
+`StubCanvasHost` (see NatterComposition's README for the list), including
+the `.security` `errorStatusOnlyChangesTheFixedState`. `TempAppSupport` now
+builds every test `AppModel` over stub canvas panels. The Display window's
+view code is untested here and was not rendered or launched for this change.
+
 ## Open hazards
 
-None carded yet against this module specifically; several ledger rows
+*Added 2026-10-03 (natter#206 phase B):* carded,
+`INV-CANVAS-status-never-speaks-or-approves` (`CanvasPanels.receive`).
+Not carded, and worth knowing: `Projection.displayRequest` is latest-only, so
+two `show`s that land in one coalesced frame, or a client catching up from
+the replay ring, reconstruct only the last panel. In-process today each
+socket call is one event and one frame, so it does not bite; a remote client
+(natter#36) would need the display requests as a log.
+
+None carded yet against this module specifically before natter#206; several ledger rows
 tagged `(app)` in `docs/invariants/INDEX.md`'s "to be carded" table
 (N1, N3, R2, R3, R4, R6, R7, G6/H10, G7) name behaviour that lives here and
 has not been carded.

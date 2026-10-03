@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`)
 
 ## Purpose
 
@@ -84,6 +84,20 @@ identity of one TTS request: here rather than in NatterSpeech because the
 presentation scheduler in NatterDisplay matches on it. It is not on the
 wire.
 
+*As implemented 2026-10-03 (natter#206 phase B, ADR 0019 items 6 and 8):*
+`JSONValue` is the one JSON type on the display wire and the canvas bridge;
+it moved here from NatterCanvas (`CanvasJSON`) so the MCP helper, the
+socket, the replay ring and the canvas share it. `DisplayCanvas.swift` holds
+what NatterDisplay must check before a `show` reaches the app and cannot get
+from NatterCanvas: `CanvasTemplateName` (closed; `markdown` only, each case
+with its data description and required string keys), `DisplayLimits` (240
+KiB data, 80-character title, 8 panels) and the canvas panel-name alphabet
+(1–64 of `[A-Za-z0-9_.-]`, no leading dot; `changes` is not a canvas panel).
+`DisplayCommand.show(template:data:title:)` renders data with a template in a
+panel of its own; `showElided(template:title:)` is what the replay ring
+leaves when it drops a show's data. Both are pinned in
+`DisplayShowCodableTests`. Every older message encodes as before.
+
 ## Public surface
 
 Wire envelopes/transport: `ClientEnvelope`, `ServerEnvelope`, `Ack`,
@@ -106,6 +120,12 @@ panel + command, what `Projection.displayRequest` holds), `DisplayMCP` (the
 `mcp__natter-display` server name and the `show_diff` tool name, shared
 between `NatterAgent`'s launch flags and the `NatterDisplay` module without
 either importing the other).
+
+*Added 2026-10-03 (natter#206 phase B):* `JSONValue` (moved from NatterCanvas,
+where it was `CanvasJSON`), `CanvasTemplateName`, `DisplayLimits`,
+`PanelID.isValidCanvasName`/`isCanvasPanel`/`mintCanvas()`,
+`DisplayMCP.showToolName`, and the `DisplayCommand` cases `show` and
+`showElided`.
 
 ## What it must never depend on
 
@@ -138,6 +158,12 @@ envelope through `SynchronousInProcessLink`.
 `LineRangeParseTests` (the strict forms) and
 `DisplayCommandLinesCodableTests` (the `lines` fixture, the unchanged form
 without it, invalid ranges refused by the decoder).
+
+*Added 2026-10-03 (natter#206 phase B):* `DisplayShowCodableTests.swift` —
+`JSONValueTests` (moved from NatterCanvasTests, plus Foundation bridging),
+`DisplayShowCodableTests` (the pinned `show`/`showElided` forms, a show
+inside `ServerMessage.display`, an unknown template refused by the decoder)
+and `PanelIDCanvasNameTests`.
 
 ## Open hazards
 

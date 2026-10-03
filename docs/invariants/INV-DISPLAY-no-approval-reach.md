@@ -61,7 +61,9 @@ inbound channel (`CanvasStatusBridge`, `ready`/`rendered`/`error` only) must
 never be able to become something that answers an ask. ADR 0019 item 2(h):
 what a page sends is never spoken, never shown verbatim in native UI, and
 never reaches the approval path. The module-graph property is what makes
-the last of those true; the first two are the host's job in phase B.
+the last of those true; the first two are the host's job in phase B. *Added 2026-10-03 (natter#206 phase B):* the host's half is now carded
+separately, as `INV-CANVAS-status-never-speaks-or-approves`
+(`NatterApp/CanvasPanels.swift#receive`).
 
 `natter` (the CLI) imports `NatterCanvas` for `natter canvas-check` and
 also imports `NatterApprovals` for `natter narrate`. Like

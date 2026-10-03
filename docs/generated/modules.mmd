@@ -64,6 +64,7 @@ graph LR
     NatterApp --> TranscriptViewKit
     NatterApp --> NatterSupport
     NatterApp --> DiffViewKit
+    NatterApp --> NatterCanvas
     NatterApprovals --> NatterSupport
     NatterApprovals --> NatterProtocol
     NatterApprovals --> NatterTrace
@@ -80,6 +81,7 @@ graph LR
     NatterCanvas --> NatterSupport
     NatterCanvas --> NatterProtocol
     NatterCanvasTests -.-> NatterCanvas
+    NatterCanvasTests -.-> NatterProtocol
     NatterClient --> NatterSupport
     NatterClient --> NatterProtocol
     NatterClient --> NatterTrace
@@ -121,6 +123,7 @@ graph LR
     NatterCompositionTests -.-> NatterPersistence
     NatterCompositionTests -.-> DiffViewKit
     NatterCompositionTests -.-> NatterDisplay
+    NatterCompositionTests -.-> NatterCanvas
     NatterConversation --> NatterSupport
     NatterConversation --> NatterProtocol
     NatterConversation --> NatterTrace

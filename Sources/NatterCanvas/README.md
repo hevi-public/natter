@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol)
 
 ## Purpose
 
@@ -16,7 +16,7 @@ handed and reports status, nothing more (ADR 0019 item 1).
   macOS 27 SDK says extra pools have no effect (spike, 2026-09-29).
   `load(document:)`/`load(template:)` arm exactly one navigation;
   `evaluate(_:arguments:)` takes a `StaticString` body and `JSONValue`
-  arguments, so script is never assembled from data; `render`/`step` are the
+  (NatterProtocol's, since phase B) arguments, so script is never assembled from data; `render`/`step` are the
   template contract on top of it, with the template's size cap.
 - `CanvasSchemeHandler` — serves `natter-canvas://app/kit/<path>` from the
   kit and `natter-canvas://app/panel/<name>` from in-memory documents, and
@@ -64,6 +64,30 @@ its vendored libraries, the tests and `natter canvas-check`. Nothing in
 `NatterApp`, `VoiceSession` or the MCP tools uses it yet; that wiring, the
 Display window and the `markdown` template are phase B.
 
+*As implemented 2026-10-03 (natter#206 phase B):*
+- **`markdown`**, the first template in `CanvasTemplateRegistry.builtIn`, which
+  can now be looked up by `CanvasTemplateName` (NatterProtocol); its data
+  limit is the `show` tool's 240 KiB. markdown-it runs with `html`, `linkify`
+  and `typographer` off; fenced code goes through highlight.js; its output is
+  parsed into an inert `DOMParser` document and passed through an
+  element/attribute allowlist before it reaches the page (only what Markdown
+  produces; href http(s), mailto or a fragment; src http(s), which
+  containment blocks, or a `data:` image). Links render, a click is
+  prevented, and the navigation delegate cancels anything past that. `step`
+  is a no-op until natter#214. Nothing uses `requestAnimationFrame`.
+- **Theming.** `DisplayKit/theme.css` (colour variables, light defaults and
+  dark overrides) and `theme.js` (`window.natterTheme.apply(tokens)`, known
+  keys and colour-shaped values only, switching highlight.js's light/dark
+  stylesheet). `CanvasPanel.applyTheme(_:)` calls it with JSON arguments;
+  natter's host does so on load and on appearance change.
+- **`CanvasPanelPhase`**, the pure half of the status consumer: an event
+  moves a panel between loading, rendered and failed; the page's message is
+  never kept, and failed has one fixed native string (`failedText`).
+  `CanvasPanelEvent.traceName` names an event for logging without page text.
+- `JSONValue` (was `CanvasJSON`) moved to NatterProtocol; `CanvasDocumentName`
+  now calls `PanelID.isValidCanvasName`, one alphabet for both.
+- The host is `NatterApp`'s `CanvasPanels` (see that README).
+
 ### The kit and how it reaches the app
 
 `Resources/DisplayKit/` is a SwiftPM `.copy` resource, so `swift build`,
@@ -88,12 +112,15 @@ integrity; `vendor/checksums.json` is what the checksum test reads.
 `load(template:)`, `evaluate`, `render`, `step`, `isResponsive`, `recover`,
 `startMonitoring`, `stopMonitoring`, `webProcessIdentifier`, `close`),
 `CanvasPanelEvent`, `CanvasLoadResult`, `CanvasEvaluationError`,
-`CanvasHeartbeatPolicy`, `JSONValue`, `CanvasStatus`, `CanvasStatusDrop`,
+`CanvasHeartbeatPolicy`, `CanvasStatus`, `CanvasStatusDrop`,
 `CanvasStatusBridge`, `CanvasTemplate`, `CanvasTemplateRegistry`,
 `CanvasSchemeHandler`, `CanvasResponse`, `CanvasError`, `CanvasPolicy`,
 `CanvasDocumentName`, `KitPathResolver`, `DisplayKit`, `CanvasContentRules`,
 `PrivateWebKit` (`availability()` and the selector names),
-`CanvasPrivateSwitches`, `CanvasKillMethod`.
+`CanvasPrivateSwitches`, `CanvasKillMethod`. *Added 2026-10-03 (phase B):*
+`CanvasPanel.applyTheme`, `CanvasTemplateRegistry[name:]`,
+`CanvasPanelPhase`, `CanvasPanelEvent.traceName`; `JSONValue` is now
+NatterProtocol's.
 
 ## What it must never depend on
 
@@ -114,7 +141,10 @@ None to the flight recorder: `NatterTrace` is not an allowed edge.
 dropped status with its reason, cancelled navigation with its scheme only,
 denied window/media/file picker, cancelled download or auth challenge,
 heartbeat miss, process killed and how, process terminated, recovered or
-not). Phase B's host turns them into typed events. A page-chosen string
+not). Phase A expected the host to turn them into typed events; phase B's
+host (`NatterApp.CanvasPanels`, 2026-10-03) logs each by `traceName` to the
+unified log instead, because NatterApp cannot reach NatterTrace and the one
+route it has (`noteExternal`) writes raw lines. A page-chosen string
 appears only in `CanvasStatus.message`, which is never spoken or shown
 verbatim (ADR 0019 item 2(h)).
 
@@ -159,8 +189,21 @@ window with the private, test-only `windowOcclusionDetectionEnabled = false`.
 - `VendorChecksumTests` — every vendored file against `checksums.json`, and
   no unlisted file.
 
-Not `.security`: `JSONValueTests`, `CanvasTemplateRegistryTests`,
+Not `.security`: `CanvasTemplateRegistryTests`,
 `VendorLoadTests` (the three libraries load and run under the CSP).
+`JSONValueTests` moved to NatterProtocolTests with the type (phase B).
+
+*Added 2026-10-03 (phase B):* `MarkdownTemplateTests` — the `.security`
+`markupIsInert` (`<script>`, `<img onerror>`, a raw HTML block, `<iframe>`,
+`[x](javascript:…)`, `![x](javascript:…)` and a raw `javascript:` anchor:
+the sentinel stays unset after every link is clicked, no live element or
+handler or script link exists, and the markup is visible as text), fenced
+code highlighted, a `data:` image rendering beside a blocked remote one, a
+click not navigating, malformed data reported as an error, the theme applied
+and a non-colour token ignored, `step` a no-op; `CanvasPanelPhaseTests` (the
+`.security` `errorMessageIsNeverKept`, and the transitions);
+`CanvasTemplateRegistryTests` now checks every `CanvasTemplateName` has
+exactly one entry and the limits agree.
 
 `natter canvas-check` (`scripts/verify-canvas.sh`) runs the two checks ADR
 0019 item 9 puts in a verify script: one plain `fetch` and one plain `<img>`
@@ -197,3 +240,10 @@ unless marked otherwise:
   against real templates.
 - **Geolocation** has no public delegate method on macOS; WebKit denies it
   when nothing answers. Not tested here.
+- **Opening a link** (ADR 0019 item 2(e)'s "only after native UI shows its
+  URL") is not built: a click in a template is prevented and nothing else
+  happens (phase B, 2026-10-03). Follow-up work.
+- **The markdown allowlist is JavaScript**, not tested apart from markdown-it:
+  `markupIsInert` exercises it only through what markdown-it can emit with
+  `html: false`. It is the second line under that setting and the CSP the
+  third.
