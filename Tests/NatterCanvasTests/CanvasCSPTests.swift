@@ -1,5 +1,6 @@
 import Foundation
 import NatterCanvas
+import NatterProtocol
 import Testing
 
 /// ADR 0019 item 2(c): the CSP response header is honoured, and a `<meta>`
@@ -23,7 +24,7 @@ struct CanvasCSPTests {
 
     /// What ran and what loaded, read from the page world after `didFinish`
     /// (the load event waits for both images).
-    static func observe(_ panel: CanvasPanel) async throws -> CanvasJSON {
+    static func observe(_ panel: CanvasPanel) async throws -> JSONValue {
         try await panel.evaluate("""
             const d = document.documentElement.dataset;
             return {inline: d.inline || null, handler: d.handler || null, kit: d.kitScript || null,
@@ -31,7 +32,7 @@ struct CanvasCSPTests {
             """)
     }
 
-    static func expected(inline: Bool = false, kit: Bool = true, dataImage: Bool) -> CanvasJSON {
+    static func expected(inline: Bool = false, kit: Bool = true, dataImage: Bool) -> JSONValue {
         .object([
             "inline": inline ? .string("ran") : .null, "handler": .null,
             "kit": kit ? .string("ran") : .null, "dataImage": .number(dataImage ? 1 : 0),

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import NatterCanvas
+import NatterProtocol
 import NatterSupport
 
 /// `natter canvas-check [listener|runaway|all]` (natter#206 phase A, ADR 0019
@@ -131,7 +132,7 @@ private func ms(_ duration: Duration) -> String {
     return "\(seconds * 1000 + attoseconds / 1_000_000_000_000_000) ms"
 }
 
-private func describe(_ value: CanvasJSON) -> String {
+private func describe(_ value: JSONValue) -> String {
     guard case .object(let fields) = value else { return "\(value)" }
     return fields.keys.sorted().map { key in
         if case .string(let text) = fields[key] { return "\(key): \(text)" }

@@ -64,6 +64,8 @@
     "NatterAgentTests": ["NatterProtocol"],
     "_comment_NatterDisplayTests": "2026-09-28 (natter#202 phase A): NatterProtocol for DisplayCommand/PanelID/DisplayCommandResult and NatterSupport for the same helpers NatterDisplay itself is allowed — both declared directly because the test files import them (rule 7). NatterDisplay imports both itself.",
     "NatterDisplayTests": ["NatterProtocol", "NatterSupport"],
+    "_comment_NatterCanvasTests": "2026-10-03 (natter#206 phase B): NatterProtocol for JSONValue, the canvas bridge's argument type, which moved there from NatterCanvas (`CanvasJSON`) so the MCP helper, the socket, the replay ring and the canvas share one JSON type (ADR 0019 item 8). NatterCanvas imports NatterProtocol itself, so nothing here reaches anywhere new.",
+    "NatterCanvasTests": ["NatterProtocol"],
     "_comment_NatterSpeechTests": "2026-09-28 (natter#204): NatterProtocol for SpeechID/SpeechType and NatterSupport for Epoch — SpeechPipelineSignalTests builds a real SpeechPipeline and checks the id each of its three signals carries. NatterSpeech imports both itself, so nothing here reaches anywhere new.",
     "NatterSpeechTests": ["NatterProtocol", "NatterSupport"],
     "_comment_NatterSupportTests": "PR 6.3: NatterProtocol for PermissionDecision — ApprovalVoiceAnswerTests moved here with the classifier and pins which decision each answer maps to. NatterProtocol imports NatterSupport itself.",

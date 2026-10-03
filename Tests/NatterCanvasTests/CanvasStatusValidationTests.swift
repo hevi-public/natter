@@ -39,25 +39,6 @@ struct CanvasStatusValidationTests {
     }
 }
 
-/// `CanvasJSON`: the only argument type the natter → page bridge takes.
-struct CanvasJSONTests {
-    @Test("Codable round trip keeps bools, numbers and nesting apart")
-    func codableRoundTrip() throws {
-        let value = CanvasJSON.object([
-            "b": .bool(true), "n": .number(1), "s": .string("1"), "z": .null,
-            "a": .array([.bool(false), .number(0), .object([:])]),
-        ])
-        let decoded = try JSONDecoder().decode(CanvasJSON.self, from: JSONEncoder().encode(value))
-        #expect(decoded == value)
-    }
-
-    @Test("a non-finite number has no encoded size, so no template accepts it")
-    func nonFiniteIsRefused() {
-        #expect(throws: (any Error).self) { try CanvasJSON.number(.nan).encodedByteCount() }
-        #expect(throws: (any Error).self) { try CanvasJSON.array([.number(.infinity)]).encodedByteCount() }
-    }
-}
-
 /// The registry is the extension point later template issues add ONE entry to.
 struct CanvasTemplateRegistryTests {
     @Test("phase A registers no agent-selectable template, and never the self-test page")

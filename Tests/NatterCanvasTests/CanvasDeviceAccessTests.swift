@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import NatterCanvas
+import NatterProtocol
 import Testing
 
 /// ADR 0019 item 2(f), (g): a page reaches no microphone or camera and
@@ -67,7 +68,7 @@ struct CanvasDeviceAccessTests {
     }
 
     /// A probe's result as a short string: the JS value, or the Swift error.
-    static func outcome(of panel: CanvasPanel, _ probe: (CanvasPanel) async throws -> CanvasJSON) async -> String {
+    static func outcome(of panel: CanvasPanel, _ probe: (CanvasPanel) async throws -> JSONValue) async -> String {
         do {
             switch try await probe(panel) {
             case .string(let text): return text

@@ -1,4 +1,5 @@
 import Foundation
+import NatterProtocol
 import WebKit
 
 /// One display panel: one `WKWebView` inside ADR 0019 item 2's containment,
@@ -118,14 +119,14 @@ extension CanvasPanel {
     /// returns its JSON result. The body is a `StaticString`, so it is
     /// written in natter's source and never assembled from data (item 2(h)).
     public func evaluate(
-        _ body: StaticString, arguments: [String: CanvasJSON] = [:], timeout: Duration = .seconds(5)
-    ) async throws -> CanvasJSON {
+        _ body: StaticString, arguments: [String: JSONValue] = [:], timeout: Duration = .seconds(5)
+    ) async throws -> JSONValue {
         let shot = OneShot<EvaluationOutcome>()
         webView.callAsyncJavaScript(
             body.description, arguments: arguments.mapValues(\.foundationValue), in: nil, in: .page
         ) { result in
             switch result {
-            case .success(let value): shot.fire(CanvasJSON(foundation: value).map { .value($0) } ?? .failure(.notJSON))
+            case .success(let value): shot.fire(JSONValue(foundation: value).map { .value($0) } ?? .failure(.notJSON))
             case .failure(let error): shot.fire(.failure(.javaScript(String(describing: error))))
             }
         }
@@ -137,7 +138,7 @@ extension CanvasPanel {
 
     /// `window.natterCanvas.render(data)` on the loaded template, refused
     /// above the template's data limit.
-    public func render(_ data: CanvasJSON, timeout: Duration = .seconds(5)) async throws -> CanvasJSON {
+    public func render(_ data: JSONValue, timeout: Duration = .seconds(5)) async throws -> JSONValue {
         guard let template else { throw CanvasError.noTemplateLoaded }
         let bytes = try data.encodedByteCount()
         guard bytes <= template.maxDataBytes else {
@@ -148,7 +149,7 @@ extension CanvasPanel {
     }
 
     /// `window.natterCanvas.step(payload)`, for `present`.
-    public func step(_ payload: CanvasJSON, timeout: Duration = .seconds(5)) async throws -> CanvasJSON {
+    public func step(_ payload: JSONValue, timeout: Duration = .seconds(5)) async throws -> JSONValue {
         guard let template else { throw CanvasError.noTemplateLoaded }
         let bytes = try payload.encodedByteCount()
         guard bytes <= template.maxDataBytes else {
@@ -159,7 +160,7 @@ extension CanvasPanel {
     }
 
     private enum EvaluationOutcome: Sendable {
-        case value(CanvasJSON)
+        case value(JSONValue)
         case failure(CanvasEvaluationError)
     }
 }

@@ -15,7 +15,7 @@ handed and reports status, nothing more (ADR 0019 item 1).
   off, and the guarded private switches. No `WKProcessPool` per panel: the
   macOS 27 SDK says extra pools have no effect (spike, 2026-09-29).
   `load(document:)`/`load(template:)` arm exactly one navigation;
-  `evaluate(_:arguments:)` takes a `StaticString` body and `CanvasJSON`
+  `evaluate(_:arguments:)` takes a `StaticString` body and `JSONValue`
   arguments, so script is never assembled from data; `render`/`step` are the
   template contract on top of it, with the template's size cap.
 - `CanvasSchemeHandler` — serves `natter-canvas://app/kit/<path>` from the
@@ -88,7 +88,7 @@ integrity; `vendor/checksums.json` is what the checksum test reads.
 `load(template:)`, `evaluate`, `render`, `step`, `isResponsive`, `recover`,
 `startMonitoring`, `stopMonitoring`, `webProcessIdentifier`, `close`),
 `CanvasPanelEvent`, `CanvasLoadResult`, `CanvasEvaluationError`,
-`CanvasHeartbeatPolicy`, `CanvasJSON`, `CanvasStatus`, `CanvasStatusDrop`,
+`CanvasHeartbeatPolicy`, `JSONValue`, `CanvasStatus`, `CanvasStatusDrop`,
 `CanvasStatusBridge`, `CanvasTemplate`, `CanvasTemplateRegistry`,
 `CanvasSchemeHandler`, `CanvasResponse`, `CanvasError`, `CanvasPolicy`,
 `CanvasDocumentName`, `KitPathResolver`, `DisplayKit`, `CanvasContentRules`,
@@ -159,7 +159,7 @@ window with the private, test-only `windowOcclusionDetectionEnabled = false`.
 - `VendorChecksumTests` — every vendored file against `checksums.json`, and
   no unlisted file.
 
-Not `.security`: `CanvasJSONTests`, `CanvasTemplateRegistryTests`,
+Not `.security`: `JSONValueTests`, `CanvasTemplateRegistryTests`,
 `VendorLoadTests` (the three libraries load and run under the CSP).
 
 `natter canvas-check` (`scripts/verify-canvas.sh`) runs the two checks ADR

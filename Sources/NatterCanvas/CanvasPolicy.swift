@@ -1,4 +1,5 @@
 import Foundation
+import NatterProtocol
 
 /// The fixed strings of ADR 0019 item 2's containment, in one place so a test
 /// can assert each one exactly. Every value was measured by the natter#213
@@ -39,12 +40,11 @@ public enum CanvasPolicy {
 }
 
 /// In-memory panel documents are named from a small alphabet, so a name never
-/// needs percent-decoding and can never spell a path.
+/// needs percent-decoding and can never spell a path. Since natter#206 phase
+/// B (2026-10-03) the alphabet is `PanelID.isValidCanvasName`'s, one rule for
+/// a document name and the panel name the agent may give `show`.
 public enum CanvasDocumentName {
     public static func isValid(_ name: String) -> Bool {
-        guard !name.isEmpty, name.count <= 64, name.first != "." else { return false }
-        return name.unicodeScalars.allSatisfy { scalar in
-            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || "-_.".unicodeScalars.contains(scalar))
-        }
+        PanelID.isValidCanvasName(name)
     }
 }

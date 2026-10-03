@@ -421,9 +421,11 @@ let package = Package(
         // measured 2026-10-03), no window (they wait with `await`, never by
         // pumping RunLoop.main — docs/design/2026-09-29-canvas-spike-results.md
         // check 6). Measured on a machine with Xcode only.
+        // NatterProtocol since natter#206 phase B (2026-10-03): JSONValue, the
+        // bridge's argument type, moved there from NatterCanvas (rule 7).
         .testTarget(
             name: "NatterCanvasTests",
-            dependencies: ["NatterCanvas"],
+            dependencies: ["NatterCanvas", "NatterProtocol"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

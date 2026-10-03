@@ -1,4 +1,5 @@
 import Foundation
+import NatterProtocol
 
 /// One template of the kit (ADR 0019 item 3): an entry document under
 /// `DisplayKit/` and the largest `data` it takes.
@@ -13,7 +14,7 @@ public struct CanvasTemplate: Sendable, Hashable {
     public let id: String
     /// Path under the kit root, e.g. `templates/markdown/index.html`.
     public let entryDocument: String
-    /// Largest encoded `data` this template accepts (`CanvasJSON.encodedByteCount`).
+    /// Largest encoded `data` this template accepts (`JSONValue.encodedByteCount`).
     public let maxDataBytes: Int
 
     public init(id: String, entryDocument: String, maxDataBytes: Int) {

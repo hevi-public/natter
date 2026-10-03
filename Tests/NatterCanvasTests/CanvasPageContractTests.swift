@@ -1,5 +1,6 @@
 import Foundation
 import NatterCanvas
+import NatterProtocol
 import Testing
 
 /// natter → page: `callAsyncJavaScript` with JSON arguments only (ADR 0019
@@ -8,7 +9,7 @@ import Testing
 @Suite(.timeLimit(.minutes(1)))
 struct CanvasPageContractTests {
     /// Markup, quoting, unicode and number edge cases, all below 2^53.
-    static let payload = CanvasJSON.object([
+    static let payload = JSONValue.object([
         "s": .string("quote \" apostrophe ' backtick ` backslash \\ </script><script>alert(1)</script> ${x}"),
         "u": .string("café ☃ 日本語 𝄞 😀 \u{2028}\u{2029} tab\tnewline\ncr\r nul\u{0}end"),
         "n": .array([.number(0), .number(-1), .number(3.5), .number(1e21), .number(1e-7), .number(9_007_199_254_740_991)]),
@@ -29,7 +30,7 @@ struct CanvasPageContractTests {
             Issue.record("expected a string, got \(text)")
             return
         }
-        #expect(try JSONDecoder().decode(CanvasJSON.self, from: Data(json.utf8)) == Self.payload)
+        #expect(try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)) == Self.payload)
     }
 
     @Test("render puts markup in the data on the page as inert text", .tags(.security))
@@ -47,7 +48,7 @@ struct CanvasPageContractTests {
     func renderEnforcesLimit() async throws {
         let panel = try await CanvasTest.selftestPanel()
         defer { panel.close() }
-        let big = CanvasJSON.string(String(repeating: "x", count: CanvasTemplate.selftest.maxDataBytes))
+        let big = JSONValue.string(String(repeating: "x", count: CanvasTemplate.selftest.maxDataBytes))
         await #expect(throws: CanvasError.dataTooLarge(bytes: CanvasTemplate.selftest.maxDataBytes + 2,
                                                          limit: CanvasTemplate.selftest.maxDataBytes)) {
             try await panel.render(big)
