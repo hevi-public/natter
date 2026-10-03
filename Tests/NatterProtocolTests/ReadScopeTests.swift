@@ -316,6 +316,24 @@ struct ReadScopeTests {
         }
     }
 
+    @Test("a workspace written as a link to its folder, and a private folder written as the folder itself, cover the same names, whichever way a name is written")
+    func denyListWorkspaceLink() throws {
+        let tree = try ReadScopeTree()
+        defer { tree.remove() }
+        try FileManager.default.createSymbolicLink(atPath: tree.root + "/ws-link", withDestinationPath: tree.workspace)
+        // Each side written one way, then the other.
+        for (workspace, folder) in [(tree.root + "/ws-link", tree.workspace + "/sub"), (tree.workspace, tree.root + "/ws-link/sub")] {
+            let list = ReadScope.DenyList(workspaceDirectory: workspace, privateFolders: [folder], home: tree.home)
+            #expect(list.insideWorkspace == ["sub"], "workspace \(workspace), folder \(folder)")
+            for name in ["sub/b.swift", "sub/gone.swift"] {
+                #expect(list.covers(name), "\(name), relative, in \(workspace)")
+                #expect(list.covers(tree.root + "/ws-link/" + name), "\(name), written through the link, in \(workspace)")
+                #expect(list.covers(tree.workspace + "/" + name), "\(name), written as the folder itself, in \(workspace)")
+            }
+            #expect(!list.covers("a.swift") && !list.covers(tree.root + "/ws-link/a.swift") && !list.covers(tree.workspace + "/a.swift"))
+        }
+    }
+
     @Test("a workspace inside a private folder wins by name too: its names are not covered, the other private folders' are")
     func denyListWorkspaceWins() throws {
         let tree = try ReadScopeTree()
