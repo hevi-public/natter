@@ -42,9 +42,19 @@ enum WorkspaceFile {
         guard case .success(let resolved) = ReadScope.resolve(
             path, workspaceDirectory: workspaceDirectory, privateFolders: privateFolders, home: home)
         else { return .refused }
+        return read(resolved: resolved.path, workspaceDirectory: workspaceDirectory,
+                    privateFolders: privateFolders, home: home)
+    }
+
+    /// The open and the re-check, for a path `ReadScope.resolve` returned.
+    /// Separate so a test can hand it a path whose folders changed after the
+    /// check, the race the re-check exists for.
+    static func read(
+        resolved path: String, workspaceDirectory: String?, privateFolders: [String], home: String
+    ) -> Contents {
         // O_NOFOLLOW: the last component must not have become a link;
         // O_NONBLOCK: a FIFO swapped in cannot hang the open.
-        let descriptor = open(resolved.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { return .refused }
         defer { close(descriptor) }
         var opened = [CChar](repeating: 0, count: Int(MAXPATHLEN))

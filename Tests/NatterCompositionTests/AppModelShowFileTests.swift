@@ -20,6 +20,7 @@ private struct ScratchWorkspace {
             ("ws/exactly.txt", Data(repeating: 0x61, count: WorkspaceFile.maxBytes)),
             ("ws/image.png", Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x01])),
             ("ws/latin1.txt", Data([0x63, 0x61, 0x66, 0xE9])),
+            ("ws/nul.txt", Data("valid\u{0}utf8".utf8)),
             ("outside/file.txt", Data("outside\n".utf8)),
         ]
         for (file, data) in files {
@@ -29,6 +30,8 @@ private struct ScratchWorkspace {
             try data.write(to: URL(fileURLWithPath: path))
         }
         try FileManager.default.createSymbolicLink(atPath: workspace + "/out-link", withDestinationPath: root + "/outside/file.txt")
+        try FileManager.default.createSymbolicLink(atPath: workspace + "/out-dir", withDestinationPath: root + "/outside")
+        try FileManager.default.createSymbolicLink(atPath: workspace + "/secrets/back", withDestinationPath: workspace + "/Sources")
     }
 
     var privateFolders: [String] { [workspace + "/secrets"] }
@@ -62,6 +65,39 @@ struct WorkspaceFileReadTests {
         }
     }
 
+    @Test("a private folder's path is refused even where it leads back into the workspace")
+    func privatePathBackIntoWorkspace() throws {
+        let scratch = try ScratchWorkspace()
+        defer { scratch.remove() }
+        #expect(scratch.read("secrets/back/a.swift") == .refused)
+        #expect(scratch.read("Sources/a.swift") != .refused)
+    }
+
+    /// The race the re-check is for: `ReadScope.resolve` saw a real folder,
+    /// and by the open it was a link out of the workspace. Simulated by
+    /// handing the open a path through such a link directly.
+    @Test("a folder swapped for a link after the check is caught by the re-check on the opened file's own path")
+    func recheckAfterOpen() throws {
+        let scratch = try ScratchWorkspace()
+        defer { scratch.remove() }
+        let workspace = try #require(realpath(scratch.workspace, nil).map { pointer in
+            defer { free(pointer) }
+            return String(cString: pointer)
+        })
+        let read = WorkspaceFile.read(
+            resolved: workspace + "/out-dir/file.txt", workspaceDirectory: scratch.workspace,
+            privateFolders: scratch.privateFolders, home: NSHomeDirectory())
+        #expect(read == .refused)
+        let linkAtTheEnd = WorkspaceFile.read(
+            resolved: workspace + "/out-link", workspaceDirectory: scratch.workspace,
+            privateFolders: scratch.privateFolders, home: NSHomeDirectory())
+        #expect(linkAtTheEnd == .refused, "a last component that became a link out is refused")
+        let fine = WorkspaceFile.read(
+            resolved: workspace + "/Sources/a.swift", workspaceDirectory: scratch.workspace,
+            privateFolders: scratch.privateFolders, home: NSHomeDirectory())
+        #expect(fine == .text("let a = 1\nlet b = 2\n"))
+    }
+
     @Test("over the cap is too large; a NUL or invalid UTF-8 is not text")
     func capAndBinary() throws {
         let scratch = try ScratchWorkspace()
@@ -69,6 +105,7 @@ struct WorkspaceFileReadTests {
         #expect(scratch.read("big.txt") == .tooLarge)
         #expect(scratch.read("image.png") == .binary)
         #expect(scratch.read("latin1.txt") == .binary)
+        #expect(scratch.read("nul.txt") == .binary, "valid UTF-8 with a NUL is not text either")
     }
 
     @Test("the template data carries text only for text; every other outcome is a fixed notice")
