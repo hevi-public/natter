@@ -220,6 +220,9 @@ let package = Package(
                 "NatterSupport",
                 // The Changes window (ADR 0017).
                 "DiffViewKit",
+                // The Display window's canvas tabs (ADR 0019, natter#206 phase B,
+                // 2026-10-03).
+                "NatterCanvas",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
@@ -632,13 +635,15 @@ let package = Package(
         // NatterDisplay since 2026-09-28 (ADR 0018, natter#202 phase B):
         // VoiceSessionDisplayChannelTests drives a real DisplayChannel
         // through VoiceSession with a DisplaySocketClient.
+        // NatterCanvas since 2026-10-03 (natter#206 phase B): StubCanvasHost
+        // stands in for a CanvasPanel in AppModelCanvasTests.
         .testTarget(
             name: "NatterCompositionTests",
             dependencies: [
                 "NatterComposition", "NatterApp", "NatterTestSupport",
                 "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals",
                 "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport",
-                "NatterPersistence", "DiffViewKit", "NatterDisplay",
+                "NatterPersistence", "DiffViewKit", "NatterDisplay", "NatterCanvas",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
