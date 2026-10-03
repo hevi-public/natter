@@ -312,6 +312,35 @@ struct WorkspacePrivateFoldersTests {
         #expect(!"\(files)".contains("PRIVATE"))
     }
 
+    @Test("a ~ in a private folder expands against the home it is given: the folder it names inside the workspace is left out",
+          .enabled(if: gitAvailable, "needs /usr/bin/git"))
+    func tildeExpandsAgainstTheGivenHome() throws {
+        let repo = try PrivateRepo()
+        defer { repo.remove() }
+        try repo.write("README.md", "the readme, edited\n")
+        try repo.write("secrets/key.txt", "PRIVATE-KEY edited\n")
+        try repo.write("secrets/new.txt", "PRIVATE-NEW\n")
+
+        // The workspace is the home here, as it is when no project folder is found.
+        let files = repo.read(["~/secrets"], home: repo.path).files
+        #expect(files.map(\.path) == ["README.md"])
+        #expect(!"\(files)".contains("PRIVATE"))
+    }
+
+    @Test("a private path that is a single file, like ~/.zsh_history, leaves out that file and nothing beside it",
+          .enabled(if: gitAvailable, "needs /usr/bin/git"))
+    func aPrivateFileIsLeftOutAlone() throws {
+        let repo = try PrivateRepo()
+        defer { repo.remove() }
+        try repo.write("secrets/key.txt", "PRIVATE-KEY edited\n")
+        try repo.write("secrets/nested/deep.txt", "beside it, edited\n")
+        try repo.write("secrets/key.txt.bak", "beside it too\n")
+
+        let files = repo.read([repo.secrets + "/key.txt"]).files
+        #expect(files.map(\.path).sorted() == ["secrets/key.txt.bak", "secrets/nested/deep.txt"])
+        #expect(!"\(files)".contains("PRIVATE-KEY"), "the file itself; its neighbours are not private here")
+    }
+
     @Test("before the first commit, a staged or untracked private file is left out as well",
           .enabled(if: gitAvailable, "needs /usr/bin/git"))
     func noHeadYet() throws {
