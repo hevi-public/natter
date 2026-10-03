@@ -325,10 +325,13 @@ struct GraphLogicTests {
         #expect(try Self.laidOut(try Self.logic(), data) == first)
     }
 
-    @Test("a graph at the limits lays out in well under a second, and long edges fall back to direct curves past the budget")
+    @Test("a graph at the limits stays within the dummy-item budget: the longest edges fall back to direct curves")
     func worstCaseIsBounded() throws {
         let logic = try Self.logic()
-        // 200 nodes in a chain, plus 601 distinct long edges: far more dummy nodes than the budget allows.
+        // 200 nodes in a chain, plus 601 distinct long edges: far more dummy
+        // nodes than the budget of 30,000 would allow if every edge were routed.
+        // The work is bounded by that budget, not by a clock: a wall-clock
+        // assertion would only measure how busy the machine is.
         var edges = (0..<199).map { #"{"from":"n\#($0)","to":"n\#($0 + 1)"}"# }
         outer: for i in 0..<120 {
             for j in stride(from: 130, to: 200, by: 11) {
@@ -337,14 +340,14 @@ struct GraphLogicTests {
             }
         }
         let nodes = (0..<200).map { #"{"id":"n\#($0)"}"# }.joined(separator: ",")
-        let data = try JSONValue.json(#"{"nodes":[\#(nodes)],"edges":[\#(edges.joined(separator: ","))]}"#)
-        let clock = ContinuousClock()
-        var layout = JSONValue.null
-        let elapsed = try clock.measure { layout = try Self.laidOut(logic, data) }
-        #expect(elapsed < .seconds(5), "took \(elapsed)")
-        let direct = try #require(layout["edges"]?.array).filter { $0["direct"] == .bool(true) }
+        let layout = try Self.laidOut(logic, try .json(#"{"nodes":[\#(nodes)],"edges":[\#(edges.joined(separator: ","))]}"#))
+        let routes = try #require(layout["edges"]?.array)
+        let direct = routes.filter { $0["direct"] == .bool(true) }
         #expect(!direct.isEmpty, "some edges were drawn directly")
         #expect(direct.allSatisfy { $0["points"]?.array?.count == 2 })
+        let dummies = routes.filter { $0["direct"] != .bool(true) }.reduce(0) { $0 + ($1["points"]?.array?.count ?? 2) - 2 }
+        #expect(dummies <= 30_000, "\(dummies) dummy items")
+        #expect(layout["layers"] == 200)
     }
 
     // MARK: - steps

@@ -13,7 +13,8 @@ import Foundation
 /// one case here, and one entry in NatterCanvas's
 /// `CanvasTemplateRegistry.builtIn` (a test there fails until every case has
 /// one). natter#214, #205 and #215 add `diff`, `code`, `graph`, `chart` and
-/// `timeline`.
+/// `timeline`; natter#215's three each have a shape check in NatterDisplay's
+/// `ShowDataShape` and their counts in `CanvasDataLimits`.
 ///
 /// *natter#214, 2026-10-03:* not every name is the agent's to choose.
 /// `diff` renders natter's own `git diff` in the Workspace tab, fed by
@@ -24,13 +25,14 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
     case diff
     /// A workspace file natter read itself (natter#205), opened by `show_file`.
     case code
+    case graph
 
     /// Whether the agent may name this template in `show`. A template natter
     /// feeds itself is not: an agent drawing into it could pass its own
     /// data off as natter's reading of the workspace.
     public var isAgentSelectable: Bool {
         switch self {
-        case .markdown: return true
+        case .markdown, .graph: return true
         case .diff, .code: return false
         }
     }
@@ -44,6 +46,7 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
         case .markdown: return "Markdown"
         case .diff: return "Diff"
         case .code: return "File"
+        case .graph: return "Graph"
         }
     }
 
@@ -57,6 +60,12 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
             return "natter's own workspace diff; not available to show (use show_diff or present)"
         case .code:
             return "a workspace file natter reads itself; not available to show (use show_file)"
+        case .graph:
+            return #"{"nodes": [{"id": string, "label"?: string, "group"?: string}], "#
+                + #""edges"?: [{"from": id, "to": id, "label"?: string}]} — a directed graph (modules, calls) "#
+                + "drawn top to bottom: an edge points down from `from` to `to`, so the dependent or caller is "
+                + "`from`; nodes sharing a group share a colour; at most \(CanvasDataLimits.graphNodes) nodes and "
+                + "\(CanvasDataLimits.graphEdges) edges"
         }
     }
 
@@ -68,6 +77,7 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
         case .markdown: return ["markdown"]
         case .diff: return ["json"]
         case .code: return ["path"]
+        case .graph: return []
         }
     }
 }

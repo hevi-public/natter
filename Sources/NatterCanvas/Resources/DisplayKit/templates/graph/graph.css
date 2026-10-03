@@ -1,0 +1,75 @@
+/* The graph template's layout. Colour comes only from theme.css's variables,
+   so natter's injected tokens restyle it; a node's group colour is --s, set by
+   the .s1 to .s8 classes there. */
+#stage {
+  box-sizing: border-box;
+  padding: 16px 20px 28px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--natter-secondary-text);
+}
+.legend li { display: flex; align-items: center; gap: 6px; }
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--s, var(--natter-secondary-text));
+}
+
+/* The viewBox is the layout's own size. The drawing is shown no larger than
+   that, and no smaller than 65% of it: a wider graph scrolls rather than
+   shrinking its labels past reading. */
+svg {
+  display: block;
+  margin: 0 auto;
+  width: 100%;
+  max-width: calc(var(--natter-width) * 1px);
+  min-width: calc(var(--natter-width) * 0.65px);
+  height: auto;
+  overflow: visible;
+}
+
+.node rect {
+  fill: var(--natter-code-background);
+  stroke: var(--s, var(--natter-separator));
+  stroke-width: 2;
+}
+.node text {
+  fill: var(--natter-text);
+  font: 12px var(--natter-font);
+  pointer-events: none;
+}
+
+.edge path {
+  fill: none;
+  stroke: var(--natter-secondary-text);
+  stroke-opacity: 0.6;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.edge text {
+  fill: var(--natter-secondary-text);
+  font: 11px var(--natter-font);
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: var(--natter-background);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.arrow { fill: var(--natter-secondary-text); fill-opacity: 0.8; }
+.arrow.is-hot { fill: var(--natter-accent); fill-opacity: 1; }
+
+/* A step: the named node and its edges stand out, its neighbours stay, the rest recedes. */
+.has-highlight .is-dimmed { opacity: 0.22; }
+.node.is-highlighted rect { stroke: var(--natter-accent); stroke-width: 3; }
+.edge.is-highlighted path { stroke: var(--natter-accent); stroke-opacity: 1; stroke-width: 2.5; }

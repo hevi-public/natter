@@ -45,6 +45,13 @@ struct DisplayShowCodableTests {
          ##"{"show":{"data":{"markdown":"# Hi"},"template":"markdown","title":"Notes"}}"##),
         (.show(template: .markdown, data: .object(["markdown": .string("x")])),
          #"{"show":{"data":{"markdown":"x"},"template":"markdown"}}"#),
+        // natter#215: a d3 template's name is its wire form, and its data is the agent's JSON, key for key.
+        (.show(template: .graph, data: .object([
+            "nodes": .array([.object(["id": .string("a")]), .object(["id": .string("b"), "group": .string("g")])]),
+            "edges": .array([.object(["from": .string("a"), "to": .string("b")])]),
+        ]), title: "Modules"),
+         ##"{"show":{"data":{"edges":[{"from":"a","to":"b"}],"nodes":[{"id":"a"},{"group":"g","id":"b"}]},"template":"graph","title":"Modules"}}"##),
+        (.showElided(template: .graph), #"{"showElided":{"template":"graph"}}"#),
         (.showElided(template: .markdown, title: "Notes"),
          #"{"showElided":{"template":"markdown","title":"Notes"}}"#),
         (.showElided(template: .markdown),
