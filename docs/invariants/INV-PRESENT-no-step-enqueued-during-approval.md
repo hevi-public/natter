@@ -5,7 +5,7 @@ status: enforced
 incident: none — design constraint from ADR 0018 decision 7 (owner decision 2026-09-28, "an approval is an interruption, not new focus normally"), as implemented for natter#204
 enforced_in: NatterDisplay/PresentationScheduler.swift#enqueueNextStep(_:)
 verified_by: NatterDisplayTests/PresentationSchedulerTests/noStepEnqueuedWhileApprovalPending
-last_verified: 2026-10-03 by test run (local), natter#205 (the enforcing code unchanged; both tests pass unchanged)
+last_verified: 2026-10-03 by test run (local), natter#211 (PresentationScheduler.swift touched for `PresentationResult.reached`; the enforcing code unchanged; both tests pass unchanged)
 ---
 ## Why
 
