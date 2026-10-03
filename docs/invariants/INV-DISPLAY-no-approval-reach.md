@@ -1,11 +1,11 @@
 ---
 id: INV-DISPLAY-no-approval-reach
-title: NatterDisplay and NatterApprovals never depend on each other, directly or transitively
+title: NatterDisplay and NatterCanvas never depend on NatterApprovals, nor it on them, directly or transitively
 status: enforced
-incident: none — design constraint from the start of the display channel, ADR 0018 (natter#202), not a regression found after the fact
+incident: none — design constraint from the start of the display channel, ADR 0018 (natter#202), extended to the canvas by ADR 0019 item 7 (natter#206), not a regression found after the fact
 enforced_in: scripts/check-architecture.py#forbidden_pair_violations
-verified_by: scripts/test-quality-checks.py#test_transitive_forbidden_edge_fires
-last_verified: 2026-09-28 by test run (local)
+verified_by: scripts/test-quality-checks.py#test_real_modules_json_forbids_display_and_canvas_both_ways
+last_verified: 2026-10-03 by test run (local), natter#206 phase A
 ---
 ## Why
 
@@ -48,6 +48,26 @@ It does not cover the two things that make the property matter in practice:
   module-graph property above is what makes that true, not a separate
   check.
 
+## The canvas (added 2026-10-03, natter#206 phase A)
+
+ADR 0019 item 7 puts the page-facing half of the display canvas in its own
+module, `NatterCanvas`: the `natter-canvas:` scheme handler, the content
+rules, the CSP, the page → natter status bridge and the guarded private
+WebKit switches. Its allowed edges are `NatterProtocol` and `NatterSupport`
+only, the same as `NatterDisplay`'s, and it joins the forbidden pair with
+`NatterApprovals` both ways. The reason is the same and a little sharper:
+the canvas runs bundled scripts over agent-supplied data, and its one
+inbound channel (`CanvasStatusBridge`, `ready`/`rendered`/`error` only) must
+never be able to become something that answers an ask. ADR 0019 item 2(h):
+what a page sends is never spoken, never shown verbatim in native UI, and
+never reaches the approval path. The module-graph property is what makes
+the last of those true; the first two are the host's job in phase B.
+
+`natter` (the CLI) imports `NatterCanvas` for `natter canvas-check` and
+also imports `NatterApprovals` for `natter narrate`. Like
+`NatterComposition` below, that is a module reaching both, not either leaf
+gaining an edge to the other, so rule 9 is unaffected.
+
 ## What is enforced, and how
 
 `architecture/modules.json`'s `"forbidden"` map declares the pair both ways:
@@ -55,9 +75,12 @@ It does not cover the two things that make the property matter in practice:
 ```json
 "forbidden": {
   "NatterDisplay": ["NatterApprovals"],
-  "NatterApprovals": ["NatterDisplay"]
+  "NatterApprovals": ["NatterDisplay", "NatterCanvas"],
+  "NatterCanvas": ["NatterApprovals"]
 }
 ```
+
+(`NatterCanvas` added 2026-10-03; the `_comment` keys are left out here.)
 
 `scripts/check-architecture.py`'s rule 9 (`forbidden_pair_violations`) fails
 the gate if either module reaches the other, checked against **both** the
@@ -76,7 +99,12 @@ it has a name `enforced_in` can point at and a self-test can drive directly:
 direct edge, on a transitive edge (the case that matters), on the reverse
 direction independently, and through the declared `"allowed"` graph alone —
 and that it says nothing when the real `architecture/modules.json` is clean,
-which it is today.
+which it is today. Since 2026-10-03 `verified_by` names
+`test_real_modules_json_forbids_display_and_canvas_both_ways`, which pins
+the declaration itself (both leaves, both directions) as well as the real
+graph being clean: a pair that dropped out of `"forbidden"` would otherwise
+simply never be checked. `test_transitive_forbidden_edge_fires` remains the
+proof that rule 9 catches a transitive reach.
 
 ## Where this does not hold
 

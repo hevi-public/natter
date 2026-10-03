@@ -306,6 +306,7 @@ let package = Package(
         .target(
             name: "NatterCanvas",
             dependencies: ["NatterSupport", "NatterProtocol"],
+            exclude: ["README.md"],
             resources: [.copy("Resources/DisplayKit")],
             swiftSettings: [
                 .swiftLanguageMode(.v6),

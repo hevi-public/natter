@@ -405,6 +405,23 @@ class ForbiddenPairTests(unittest.TestCase):
         allowed_edges = {k: list(v) for k, v in allowed.items()}
         self.assertEqual(self.violations(forbidden, allowed_edges, allowed_edges), [])
 
+    def test_real_modules_json_forbids_display_and_canvas_both_ways(self):
+        # 2026-10-03 (ADR 0019 item 7, natter#206 phase A): NatterCanvas
+        # joined NatterDisplay in the pair with NatterApprovals. A pair that
+        # quietly drops out of "forbidden" is never checked at all, so the
+        # declaration itself is pinned here, in both directions, alongside
+        # the real graph being clean. INV-DISPLAY-no-approval-reach's
+        # `verified_by`.
+        import json
+        with open(os.path.join(ROOT, "architecture", "modules.json"), encoding="utf-8") as handle:
+            rules = json.load(handle)
+        forbidden = rules.get("forbidden", {})
+        for leaf in ("NatterDisplay", "NatterCanvas"):
+            self.assertIn("NatterApprovals", forbidden.get(leaf, []), leaf)
+            self.assertIn(leaf, forbidden.get("NatterApprovals", []), leaf)
+        allowed_edges = {k: list(v) for k, v in rules["allowed"].items()}
+        self.assertEqual(self.violations(forbidden, allowed_edges, allowed_edges), [])
+
 
 if __name__ == "__main__":
     unittest.main()

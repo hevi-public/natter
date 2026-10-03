@@ -1,0 +1,192 @@
+# NatterCanvas
+
+> Verified against source: 2026-10-03, over 79d9c0b, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9)
+
+## Purpose
+
+The page-facing half of the display canvas (ADR 0019 item 7): everything
+that puts agent-supplied data into a `WKWebView` and keeps that web view
+contained. natter keeps the data and the control; a page renders what it is
+handed and reports status, nothing more (ADR 0019 item 1).
+
+- `CanvasPanel` — one panel, one `WKWebView`, built by `CanvasConfiguration`
+  with every layer of ADR 0019 item 2: a non-persistent data store, the
+  content rule list, the `natter-canvas:` scheme handler, popups and AirPlay
+  off, and the guarded private switches. No `WKProcessPool` per panel: the
+  macOS 27 SDK says extra pools have no effect (spike, 2026-09-29).
+  `load(document:)`/`load(template:)` arm exactly one navigation;
+  `evaluate(_:arguments:)` takes a `StaticString` body and `CanvasJSON`
+  arguments, so script is never assembled from data; `render`/`step` are the
+  template contract on top of it, with the template's size cap.
+- `CanvasSchemeHandler` — serves `natter-canvas://app/kit/<path>` from the
+  kit and `natter-canvas://app/panel/<name>` from in-memory documents, and
+  404s everything else. Every response, 404s included, carries
+  `CanvasPolicy.contentSecurityPolicy`. `KitPathResolver` decodes each path
+  component on its own, refuses empty, `.`, `..`, `/`, `\` and NUL, and
+  requires the symlink-resolved file to stay under the resolved root.
+- `CanvasContentRules` — `CanvasPolicy.contentRuleListJSON` compiled once per
+  process, in a store under the temporary directory (not
+  `WKContentRuleListStore.default()`, which would write into the Library on
+  every test run).
+- `CanvasStatusBridge` / `CanvasStatusReceiver` — the page → natter channel.
+  A template dispatches `natter-canvas-status` with a JSON-string `detail`; a
+  relay user script in the named `natter` world (the only code that can see
+  the handler) caps, parses and checks it and posts a fresh object; Swift
+  validates again and either records a `CanvasStatus` or counts a
+  `CanvasStatusDrop`. No page-world handler exists, so `window.webkit` is
+  undefined to page script.
+- `CanvasNavigationDelegate` / `CanvasUIDelegate` — cancel every navigation
+  but the armed one, cancel downloads and auth challenges, deny
+  `window.open`, media capture and file pickers. Following a clicked link
+  after native UI shows its URL (ADR 0019 item 2(e)) is not in phase A; a
+  link is simply cancelled.
+- `PrivateWebKit` — every private WebKit API, in one file, each used only
+  after `responds(to:)` and reported as applied or not: `peerConnectionEnabled
+  = NO`, `loadsFromNetwork = NO`, `_killWebContentProcessAndResetState` and
+  `_webProcessIdentifier` (Hevi, 2026-10-03: keep all three switches).
+- Recovery (`CanvasPanel+Recovery.swift`) — `isResponsive()` is one
+  heartbeat (`return 1` within `CanvasHeartbeatPolicy.timeout`);
+  `startMonitoring()` runs it every `interval` and on a miss calls
+  `recover()`: kill the WebContent process (reset-state selector, else
+  SIGKILL of the pid), wait for the public terminate callback, load again.
+  `close()` kills the process first, because a spinning process outlives
+  its released `WKWebView` (spike check 5).
+- `CanvasTemplate` / `CanvasTemplateRegistry` — the extension point. A
+  template is kit files plus ONE line in `CanvasTemplateRegistry.builtIn`;
+  nothing switches on template ids. Empty in phase A. `CanvasTemplate.selftest`
+  (`DisplayKit/templates/selftest/`) is natter's own test page, deliberately
+  outside `builtIn` so the agent can never select it.
+- `DisplayKit` — where the kit is. `bundled()` checks the app's
+  `Contents/Resources/DisplayKit` first, then SwiftPM's resource bundle.
+
+*As implemented 2026-10-03 (natter#206 phase A):* the module, the kit with
+its vendored libraries, the tests and `natter canvas-check`. Nothing in
+`NatterApp`, `VoiceSession` or the MCP tools uses it yet; that wiring, the
+Display window and the `markdown` template are phase B.
+
+### The kit and how it reaches the app
+
+`Resources/DisplayKit/` is a SwiftPM `.copy` resource, so `swift build`,
+`swift test` and the `natter` CLI find it in `natter_NatterCanvas.bundle`
+through `Bundle.module`. The app does not use that bundle: SwiftPM's
+generated accessor looks for it at the .app root, where a nested bundle
+breaks the signature, and traps when it is missing. So `make-app.sh` copies
+the source directory to `Contents/Resources/DisplayKit` before signing, and
+`DisplayKit.bundled()` looks there first and never touches `Bundle.module`
+inside the app. Decided 2026-10-03; `make-app.sh` was edited but not run
+for this change.
+
+`vendor/` holds markdown-it 14.3.2, highlight.js 11.12.0 (the prebuilt common
+bundle plus the GitHub light and dark themes) and d3 7.9.0, each with its
+licence. `vendor/VENDOR.md` says where each came from and its registry
+integrity; `vendor/checksums.json` is what the checksum test reads.
+
+## Public surface
+
+`CanvasPanel` (`make`, `webView`, `privateSwitches`, `template`, `statuses`,
+`droppedStatusCount`, `onEvent`, `setDocument`, `load(document:)`,
+`load(template:)`, `evaluate`, `render`, `step`, `isResponsive`, `recover`,
+`startMonitoring`, `stopMonitoring`, `webProcessIdentifier`, `close`),
+`CanvasPanelEvent`, `CanvasLoadResult`, `CanvasEvaluationError`,
+`CanvasHeartbeatPolicy`, `CanvasJSON`, `CanvasStatus`, `CanvasStatusDrop`,
+`CanvasStatusBridge`, `CanvasTemplate`, `CanvasTemplateRegistry`,
+`CanvasSchemeHandler`, `CanvasResponse`, `CanvasError`, `CanvasPolicy`,
+`CanvasDocumentName`, `KitPathResolver`, `DisplayKit`, `CanvasContentRules`,
+`PrivateWebKit` (`availability()` and the selector names),
+`CanvasPrivateSwitches`, `CanvasKillMethod`.
+
+## What it must never depend on
+
+Only `NatterSupport` and `NatterProtocol` (`architecture/modules.json`), not
+`NatterTrace`: like `NatterDisplay`, it reports through `CanvasPanelEvent`
+and the host records. It is in the `"forbidden"` pair with
+`NatterApprovals` both ways, checked transitively by
+`scripts/check-architecture.py` rule 9 and carded by
+`docs/invariants/INV-DISPLAY-no-approval-reach.md`. ADR 0019 makes it the
+only module besides `NatterApp` that imports WebKit; `natter canvas-check`
+uses it without importing WebKit itself. Nothing here reads the process
+environment (rule 6): the kit root is injected through `DisplayKit(root:)`.
+
+## Events it emits
+
+None to the flight recorder: `NatterTrace` is not an allowed edge.
+`CanvasPanel.onEvent` delivers `CanvasPanelEvent` values (load, status,
+dropped status with its reason, cancelled navigation with its scheme only,
+denied window/media/file picker, cancelled download or auth challenge,
+heartbeat miss, process killed and how, process terminated, recovered or
+not). Phase B's host turns them into typed events. A page-chosen string
+appears only in `CanvasStatus.message`, which is never spoken or shown
+verbatim (ADR 0019 item 2(h)).
+
+## Tests that cover it
+
+`Tests/NatterCanvasTests`, swift-testing. The WKWebView tests are
+`@MainActor`, need no NSApplication and no window, and wait only with
+`await`: pumping `RunLoop.main` from a main-actor test deadlocks WebKit
+(spike check 6). One test needs a visible page and shows it in an offscreen
+window with the private, test-only `windowOcclusionDetectionEnabled = false`.
+`.security`-tagged:
+
+- `KitPathConfinementTests` — traversal, encoded traversal, absolute paths,
+  symlinks out of the root and odd names refused; the CSP header on every
+  response, 404s included.
+- `CanvasCSPTests` — the header blocks inline script and inline handlers,
+  runs a kit script and loads a `data:` image; a stricter `<meta>` tightens,
+  a looser one does not loosen.
+- `CanvasNavigationTests` — `location` to another canvas document or to
+  `https:` is cancelled; `window.open` returns null, with the UI delegate's
+  refusal counted.
+- `CanvasDeviceAccessTests` — `getUserMedia` reaches the delegate and is
+  denied; a clipboard read yields nothing and the panel recovers.
+- `CanvasBridgeTests` — no `window.webkit` in the page world; `ready`
+  arrives typed; an unknown type, an over-length, non-JSON or non-string
+  detail never arrives.
+- `CanvasStatusValidationTests` — Swift's own check, every drop reason.
+- `PrivateWebKitTests` — FAILS (never skips) when any private selector is
+  gone; both configuration switches applied; `loadsFromNetwork` reads back
+  off; WebRTC constructors undefined.
+- `CanvasPageContractTests` — a nested payload round-trips unchanged;
+  `render` puts markup in as inert text.
+- `CanvasRunawayTests` — heartbeat, kill and reload of a `while(true){}`
+  page; closing a spinning panel kills its process.
+- `VendorChecksumTests` — every vendored file against `checksums.json`, and
+  no unlisted file.
+
+Not `.security`: `CanvasJSONTests`, `CanvasTemplateRegistryTests`,
+`VendorLoadTests` (the three libraries load and run under the CSP).
+
+`natter canvas-check` (`scripts/verify-canvas.sh`) runs the two checks ADR
+0019 item 9 puts in a verify script: one plain `fetch` and one plain `<img>`
+to a 127.0.0.1 listener record zero connections from the page, and the
+runaway recovery with timings.
+
+**Unmeasured without Xcode.** Every WKWebView test here was run on a Mac
+with Xcode 27.0 (2026-10-03). Whether `swift test` hosts a WKWebView on the
+Neo, which has only the Command Line Tools, is not known. The tests do not
+skip there on purpose: a failure on the Neo is information.
+
+## Open hazards
+
+None carded yet. Worth knowing, all measured 2026-10-03 on macOS 27.0
+unless marked otherwise:
+
+- **The private switches can disappear in a macOS update.** Each is guarded
+  so the app keeps running, and `PrivateWebKitTests` fails loudly when one
+  goes. If the kill selector goes, recovery falls back to SIGKILL of
+  `_webProcessIdentifier`; if both go, a runaway page keeps a core busy
+  until natter quits.
+- **A clipboard read hangs the page.** `navigator.clipboard.readText()` and
+  `document.execCommand('paste')` never settle and the WebContent process
+  stops answering; the heartbeat catches it and recovery takes about 80 ms.
+  Templates are natter's own code in v1, so only a template bug could do
+  this; `show_html` (natter#220) would let the agent do it on purpose.
+- **getUserMedia on a hidden page pends forever** rather than reaching the
+  UI delegate. It is still never granted, but the delegate's denial is only
+  exercised once the page is visible.
+- **The relay does not rate-limit.** A page can dispatch status events as
+  fast as it likes; each is validated and counted. Harmless for natter's own
+  templates, a question for natter#220.
+- **`CanvasHeartbeatPolicy.standard` (5 s / 2 s) is a guess**, not tuned
+  against real templates.
+- **Geolocation** has no public delegate method on macOS; WebKit denies it
+  when nothing answers. Not tested here.
