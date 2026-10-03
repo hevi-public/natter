@@ -1,5 +1,6 @@
 import Foundation
 import NatterCanvas
+import NatterProtocol
 import Testing
 
 /// Shared helpers for the WKWebView tests. Every wait here suspends with
@@ -29,6 +30,16 @@ enum CanvasTest {
         let panel = try await panel()
         let result = await panel.load(template: .selftest)
         try #require(result == .finished, "the self-test template should load")
+        try #require(await until { panel.statuses.contains(CanvasStatus(kind: .ready)) }, "ready should arrive")
+        return panel
+    }
+
+    /// A panel showing a built-in template, after its `ready` arrived.
+    static func templatePanel(_ name: CanvasTemplateName) async throws -> CanvasPanel {
+        let template = try #require(CanvasTemplateRegistry.builtIn[name])
+        let panel = try await panel()
+        let result = await panel.load(template: template)
+        try #require(result == .finished, "the \(name) template should load")
         try #require(await until { panel.statuses.contains(CanvasStatus(kind: .ready)) }, "ready should arrive")
         return panel
     }

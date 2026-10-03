@@ -23,3 +23,27 @@ public enum CanvasPanelEvent: Sendable, Equatable {
     case recovered
     case recoveryFailed
 }
+
+extension CanvasPanelEvent {
+    /// A fixed name for logging (natter#206 phase B): the case and, for a
+    /// status, its kind. Never the status message, which is page-written.
+    public var traceName: String {
+        switch self {
+        case .loadFinished: return "loadFinished"
+        case .loadFailed: return "loadFailed"
+        case .status(let status): return "status." + status.kind.rawValue
+        case .statusDropped(let reason): return "statusDropped." + reason.rawValue
+        case .navigationCancelled: return "navigationCancelled"
+        case .windowOpenDenied: return "windowOpenDenied"
+        case .mediaCaptureDenied: return "mediaCaptureDenied"
+        case .filePickerDenied: return "filePickerDenied"
+        case .downloadCancelled: return "downloadCancelled"
+        case .authenticationChallengeCancelled: return "authenticationChallengeCancelled"
+        case .heartbeatMissed: return "heartbeatMissed"
+        case .processKilled: return "processKilled"
+        case .processTerminated: return "processTerminated"
+        case .recovered: return "recovered"
+        case .recoveryFailed: return "recoveryFailed"
+        }
+    }
+}

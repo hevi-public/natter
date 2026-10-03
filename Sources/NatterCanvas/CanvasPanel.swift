@@ -159,6 +159,17 @@ extension CanvasPanel {
                                   timeout: timeout)
     }
 
+    /// `window.natterTheme.apply(tokens)` (the kit's `theme.js`): natter's
+    /// appearance and colour tokens, so the page matches the native chrome
+    /// (natter#206 phase B). False when the page has no theme script.
+    @discardableResult
+    public func applyTheme(_ tokens: [String: String], timeout: Duration = .seconds(5)) async throws -> Bool {
+        let result = try await evaluate(
+            "return window.natterTheme ? window.natterTheme.apply(tokens) : false;",
+            arguments: ["tokens": .object(tokens.mapValues { .string($0) })], timeout: timeout)
+        return result == .bool(true)
+    }
+
     private enum EvaluationOutcome: Sendable {
         case value(JSONValue)
         case failure(CanvasEvaluationError)

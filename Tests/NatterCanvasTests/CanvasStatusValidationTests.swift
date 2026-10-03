@@ -1,5 +1,6 @@
 import Foundation
 import NatterCanvas
+import NatterProtocol
 import Testing
 
 /// Swift's own validation of what the relay posts (ADR 0019 item 2(h)): the
@@ -41,10 +42,22 @@ struct CanvasStatusValidationTests {
 
 /// The registry is the extension point later template issues add ONE entry to.
 struct CanvasTemplateRegistryTests {
-    @Test("phase A registers no agent-selectable template, and never the self-test page")
-    func builtInIsEmptyAndPrivate() {
-        #expect(CanvasTemplateRegistry.builtIn.templates.isEmpty)
-        #expect(CanvasTemplateRegistry.builtIn["selftest"] == nil)
+    /// natter#206 phase B: "one enum case + one registry entry", made mechanical.
+    @Test("every template name the agent may choose has exactly one entry, and the self-test page is never one")
+    func builtInMatchesTheNames() {
+        let builtIn = CanvasTemplateRegistry.builtIn
+        for name in CanvasTemplateName.allCases {
+            #expect(builtIn[name]?.id == name.rawValue, "\(name)")
+        }
+        #expect(builtIn.templates.map(\.id) == CanvasTemplateName.allCases.map(\.rawValue).sorted())
+        #expect(builtIn["selftest"] == nil)
+    }
+
+    @Test("a template accepts exactly what the show tool accepts")
+    func limitsAgree() {
+        for template in CanvasTemplateRegistry.builtIn.templates {
+            #expect(template.maxDataBytes == DisplayLimits.maxShowDataBytes, "\(template.id)")
+        }
     }
 
     @Test("a registry finds its templates by id")
