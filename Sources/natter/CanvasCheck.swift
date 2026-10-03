@@ -55,7 +55,8 @@ private func checkListener() async throws -> Bool {
     let panel = try await CanvasPanel.make()
     defer { panel.close() }
     print("[listener] panel switches: peerConnectionDisabled=\(panel.privateSwitches.peerConnectionDisabled) "
-        + "networkLoadsDisabled=\(panel.privateSwitches.networkLoadsDisabled)")
+        + "networkLoadsDisabled=\(panel.privateSwitches.networkLoadsDisabled) "
+        + "domPasteRequestsDisabled=\(panel.privateSwitches.domPasteRequestsDisabled)")
     guard await panel.load(template: .selftest) == .finished else {
         print("[listener] FAIL: the self-test page did not load")
         return false

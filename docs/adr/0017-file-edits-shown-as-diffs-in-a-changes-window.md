@@ -36,7 +36,7 @@ Two things were already true of the code (verified in `ClaudeCLIHarness.swift` a
 
 ## Consequences
 
-- Edits live only for the session that saw them. A relaunched app, or a restored conversation, shows none of the earlier ones. Persisting them is a later decision, either through the snapshot or through the conversation record.
+- Edits live only for the session that saw them. A relaunched app, or a restored conversation, shows none of the earlier ones. Persisting them was deferred, then decided against for now (see Consequences, 2026-09-28).
 - A MultiEdit with any malformed replacement is dropped whole rather than shown in part. An edit without a `tool_use` id is dropped too, because nothing could address it later.
 - Subagent edits are not shown. The adapter skips lines with `parent_tool_use_id`, as it already did for the transcript line.
 - NotebookEdit and other file-touching tools (Bash `sed`, for example) are not shown. Only calls whose input *is* the change can be shown this way.
@@ -67,4 +67,4 @@ The per-call view from the original decision stays as the second tab, **Agent ed
 - The Workspace tab shows *all* uncommitted changes, including the user's own and ones made before the conversation, not only the agent's. Anything else would need a baseline to be taken, and to survive, per conversation.
 - A workspace that is not a git repository gets a message instead of a diff. The Agent edits tab still works there.
 - Untracked files are read only up to 50 files and 256 KB each. Beyond that, or when a file is not UTF-8 text, it is listed as binary.
-- Whether edits should survive a relaunch is still open. Hevi deferred it on 2026-09-28 until this works.
+- **Edits do not survive a relaunch. Decided by Hevi on 2026-09-28**, once the window worked. The Agent edits list stays in memory for the session. The Workspace tab already shows the real current state after a relaunch, and a restored edit list would go stale as soon as the files change again. If it is ever wanted, it goes into the conversation record, not the snapshot.

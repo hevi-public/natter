@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222)
 
 ## Purpose
 
@@ -249,14 +249,19 @@ window with the private, test-only `windowOcclusionDetectionEnabled = false`.
   `https:` is cancelled; `window.open` returns null, with the UI delegate's
   refusal counted.
 - `CanvasDeviceAccessTests` — `getUserMedia` reaches the delegate and is
-  denied; a clipboard read yields nothing and the panel recovers.
+  denied; a clipboard read (`readText()`, `execCommand('paste')`) is refused
+  at once with no native menu beginning to track, and the page still
+  answers. *Changed 2026-10-03:* it used to accept a read that never
+  settled and then recover the panel; a pending read is now a failure.
 - `CanvasBridgeTests` — no `window.webkit` in the page world; `ready`
   arrives typed; an unknown type, an over-length, non-JSON or non-string
   detail never arrives.
 - `CanvasStatusValidationTests` — Swift's own check, every drop reason.
 - `PrivateWebKitTests` — FAILS (never skips) when any private selector is
-  gone; both configuration switches applied; `loadsFromNetwork` reads back
-  off; WebRTC constructors undefined.
+  gone; all three configuration switches applied, with `loadsFromNetwork`
+  and `DOMPasteAccessRequestsEnabled` read back off from the web view;
+  `domPasteAllowed` and `javaScriptCanAccessClipboard`, which would grant a
+  read with no prompt, still off; WebRTC constructors undefined.
 - `CanvasPageContractTests` — a nested payload round-trips unchanged;
   `render` puts markup in as inert text.
 - `CanvasNetworkLayerTests` — one plain `fetch` and one plain `<img>` to a
@@ -336,11 +341,41 @@ unless marked otherwise:
   goes. If the kill selector goes, recovery falls back to SIGKILL of
   `_webProcessIdentifier`; if both go, a runaway page keeps a core busy
   until natter quits.
-- **A clipboard read hangs the page.** `navigator.clipboard.readText()` and
-  `document.execCommand('paste')` never settle and the WebContent process
-  stops answering; the heartbeat catches it and recovery takes about 80 ms.
-  Templates are natter's own code in v1, so only a template bug could do
-  this; `show_html` (natter#220) would let the agent do it on purpose.
+- ~~**A clipboard read hangs the page.**~~ *Corrected 2026-10-03:* it was
+  not a hang. A read from script that carries a user gesture (any
+  `callAsyncJavaScript` call, or a real click) made WebKit pop up a native
+  "Paste" menu over the web view and wait for the user
+  (`WebViewImpl::requestDOMPasteAccess`, seen in backtraces on macOS
+  27.0.1). The owner saw that menu appear on screen while tests ran;
+  clicking it would have handed the real pasteboard to the page. Since
+  2026-10-03 every panel turns WebKit's `DOMPasteAccessRequestsEnabled`
+  feature off (a fourth guarded private switch, `PrivateWebKit`), and the
+  read is refused at once with `NotAllowedError`, with no menu. A paste the
+  user makes themselves (Cmd+V into an editable element) is not a page
+  request and is not affected.
+- **An AppKit nested tracking loop ends a swift-testing process with exit
+  status 0.** Measured 2026-10-03 (Swift 6.4, Xcode 27.0, macOS 27.0.1): a
+  test target's `main` is Swift's async main, which on Darwin runs
+  `CFRunLoopRun()` and calls `exit(0)` when it returns. The paste menu ran a
+  menu-tracking loop nested inside it; dismissing the menu calls
+  `CFRunLoopStop` on the main run loop, and a stop that lands after the
+  nested loop has returned stops the outer run instead. The process then
+  exits 0 mid-run with no summary, and `swift test` reports success. In 49
+  of 55 loaded runs of the canvas suite, the process ended this way while
+  the clipboard test was running; no run ended that way after the switch
+  (40 of 40 completed). Earlier sightings blamed `CanvasNetworkLayerTests`
+  only because suites run in parallel and its line was the last printed.
+  Any menu, modal session or other nested `CFRunLoopRun` in a test can do
+  the same, so a "full `swift test` passed" claim uses
+  `scripts/swift-test-checked.sh`, which counts one passing summary per
+  test target.
+- **Parallel processes compiling the rule list can fail.** Seen 2026-10-03
+  in two of forty runs, both at the start of four test processes launched
+  together: `WKErrorDomain` 6, "Rule list compilation failed". Hypothesis,
+  not verified: every process compiles into the same store under the user's
+  temporary directory (`CanvasContentRules`), so processes compiling at the
+  same moment, sibling worktrees included, collide. It fails loudly, unlike
+  the exit above. Not fixed.
 - **getUserMedia on a hidden page pends forever** rather than reaching the
   UI delegate. It is still never granted, but the delegate's denial is only
   exercised once the page is visible.
