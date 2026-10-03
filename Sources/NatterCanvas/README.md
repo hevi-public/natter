@@ -181,6 +181,9 @@ it, and `lines` in the data lights on render.
 - **Not the agent's.** `CanvasTemplateName.code` is not agent-selectable, and
   `show` refuses it. Its registry limit is
   `CanvasTemplateRegistry.codeMaxDataBytes`, 2 MiB.
+- **Bundling.** `make-app.sh` copies `Resources/DisplayKit` with `cp -R`
+  (line 149), so `templates/code/` reaches the app with no edit there
+  (verified by reading the script on 2026-10-03, not by running it).
 
 ## Public surface
 
