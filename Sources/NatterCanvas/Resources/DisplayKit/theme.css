@@ -29,6 +29,42 @@
   }
 }
 
+/* The diff template's tints (natter#214, 2026-10-03). Not injected by natter,
+   so they follow natter's appearance through data-appearance, which theme.js
+   sets, and the system appearance before the first apply. The highlight is
+   the accent, which natter does inject. */
+:root {
+  --natter-diff-added: rgba(52, 199, 89, 0.14);
+  --natter-diff-removed: rgba(255, 59, 48, 0.12);
+  --natter-diff-added-sign: #248a3d;
+  --natter-diff-removed-sign: #d70015;
+  --natter-diff-highlight: color-mix(in srgb, var(--natter-accent) 20%, transparent);
+  --natter-diff-selection: color-mix(in srgb, var(--natter-accent) 22%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --natter-diff-added: rgba(48, 209, 88, 0.16);
+    --natter-diff-removed: rgba(255, 69, 58, 0.16);
+    --natter-diff-added-sign: #30d158;
+    --natter-diff-removed-sign: #ff453a;
+  }
+}
+
+:root[data-appearance="light"] {
+  --natter-diff-added: rgba(52, 199, 89, 0.14);
+  --natter-diff-removed: rgba(255, 59, 48, 0.12);
+  --natter-diff-added-sign: #248a3d;
+  --natter-diff-removed-sign: #d70015;
+}
+
+:root[data-appearance="dark"] {
+  --natter-diff-added: rgba(48, 209, 88, 0.16);
+  --natter-diff-removed: rgba(255, 69, 58, 0.16);
+  --natter-diff-added-sign: #30d158;
+  --natter-diff-removed-sign: #ff453a;
+}
+
 html, body {
   margin: 0;
   background: var(--natter-background);
