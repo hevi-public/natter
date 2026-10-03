@@ -96,11 +96,15 @@ let package = Package(
         // design §2.5): that subcommand's own code (TraceCommand.swift) touches
         // only NatterTrace + NatterSupport + NatterProtocol, deliberately not
         // NatterComposition, so a probe can read a trace without the engine.
+        // NatterCanvas added 2026-10-03 (ADR 0019, natter#206 phase A) for
+        // `natter canvas-check` (scripts/verify-canvas.sh): the two
+        // containment checks that need a real local listener or a runaway
+        // page. That subcommand touches only NatterCanvas.
         .executableTarget(
             name: "natter",
             dependencies: [
                 "NatterComposition", "NatterProtocol", "NatterApprovals", "NatterSupport",
-                "NatterSpeech", "NatterTrace",
+                "NatterSpeech", "NatterTrace", "NatterCanvas",
             ],
             // The one target still on `legacyV5` after PR 8.2, and the only one
             // whose rename did NOT come with the Swift 6 flip: under `.v6` this

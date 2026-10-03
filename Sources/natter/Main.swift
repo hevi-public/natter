@@ -25,6 +25,8 @@ struct SpeechTest {
                 try await runNarrate(args)
             case "trace":
                 try await runTrace(args)
+            case "canvas-check":
+                try await runCanvasCheck(args)
             case "help", "-h", "--help":
                 printUsage()
             default:
@@ -79,6 +81,11 @@ struct SpeechTest {
           natter trace <validate|query|timeline|stats|kinds|convert-legacy>
               Inspect a JSONL flight-recorder trace. `natter trace help` for
               the subcommands.
+
+          natter canvas-check [listener|runaway|all]
+              Containment checks for the display canvas (ADR 0019) that need
+              a real 127.0.0.1 listener or a runaway page. Run through
+              scripts/verify-canvas.sh. Exits 1 if a check fails.
 
         EXAMPLES:
           natter speak "Hello from Apple speech synthesis"
