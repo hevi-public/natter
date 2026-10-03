@@ -46,13 +46,19 @@ struct VoiceSessionPresentationTests {
         let ticks = ManualTickSource()
         let sink = InMemorySink()
         let audio = ScriptedAudioBackend()
-        let harness = ScriptedHarness { _, _ in [] }   // the turn stays open: `present` is mid-turn
+        /// By default the turn stays open: `present` is mid-turn.
+        let harness: ScriptedHarness
         let engine: VoiceSession
         let result = LockedBox<Result<String, DisplayError>?>(nil)
 
-        init(synthesizer: any Synthesizer, configure: (inout ChatConfig) -> Void = { _ in }) {
+        init(
+            synthesizer: any Synthesizer,
+            configure: (inout ChatConfig) -> Void = { _ in },
+            reply: @escaping @Sendable (_ text: String, _ turnIndex: Int) -> [HarnessEvent] = { _, _ in [] }
+        ) {
             let audio = self.audio
-            let harness = self.harness
+            let harness = ScriptedHarness(reply: reply)
+            self.harness = harness
             var config = ChatConfig()
             config.auditoryCues = false
             configure(&config)
