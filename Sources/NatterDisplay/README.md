@@ -1,6 +1,6 @@
 # NatterDisplay
 
-> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `ShowFileCall`, `present` panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (`ShowDataShape`, `ISOTime`; the `present` description's focus shapes)
+> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `ShowFileCall`, `present` panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (`ShowDataShape`, `ISOTime`; the `present` description's focus shapes); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the `present` description's first sentence names panels)
 
 ## Purpose
 
@@ -178,6 +178,19 @@ that names nothing and never reports `error`. That costs the step its
 highlight, not the panel, and `AppModelPresentStepTests
 .unreadableFocusIsThePagesToJudge` pins that the app forwards it unjudged.
 
+*As implemented 2026-10-03 (natter#215, owner's live check):* the description's
+first sentence said "Walk the user through changes in the workspace diff: each
+step is spoken aloud while its lines are highlighted in the Display window"
+(verified in `DisplayMCPServer.swift` at 5e4f089, 2026-10-03), so a model that
+read only that took `present` for lines-only; asked to narrate a graph, the
+agent said it could not highlight nodes. It now opens "Walk the user through
+changes in the workspace diff, or through a panel you showed: each step is
+spoken aloud while its lines, or the panel's node, series or range, are
+highlighted in the Display window". The panel sentence further down is
+unchanged, and so are natter#214's `lines` sentence and the pinned phrase
+"highlighted in the Display window". The prompt addendum's first sentence was
+reworded the same day (NatterComposition README).
+
 ## Public surface
 
 `DisplayToken`, `DisplaySocketRequest`, `DisplayResponse`, `DisplayLineCodec`,
@@ -291,6 +304,13 @@ refusals, the scheduler's re-validation and the description (natter#215 added
 the d3 templates' focus shapes to it).
 `DisplayMCPServerTests` now expects four tools, and its pinned phrase reads
 "highlighted in the Display window".
+
+*Added 2026-10-03 (natter#215, owner's live check):*
+`PresentationPanelStepTests.descriptionOpensOnPanels` pins the description's
+first sentence (panel, node, series or range; the Display window wording kept;
+the lines-only opening gone), because every phrase pinned before sits in a later
+sentence and passed on the old opening. Mutation-checked 2026-10-03: the old
+first sentence restored fails only this test.
 
 *Added 2026-10-03 (natter#215):* `ShowSamples.swift` is one table of right and
 wrong data per template as JSON text (`ShowCase`), used by both

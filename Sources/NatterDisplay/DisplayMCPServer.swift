@@ -85,15 +85,19 @@ public struct DisplayMCPServer: Sendable {
 
     /// `present` (ADR 0018 decision 6, natter#204). The description is what
     /// the model reads when it decides to call it, so it states the rules the
-    /// validator enforces rather than leaving them to a refusal.
+    /// validator enforces rather than leaving them to a refusal. Its first
+    /// sentence names panels, not only the diff's lines: in the owner's live
+    /// check of 2026-10-03 (natter#215, ADR 0019 item 6) a model read `present`
+    /// as lines-only and declined to narrate a graph.
     private static func presentTool() -> [String: Any] {
         let maxSteps = PresentationLimits.maxSteps
         let maxSay = PresentationLimits.maxSayCharacters
         return [
             "name": DisplayMCP.presentToolName,
             "description": """
-            Walk the user through changes in the workspace diff: each step is \
-            spoken aloud while its lines are highlighted in the Display window \
+            Walk the user through changes in the workspace diff, or through a \
+            panel you showed: each step is spoken aloud while its lines, or the \
+            panel's node, series or range, are highlighted in the Display window \
             beside the voice conversation. Keep each `say` to one or two short \
             plain sentences, and never read code aloud — say what the lines do. \
             `lines` are new-file line numbers in the diff, "12" or "12-18"; \

@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
 
 ## Purpose
 
@@ -114,6 +114,27 @@ test target is also where `CanvasShapeAgreementTests` lives, because
 `NatterCompositionTests` is the one test target that imports both `NatterDisplay`
 (the tool's shape check) and `NatterCanvas` (the page's); see those READMEs.
 
+*As implemented 2026-10-03 (natter#215, owner's live check):* asked to draw an
+OAuth flow graph and narrate it with highlights, the agent replied that
+`present` only highlights lines in files, so it could not highlight graph
+nodes. That was false since natter#205 and #215: a step may name a `panel` and
+a `focus`. The addendum's first sentence described `present` as speaking "each
+short step aloud while its lines are highlighted" and named panels only in a
+later clause (verified in `PipelineBackends.swift` at 5e4f089, 2026-10-03), so
+the model most likely read "lines" and stopped; that is the likely cause, not a
+reproduced one. The first sentence now says `present` highlights "lines of the
+diff or what the panel shows (a file's lines, a graph's node, a chart's series,
+a timeline's range)", that "a panel step names its panel and a focus", and its
+lead-in walks the user through "changes, or a panel you showed". The addendum
+went from 691 to 857 characters (measured 2026-10-03 from the rendered string).
+The "show it again with present" sentence, the `show` and `show_file` clauses
+(including `show_file`'s trailing "whose panel present's steps can then
+highlight", which the first sentence now also says in general) and the voice
+rules are unchanged. `present`'s own tool description, in NatterDisplay, opens
+the same way. A second possible cause is not addressed here and is unchecked: a
+session resumed across a rebuild may still hold the `present` schema it loaded
+through ToolSearch before natter#205.
+
 ## Public surface
 
 `VoiceSession`, `ChatConfig`, `DisplayOptions`, `PipelineBackends`,
@@ -204,6 +225,16 @@ as `false` are each caught. The real page and the scheduler's legs are
 `GraphTemplateTests.stepHighlightsTheNeighbourhood` (NatterCanvasTests) and
 `VoiceSessionPresentationPanelTests`; the app was not launched with a spoken
 `present` over a graph.
+
+*Added 2026-10-03 (natter#215, owner's live check):*
+`SystemPromptCompositionTests.presentIsIntroducedAsDrivingPanels` pins the
+addendum's first sentence, not the addendum as a whole, because every older pin
+matches a later clause and passed on the lines-only wording. Mutation-checked
+2026-10-03: the previous wording restored makes this test fail (8 expectations)
+and nothing else in the suite; the same check on `present`'s tool description
+fails only `PresentationPanelStepTests.descriptionOpensOnPanels` (NatterDisplay,
+3 expectations) and leaves the other 19 tests across that suite and
+`DisplayMCPServerTests` passing.
 
 *Added 2026-09-28 (natter#204):* `VoiceSessionPresentationTests` (a
 presentation completing with its displays in step order, each only after its
