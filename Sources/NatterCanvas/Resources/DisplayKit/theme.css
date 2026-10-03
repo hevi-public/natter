@@ -71,3 +71,58 @@ html, body {
   color: var(--natter-text);
   font-family: var(--natter-font);
 }
+
+/* Series colours (natter#215, 2026-10-03): the eight categorical slots of the
+   dataviz palette, in its fixed order and never cycled; a ninth series or
+   group takes the neutral slot 0. Both columns were run through the palette
+   validator against natter's own surfaces (#ffffff and #1e1e1e): every hard
+   gate passes, and the light column's three sub-3:1 slots (3, 4 and 5) are
+   why a chart ships a table view beside its legend. natter does not inject
+   these, so they follow natter's declared appearance (data-appearance, set by
+   theme.js) before the system's: the media query applies unless natter said
+   "light", and an explicit "dark" applies whatever the system says. */
+:root {
+  --natter-series-1: #2a78d6;
+  --natter-series-2: #eb6834;
+  --natter-series-3: #1baf7a;
+  --natter-series-4: #eda100;
+  --natter-series-5: #e87ba4;
+  --natter-series-6: #008300;
+  --natter-series-7: #4a3aa7;
+  --natter-series-8: #e34948;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-appearance="light"])) {
+    --natter-series-1: #3987e5;
+    --natter-series-2: #d95926;
+    --natter-series-3: #199e70;
+    --natter-series-4: #c98500;
+    --natter-series-5: #d55181;
+    --natter-series-6: #008300;
+    --natter-series-7: #9085e9;
+    --natter-series-8: #e66767;
+  }
+}
+
+:root[data-appearance="dark"] {
+  --natter-series-1: #3987e5;
+  --natter-series-2: #d95926;
+  --natter-series-3: #199e70;
+  --natter-series-4: #c98500;
+  --natter-series-5: #d55181;
+  --natter-series-6: #008300;
+  --natter-series-7: #9085e9;
+  --natter-series-8: #e66767;
+}
+
+/* .s1 to .s8 give an element its series colour as --s; .s0 is the neutral one. */
+.s0 { --s: var(--natter-secondary-text); }
+.s1 { --s: var(--natter-series-1); }
+.s2 { --s: var(--natter-series-2); }
+.s3 { --s: var(--natter-series-3); }
+.s4 { --s: var(--natter-series-4); }
+.s5 { --s: var(--natter-series-5); }
+.s6 { --s: var(--natter-series-6); }
+.s7 { --s: var(--natter-series-7); }
+.s8 { --s: var(--natter-series-8); }
