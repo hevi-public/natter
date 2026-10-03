@@ -106,6 +106,7 @@ struct EventKindNamesTests {
             .presentPause(beforeStep: 2, of: 3),
             .presentResume(step: 2, of: 3),
             .presentFinish(completed: true, result: "completed: spoke all 3 steps"),
+            .presentNote(step: 2, of: 3, stepStarted: true),
         ]
         #expect(Set(samples.map(\.name)) == Set(EventKind.allKindNames))
     }

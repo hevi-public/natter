@@ -72,6 +72,9 @@ public final class FlightRecorder: Sendable {
             "present resume step \(step)/\(of)"
         case .presentFinish(_, let result):
             "present finish \(result)"
+        case .presentNote(let step, let of, let stepStarted):
+            "present note sent with the next turn: step \(step)/\(of)"
+                + (stepStarted ? " (playing)" : " (not started)")
         }
     }
 

@@ -67,6 +67,11 @@ public enum EventKind: Sendable, Hashable {
     case presentResume(step: Int, of: Int)
     /// `result` is the tool result sentence (`PresentationResult.text`).
     case presentFinish(completed: Bool, result: String)
+    /// natter#211: the note about a cut-off presentation went out ahead of
+    /// the user's next turn. `step` is the one it stopped in; `stepStarted`
+    /// says whether its audio had started. The note's text is not recorded:
+    /// the step's `say` is in the agent's own `present` call.
+    case presentNote(step: Int, of: Int, stepStarted: Bool)
 
     /// The JSONL discriminator, dotted by family (`engine.start`, `perm.ask`).
     public var name: String {
@@ -81,6 +86,7 @@ public enum EventKind: Sendable, Hashable {
         case .presentPause: "present.pause"
         case .presentResume: "present.resume"
         case .presentFinish: "present.finish"
+        case .presentNote: "present.note"
         }
     }
 }
@@ -95,6 +101,7 @@ extension EventKind {
         "raw", "engine.start", "engine.stop",
         "tts.synth", "tts.play",
         "present.start", "present.step", "present.pause", "present.resume", "present.finish",
+        "present.note",
     ]
 }
 
@@ -153,6 +160,10 @@ extension EventKind {
         case .presentFinish(let completed, let result):
             try container.encode(completed, forKey: DataKey("completed"))
             try container.encode(result, forKey: DataKey("result"))
+        case .presentNote(let step, let of, let stepStarted):
+            try container.encode(step, forKey: DataKey("step"))
+            try container.encode(of, forKey: DataKey("of"))
+            try container.encode(stepStarted, forKey: DataKey("stepStarted"))
         }
     }
 
@@ -204,6 +215,11 @@ extension EventKind {
             self = .presentFinish(
                 completed: try data.decode(Bool.self, forKey: DataKey("completed")),
                 result: try data.decode(String.self, forKey: DataKey("result")))
+        case "present.note":
+            self = .presentNote(
+                step: try data.decode(Int.self, forKey: DataKey("step")),
+                of: try data.decode(Int.self, forKey: DataKey("of")),
+                stepStarted: try data.decode(Bool.self, forKey: DataKey("stepStarted")))
         default:
             throw DecodingError.dataCorrupted(.init(
                 codingPath: data.codingPath,
