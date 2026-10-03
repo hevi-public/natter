@@ -140,6 +140,10 @@ largest shows at the default budget keep the newest 34 whole) and two
 `SessionServerDisplayTests` (a show goes to the resolved panel and `showDiff`
 ignores it; a show with none gets a fresh panel each time).
 
+*Added 2026-10-03 (natter#205):* `SessionServerDisplayTests
+.showFileAndStepPanels` (a `showFile` goes to the requested or a minted
+canvas panel; a `step` to the panel it names).
+
 ## Open hazards
 
 Carded in `docs/invariants/`: `INV-TRANSCRIPT-one-producer-per-row`
