@@ -116,6 +116,20 @@ struct CanvasShapeAgreementTests {
         Case(template: .graph, name: "a node that is null", data: #"{"nodes":[null]}"#),
         Case(template: .graph, name: "a node that is a list", data: #"{"nodes":[[]]}"#),
         Case(template: .graph, name: "an id that is true", data: #"{"nodes":[{"id":true}]}"#),
+        // JavaScript's \s and Swift's isWhitespace differ at U+FEFF (JavaScript yes) and U+0085 (Swift yes); a repeated id is
+        // quoted in the message, so the words must agree on every one of them.
+        Case(template: .graph, name: "a repeated id with a zero-width no-break space", data: """
+            {"nodes":[{"id":"a\u{FEFF}b"},{"id":"a\u{FEFF}b"}]}
+            """),
+        Case(template: .graph, name: "a repeated id with a next-line character", data: """
+            {"nodes":[{"id":"a\u{85}b"},{"id":"a\u{85}b"}]}
+            """),
+        Case(template: .graph, name: "a repeated id with other Unicode spaces and line terminators", data: """
+            {"nodes":[{"id":" \u{A0}a\u{2028}\u{2029}b\u{3000}\u{2003}\u{202F}c\\t\\u000b\\u000cd "},{"id":" \u{A0}a\u{2028}\u{2029}b\u{3000}\u{2003}\u{202F}c\\t\\u000b\\u000cd "}]}
+            """),
+        Case(template: .graph, name: "a repeated id with zero-width characters that are not spaces", data: """
+            {"nodes":[{"id":"a\u{200B}b\u{200C}c\u{2060}d\u{180E}e"},{"id":"a\u{200B}b\u{200C}c\u{2060}d\u{180E}e"}]}
+            """),
         Case(template: .graph, name: "an id repeating after a long quoted one", data: """
             {"nodes":[{"id":"\(String(repeating: "x y\\n", count: 20))"},{"id":"\(String(repeating: "x y\\n", count: 20))"}]}
             """),

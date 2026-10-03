@@ -114,7 +114,13 @@ struct DisplayShowToolTests {
         let schema = try #require(show["inputSchema"] as? [String: Any])
         #expect(schema["required"] as? [String] == ["template", "data"])
         let properties = try #require(schema["properties"] as? [String: Any])
-        #expect((properties["template"] as? [String: Any])?["enum"] as? [String] == ["markdown", "graph", "chart", "timeline"])
+        // The enum is the list of templates the agent may choose, in the enum's order (the description is built from
+        // it, and `diff` and `code` are natter's own and never offered); these four are pinned by name.
+        let templateEnum = (properties["template"] as? [String: Any])?["enum"] as? [String]
+        #expect(templateEnum == CanvasTemplateName.agentSelectable.map(\.rawValue))
+        for name in ["markdown", "graph", "chart", "timeline"] {
+            #expect(templateEnum?.contains(name) == true, "\(name)")
+        }
         #expect((properties["title"] as? [String: Any])?["maxLength"] as? Int == 80)
         #expect((properties["panel"] as? [String: Any])?["pattern"] as? String == "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$")
     }

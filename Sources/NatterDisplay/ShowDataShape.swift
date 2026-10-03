@@ -268,11 +268,39 @@ enum ShowDataShape {
         count > limit ? "data.\(name) has \(count) entries; the limit is \(limit)" : nil
     }
 
+    /// What JavaScript's `\s` (and `trim`) treat as whitespace: tab to carriage
+    /// return, space, no-break space, the Unicode spaces, the line and
+    /// paragraph separators and U+FEFF. Not Swift's `isWhitespace`, which has
+    /// U+0085 and lacks U+FEFF, so the two sides would word a message differently.
+    private static func isJavaScriptWhitespace(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x09...0x0D, 0x20, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF: return true
+        default: return false
+        }
+    }
+
+    /// Runs of whitespace become one space, and the ends are trimmed
+    /// (`oneLine` in `canvas-logic.js`).
+    private static func oneLine(_ text: String) -> String {
+        var words: [String] = []
+        var word = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if isJavaScriptWhitespace(scalar) {
+                if !word.isEmpty { words.append(String(word)) }
+                word = String.UnicodeScalarView()
+            } else {
+                word.append(scalar)
+            }
+        }
+        if !word.isEmpty { words.append(String(word)) }
+        return words.joined(separator: " ")
+    }
+
     /// A short, one-line quotation of agent text for an error message: runs
     /// of whitespace become one space, and past 40 code points it is cut with
     /// an ellipsis (`quote` in `canvas-logic.js` does the same).
     private static func quote(_ text: String) -> String {
-        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let line = oneLine(text)
         let scalars = Array(line.unicodeScalars)
         guard scalars.count > 40 else { return "\"\(line)\"" }
         var cut = String.UnicodeScalarView()
