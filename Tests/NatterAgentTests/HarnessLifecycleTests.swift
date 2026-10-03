@@ -86,7 +86,7 @@ struct HarnessLifecycleTests {
     }
 
     /// A dead `claude` must cost the conversation, not the app. Before ADR
-    /// 0019, a line written after the child exited killed the whole process
+    /// 0020, a line written after the child exited killed the whole process
     /// with SIGPIPE (Foundation's `Pipe` leaves it armed, measured 2026-09-28),
     /// and a line written after `shutdown()` raised from `write(_:)`. The
     /// harness drops such a line, because the engine already hears of the

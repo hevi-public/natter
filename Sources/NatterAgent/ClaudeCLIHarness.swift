@@ -483,7 +483,7 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
     /// A line the child can no longer read is dropped: it exited (EPIPE), or
     /// `shutdown()` closed its stdin. Writes are fire-and-forget by the
     /// `AgentHarness` contract, and the exit reaches the engine as `.died`
-    /// from the termination handler in `launch()` (ADR 0019).
+    /// from the termination handler in `launch()` (ADR 0020).
     private func write(_ object: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
         try? childStdin.write(data)

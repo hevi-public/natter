@@ -144,7 +144,7 @@ public struct ClaudeOneShot: OneShotModel {
         // The prompt goes in on stdin, not argv — it is arbitrary text and
         // quoting it into arguments buys nothing. A prompt the child cannot
         // read is dropped: the child has exited, and the checks below report
-        // how it ended, which the write error cannot (ADR 0019).
+        // how it ended, which the write error cannot (ADR 0020).
         try? stdin.write(Data(user.utf8))
         stdin.close()
 

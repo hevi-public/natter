@@ -3,7 +3,7 @@ status: proposed
 date: 2026-09-28
 deciders: Hevi (to accept), drafted by Claude
 ---
-# 0019. A child's stdin has SIGPIPE turned off on its own descriptor and is written with a throwing call; no process-wide SIGPIPE ignore
+# 0020. A child's stdin has SIGPIPE turned off on its own descriptor and is written with a throwing call; no process-wide SIGPIPE ignore
 
 ## Context
 

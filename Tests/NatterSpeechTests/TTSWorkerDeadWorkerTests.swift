@@ -4,7 +4,7 @@ import Testing
 @testable import NatterSpeech
 
 /// A request the worker can no longer read must fail, promptly. Before ADR
-/// 0019 it killed the whole process with SIGPIPE (Foundation's `Pipe` leaves
+/// 0020 it killed the whole process with SIGPIPE (Foundation's `Pipe` leaves
 /// it armed, measured 2026-09-28), or raised from `write(_:)` after
 /// `shutdown()`. Dropping it silently would be worse than either in one
 /// order: if the worker died before the call, the termination handler has

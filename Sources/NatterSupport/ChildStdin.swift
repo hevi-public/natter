@@ -4,7 +4,7 @@ import Foundation
 /// without taking this process down.
 ///
 /// A plain `Pipe` fails that twice over (measured 2026-09-28, macOS 27 /
-/// Swift 6.4, ADR 0019): its write end leaves SIGPIPE armed, so a write
+/// Swift 6.4, ADR 0020): its write end leaves SIGPIPE armed, so a write
 /// whose reader has exited kills this process before `FileHandle` sees an
 /// error; and with SIGPIPE out of the way, the Objective-C `write(_:)` raises
 /// an exception Swift cannot catch. So `init` turns SIGPIPE off for this one

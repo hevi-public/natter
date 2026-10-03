@@ -1,6 +1,6 @@
 # NatterSupport
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); trace paths re-verified 2026-09-26 against da55fa4 by Claude (natter#191, and the fixes from its review); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0019, child-stdin writes)
+> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); trace paths re-verified 2026-09-26 against da55fa4 by Claude (natter#191, and the fixes from its review); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes)
 
 ## Purpose
 
@@ -23,7 +23,7 @@ also holds the speech-timing history (`speechTimingFile`,
 the probes do (`scripts/lib/trace.sh`). Whether a session writes to it is the
 composition's decision, not this module's.
 
-*As implemented 2026-09-28 (ADR 0019):* it also owns `ChildStdin`, the stdin
+*As implemented 2026-09-28 (ADR 0020):* it also owns `ChildStdin`, the stdin
 pipe of a child process. `ChildStdin` turns SIGPIPE off on its own write
 descriptor (`F_SETNOSIGPIPE`) and writes with the throwing
 `write(contentsOf:)`, so a write to a child that has exited is an error the

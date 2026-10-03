@@ -4,7 +4,7 @@ import Testing
 
 /// A write to a child that has gone must be an error the caller can drop or
 /// report, not the end of this process. A plain `Pipe` ends it twice over
-/// (measured 2026-09-28, macOS 27 / Swift 6.4, ADR 0019): SIGPIPE under the
+/// (measured 2026-09-28, macOS 27 / Swift 6.4, ADR 0020): SIGPIPE under the
 /// default disposition, which this runner, its exit-test children and the
 /// app all have, and an uncaught Objective-C exception from `write(_:)` once
 /// SIGPIPE is out of the way. Either would kill the whole test run, so these

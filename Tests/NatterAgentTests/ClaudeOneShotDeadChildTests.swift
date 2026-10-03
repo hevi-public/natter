@@ -3,7 +3,7 @@ import Testing
 @testable import NatterAgent
 
 /// `ClaudeOneShot` writes its prompt to a child that may already have exited
-/// (a bad install, a crash at startup). Before ADR 0019 that write killed the
+/// (a bad install, a crash at startup). Before ADR 0020 that write killed the
 /// whole process with SIGPIPE. Now the prompt is dropped and the child's exit
 /// is what `complete` reports, since it says why. This is an exit test, so a
 /// regression fails the named test instead of the run.

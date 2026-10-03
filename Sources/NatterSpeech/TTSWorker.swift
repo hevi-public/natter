@@ -131,7 +131,7 @@ public final class TTSWorker: @unchecked Sendable {
             // this call, the termination handler has already drained the
             // queue, and nothing would ever resume this waiter; the
             // pipeline's serial synthesis stage would wait on it for good
-            // (ADR 0019). EPIPE means the worker cannot read the ones
+            // (ADR 0020). EPIPE means the worker cannot read the ones
             // queued ahead of it either.
             do {
                 try childStdin.write(line)

@@ -1,6 +1,6 @@
 # NatterSpeech
 
-> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191); pipeline-signal notes added 2026-09-28 over cf07dcc by Claude (natter#204 phase A); `SpeechPipeline` sections re-verified 2026-10-03 at the merge of main (0719562) into natter#204's branch by Claude; child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0019, child-stdin writes)
+> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191); pipeline-signal notes added 2026-09-28 over cf07dcc by Claude (natter#204 phase A); `SpeechPipeline` sections re-verified 2026-10-03 at the merge of main (0719562) into natter#204's branch by Claude; child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes)
 
 ## Purpose
 
@@ -22,7 +22,7 @@ module has no `AudioBackend` — `NatterAudio` is a sibling client leaf, not a
 dependency — so playback and wav→buffer conversion reach `SpeechPipeline`
 as caller-supplied closures.
 
-*As implemented 2026-09-28 (ADR 0019):* `TTSWorker` writes requests through
+*As implemented 2026-09-28 (ADR 0020):* `TTSWorker` writes requests through
 `NatterSupport.ChildStdin`. A request the worker can no longer read, because
 it exited or `shutdown()` ran, fails every pending waiter. Before, the write
 killed the process with SIGPIPE, or raised after `shutdown()`. It is not
