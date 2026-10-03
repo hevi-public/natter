@@ -302,16 +302,11 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
 
         // Private folders: denied for reading at every level. A workspace
         // located inside a private folder wins — that folder is skipped so
-        // the conversation isn't locked out of its own files.
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let workspace = workspaceDirectory.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
-        var denyPaths: [String] = []
-        for folder in privateFolders {
-            var path = folder.hasPrefix("~") ? home + folder.dropFirst() : folder
-            path = URL(fileURLWithPath: path).standardizedFileURL.path
-            if let workspace, workspace == path || workspace.hasPrefix(path + "/") { continue }
-            denyPaths.append(path)
-        }
+        // the conversation isn't locked out of its own files. Computed by
+        // `ReadScope.denyPaths` (NatterProtocol) since natter#205, so natter's
+        // own reads for the display deny exactly these paths too.
+        let denyPaths = ReadScope.denyPaths(
+            privateFolders: privateFolders, workspaceDirectory: workspaceDirectory)
 
         var settings: [String: Any] = [:]
         if !denyPaths.isEmpty {
