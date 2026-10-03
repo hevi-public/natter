@@ -272,11 +272,13 @@ struct WorkspacePrivateFoldersTests {
         #expect(!"\(files)".contains("secrets"))
     }
 
-    /// `pri[v]ate` would match `private` as a glob, and `Données` is a name
-    /// git quotes in the `diff --git` line, which `UnifiedDiff` reads as the
-    /// file's path when the file was deleted (there is no `+++` line to
-    /// correct it): so a deleted file there arrives under a path no private
-    /// folder matches.
+    /// `Données` is a name git quotes in the `diff --git` line, which
+    /// `UnifiedDiff` reads as the file's path when the file was deleted (there
+    /// is no `+++` line to correct it): a deleted file there arrives under a
+    /// path no private folder matches. `pri[v]ate` and `a*b` are folders as
+    /// written and globs as a pathspec: the first would also match a file called
+    /// `private`, the second a file called `axxb` (and `app/sub/b`, since a
+    /// glob's `*` crosses a `/`).
     @Test("a private folder named with a glob character or a non-ASCII letter is left out too, and a name a glob would match is not",
           .enabled(if: gitAvailable, "needs /usr/bin/git"))
     func oddNamesAreLeftOutLiterally() throws {
@@ -284,15 +286,37 @@ struct WorkspacePrivateFoldersTests {
         defer { repo.remove() }
         try repo.write("Données/naïve.txt", "PRIVATE-ACCENT\n")
         try repo.write("pri[v]ate/g.txt", "PRIVATE-GLOB\n")
-        try repo.write("private/p.txt", "public p\n")
+        try repo.write("a*b/x.txt", "PRIVATE-STAR\n")
+        try repo.write("private", "public p\n")
+        try repo.write("axxb", "public q\n")
+        try repo.write("app/sub/b", "public r\n")
         try repo.commitAll()
         try repo.delete("Données/naïve.txt")
         try repo.write("pri[v]ate/g.txt", "PRIVATE-GLOB edited\n")
-        try repo.write("private/p.txt", "public p, edited\n")
+        try repo.write("a*b/x.txt", "PRIVATE-STAR edited\n")
+        try repo.write("private", "public p, edited\n")
+        try repo.write("axxb", "public q, edited\n")
+        try repo.write("app/sub/b", "public r, edited\n")
 
-        let files = repo.read([repo.path + "/Données", repo.path + "/pri[v]ate"]).files
-        #expect(files.map(\.path) == ["private/p.txt"], "the glob does not reach the folder it would match")
+        let folders = [repo.path + "/Données", repo.path + "/pri[v]ate", repo.path + "/a*b"]
+        let files = repo.read(folders).files
+        #expect(files.map(\.path).sorted() == ["app/sub/b", "axxb", "private"], "a glob would hide all three")
         #expect(!"\(files)".contains("PRIVATE"))
+    }
+
+    @Test("a private folder that is itself a git repository is left out, and not listed as the one directory entry git makes of it",
+          .enabled(if: gitAvailable, "needs /usr/bin/git"))
+    func privateNestedRepository() throws {
+        let repo = try PrivateRepo()
+        defer { repo.remove() }
+        try repo.git("init", "-q", "notes")
+        try repo.write("notes/diary.txt", "PRIVATE-DIARY\n")
+        try repo.write("README.md", "the readme, edited\n")
+
+        #expect(repo.read([]).files.map(\.path) == ["README.md", "notes/"], "git lists a nested repository as one entry")
+        let files = repo.read([repo.path + "/notes"]).files
+        #expect(files.map(\.path) == ["README.md"])
+        #expect(!"\(files)".contains("notes"), "not even its name")
     }
 
     @Test("a workspace that is a folder in a larger repository leaves out its own private folder, and shows nothing of the rest",
@@ -341,7 +365,12 @@ struct WorkspacePrivateFoldersTests {
         #expect(!"\(files)".contains("PRIVATE-KEY"), "the file itself; its neighbours are not private here")
     }
 
-    @Test("before the first commit, a staged or untracked private file is left out as well",
+    /// Both halves of the fallback have a file the parsed-entry check cannot
+    /// name: the unstaged half sees a file staged and then deleted (a deletion,
+    /// whose path git quotes), the staged half a binary file (no `+++` line),
+    /// both under an accented private folder. So each half's pathspec is what
+    /// keeps them out.
+    @Test("before the first commit, a staged, deleted-after-staging, binary or untracked private file is left out as well",
           .enabled(if: gitAvailable, "needs /usr/bin/git"))
     func noHeadYet() throws {
         let repo = try PrivateRepo(commit: false)
@@ -349,11 +378,15 @@ struct WorkspacePrivateFoldersTests {
         try repo.write("README.md", "the readme\n")
         try repo.write("secrets/staged.txt", "PRIVATE-STAGED\n")
         try repo.write("secrets/untracked.txt", "PRIVATE-UNTRACKED\n")
-        try repo.git("add", "README.md", "secrets/staged.txt")
+        try repo.write("Données/naïve.txt", "PRIVATE-ACCENT\n")
+        try repo.write("Données/pic.bin", "PRIVATE\u{0}BINARY")
+        try repo.git("add", "README.md", "secrets/staged.txt", "Données/naïve.txt", "Données/pic.bin")
+        try repo.delete("Données/naïve.txt")
 
-        let files = repo.read().files
+        let files = repo.read([repo.secrets, repo.path + "/Données"]).files
         #expect(files.map(\.path) == ["README.md"], "the staged public file is read from the index half")
         #expect(!"\(files)".contains("PRIVATE"))
+        #expect(!"\(files)".contains("Donn"), "not even a misnamed entry")
     }
 
     static let caseInsensitiveVolume: Bool = {

@@ -301,6 +301,21 @@ struct ReadScopeTests {
         }
     }
 
+    @Test("a private folder written with a trailing slash, a . or a .. covers the same names as the plain spelling")
+    func denyListFolderSpellings() throws {
+        let tree = try ReadScopeTree()
+        defer { tree.remove() }
+        let spellings = [
+            [tree.home + "/.ssh/"], [tree.home + "/./.ssh"], [tree.home + "/Documents/../.ssh"], ["~/.ssh/"], ["~/./.ssh"],
+        ]
+        for folders in spellings {
+            let list = ReadScope.DenyList(workspaceDirectory: tree.home, privateFolders: folders, home: tree.home)
+            #expect(list.covers(".ssh/id_ed25519") && list.covers(".ssh") && list.covers("./.ssh/gone"), "\(folders)")
+            #expect(!list.covers(".sshx/key") && !list.covers("notes.txt"), "\(folders)")
+            #expect(list.insideWorkspace == [".ssh"], "\(folders)")
+        }
+    }
+
     @Test("a workspace inside a private folder wins by name too: its names are not covered, the other private folders' are")
     func denyListWorkspaceWins() throws {
         let tree = try ReadScopeTree()
