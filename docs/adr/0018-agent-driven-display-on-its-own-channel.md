@@ -36,7 +36,7 @@ The first proposal, in conversation on 2026-09-28, put the display tools on that
 5. **Auto-approved, off the approval path.** The display tools are listed in `--allowedTools` (`mcp__natter-display__*`), so the CLI never asks natter about them and they never reach `can_use_tool`. This answers #190's open question.
 6. **One `present` tool carries narration and display together, and playback drives the timing.** A presentation is a panel plus a list of steps, each with a `say` and an optional display action (highlight lines, scroll to, switch file). natter speaks each `say` through the ordinary TTS pipeline and applies that step's action **when that step's audio starts playing** (the `spokenStart` event), not when it is queued. Simple tools stand beside it for display without narration: `show_diff`, `show_file`, `show_markdown`, `highlight`, `close`. Each returns a panel id.
 7. **The voice outranks the display.**
-   - A barge-in stops a presentation, and the tool result says how far playback got ("stopped during step 2 of 4"). The agent then knows what was actually heard (natter#17's idea, for this one case).
+   - A barge-in stops a presentation, and the tool result says how far playback got ("stopped during step 2 of 4"). The agent then knows what was actually heard (natter#17's idea, for this one case). *(The tool result cannot carry it: see the as-implemented notes of 2026-09-28 and 2026-10-03 below. Since natter#211 a note on the user's next turn does.)*
    - An approval announcement preempts a presentation. The presentation **pauses**: it is never talked over or interleaved with the announcement. No narrated step can play while an approval is pending, so presentation speech can never sit next to a question the voice-answer parser is listening for.
    - **Decided (Hevi, 2026-09-28, amending the first draft's "stop"):** pause, then resume once the approval is answered, because "an approval is an interruption, not new focus normally". The interrupted step starts again from its beginning, since resuming mid-sentence is awkward to hear, and its display action is reapplied. Whatever the answer (allow or deny), the presentation resumes. A barge-in still stops it, as above. The tool result reports that a pause happened. Note that `present` is a blocking tool call, so an approval can arrive during one only from a tool call issued alongside it or from a background subagent.
    *As implemented 2026-09-28 (natter#204):* three things differ from the
@@ -84,6 +84,65 @@ The first proposal, in conversation on 2026-09-28, put the display tools on that
      read yet) and brings the Changes window up only when it is not already
      open (natter#204 QA, 2026-09-28), so a presentation does not re-run
      `git diff` or pull the window forward on every step.
+
+   *As implemented 2026-10-03 (natter#211):* the agent learns how far a
+   barge-in cut a presentation off from **a note on the user's next turn**,
+   not from the tool result. This replaces the first bullet's "the tool
+   result says how far playback got", which the 2026-09-28 note above showed
+   cannot work.
+   - **Why this shape.** The CLI's discard of the late result is its
+     interrupt semantics: the tool call was rejected. Hevi's direction on
+     2026-10-03 was "Do the tidier option. Try not to workaround if not
+     strictly necessary." So natter does not fight the discard. It does not
+     smuggle data through the tool result, retry or delay the call, or
+     re-send the interrupted turn. natter owns the user's next turn, so it
+     says what the user heard there, as its own content. Rejected: folding
+     the note into the user's words. The agent could not tell the two
+     apart, and the note would leak into natter's own transcript.
+   - **The wire shape.** The next user message's `content` is two text
+     blocks: natter's note first, then the user's words unchanged.
+     Verified against CLI 2.1.277 on 2026-10-03 with
+     `--input-format stream-json`. The CLI accepted the message, its session
+     jsonl stored the two blocks unmerged, and the model quoted the note and
+     the user's words back separately. No single-block fallback was needed.
+     The note reads, for example, `[natter: the user interrupted your
+     presentation during step 2 of 4, while the user was hearing: "…". Steps
+     3–4 were not spoken.]`. It is bracketed and signed so it never reads as
+     the user speaking.
+   - **What it carries: the position and the step's `say`.** It gives k of
+     n (1-based), whether step k's audio had started, and step k's `say`
+     (at most 240 characters). Position alone was rejected: "step 2" means
+     nothing to the model once its context has been compacted and the
+     `present` call is gone. The scheduler's result carries all three
+     (`PresentationResult.reached`). The host keeps no copy of the script.
+   - **Which ends leave one.** Only a barge-in or a continuation does. In
+     those two the user cut in, natter interrupted the turn, and the user's
+     next words follow. A completed presentation leaves none, and so does
+     one stopped by the cap or a dropped step: the tool result reaches the
+     agent in those cases. The turn ending under a presentation leaves none
+     either. That is the CLI ending the call, not the user. Neither does a
+     stop: no next turn follows on that harness. A pending note is also
+     dropped in `stopInternal`, with the harness it was meant for. The app
+     builds a fresh `VoiceSession` per start anyway. The scheduler's
+     fallback, a step whose playback was cancelled without the host
+     reporting a barge-in first, is labelled a barge-in and leaves a note
+     too. That is correct: the user did not hear the step's end. No
+     production path reaches it today, because every epoch bump is
+     preceded by `endPresentation`.
+   - **One-shot, user turns only, harness wire only.** The next
+     `.harnessSend` takes the note, once. An approval answer or an interrupt
+     never does, because neither is a user turn. The note is attached in
+     `VoiceSession`'s effect applier, after the reducer has built the
+     transcript row, `exchangeAccepted` and the `SEND` line from the user's
+     words. So natter's own transcript and `ConversationViewModel` show only
+     what the user said. `handle` gains no `await` (INV-G2). Nothing is
+     spoken, so the epoch rules are untouched. The trace records
+     `present.note` (step, of, started) when the note goes out.
+   - **Not done here.** The same note for ordinary reply speech cut off by
+     a barge-in is natter#17. `AgentNote` is an enum so that it can gain
+     that case and travel the same way. The system prompt does not describe
+     natter's notes. The probe's model read one correctly without being
+     told. That was a single run, not a measurement.
 
 8. **natter's reads obey the agent's read rules.** When a display tool reads a file (`show_file`, `show_diff` for a path), natter applies the conversation's `privateFolders` deny list and confines the read to the workspace, the same limits the agent's own Read tool has. Without this, `show_file("~/.ssh/id_ed25519")` would read through natter a file the agent itself is denied.
    - *As implemented 2026-10-03 (natter#205):* the rule lives in `NatterProtocol`'s `ReadScope`. `ReadScope.denyPaths` is the private-folder computation, moved out of `ClaudeCLIHarness.restrictionArguments` unchanged; `restrictionArguments` now calls it, and its output is byte-identical (`RestrictionArgumentsTests` passed unchanged). `ReadScope.resolve` is the read side: `realpath`, strictly inside the resolved workspace, and neither the requested nor the resolved path at or under a deny path. Every refusal gets one message, so a refusal never says whether the file exists. `show_file` is checked in `VoiceSession`'s display socket handler before anything reaches `SessionServer`, and again by the app before it reads, with a re-check of the opened file's own path. The card is `INV-DISPLAY-read-never-wider-than-agent`. `show_diff` for a path still reads through `git diff --relative` in the workspace, which confines it to the workspace. It does not apply the private-folder list. A changed file under a private folder inside the workspace would still show in the diff, and so would an untracked one, because `GitWorkspace` reads the content of up to 50 untracked, not-ignored files (read in `WorkspaceChanges.swift`, 2026-10-03; not tested). That was out of scope here and is left as a finding.

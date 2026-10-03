@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged); natter#211 notes added and restamped 2026-10-03 over 99ca1f0 by Claude (the cut-off presentation note on the next user turn)
 
 ## Purpose
 
@@ -135,6 +135,22 @@ the same way. A second possible cause is not addressed here and is unchecked: a
 session resumed across a rebuild may still hold the `present` schema it loaded
 through ToolSearch before natter#205.
 
+*As implemented 2026-10-03 (natter#211):* a presentation that a barge-in
+or a continuation stops leaves one pending `AgentNote` on `VoiceSession`
+(new file `AgentNote.swift`): the step it stopped in, k of n, whether that
+step had started playing, and its `say`. The CLI discards the `present`
+tool result after the interrupt, so this is how the agent learns what was
+heard. The next `.harnessSend` effect takes it, once, through
+`takeAgentNotes`, and passes its text to `SessionServer.harnessSend(_:notes:)`,
+which the CLI harness writes as its own text block ahead of the user's
+words. The note is attached in the effect applier, after the reducer made
+the transcript row, `exchangeAccepted` and the `SEND` line from the user's
+words, so natter's transcript and `ConversationViewModel` never see it.
+An approval answer or an interrupt never takes it. Any other end leaves no
+note, and `stopInternal` drops a pending one. Nothing awaits (G2/G3); the
+epoch rules are untouched because nothing is spoken. ADR 0018 item 7's
+note of the same date has the reasoning.
+
 ## Public surface
 
 `VoiceSession`, `ChatConfig`, `DisplayOptions`, `PipelineBackends`,
@@ -177,6 +193,10 @@ own sinks never reaches it.
 `presentFinish`) from `VoiceSession`'s presentation applier. A TTS request
 the pipeline drops is deliberately not traced (every barge-in drops the
 queued sentences); `play start`/`play end` are byte-identical.
+
+*Added 2026-10-03 (natter#211):* `presentNote(step:of:stepStarted:)`
+(`present.note`), recorded by `takeAgentNotes` when the cut-off note goes
+out with a user turn.
 
 ## Tests that cover it
 
@@ -303,6 +323,14 @@ sends are the ones the kit's `theme.js`/`theme.css` declare). `StubCanvasHost
 compares against a literal. They ran and passed on macOS on 2026-10-04
 (`scripts/swift-test-checked.sh`), and each was mutation-checked the same day;
 natter#228's PR body (#229) has the table.
+
+*Added 2026-10-03 (natter#211):* `VoiceSessionAgentNoteTests` (a barge-in
+during step 2 of 4: the next send carries the note, with "2 of 4" and step
+2's text, beside the user's unchanged words; it is taken once; the
+transcript holds only the user's words; a completed presentation leaves no
+note; a continuation leaves one) and `AgentNoteTests` (which ends leave a
+note; the wording for each position). `VoiceSessionPresentationTests.Rig`
+takes an optional reply script; its tests are unchanged.
 
 ## Open hazards
 
