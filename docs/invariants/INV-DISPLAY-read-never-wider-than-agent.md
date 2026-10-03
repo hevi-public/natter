@@ -5,7 +5,7 @@ status: enforced
 incident: none — design constraint from ADR 0018 item 8 (2026-09-28), carded when natter#205 gave natter its first read on the agent's behalf (`show_file`, 2026-10-03)
 enforced_in: NatterProtocol/ReadScope.swift#resolve(_:workspaceDirectory:privateFolders:home:)
 verified_by: NatterCompositionTests/VoiceSessionShowFileTests/forbiddenNeverReachesTheServer
-last_verified: 2026-10-03 by test run (local), natter#205; every refusal mutation-checked the same day
+last_verified: 2026-10-03 by test run (local), natter#205; every refusal mutation-checked the same day; the Workspace tab's read (item 4, natter#223) re-verified and mutation-checked 2026-10-03
 ---
 ## Why
 
@@ -37,6 +37,15 @@ unchanged, and `NatterAgentTests/ReadScopeAgreementTests/sameDenyPaths`
 (`.security`) asserts the launch flags deny exactly `denyPaths`' output for
 the same inputs and that `resolve` refuses each.
 
+*Added 2026-10-03 (natter#223):* the same list can be asked about a NAME, for a
+path with no file to open, through `ReadScope.DenyList` (`covers(_:)`, and
+`insideWorkspace`, the deny paths inside the workspace relative to it).
+`resolve`'s own deny check goes through it (`permits`), and so does the
+Workspace tab's git read (item 4 below), so a third caller cannot drift
+either: `NatterProtocolTests/ReadScopeTests` asks it every question `resolve`
+is asked, and requires the same answers. A name check follows no link in the
+path it is given; it decides what to leave out, never what is safe to open.
+
 **The read rule** (`ReadScope.resolve`). A path is readable for display only
 when every one of these holds:
 
@@ -52,7 +61,8 @@ Every refusal is the same value with the same message,
 `ReadScope.refusalMessage` ("that path is outside what this conversation may
 read"), so a refusal never says whether the file exists.
 
-**Where it runs.** Three places, each a test of its own:
+**Where it runs.** Four places, each a test of its own (the fourth added
+2026-10-03, natter#223):
 
 1. **The display socket's handler in `VoiceSession`**
    (`VoiceSession.checkedForDisplay`), before the command reaches
@@ -74,6 +84,60 @@ read"), so a refusal never says whether the file exists.
    leading back into the workspace, prefix siblings (`/ws` vs `/ws-other`,
    `~/.ssh` vs `~/.sshx`), absolute paths, a workspace inside a private
    folder winning, both `/private` spellings, and missing vs forbidden.
+4. **The Workspace tab's git read** (`GitWorkspace.read`, natter#223). natter
+   runs `git diff` and `git ls-files` itself, and the agent steers what they
+   find: it edits files and creates untracked ones, and with a shell it may
+   create links (not verified under the sandbox profile, 2026-10-03). Until
+   natter#223 the result was shown whole; ADR 0018 item 8 recorded the finding
+   on 2026-10-03. Three mechanisms, one rule:
+   - *Tracked changes, deletions and renames.* git is told to leave the private
+     folders inside the workspace out of every diff, with
+     `:(exclude,literal,icase)<folder>` pathspecs built from
+     `DenyList.insideWorkspace`, including both halves of the no-HEAD
+     fallback, so the hunks are never produced. The parsed entries are then
+     checked once more with `DenyList.covers`; an entry renamed from a private
+     folder is dropped whole.
+   - *Untracked files.* Names come from `ls-files -z`, so they are exact. One
+     under a private folder is dropped before anything opens it and does not
+     count toward the 50-file read limit. Every other file is opened through
+     `WorkspaceFile.read` (item 2), which follows links: a link to a private
+     file, or out of the workspace, is listed as binary with no lines.
+     `Data(contentsOf:)`, used until then, followed it and showed the target:
+     verified 2026-10-03, the links test run against the old reader shows
+     `PRIVATE-KEY` (a link to a file in the private folder) and `PRIVATE-SSH` (a
+     link to a file in a private folder outside the workspace) as added lines.
+   - *The folders travel with the workspace.* `AppModel.bindEngine` hands both
+     to `WorkspaceChanges.setDirectory(_:privateFolders:)`, from the same
+     config and at the same moment as `show_file`'s; a change of either drops
+     what was read and reads again, and a read still in flight is discarded.
+   Verified by `NatterCompositionTests/WorkspacePrivateFoldersTests`
+   (`.security`, against a real repository in a temp folder, asserting on
+   everything the tab would show and not only on paths): tracked, staged and
+   deleted files, a folder deleted outright, untracked files and the refresh
+   fingerprint, links in and out of the workspace, the read limit, a prefix
+   sibling, a workspace inside a private folder, both rename directions, a
+   glob-character and an accented folder (with the files a glob would wrongly
+   hide), a `~` against a given home (and a link into it), a private path that
+   is one file, a private folder that is itself a repository, a subfolder
+   workspace, no HEAD (each half of the fallback has an entry only its own
+   pathspec keeps out), case drift (only on a case-insensitive volume), an
+   agreement test (the tab shows exactly the changed paths `DenyList` does not
+   cover), the parsed-entry check on hand-built entries, `WorkspaceChanges`
+   re-reading on a folders-only change, and `AppModel` binding and rebinding the
+   folders with the page's own payload checked. `ReadScopeTests` asks `DenyList`
+   itself the same questions as `resolve`, including a workspace written as a
+   link to its folder.
+
+   *Omitted, not listed by name (decided 2026-10-03).* A name is itself
+   something the user put a folder out of reach to keep. A listing would need
+   a status of its own in the `diff` template's closed set (NatterCanvas, a
+   boundary the page's sandbox relies on) and a second, unfiltered git run,
+   which also prints both sides of a rename. Omitting needs neither, and a
+   change under a private folder then does not move the refresh fingerprint,
+   so it neither re-reads nor opens the window, which is right when there is
+   nothing to show. The agent's own Glob can see names, so listing one would
+   have been acceptable; this is the more conservative of two acceptable
+   choices, and its cost is below.
 
 Mutation-checked on 2026-10-03 (natter#205), each reverted. These mutations
 each failed the named tests:
@@ -95,6 +159,51 @@ each failed the named tests:
 - the app skipping `resolve`: the private path leading back;
 - the app skipping the re-check: the swapped-folder test.
 
+*Mutation-checked on 2026-10-03 (natter#223), item 4 and `DenyList`, each
+reverted.* Thirty mutations on the final tests: twenty-nine fail at least one
+test, and the thirtieth is the old-suite check in the fifth bullet. Two earlier
+passes left survivors, each a layer covering for another, and the tests were
+changed until each was caught: dropping the pathspec from the no-HEAD fallback
+(the test had only plain names, which the parsed-entry check drops), dropping
+`literal` (a non-literal `pri[v]ate` still matches the literal folder and only
+the file called `private`, so the test needed such a file), and dropping the
+workspace's other spelling from `DenyList` (it takes a real link in the
+workspace's ancestry, which `ReadScopeTests` now has). Tests are
+`WorkspacePrivateFoldersTests` unless named.
+
+- Pathspec exclusions off, parsed-entry check on: 7 fail (the fingerprint, the
+  glob and accent folders, case drift, both renames, no HEAD, the agreement
+  test). The plain-named tracked and deleted tests stay green, because the
+  parsed-entry check covers them. Both off: 17 fail, every tracked-channel
+  test, and the untracked ones stay green.
+- The parsed-entry check off alone: only its own test, on hand-built entries,
+  fails. By design: git's pathspec already keeps out everything an end-to-end
+  test can build, so the check is a second line proven on its own. The same
+  for dropping a rename's old name from it.
+- No pathspec on the HEAD diff only: 6 fail. On the no-HEAD fallback: 1, and 1
+  each for its unstaged and its staged half alone (each half has an entry only
+  its own pathspec keeps out). The pathspec without `icase`: case drift. Without
+  `literal`: the glob and accent test.
+- Untracked names under a private folder not dropped: 7 fail. Counted toward the
+  50-file read limit before they are dropped: 1. `Data(contentsOf:)` for
+  untracked files again: the links test (the target's line shows) and the `~`
+  test's link.
+- `home` ignored by `GitWorkspace.read` for the deny list, or not passed to the
+  untracked read: the `~` test. Against the suite as it stood before that test,
+  the first of these passed every test, which is why the test exists.
+- `setDirectory` ignoring a change of folders alone: 2 (`WorkspaceChanges` and
+  `AppModel`). `refreshNow` reading with no folders: 2. `AppModel` binding none
+  to the tab: 1. `hidesPrivateFolders` always false: 1. `AppModel` binding none
+  for `show_file`, in lines this change edited: `AppModelShowFileTests`' refusal
+  test.
+- `DenyList`, in `ReadScope.swift`: a prefix match instead of a whole-component
+  match, 13 tests across `NatterProtocolTests`, `NatterCompositionTests` and
+  `NatterAgentTests`; no resolved spellings, 7; `insideWorkspace` from the first
+  workspace spelling only, 2; the short route taken for every name, 6; the short
+  route ignoring a covered workspace, 1; a relative name with no workspace not
+  covered, 1; no other spelling in `candidates`, 1; `..` taken for a plain
+  component, 1; no `.` for a covered workspace, 1.
+
 ## Where this does not hold
 
 - **The agent's Read tool is not confined to the workspace; natter's display
@@ -114,3 +223,60 @@ each failed the named tests:
   case. It stays as a cheap first line.
 - **A remote client** (natter#36) is not covered: the app reads from the
   workspace it shares with the server, as ADR 0019 item 8 says.
+
+*Added 2026-10-03 (natter#223), for the Workspace tab (item 4):*
+
+- **Omitted, not listed.** The tab cannot say that a private file changed.
+  ADR 0017's "shows all uncommitted changes" is amended to say so, and with a
+  private folder inside the workspace an empty tab reads "Nothing outside its
+  private folders differs from the last commit." (view code, not rendered or
+  launched, 2026-10-03). Listing the name with a fixed status stays open, as
+  a question for the owner.
+- **A rename across a private folder's edge is not paired.** git pairs only
+  what its pathspec leaves in, so the public side shows as an ordinary new
+  file (rename out: the file as it is now, readable where it is) or an
+  ordinary deletion (rename in: what HEAD holds at the public path), and the
+  private side not at all (`WorkspacePrivateFoldersTests`, Apple Git 2.54,
+  2026-10-03). That the agent could read the blob HEAD holds, through git, was
+  not verified.
+- **`UnifiedDiff` can misname a file whose path git quotes.** For a deleted,
+  binary or pure-rename entry it falls back to the `diff --git` line, and git
+  quotes a name with a non-ASCII byte: a file deleted under `Données/` arrived
+  as `FileDiff(path: "\"a/Donn\303\251es/...\" \"b/...\"", .deleted)` with its
+  removed line, when the pathspec was disabled (2026-10-03). That is why git
+  does the matching and the parsed-entry check is only a second line: it
+  cannot see such an entry. Not fixed here (DiffViewKit); the Workspace list
+  shows such a file under the same misnamed path.
+- **Case.** `DenyList.covers` compares names by case-sensitive component. On a
+  case-insensitive volume `resolve` still gets case right for a file that
+  exists, because `realpath` writes the on-disk case (verified 2026-10-03);
+  a name has no such help. The tracked diff's `icase` pathspec covers git
+  recording one case and the disk another (`caseDrift`, which runs only on a
+  case-insensitive volume). On a case-sensitive volume `icase` also leaves out
+  a sibling that differs only by case: stricter than the agent's rule.
+- **A workspace that reaches a private folder through a link shows nothing.**
+  `~/proj` linking into `~/Documents/proj` gives `insideWorkspace == ["."]`,
+  the wholesale refusal `resolve` already gives `show_file` there, so the tab
+  is empty. Stricter than the agent's own Read may be (the CLI's handling of
+  links was not verified, 2026-10-03). Whether "workspace wins" should extend
+  to the resolved spelling, for both, is a question for the owner.
+- **The page keeps its last document until the next read renders over it.**
+  The tab's state is dropped at once when the folders change and a progress
+  indicator shows, but `DiffCanvasPanel` keeps the document it was last given
+  until the read that change starts replaces it, a fraction of a second later.
+  Not tested (view code).
+- **A refusal that is not by name is listed.** An untracked link out of the
+  workspace or into a private folder, a dangling link, a FIFO or a directory (a
+  nested repository) is listed as binary with no lines, which is what an
+  unreadable untracked file always was. Only its own name shows, never its
+  target's.
+- **A name check follows no link, and does not need to for what git hands
+  over:** git lists an untracked link as the entry itself, refuses a path
+  beyond one (`fatal: pathspec 'linkdir/key.txt' is beyond a symbolic link`),
+  and diffs a tracked link as its target's path text (verified 2026-10-03,
+  Apple Git 2.54). The link's target path is therefore visible in a diff; its
+  contents are not.
+- **Committed content is also in `.git`.** This item covers natter's reads.
+  Whether the agent's own Bash can read a committed private file through
+  `git show` was not verified (2026-10-03); if it can, a private folder is not a
+  boundary for tracked files against the agent, whatever natter shows.
