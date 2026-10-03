@@ -823,12 +823,8 @@ final class AppModel: ObservableObject {
             // as one request, to the diff that highlights it.
             workspaceDiffSelectionRequest = WorkspaceDiffSelectionRequest(
                 path: path, lines: lines.map { $0.start...$0.end }, token: displayRequestToken)
-        case .show(let template, let data, let title):
-            canvasPanels.show(request.panel, template: template, data: data, title: title)
-            canvasSelectionRequest = CanvasSelectionRequest(panel: request.panel, token: displayRequestToken)
-        case .showElided(let template, let title):
-            canvasPanels.showElided(request.panel, template: template, title: title)
-            canvasSelectionRequest = CanvasSelectionRequest(panel: request.panel, token: displayRequestToken)
+        case .show, .showElided:
+            showOnCanvas(request)
         }
         let effects = Self.displayRequestEffects(
             for: request.command, previous: lastDisplayCommand,
@@ -836,6 +832,20 @@ final class AppModel: ObservableObject {
         if case .showDiff = request.command { lastDisplayCommand = request.command }
         if effects.refresh { workspaceChanges.refreshNow() }
         if effects.open { changesOpenRequest += 1 }
+    }
+
+    /// A canvas `show` (natter#206 phase B): render it in its panel and
+    /// select that panel's tab.
+    private func showOnCanvas(_ request: DisplayRequest) {
+        switch request.command {
+        case .show(let template, let data, let title):
+            canvasPanels.show(request.panel, template: template, data: data, title: title)
+        case .showElided(let template, let title):
+            canvasPanels.showElided(request.panel, template: template, title: title)
+        case .showDiff:
+            return
+        }
+        canvasSelectionRequest = CanvasSelectionRequest(panel: request.panel, token: displayRequestToken)
     }
 
     /// What an agent display request does besides selecting (natter#204 QA,
