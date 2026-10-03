@@ -3,6 +3,7 @@ import NatterAgent
 import NatterCues
 import NatterProtocol
 import NatterTestSupport
+import NatterTrace
 import Testing
 @testable import NatterComposition
 
@@ -163,6 +164,31 @@ struct ReplayScenarioTests {
         let replayer = try await replay(script)
         #expect(replayer.audio.releases == [.finished, .cancelled])
         #expect(replayer.harness.interruptCount == 1)
+
+        // natter#191: the same two sentences as the pipeline timed them, recorded
+        // through the whole hook → event → recorder path. Durations are not pinned
+        // here: the scripted synthesizer and player park on the script, so they
+        // measure the replayer's scheduling (SpeechPipelineTimingTests pins them).
+        var synthesized: [String] = []
+        var played: [String] = []
+        for event in replayer.sink.events {
+            switch event.kind {
+            case .ttsSynth(let sentence, let type, _, let characters, let words, _, let outcome):
+                synthesized.append("#\(sentence) \(type) \(outcome) chars=\(characters) words=\(words)")
+            case .ttsPlay(let sentence, let type, let audioSeconds, _, let cancelled):
+                played.append("#\(sentence) \(type) audio>0=\(audioSeconds > 0) cancelled=\(cancelled)")
+            default:
+                break
+            }
+        }
+        #expect(synthesized == [
+            "#1 reply rendered chars=27 words=5",
+            "#2 reply rendered chars=34 words=7",
+        ])
+        #expect(played == [
+            "#1 reply audio>0=true cancelled=false",
+            "#2 reply audio>0=true cancelled=true",
+        ])
     }
 
     @Test("a hanging volatile is promoted through the dedup gate at the endpoint")

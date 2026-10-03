@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191)
 
 ## Purpose
 
@@ -50,11 +50,16 @@ host actor that DOES need both lives in `NatterComposition` instead of here
 No typed `EventKind`; `VoiceClient` produces `.log(String)` lines (16
 literal call sites plus several interpolated/multi-line ones — the largest
 single concentration of untyped prose in the codebase) that become `.raw`
-once the host applies them.
+once the host applies them. `Hooks.onSpeechTiming` (natter#191) relays the
+speech pipeline's per-sentence `SpeechTiming` to the host unchanged; the host
+records it, not the client. `ClientBackends.recordsSpeechTiming` says whether
+that timing also belongs in the always-on history: true for `.live`, false
+for `.headless`, whose synthesizer invents its latency.
 
 ## Tests that cover it
 
-`Tests/NatterClientTests`: `ConversationViewModelApplyTests` (H4),
+`Tests/NatterClientTests`: `ClientBackendsTimingTests` (only `.live` records
+speech timing, natter#191), `ConversationViewModelApplyTests` (H4),
 `ClientProjectionTests` (H7's revision counters, the strict divergence
 report), `ClientStatusCompositionTests`, `ViewStatePublisherTests`
 (emit-only-when-dirty, monotone `seq`), `InProcessLinkTests`,

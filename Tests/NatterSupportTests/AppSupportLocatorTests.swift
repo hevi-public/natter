@@ -26,6 +26,7 @@ struct AppSupportLocatorTests {
         #expect(locator.preferencesFile.path == "/tmp/app-support-locator/Natter/preferences.json")
         #expect(locator.permissionRulesFile.path == "/tmp/app-support-locator/Natter/tool-permissions.json")
         #expect(locator.legacyTraceLogFile.path == "/tmp/app-support-locator/Natter/engine-debug.log")
+        #expect(locator.speechTimingFile.path == "/tmp/app-support-locator/Natter/speech-timing.jsonl")
         #expect(locator.venvDirectory.path == "/tmp/app-support-locator/Natter/venv")
     }
 
