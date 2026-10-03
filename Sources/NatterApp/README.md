@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (the Display window and its canvas tabs)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs)
 
 ## Purpose
 
@@ -125,8 +125,10 @@ panel the agent showed, titled with the agent's `title` as verbatim plain
   (`stopAncillary`); panels are not persisted, as ADR 0017 decided for edits;
 - each panel loads its template once, is themed with natter's colour tokens
   (`CanvasTheme`, from `NSColor` under the app's appearance) on load and on
-  every appearance change, and runs its heartbeat while it exists; after a
-  recovery it is themed and rendered again from its last data;
+  every appearance change (observed at the window root, so a change made on
+  another tab or while the window was closed still arrives), and runs its
+  heartbeat while it exists; after a recovery it is themed and rendered again
+  from its last data;
 - `receive` is the one consumer of a panel's events
   (INV-CANVAS-status-never-speaks-or-approves): they move the panel between
   `CanvasPanelPhase`s and are logged by `traceName`, and nothing else reads
@@ -224,6 +226,12 @@ two `show`s that land in one coalesced frame, or a client catching up from
 the replay ring, reconstruct only the last panel. In-process today each
 socket call is one event and one frame, so it does not bite; a remote client
 (natter#36) would need the display requests as a log.
+
+Also not carded: a panel's heartbeat keeps running while its tab is hidden
+or the window is closed. If the OS suspends a hidden WebContent process and a
+heartbeat goes unanswered, natter kills, reloads and re-renders it. That is
+harmless but wasted work, and it is unmeasured (2026-10-03); the 5 s / 2 s
+timing is itself still a guess.
 
 None carded yet against this module specifically before natter#206; several ledger rows
 tagged `(app)` in `docs/invariants/INDEX.md`'s "to be carded" table
