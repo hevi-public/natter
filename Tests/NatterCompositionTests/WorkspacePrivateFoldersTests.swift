@@ -336,7 +336,7 @@ struct WorkspacePrivateFoldersTests {
         #expect(!"\(files)".contains("PRIVATE"))
     }
 
-    @Test("a ~ in a private folder expands against the home it is given: the folder it names inside the workspace is left out",
+    @Test("a ~ in a private folder expands against the home it is given: what it names inside the workspace is left out, and a link into it is not followed",
           .enabled(if: gitAvailable, "needs /usr/bin/git"))
     func tildeExpandsAgainstTheGivenHome() throws {
         let repo = try PrivateRepo()
@@ -344,10 +344,14 @@ struct WorkspacePrivateFoldersTests {
         try repo.write("README.md", "the readme, edited\n")
         try repo.write("secrets/key.txt", "PRIVATE-KEY edited\n")
         try repo.write("secrets/new.txt", "PRIVATE-NEW\n")
+        // Not under the private folder by name, so only `resolve`, given the home, can refuse it.
+        try FileManager.default.createSymbolicLink(
+            atPath: repo.path + "/link-to-key", withDestinationPath: repo.path + "/secrets/key.txt")
 
         // The workspace is the home here, as it is when no project folder is found.
         let files = repo.read(["~/secrets"], home: repo.path).files
-        #expect(files.map(\.path) == ["README.md"])
+        #expect(files.map(\.path) == ["README.md", "link-to-key"])
+        #expect(files.last?.status == .binary && files.last?.hunks.isEmpty == true, "the link is listed, its target is not read")
         #expect(!"\(files)".contains("PRIVATE"))
     }
 
