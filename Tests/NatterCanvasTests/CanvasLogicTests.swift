@@ -66,6 +66,16 @@ struct CanvasLogicTests {
         }
     }
 
+    @Test("formatNumber keeps eight significant digits, so a sum reads 0.3, and leaves tidy numbers alone")
+    func formatNumber() throws {
+        let logic = try Self.logic()
+        #expect(try logic.call("natterCanvasLogic.formatNumber", 0.30000000000000004) == "0.3")
+        #expect(try logic.call("natterCanvasLogic.formatNumber", 12) == "12")
+        #expect(try logic.call("natterCanvasLogic.formatNumber", 1234567.891) == "1234567.9")
+        #expect(try logic.call("natterCanvasLogic.formatNumber", -2.5) == "-2.5")
+        #expect(try logic.call("natterCanvasLogic.formatNumber", 1790985600000) == "1790985600000")
+    }
+
     @Test("clamp and round1")
     func numbers() throws {
         let logic = try Self.logic()

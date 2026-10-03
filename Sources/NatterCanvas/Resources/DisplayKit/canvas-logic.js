@@ -42,7 +42,11 @@
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
   const round1 = (value) => Math.round(value * 10) / 10;
 
+  // A number as the page shows it: no more than 8 significant digits, so a sum
+  // such as 0.1 + 0.2 reads 0.3.
+  const formatNumber = (value) => String(Number(value.toPrecision(8)));
+
   globalThis.natterCanvasLogic = Object.freeze({
-    isObject, isString, isNumber, isAbsent, oneLine, truncate, quote, textWidth, clamp, round1,
+    isObject, isString, isNumber, isAbsent, oneLine, truncate, quote, textWidth, clamp, round1, formatNumber,
   });
 })();

@@ -12,7 +12,7 @@
 // slot of its position.
 (() => {
   'use strict';
-  const {isObject, isString, isNumber, isAbsent, truncate, quote} = globalThis.natterCanvasLogic;
+  const {isObject, isString, isNumber, isAbsent, truncate, quote, formatNumber} = globalThis.natterCanvasLogic;
 
   // Keep in step with CanvasDataLimits (NatterProtocol); the agreement test
   // in NatterCompositionTests compares the two.
@@ -94,9 +94,7 @@
     };
   }
 
-  // A number as the page shows it: no more than 8 significant digits, so a sum
-  // such as 0.1 + 0.2 reads 0.3.
-  const formatValue = (value) => String(Number(value.toPrecision(8)));
+  const formatValue = formatNumber;
 
   // ---- the table view ----
 
