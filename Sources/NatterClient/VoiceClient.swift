@@ -75,19 +75,23 @@ public final class VoiceClient {
         public var onSpokenStart: @Sendable (SpeechID) -> Void
         public var onSpokenEnd: @Sendable (SpeechID, Bool, SpeechType) -> Void
         public var onSpeechDropped: @Sendable (SpeechID) -> Void
+        /// Each sentence's synthesis and playback durations (natter#191).
+        public var onSpeechTiming: @Sendable (SpeechTiming) -> Void
 
         public init(
             onLevel: @escaping @Sendable (Float) -> Void,
             onAudioConfigChanged: @escaping @Sendable () -> Void,
             onSpokenStart: @escaping @Sendable (SpeechID) -> Void,
             onSpokenEnd: @escaping @Sendable (SpeechID, Bool, SpeechType) -> Void,
-            onSpeechDropped: @escaping @Sendable (SpeechID) -> Void
+            onSpeechDropped: @escaping @Sendable (SpeechID) -> Void,
+            onSpeechTiming: @escaping @Sendable (SpeechTiming) -> Void
         ) {
             self.onLevel = onLevel
             self.onAudioConfigChanged = onAudioConfigChanged
             self.onSpokenStart = onSpokenStart
             self.onSpokenEnd = onSpokenEnd
             self.onSpeechDropped = onSpeechDropped
+            self.onSpeechTiming = onSpeechTiming
         }
     }
 
@@ -376,12 +380,14 @@ public final class VoiceClient {
         let (pipeline, tasks) = SpeechPipeline.start(
             synthesizer: synthesizer,
             epoch: epoch,
+            clock: clock,
             playbackFormat: audio.playbackFormat,
             convert: { wav, format in convertWavToBuffer(at: wav, format: format) },
             play: { buffer, isCurrent in await audio.play(buffer, whileCurrent: isCurrent) },
             onSpokenStart: hooks.onSpokenStart,
             onSpokenEnd: hooks.onSpokenEnd,
-            onSpeechDropped: hooks.onSpeechDropped)
+            onSpeechDropped: hooks.onSpeechDropped,
+            onTiming: hooks.onSpeechTiming)
         speechPipeline = pipeline
         return tasks
     }

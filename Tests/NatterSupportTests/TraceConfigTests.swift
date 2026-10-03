@@ -28,4 +28,19 @@ struct TraceConfigTests {
         #expect(on.legacyLogURL == TraceConfig.defaultLegacyLogURL)
         #expect(TraceConfig.fromEnvironment(["NATTER_EVENT_LOG": ""]).jsonlURL == nil)
     }
+
+    @Test("the speech-timing history is on by default beside the prose log; NATTER_SPEECH_TIMING_LOG moves it, and an empty value turns it off")
+    func speechTimingHistory() {
+        let defaults = TraceConfig.fromEnvironment([:])
+        #expect(defaults.speechTimingURL == TraceConfig.defaultSpeechTimingURL)
+        #expect(defaults.speechTimingURL?.lastPathComponent == "speech-timing.jsonl")
+        #expect(defaults.speechTimingURL?.deletingLastPathComponent()
+            == defaults.legacyLogURL?.deletingLastPathComponent())
+        let moved = TraceConfig.fromEnvironment(["NATTER_SPEECH_TIMING_LOG": "/tmp/timing.jsonl"])
+        #expect(moved.speechTimingURL == URL(fileURLWithPath: "/tmp/timing.jsonl"))
+        #expect(moved.legacyLogURL == TraceConfig.defaultLegacyLogURL)
+        let off = TraceConfig.fromEnvironment(["NATTER_SPEECH_TIMING_LOG": ""])
+        #expect(off.speechTimingURL == nil)
+        #expect(off.legacyLogURL == TraceConfig.defaultLegacyLogURL)
+    }
 }

@@ -402,6 +402,9 @@ public actor VoiceSession {
         case spokenStart(SpeechID)
         case spokenEnd(SpeechID, cancelled: Bool, type: SpeechType)
         case speechDropped(SpeechID)
+        /// What a sentence cost to synthesize or play (natter#191). Recorded,
+        /// never acted on.
+        case speechTiming(SpeechTiming)
         case appNote(String)
         /// (`server(ServerEnvelope)` was here in PR 6.2, because the fan-out arrived
         /// on a pump's own task and had to be re-serialized through this stream. The
@@ -508,11 +511,8 @@ public actor VoiceSession {
         if let traceSinks {
             sinks = traceSinks      // injected (a test's InMemorySink): no env read
         } else {
-            let trace = TraceConfig.fromProcessEnvironment()
-            var resolved: [any TraceSink] = []
-            if let url = trace.legacyLogURL { resolved.append(LegacyProseSink(url: url)) }
-            if let url = trace.jsonlURL { resolved.append(JSONLSink(url: url)) }
-            sinks = resolved
+            sinks = Self.resolvedSinks(
+                TraceConfig.fromProcessEnvironment(), recordsSpeechTiming: backends.recordsSpeechTiming)
         }
         recorder = FlightRecorder(epoch: startedAt, sinks: sinks)
         record(.engineStart(
@@ -520,6 +520,19 @@ public actor VoiceSession {
             tts: config.ttsEngine.rawValue,
             aecRequested: config.echoCancellation,
             thinkCueScale: VoiceClient.thinkingCueScale))
+    }
+
+    /// The sinks `trace` names. The speech-timing history (natter#191) is only
+    /// for backends that really speak: a headless run's synthesizer invents
+    /// its latency, and those numbers must not reach the averages.
+    static func resolvedSinks(_ trace: TraceConfig, recordsSpeechTiming: Bool) -> [any TraceSink] {
+        var resolved: [any TraceSink] = []
+        if let url = trace.legacyLogURL { resolved.append(LegacyProseSink(url: url)) }
+        if let url = trace.jsonlURL { resolved.append(JSONLSink(url: url)) }
+        if recordsSpeechTiming, let url = trace.speechTimingURL {
+            resolved.append(SpeechTimingSink(url: url))
+        }
+        return resolved
     }
 
     /// A typed event; the legacy sink renders it as the line it replaced.
@@ -589,8 +602,24 @@ public actor VoiceSession {
             // one drop that matters — a presentation step's — is recorded by the
             // presentation's own finish event.
             break
+        case .speechTiming(let timing):
+            record(Self.traceKind(for: timing))
         case .appNote:
             break                      // the handler logs it; don't double-log
+        }
+    }
+
+    /// `SpeechTiming` spelled as the trace kind (natter#191). NatterTrace sits
+    /// below NatterSpeech, so its cases carry the same facts as plain values.
+    static func traceKind(for timing: SpeechTiming) -> EventKind {
+        switch timing {
+        case .synthesized(let s):
+            .ttsSynth(sentence: s.sentence, type: s.type.rawValue, voice: s.voice,
+                      characters: s.characters, words: s.words,
+                      seconds: s.seconds, outcome: s.outcome.rawValue)
+        case .played(let p):
+            .ttsPlay(sentence: p.sentence, type: p.type.rawValue, audioSeconds: p.audioSeconds,
+                     playedSeconds: p.playedSeconds, cancelled: p.cancelled)
         }
     }
 
@@ -994,7 +1023,8 @@ public actor VoiceSession {
             onSpokenEnd: { id, cancelled, type in
                 eventBuilder.yield(.spokenEnd(id, cancelled: cancelled, type: type))
             },
-            onSpeechDropped: { id in eventBuilder.yield(.speechDropped(id)) })
+            onSpeechDropped: { id in eventBuilder.yield(.speechDropped(id)) },
+            onSpeechTiming: { eventBuilder.yield(.speechTiming($0)) })
         apply(try await staged(.audio) { try client.attach(audio: try backends.audio(), speech: speechSource, hooks: hooks) })
 
         try await staged(.audio) { try client.startAudio() }
@@ -1468,6 +1498,9 @@ public actor VoiceSession {
             // A step the pipeline let go stops the presentation rather than
             // leaving its `present` call waiting for a start that never comes.
             feedPresentation(.stepDropped(id))
+
+        case .speechTiming:
+            break                      // data for the trace only; logEvent records it
 
         case .appNote(let line):
             log("app  \(line)")
