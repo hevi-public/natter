@@ -76,6 +76,9 @@ public struct CanvasTemplateRegistry: Sendable {
         CanvasTemplate(
             id: CanvasTemplateName.chart.rawValue, entryDocument: "templates/chart/index.html",
             maxDataBytes: DisplayLimits.maxShowDataBytes),
+        CanvasTemplate(
+            id: CanvasTemplateName.timeline.rawValue, entryDocument: "templates/timeline/index.html",
+            maxDataBytes: DisplayLimits.maxShowDataBytes),
     ])
 
     /// The diff template's data limit (natter#214, 2026-10-03): 32 MiB of

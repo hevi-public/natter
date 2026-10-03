@@ -105,13 +105,16 @@ struct DisplayShowToolTests {
         for phrase in [#"graph: {"nodes": [{"id": string, "label"?: string, "group"?: string}]"#,
                        "an edge points down from `from` to `to`", "at most 200 nodes and 800 edges",
                        #"chart: {"kind"?: "line" | "bar", "x"?: {"label": string}"#, #""series": [{"name": string, "points": [[x, y], ...]}]"#,
-                       "bars treat every x as a category", "at most 8 series of 1000 points each"] {
+                       "bars treat every x as a category", "at most 8 series of 1000 points each",
+                       #"timeline: {"events": [{"label": string, "start": t, "end"?: t, "lane"?: string}], "unit"?: string}"#,
+                       #"an ISO-8601 time string like "2026-10-03T09:30:00Z" (UTC when it has no offset)"#,
+                       "an event without `end` is an instant", "at most 1000 events"] {
             #expect(description.contains(phrase), "description lacks \"\(phrase)\"")
         }
         let schema = try #require(show["inputSchema"] as? [String: Any])
         #expect(schema["required"] as? [String] == ["template", "data"])
         let properties = try #require(schema["properties"] as? [String: Any])
-        #expect((properties["template"] as? [String: Any])?["enum"] as? [String] == ["markdown", "graph", "chart"])
+        #expect((properties["template"] as? [String: Any])?["enum"] as? [String] == ["markdown", "graph", "chart", "timeline"])
         #expect((properties["title"] as? [String: Any])?["maxLength"] as? Int == 80)
         #expect((properties["panel"] as? [String: Any])?["pattern"] as? String == "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$")
     }

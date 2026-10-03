@@ -45,6 +45,16 @@ enum ShowSamples {
             {"kind":"bar","x":null,"y":{"label":null},
              "series":[{"name":"count","points":[["parse",12],["layout",40]]}]}
             """),
+        ShowCase(name: "a trace in milliseconds, with lanes and an instant", template: .timeline, data: """
+            {"unit":"ms","events":[{"label":"listen","start":0,"end":1800,"lane":"mic"},
+                                   {"label":"endpoint","start":1800,"lane":"mic"},
+                                   {"label":"reply","start":1850,"end":6100,"lane":"agent"}]}
+            """),
+        ShowCase(name: "a schedule in ISO-8601, with offsets and null optionals", template: .timeline, data: """
+            {"unit":null,"events":[{"label":"spike","start":"2026-09-29","end":"2026-09-30T09:00:00Z","lane":null},
+                                   {"label":"host","start":"2026-10-03T08:00","end":"2026-10-03T16:20+02:00"},
+                                   {"label":"review","start":"2026-10-04T10:00:00.5Z","end":null}]}
+            """),
     ]
 
     private static func graphNodes(_ count: Int) -> String {
@@ -101,10 +111,35 @@ enum ShowSamples {
         ShowCase(name: "1001 points in one series", template: .chart, data: """
             {"series":[{"name":"a","points":[\((0..<1001).map { "[\($0),1]" }.joined(separator: ","))]}]}
             """, message: "series[0].points has 1001 entries; the limit is 1000"),
+        ShowCase(name: "no events key", template: .timeline, data: "{}", message: "data.events must be an array"),
+        ShowCase(name: "an empty event list", template: .timeline, data: #"{"events":[]}"#, message: "data.events is empty"),
+        ShowCase(name: "a unit that is a number", template: .timeline, data: #"{"unit":5,"events":[{"label":"a","start":1}]}"#,
+                 message: "data.unit must be a string"),
+        ShowCase(name: "an event without a label", template: .timeline, data: #"{"events":[{"start":1}]}"#,
+                 message: "events[0].label must be a string"),
+        ShowCase(name: "a lane that is a number", template: .timeline, data: #"{"events":[{"label":"a","start":1,"lane":2}]}"#,
+                 message: "events[0].lane must be a string"),
+        ShowCase(name: "no start", template: .timeline, data: #"{"events":[{"label":"a"}]}"#,
+                 message: "events[0].start must be a number or an ISO-8601 string"),
+        ShowCase(name: "a start that is not a time", template: .timeline, data: #"{"events":[{"label":"a","start":"soon"}]}"#,
+                 message: "events[0].start is not an ISO-8601 time"),
+        ShowCase(name: "a date that does not exist", template: .timeline, data: #"{"events":[{"label":"a","start":"2026-02-30"}]}"#,
+                 message: "events[0].start is not an ISO-8601 time"),
+        ShowCase(name: "an end before its start", template: .timeline, data: #"{"events":[{"label":"a","start":5,"end":4}]}"#,
+                 message: "events[0].end is before its start"),
+        ShowCase(name: "numbers and ISO strings mixed", template: .timeline,
+                 data: #"{"events":[{"label":"a","start":1},{"label":"b","start":"2026-10-03"}]}"#,
+                 message: "events[1].start must be a number, like the first time"),
+        ShowCase(name: "1001 events", template: .timeline, data: #"{"events":[\#(timelineEvents(1001))]}"#,
+                 message: "data.events has 1001 entries; the limit is 1000"),
     ]
 
     private static func chartSeries(_ count: Int) -> String {
         (0..<count).map { #"{"name":"s\#($0)","points":[[1,1]]}"# }.joined(separator: ",")
+    }
+
+    private static func timelineEvents(_ count: Int) -> String {
+        (0..<count).map { #"{"label":"e","start":\#($0)}"# }.joined(separator: ",")
     }
 
     /// Calls of the right shape and too many bytes: one long text, so no count
@@ -115,6 +150,9 @@ enum ShowSamples {
             """, message: "the limit is 245760 bytes"),
         ShowCase(name: "one point with a 240 KiB category", template: .chart, data: """
             {"series":[{"name":"a","points":[["\(String(repeating: "x", count: DisplayLimits.maxShowDataBytes))",1]]}]}
+            """, message: "the limit is 245760 bytes"),
+        ShowCase(name: "one event with a 240 KiB label", template: .timeline, data: """
+            {"events":[{"label":"\(String(repeating: "x", count: DisplayLimits.maxShowDataBytes))","start":0}]}
             """, message: "the limit is 245760 bytes"),
     ]
 }

@@ -56,6 +56,10 @@ struct DisplayShowCodableTests {
             "series": .array([.object(["name": .string("n"), "points": .array([.array([.string("a"), .number(1)])])])]),
         ])),
          ##"{"show":{"data":{"kind":"bar","series":[{"name":"n","points":[["a",1]]}]},"template":"chart"}}"##),
+        (.show(template: .timeline, data: .object([
+            "events": .array([.object(["label": .string("listen"), "start": .number(0), "end": .number(1800)])]),
+        ]), title: "Trace"),
+         ##"{"show":{"data":{"events":[{"end":1800,"label":"listen","start":0}]},"template":"timeline","title":"Trace"}}"##),
         (.showElided(template: .graph), #"{"showElided":{"template":"graph"}}"#),
         (.showElided(template: .markdown, title: "Notes"),
          #"{"showElided":{"template":"markdown","title":"Notes"}}"#),

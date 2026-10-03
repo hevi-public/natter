@@ -26,6 +26,7 @@ struct CanvasShapeAgreementTests {
     static let pages: [CanvasTemplateName: PageSide] = [
         .graph: PageSide(files: ["canvas-logic.js", "templates/graph/graph-logic.js"], global: "natterGraphLogic"),
         .chart: PageSide(files: ["canvas-logic.js", "templates/chart/chart-logic.js"], global: "natterChartLogic"),
+        .timeline: PageSide(files: ["canvas-logic.js", "templates/timeline/timeline-logic.js"], global: "natterTimelineLogic"),
     ]
 
     /// A bare JavaScriptCore context with a template's logic loaded: no DOM, no timers.
@@ -187,7 +188,43 @@ struct CanvasShapeAgreementTests {
         Case(template: .chart, name: "1001 points", data: #"{"series":[\#(chartSeries(1, points: 1001))]}"#),
     ]
 
-    static let cases = table + chartTable
+    static func timelineEvents(_ count: Int) -> String {
+        (0..<count).map { #"{"label":"e","start":\#($0)}"# }.joined(separator: ",")
+    }
+
+    static let timelineTable: [Case] = [
+        // timeline: accepted
+        Case(template: .timeline, name: "one instant", data: #"{"events":[{"label":"a","start":0}]}"#),
+        Case(template: .timeline, name: "every field", data: #"{"unit":"ms","events":[{"label":"a","start":0,"end":5,"lane":"x"}]}"#),
+        Case(template: .timeline, name: "null optionals", data: #"{"unit":null,"events":[{"label":"","start":-5,"end":null,"lane":null}]}"#),
+        Case(template: .timeline, name: "an end equal to the start", data: #"{"events":[{"label":"a","start":5,"end":5}]}"#),
+        Case(template: .timeline, name: "ISO-8601 dates and times", data: #"{"events":[{"label":"a","start":"2026-10-03","end":"2026-10-03T09:30:00.5+02:00"}]}"#),
+        Case(template: .timeline, name: "the same instant in two offsets", data: #"{"events":[{"label":"a","start":"2026-10-03T10:00:00+02:00","end":"2026-10-03T08:00:00Z"}]}"#),
+        Case(template: .timeline, name: "extra keys are ignored", data: #"{"events":[{"label":"a","start":1,"colour":"red"}],"title":"t"}"#),
+        Case(template: .timeline, name: "1000 events", data: #"{"events":[\#(timelineEvents(1000))]}"#),
+        // timeline: refused
+        Case(template: .timeline, name: "no events", data: "{}"),
+        Case(template: .timeline, name: "events null", data: #"{"events":null}"#),
+        Case(template: .timeline, name: "an empty event list", data: #"{"events":[]}"#),
+        Case(template: .timeline, name: "a unit that is a list", data: #"{"unit":[],"events":[{"label":"a","start":1}]}"#),
+        Case(template: .timeline, name: "an event that is null", data: #"{"events":[null]}"#),
+        Case(template: .timeline, name: "no label", data: #"{"events":[{"start":1}]}"#),
+        Case(template: .timeline, name: "a label that is null", data: #"{"events":[{"label":null,"start":1}]}"#),
+        Case(template: .timeline, name: "a lane that is true", data: #"{"events":[{"label":"a","start":1,"lane":true}]}"#),
+        Case(template: .timeline, name: "no start", data: #"{"events":[{"label":"a"}]}"#),
+        Case(template: .timeline, name: "a start that is null", data: #"{"events":[{"label":"a","start":null}]}"#),
+        Case(template: .timeline, name: "a start that is a list", data: #"{"events":[{"label":"a","start":[1]}]}"#),
+        Case(template: .timeline, name: "a start that is not a time", data: #"{"events":[{"label":"a","start":"soon"}]}"#),
+        Case(template: .timeline, name: "an end that is not a time", data: #"{"events":[{"label":"a","start":"2026-10-03","end":"later"}]}"#),
+        Case(template: .timeline, name: "an end of the other kind", data: #"{"events":[{"label":"a","start":1,"end":"2026-10-03"}]}"#),
+        Case(template: .timeline, name: "an end before its start", data: #"{"events":[{"label":"a","start":2,"end":1}]}"#),
+        Case(template: .timeline, name: "an end before its start by one millisecond", data: #"{"events":[{"label":"a","start":"2026-10-03T10:00:00.001Z","end":"2026-10-03T10:00:00Z"}]}"#),
+        Case(template: .timeline, name: "kinds mixed across events", data: #"{"events":[{"label":"a","start":1},{"label":"b","start":"2026-10-03"}]}"#),
+        Case(template: .timeline, name: "kinds mixed the other way", data: #"{"events":[{"label":"a","start":"2026-10-03"},{"label":"b","start":1}]}"#),
+        Case(template: .timeline, name: "1001 events", data: #"{"events":[\#(timelineEvents(1001))]}"#),
+    ]
+
+    static let cases = table + chartTable + timelineTable
 
     @Test("for every case the tool and the page accept or refuse together, and say the same thing", arguments: cases)
     func verdictsAndWordsAgree(_ sample: Case) throws {
@@ -216,20 +253,29 @@ struct CanvasShapeAgreementTests {
         let chart = try Page(try #require(Self.pages[.chart])).evaluate("natterChartLogic.limits")
         #expect(chart["series"] == .number(Double(CanvasDataLimits.chartSeries)))
         #expect(chart["points"] == .number(Double(CanvasDataLimits.chartPointsPerSeries)))
+        let timeline = try Page(try #require(Self.pages[.timeline])).evaluate("natterTimelineLogic.limits")
+        #expect(timeline["events"] == .number(Double(CanvasDataLimits.timelineEvents)))
     }
 
     // MARK: - random mutations of valid data
 
-    static let bases: [CanvasTemplateName: String] = [
-        .graph: """
+    static let bases: [CanvasTemplateName: [String]] = [
+        .graph: ["""
             {"nodes":[{"id":"a","label":"A","group":"g"},{"id":"b"},{"id":"c","group":"h"}],
              "edges":[{"from":"a","to":"b","label":"x"},{"from":"b","to":"c"},{"from":"c","to":"a"}]}
-            """,
-        .chart: """
+            """],
+        .chart: ["""
             {"kind":"bar","x":{"label":"phase"},"y":{"label":"ms"},
              "series":[{"name":"a","points":[["parse",1],["layout",2],["render",3]]},
                        {"name":"b","points":[["parse",4],["layout",5]]}]}
-            """,
+            """, """
+            {"kind":"line","series":[{"name":"a","points":[[1,2],[2,3],[4,1]]},{"name":"b","points":[[1,5],[3,6]]}]}
+            """],
+        .timeline: ["""
+            {"unit":"ms","events":[{"label":"a","start":0,"end":10,"lane":"x"},{"label":"b","start":5},{"label":"c","start":7,"end":9,"lane":"y"}]}
+            """, """
+            {"unit":"","events":[{"label":"a","start":"2026-10-03","end":"2026-10-04T09:30:00+02:00","lane":"x"},{"label":"b","start":"2026-10-03T12:00Z"}]}
+            """],
     ]
 
     /// Every place in `value` a mutation can land, as a path of keys and indexes.
@@ -266,32 +312,109 @@ struct CanvasShapeAgreementTests {
     }
 
     static let pool: [JSONValue] = [
-        .null, .bool(true), .bool(false), .number(0), .number(-1), .number(2.5), .string(""), .string("a"), .string("zzz"),
+        .null, .bool(true), .bool(false), .number(0), .number(-1), .number(2.5), .number(1000), .string(""), .string("a"), .string("zzz"),
         .string("</script>"), .array([]), .object([:]), .array([.null]), .object(["id": .string("a")]), .array([.string("a"), .string("b")]),
+        .string("2026-10-03"), .string("2026-10-03T09:30:00Z"), .string("2026-13-40"), .string("2026-10-03T09:30:00+02:00"),
     ]
 
     @Test("over seeded random mutations of valid data, the tool and the page still agree", arguments: Array(CanvasTemplateName.agentSelectable.filter { $0 != .markdown }))
     func mutationsAgree(_ template: CanvasTemplateName) throws {
         let side = try #require(Self.pages[template])
         let page = try Page(side)
-        let base = try JSONDecoder().decode(JSONValue.self, from: Data(try #require(Self.bases[template]).utf8))
-        let paths = Self.paths(in: base)
         var random = SeededRandom(seed: 215)
         var refusals = 0
         var acceptances = 0
-        for round in 0..<400 {
-            // One or two mutations: a replaced value, a removed key or item.
-            var data = base
-            for _ in 0..<(1 + random.next(below: 2)) {
-                let path = paths[random.next(below: paths.count)]
-                let replacement: JSONValue? = random.next(below: 4) == 0 ? nil : Self.pool[random.next(below: Self.pool.count)]
-                data = Self.mutated(data, at: path[...], to: replacement) ?? data
+        for text in try #require(Self.bases[template]) {
+            let base = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+            let paths = Self.paths(in: base)
+            for round in 0..<400 {
+                // One or two mutations: a replaced value, a removed key or item.
+                var data = base
+                for _ in 0..<(1 + random.next(below: 2)) {
+                    let path = paths[random.next(below: paths.count)]
+                    let replacement: JSONValue? = random.next(below: 4) == 0 ? nil : Self.pool[random.next(below: Self.pool.count)]
+                    data = Self.mutated(data, at: path[...], to: replacement) ?? data
+                }
+                let (tool, refused) = try Self.verdicts(template, data, page: page, global: side.global)
+                #expect(tool == refused, "round \(round): \(data)\n  tool: \(tool ?? "accepted")\n  page: \(refused ?? "accepted")")
+                if tool == nil { acceptances += 1 } else { refusals += 1 }
             }
-            let (tool, refused) = try Self.verdicts(template, data, page: page, global: side.global)
-            #expect(tool == refused, "round \(round): \(data)\n  tool: \(tool ?? "accepted")\n  page: \(refused ?? "accepted")")
-            if tool == nil { acceptances += 1 } else { refusals += 1 }
         }
         #expect(refusals > 50 && acceptances > 20, "the mutations reach both verdicts: \(refusals) refused, \(acceptances) accepted")
+    }
+
+    // MARK: - time
+
+    /// The shape of a one-event timeline, as the tool checks it: nil when `start` (and `end`) are accepted.
+    static func timelineVerdict(start: JSONValue, end: JSONValue? = nil) -> String? {
+        var event: [String: JSONValue] = ["label": .string("e"), "start": start]
+        if let end { event["end"] = end }
+        let data = JSONValue.object(["events": .array([.object(event)])])
+        switch ShowCall.validate(.show(template: .timeline, data: data), panel: nil) {
+        case nil: return nil
+        case .badShape(_, let detail)?: return detail
+        case let other?: return "unexpected: \(other)"
+        }
+    }
+
+    /// Strings near the accepted forms: each edit of a valid time (a character
+    /// replaced, dropped or inserted, from digits, letters, separators and
+    /// Unicode digits) must be accepted by both readers or refused by both.
+    @Test("over seeded random edits of ISO-8601 strings, the tool's reader and the page's accept the same strings")
+    func isoStringsAgree() throws {
+        let page = try Page(try #require(Self.pages[.timeline]))
+        let seeds = ["2026-10-03", "2026-10-03T09:30", "2026-10-03T09:30:15.5Z", "2026-10-03T09:30:00+02:00", "2024-02-29",
+                     "2026-10-03T09:30:00-05:30", "0001-01-01", "9999-12-31T23:59:59.999999999Z"]
+        let alphabet = Array("0123456789-:.TZz+ tT\n\u{0662}\u{FF12}x")
+        var random = SeededRandom(seed: 8601)
+        var accepted = 0
+        for round in 0..<3000 {
+            var characters = Array(seeds[random.next(below: seeds.count)])
+            for _ in 0..<(1 + random.next(below: 2)) where !characters.isEmpty {
+                let at = random.next(below: characters.count)
+                switch random.next(below: 3) {
+                case 0: characters[at] = alphabet[random.next(below: alphabet.count)]
+                case 1: characters.remove(at: at)
+                default: characters.insert(alphabet[random.next(below: alphabet.count)], at: at)
+                }
+            }
+            let text = String(characters)
+            let tool = Self.timelineVerdict(start: .string(text))
+            let parsed = try page.evaluate("natterTimelineLogic.parseTime(JSON.parse(__data))", data: .string(text))
+            let pageRefuses = parsed == .null
+            #expect((tool == nil) == !pageRefuses, "round \(round): \(text.debugDescription) tool: \(tool ?? "accepted") page: \(parsed)")
+            if tool == nil { accepted += 1 }
+        }
+        #expect(accepted > 100, "the edits reach valid times too: \(accepted)")
+    }
+
+    /// Both readers must put every time in the same place on the line, or an
+    /// end the page considers before its start would pass the tool.
+    @Test("for every pair of ISO-8601 times, the tool and the page agree on which comes first")
+    func isoOrderAgrees() throws {
+        let page = try Page(try #require(Self.pages[.timeline]))
+        let times = [
+            "1969-12-31T23:59:59.999Z", "1970-01-01", "2000-02-29", "2024-02-29T23:59:59.999Z", "2024-03-01",
+            "2026-10-03", "2026-10-03T00:00", "2026-10-03T09:30:00Z", "2026-10-03T09:30:00.001Z", "2026-10-03T09:30:00+02:00",
+            "2026-10-03T09:30:00-05:30", "2026-10-03T10:00:00+02:00", "2026-10-03T08:00:00Z", "2026-10-03T07:59:59.999Z",
+            "2026-10-04T00:00:00+14:00", "2026-10-02T23:59:59.999999999-12:00", "0001-01-01", "9999-12-31T23:59:59.999Z",
+        ]
+        var values: [Double] = []
+        for time in times {
+            let parsed = try page.evaluate("natterTimelineLogic.parseTime(JSON.parse(__data))", data: .string(time))
+            guard case .number(let value) = parsed else {
+                Issue.record("the page refuses \(time)")
+                return
+            }
+            values.append(value)
+        }
+        for (a, start) in times.enumerated() {
+            for (b, end) in times.enumerated() {
+                let tool = Self.timelineVerdict(start: .string(start), end: .string(end))
+                let expected: String? = values[b] < values[a] ? "events[0].end is before its start" : nil
+                #expect(tool == expected, "\(start) to \(end): tool \(tool ?? "accepted")")
+            }
+        }
     }
 }
 

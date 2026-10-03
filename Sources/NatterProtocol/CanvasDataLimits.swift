@@ -19,4 +19,5 @@ public enum CanvasDataLimits {
     /// The palette has eight categorical slots and never cycles a ninth.
     public static let chartSeries = 8
     public static let chartPointsPerSeries = 1_000
+    public static let timelineEvents = 1_000
 }

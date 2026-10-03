@@ -24,6 +24,7 @@ enum ShowDataShape {
         case .diff, .code: return nil
         case .graph: return graph(fields)
         case .chart: return chart(fields)
+        case .timeline: return timeline(fields)
         }
     }
 
@@ -149,6 +150,60 @@ enum ShowDataShape {
         guard let axis, !isAbsent(axis) else { return nil }
         guard case .object(let fields) = axis else { return "data.\(name) must be an object" }
         return optionalText(fields["label"], "data.\(name).label")
+    }
+
+    // MARK: - timeline
+
+    private static func timeline(_ data: [String: JSONValue]) -> String? {
+        guard case .array(let events)? = data["events"] else { return "data.events must be an array" }
+        if events.isEmpty { return "data.events is empty" }
+        if let problem = tooMany(events.count, of: "events", limit: CanvasDataLimits.timelineEvents) { return problem }
+        if let problem = optionalText(data["unit"], "data.unit") { return problem }
+        var kind: String?
+        for (at, entry) in events.enumerated() {
+            guard case .object(let fields) = entry else { return "events[\(at)] must be an object" }
+            guard case .string? = fields["label"] else { return "events[\(at)].label must be a string" }
+            if let problem = optionalText(fields["lane"], "events[\(at)].lane") { return problem }
+            let start: (value: Double, kind: String)
+            switch readTime(fields["start"], "events[\(at)].start", kind) {
+            case .failure(let problem): return problem.message
+            case .success(let time): start = time
+            }
+            kind = start.kind
+            guard let rawEnd = fields["end"], !isAbsent(rawEnd) else { continue }
+            switch readTime(rawEnd, "events[\(at)].end", kind) {
+            case .failure(let problem): return problem.message
+            case .success(let end): if end.value < start.value { return "events[\(at)].end is before its start" }
+            }
+        }
+        return nil
+    }
+
+    /// One start or end: a number, or an ISO-8601 string, of the kind the
+    /// first time of the data was. Checked in the page's order: its type, then
+    /// its kind, then whether it parses.
+    private static func readTime(_ raw: JSONValue?, _ place: String, _ kind: String?)
+        -> Result<(value: Double, kind: String), Failure>
+    {
+        let own: String
+        switch raw {
+        case .number?: own = "number"
+        case .string?: own = "string"
+        default: return .failure(Failure(message: "\(place) must be a number or an ISO-8601 string"))
+        }
+        if let kind, kind != own { return .failure(Failure(message: "\(place) must be a \(kind), like the first time")) }
+        switch raw {
+        case .number(let value)?: return .success((value, own))
+        case .string(let text)?:
+            guard let value = ISOTime.parse(text) else { return .failure(Failure(message: "\(place) is not an ISO-8601 time")) }
+            return .success((value, own))
+        default: return .failure(Failure(message: "\(place) must be a number or an ISO-8601 string"))
+        }
+    }
+
+    /// A rule broken, as the message the agent reads.
+    private struct Failure: Error {
+        let message: String
     }
 
     // MARK: - what the templates share

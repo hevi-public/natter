@@ -27,13 +27,14 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
     case code
     case graph
     case chart
+    case timeline
 
     /// Whether the agent may name this template in `show`. A template natter
     /// feeds itself is not: an agent drawing into it could pass its own
     /// data off as natter's reading of the workspace.
     public var isAgentSelectable: Bool {
         switch self {
-        case .markdown, .graph, .chart: return true
+        case .markdown, .graph, .chart, .timeline: return true
         case .diff, .code: return false
         }
     }
@@ -49,6 +50,7 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
         case .code: return "File"
         case .graph: return "Graph"
         case .chart: return "Chart"
+        case .timeline: return "Timeline"
         }
     }
 
@@ -74,6 +76,12 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
                 + "x is a number or a string category (one kind throughout; bars treat every x as a category) "
                 + "and y a number; at most \(CanvasDataLimits.chartSeries) series of "
                 + "\(CanvasDataLimits.chartPointsPerSeries) points each"
+        case .timeline:
+            return #"{"events": [{"label": string, "start": t, "end"?: t, "lane"?: string}], "unit"?: string} — "#
+                + "a trace or a schedule over time; t is a number (in the unit `unit` names, such as ms) or an "
+                + #"ISO-8601 time string like "2026-10-03T09:30:00Z" (UTC when it has no offset), one kind "#
+                + "throughout; an event without `end` is an instant; events with the same lane share a group "
+                + "of rows; at most \(CanvasDataLimits.timelineEvents) events"
         }
     }
 
@@ -85,7 +93,7 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
         case .markdown: return ["markdown"]
         case .diff: return ["json"]
         case .code: return ["path"]
-        case .graph, .chart: return []
+        case .graph, .chart, .timeline: return []
         }
     }
 }
