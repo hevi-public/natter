@@ -2,6 +2,8 @@
 %% dump-package` + architecture/modules.json. Do not hand-edit —
 %% scripts/gen-views.sh --check (CI) fails on a diff.
 graph LR
+    DiffViewKit["DiffViewKit"]
+    DiffViewKitTests["DiffViewKitTests"]
     LayoutLoopProbe["LayoutLoopProbe"]
     NatterAgent["NatterAgent"]
     NatterAgentTests["NatterAgentTests"]
@@ -39,6 +41,7 @@ graph LR
     TranscriptViewKit["TranscriptViewKit"]
     natter["natter"]
 
+    DiffViewKitTests -.-> DiffViewKit
     LayoutLoopProbe --> TranscriptViewKit
     NatterAgent --> NatterSupport
     NatterAgent --> NatterProtocol
@@ -55,6 +58,7 @@ graph LR
     NatterApp --> NatterPersistence
     NatterApp --> TranscriptViewKit
     NatterApp --> NatterSupport
+    NatterApp --> DiffViewKit
     NatterApprovals --> NatterSupport
     NatterApprovals --> NatterProtocol
     NatterApprovals --> NatterTrace
@@ -106,6 +110,7 @@ graph LR
     NatterCompositionTests -.-> NatterTrace
     NatterCompositionTests -.-> NatterSupport
     NatterCompositionTests -.-> NatterPersistence
+    NatterCompositionTests -.-> DiffViewKit
     NatterConversation --> NatterSupport
     NatterConversation --> NatterProtocol
     NatterConversation --> NatterTrace
@@ -158,6 +163,8 @@ graph LR
     NatterSpeech --> NatterProtocol
     NatterSpeech --> NatterTrace
     NatterSpeechTests -.-> NatterSpeech
+    NatterSpeechTests -.-> NatterSupport
+    NatterSpeechTests -.-> NatterProtocol
     NatterSpeechTests -.-> NatterTestSupport
     NatterSupportTests -.-> NatterSupport
     NatterSupportTests -.-> NatterProtocol
@@ -193,6 +200,7 @@ graph LR
 
     classDef v6 fill:#cdeccd,stroke:#2f6b2f,color:#1a3d1a;
     classDef v5 fill:#dcdcdc,stroke:#5a5a5a,color:#2a2a2a;
+    class DiffViewKit v6
     class LayoutLoopProbe v6
     class NatterAgent v6
     class NatterApp v6
@@ -213,6 +221,7 @@ graph LR
     class NatterVoiceGate v6
     class TranscriptViewKit v6
     class natter v5
+    style DiffViewKitTests stroke-dasharray: 5 5
     style NatterAgentTests stroke-dasharray: 5 5
     style NatterApprovalsTests stroke-dasharray: 5 5
     style NatterAudioTests stroke-dasharray: 5 5

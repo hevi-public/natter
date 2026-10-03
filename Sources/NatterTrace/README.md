@@ -1,6 +1,6 @@
 # NatterTrace
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191)
 
 ## Purpose
 
@@ -8,22 +8,30 @@ The typed flight recorder (ADR 0006). `RecordedEvent`/`EventKind` is the event
 vocabulary — `.raw(String)` is the single migration-debt case, carrying a
 legacy prose line verbatim; typed kinds (`.engineStart`, `.engineStop`) are
 added one log family per PR, and the `.raw` count is reported by
-`natter trace stats` and must only go down (CONVENTIONS.md §5). `TraceSink`
+`natter trace stats` and must only go down (CONVENTIONS.md §5). The speech
+timing kinds (`.ttsSynth`, `.ttsPlay`, natter#191) are the first family that is
+new rather than converted: they replace no prose line, and render a new
+`tts  synth`/`tts  play` line of their own. `TraceSink`
 is the fan-out point (`InMemorySink` for tests, `MultiSink`, `JSONLSink` for
 the durable trace, `LegacyProseSink` for the human-readable prose a probe used
-to grep). `FlightRecorder` stamps a kind with `t = at - epoch` and hands it to
+to grep, and since natter#191 `SpeechTimingSink`: the speech-timing history,
+appended across every live session, keeping only `engine.start` and the
+`tts.*` kinds and tagging each line with its run. The file is created by its
+first line, and a failed write is dropped rather than raised. `natter trace
+query`/`stats` read it; `validate` rejects it by design, because `t` restarts
+every run). `FlightRecorder` stamps a kind with `t = at - epoch` and hands it to
 every sink; it holds no clock of its own. Since PR 8.5 this module also holds
 the pure logic behind `natter trace` (`Sources/natter/TraceCommand.swift`):
 `TraceFile` (JSONL read/write), `TraceValidation` (schema/monotonic-t/header),
 `TraceStats` (counts per kind), `TraceQuery` (kind-glob/grep filtering), and
-`LegacyConverter` (prose → JSONL, the minimal counterpart to
+`LegacyConverter` (prose → JSONL, typing the engine and tts lines back, the minimal counterpart to
 `NatterTestSupport.LegacyTraceParser` that stays inside this module's own
 dependency budget).
 
 ## Public surface
 
 `RecordedEvent`, `EventKind` (+ `EventKind.allKindNames`), `TraceSink`,
-`InMemorySink`, `MultiSink`, `JSONLSink`, `LegacyProseSink`, `FlightRecorder`,
+`InMemorySink`, `MultiSink`, `JSONLSink`, `LegacyProseSink`, `SpeechTimingSink`, `FlightRecorder`,
 `TraceFile`, `TraceValidation`, `TraceStats`, `TraceQuery`, `LegacyConverter`.
 
 ## What it must never depend on
@@ -41,8 +49,9 @@ is a from-scratch minimal parser rather than a reuse of
 This module defines the event vocabulary rather than deciding when to record
 one; the one production call site that turns a prose line into a
 `RecordedEvent` is `record(.raw(line))` in
-`NatterComposition/VoiceSession.swift`, and the two typed kinds
-(`.engineStart`/`.engineStop`) are recorded from the same file.
+`NatterComposition/VoiceSession.swift`, and the typed kinds are recorded
+from the same file: `.engineStart`/`.engineStop`, and `.ttsSynth`/`.ttsPlay`
+from `SpeechPipeline`'s timing hook.
 
 ## Tests that cover it
 
@@ -50,6 +59,10 @@ one; the one production call site that turns a prose line into a
 (the `"%8.2f <text>"` formatter and rotation-by-deletion), `JSONLRoundTripTests`,
 `InMemorySinkTests`/`MultiSinkTests`, `RecorderClockTests`,
 `EngineLifecycleKindTests`/`EventKindNamesTests` (the one converted family),
+`SpeechTimingKindTests` (the tts lines, JSONL and prose round-trips, and
+that neither line is a replay-golden decision), `SpeechTimingSinkTests` (the
+kinds it keeps, the run tag, a silent run leaving no file, an unopenable path
+costing nothing, two runs appending at once),
 `LegacyConverterTests` (round-trips both `docs/traces/*.log` files
 byte-identically through `natter trace timeline`), `TraceValidationTests`,
 `TraceStatsTests`, `TraceQueryTests`, `TraceFileTests`.
