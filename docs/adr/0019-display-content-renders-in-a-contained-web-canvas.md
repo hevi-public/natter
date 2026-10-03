@@ -108,7 +108,7 @@ Three facts shape the decision:
    - **Tests:** a `@MainActor` swift-testing test loads a `natter-canvas:` page and awaits JavaScript under `swift test`, with no app and no window, provided it waits with `await` and never pumps `RunLoop.main` (that deadlocked). `JSContext` works under `swift test`. Six harness runs in a row agreed. **Not measured:** the Neo, which has no Xcode.
    - **Adopted switches.**
      - Public: the content rule list and the CSP header.
-     - **Private**, each set only after `responds(to:)` and each with a test that fails loudly if WebKit stops honouring it: `peerConnectionEnabled = false`, `loadsFromNetwork = NO` (defence in depth), and the kill selector for 2(j).
+     - **Private**, each set only after `responds(to:)` and each with a test that fails loudly if WebKit stops honouring it: `peerConnectionEnabled = false`, `loadsFromNetwork = NO` (defence in depth), and the kill selector for 2(j). *Decided by Hevi, 2026-10-03: keep all three.* natter is not an App Store app, so the cost is fragility across macOS updates, which the loud-fail tests surface.
      - Not adopted: Lockdown Mode (it does not block requests, and its effects on templates are unmeasured), and a `WKProcessPool` per panel (no effect).
    - **Where the tests live.** CSP, the bridges, the WebRTC off-switch and each template's text-not-HTML test go in `swift test` (`.security`). The rule list against a local listener and the runaway recovery go in a `natter canvas-check` verify-script subcommand first.
 
