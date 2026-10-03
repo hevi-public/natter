@@ -93,7 +93,7 @@ public struct DisplayMCPServer: Sendable {
             "name": DisplayMCP.presentToolName,
             "description": """
             Walk the user through changes in the workspace diff: each step is \
-            spoken aloud while its lines are highlighted in the Changes window \
+            spoken aloud while its lines are highlighted in the Display window \
             beside the voice conversation. Keep each `say` to one or two short \
             plain sentences, and never read code aloud — say what the lines do. \
             `lines` are new-file line numbers in the diff, "12" or "12-18"; \
@@ -104,7 +104,11 @@ public struct DisplayMCPServer: Sendable {
             file and lines as the step before it changes nothing. Every step \
             must have a `say`. At most \(maxSteps) steps of at most \(maxSay) \
             characters each. The call returns when the narration ends, and \
-            says whether every step was spoken.
+            says whether every step was spoken. A step may instead name a \
+            `panel` you got back from show or show_file, with a `focus` for \
+            that panel's template (for show_file, {"lines": "12-18"}); such a \
+            step names no `file` or `lines`, and a panel no longer open is \
+            ignored.
             """,
             "inputSchema": [
                 "type": "object",
@@ -145,6 +149,16 @@ public struct DisplayMCPServer: Sendable {
                                         diff hunk's boundaries or a symbol's full extent, and read the \
                                         span when unsure.
                                         """,
+                                ],
+                                "panel": [
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$",
+                                    "description":
+                                        "a panel show or show_file returned; this step drives it instead of the diff",
+                                ],
+                                "focus": [
+                                    "type": "object",
+                                    "description": #"what the panel highlights, e.g. {"lines": "12-18"} for show_file"#,
                                 ],
                             ],
                             "required": ["say"],

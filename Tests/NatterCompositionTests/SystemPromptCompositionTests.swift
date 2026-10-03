@@ -38,6 +38,8 @@ struct SystemPromptCompositionTests {
         #expect(sentence.contains("already showed"), "a question about something shown is answered by showing it again")
         #expect(sentence.contains("mcp__natter-display__show with the markdown template"),
                 "natter#206 phase B: show is named in full, with the template to use for reading matter")
+        #expect(sentence.contains("mcp__natter-display__show_file for a workspace file"),
+                "natter#205: show_file is named in full, and present can drive its panel")
         #expect(!sentence.contains("\n"))
     }
 }

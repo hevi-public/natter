@@ -76,7 +76,7 @@ struct DisplayMCPServerTests {
         let tools = try #require(result["tools"] as? [[String: Any]])
         let present = try #require(tools.first { $0["name"] as? String == "present" })
         let description = try #require(present["description"] as? String)
-        for phrase in ["highlighted in the Changes window", "never read code aloud", "new-file line numbers",
+        for phrase in ["highlighted in the Display window", "never read code aloud", "new-file line numbers",
                        "not an error", "top-level `file` when it names none", "changes nothing",
                        "returns when the narration ends", "At most 8 steps"] {
             #expect(description.contains(phrase), "description lacks \"\(phrase)\"")

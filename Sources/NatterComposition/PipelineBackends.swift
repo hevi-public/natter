@@ -126,7 +126,8 @@ public struct PipelineBackends: Sendable {
 
     /// Sentences telling the agent the display tools exist and when to use
     /// them (natter#204, 2026-09-28; natter#206 phase B added the third, for
-    /// `show`, on 2026-10-03). The second came from Hevi's live test the
+    /// `show`, on 2026-10-03; natter#205 one clause to it, for `show_file` and
+    /// present's panel steps, the same day). The second came from Hevi's live test the
     /// same day: asked "what did you say in step two?" after a presentation, the
     /// agent answered in words and re-showed the lines only when asked to. By their full `mcp__natter-display__…` names, because the
     /// CLI defers MCP tools behind ToolSearch, and a model that does not know a
@@ -142,7 +143,9 @@ public struct PipelineBackends: Sendable {
         explaining changes you made. When the user asks about something you already \
         showed, show it again with present instead of only answering in words. Use \
         \(DisplayMCP.qualifiedName(DisplayMCP.showToolName)) with the markdown template \
-        for a document, notes or a summary the user should read.
+        for a document, notes or a summary the user should read, and \
+        \(DisplayMCP.qualifiedName(DisplayMCP.showFileToolName)) for a workspace file, whose \
+        panel present's steps can then highlight.
         """
 
     /// No microphone, no speakers, no local voices — and the real `claude`.
