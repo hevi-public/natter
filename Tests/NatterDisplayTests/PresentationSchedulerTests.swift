@@ -243,6 +243,34 @@ struct PresentationSchedulerTests {
         #expect(!scheduler.isActive)
     }
 
+    /// natter#211: what the host's note to the agent is built from. Stopped
+    /// while step 2 plays, step 2 had started; stopped after step 1 ended but
+    /// before step 2 started, it had not; a completed one reached nowhere.
+    @Test("a stopped result says which step it stopped in, whether that step had started, and its say")
+    func reachedStep() throws {
+        let begun = started()
+        var playing = begun.scheduler
+        let id1 = try #require(begun.first)
+        let id2 = try #require(Self.enqueued(playing.handle(.stepStarted(id1), facts: Self.facts())).first?.id)
+        _ = playing.handle(.stepEnded(id1, cancelled: false), facts: Self.facts())
+        var between = playing
+        _ = playing.handle(.stepStarted(id2), facts: Self.facts())
+
+        let cut = try #require(Self.finishes(playing.handle(.ended(.bargeIn), facts: Self.facts())).first)
+        #expect(cut.reached == .init(step: 2, started: true, say: "Then its caller."))
+        let gap = try #require(Self.finishes(between.handle(.ended(.bargeIn), facts: Self.facts())).first)
+        #expect(gap.text == "stopped during step 2 of 3 (barge-in)")
+        #expect(gap.reached == .init(step: 2, started: false, say: "Then its caller."))
+
+        var whole = PresentationScheduler()
+        let one = PresentationScript(steps: [PresentationStep(say: "Only this.")])
+        let id = try #require(Self.enqueued(whole.handle(.start(one), facts: Self.facts())).first?.id)
+        _ = whole.handle(.stepStarted(id), facts: Self.facts())
+        let done = try #require(Self.finishes(whole.handle(.stepEnded(id, cancelled: false), facts: Self.facts())).first)
+        #expect(done.completed)
+        #expect(done.reached == nil)
+    }
+
     @Test("a cancelled end the host did not report first still stops it, as a barge-in")
     func cancelledEndIsABargeIn() throws {
         let begun = started()
