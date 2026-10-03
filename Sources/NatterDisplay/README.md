@@ -1,6 +1,6 @@
 # NatterDisplay
 
-> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `ShowFileCall`, `present` panel steps); natter#215 notes added and restamped 2026-10-03 over 208e9d8 by Claude (`ShowDataShape`, `ISOTime`)
+> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `ShowFileCall`, `present` panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (`ShowDataShape`, `ISOTime`; the `present` description's focus shapes)
 
 ## Purpose
 
@@ -164,6 +164,20 @@ keys, then its shape, so an oversized call is always told so. The counts are
 nil there, because `ShowCall.validate` refuses those names (`isAgentSelectable`)
 before it asks for a shape.
 
+*As implemented 2026-10-03 (natter#215, `present`):* the description's panel
+sentence names each d3 template's `focus` beside show_file's `{"lines": ...}`:
+`{"node": id}` for a graph, `{"series": name}` for a chart, `{"start": t,
+"end"?: t}` for a timeline. The `focus` property's description says the same, so
+a graph can be narrated, and `PresentationPanelStepTests.describesPanelSteps`
+pins the three shapes in both. natter#214's `lines` sentence and the "Display
+window" wording are unchanged. A step's focus is still checked only for what the
+server can see (a JSON object, at most 4 KiB, only beside a `panel`). Its shape
+is not, because the server never learns which template a panel has (panels live
+in the app), so a wrong-shaped focus reaches the page, which clears on a payload
+that names nothing and never reports `error`. That costs the step its
+highlight, not the panel, and `AppModelPresentStepTests
+.unreadableFocusIsThePagesToJudge` pins that the app forwards it unjudged.
+
 ## Public surface
 
 `DisplayToken`, `DisplaySocketRequest`, `DisplayResponse`, `DisplayLineCodec`,
@@ -273,7 +287,8 @@ refusal passed through verbatim; the listing; the `.security`
 `.security` `refusedBeforeTheHandler` for a malformed `show_file` and any
 `step`; a minted panel). `PresentationPanelStepTests` covers parsing and
 display actions, Codable with the old form unchanged, the `.security`
-refusals, the scheduler's re-validation and the description.
+refusals, the scheduler's re-validation and the description (natter#215 added
+the d3 templates' focus shapes to it).
 `DisplayMCPServerTests` now expects four tools, and its pinned phrase reads
 "highlighted in the Display window".
 
@@ -322,3 +337,8 @@ while writing `DisplaySocketShowTests`; the older `presentUsesItsOwnTimeout`
 failed in the same run). The new tests make their calls on GCD; the older
 ones still block their task, and are a candidate to move the same way if the
 suite grows.
+
+*Added 2026-10-03 (natter#215):* a `present` panel step's focus is not checked
+against its panel's template (see above), so a focus the template cannot read
+clears the highlight silently, and the agent is not told that its step lit
+nothing. Not carded.

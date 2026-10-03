@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 208e9d8 by Claude (the d3 clause, `CanvasShapeAgreementTests`)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`)
 
 ## Purpose
 
@@ -180,6 +180,20 @@ random edits of ISO-8601 strings and every ordered pair of 18 times, with a
 check that the page's counts are `CanvasDataLimits`'s; mutation-checked 2026-10-03:
 Swift treating "e" plus U+0301 and U+00E9 as one id, a dropped JavaScript rule, a
 reworded message and a changed limit are each caught; and the table's whitespace cases were added after JavaScript's `\s` and Swift's `isWhitespace` were found to disagree at U+FEFF and U+0085, so `ShowDataShape` now quotes with JavaScript's exact set).
+
+*Added 2026-10-03 (natter#215, `present`):* `AppModelPresentStepTests` over
+`StubCanvasHost`: a `present` step's focus, parsed by `PresentationScript.parse`
+as the helper parses it, reaches a graph panel's `step` unchanged while a
+markdown panel beside it gets nothing; each d3 template's focus shape (a graph's
+node, a chart's series, a timeline's numeric range starting at 0 and its ISO
+range) arrives unchanged; a three-step narration arrives in order and a step
+with no focus arrives as `{}`; and a focus the template cannot read is forwarded
+unjudged. Mutation-checked 2026-10-03: `CanvasPanels.step` forwarding `{}`, the
+step command dropping the focus, a step reaching every panel, and a `0` bridged
+as `false` are each caught. The real page and the scheduler's legs are
+`GraphTemplateTests.stepHighlightsTheNeighbourhood` (NatterCanvasTests) and
+`VoiceSessionPresentationPanelTests`; the app was not launched with a spoken
+`present` over a graph.
 
 *Added 2026-09-28 (natter#204):* `VoiceSessionPresentationTests` (a
 presentation completing with its displays in step order, each only after its

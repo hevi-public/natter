@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 208e9d8 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps)
 
 ## Purpose
 
@@ -189,10 +189,14 @@ something absent, clears the highlight and returns `{matched: 0}`. A step never
 reports `error`: `CanvasPanelPhase` shows an errored panel as failed. Only
 `render` does, and it empties the page first. `present` drives these steps since
 natter#205: a step names the panel and a `focus` in the shape above (ADR 0019
-item 6). The same shape rules also exist in Swift (`NatterDisplay`'s
-`ShowDataShape`, so the agent reads what is wrong from `show` itself), with the
-same words, and `CanvasShapeAgreementTests` (NatterCompositionTests) compares
-the two.
+item 6). *Verified 2026-10-03 (natter#215):* `AppModelPresentStepTests`
+(NatterCompositionTests, over stub panels) follows each shape from a `present`
+call's arguments to the panel's `step`, unchanged, and the step tests above light
+what the same payloads name in the real page. The two meet at `step(payload)`;
+no single test drives both at once. The same shape rules also exist in Swift
+(`NatterDisplay`'s `ShowDataShape`, so the agent reads what is wrong from `show`
+itself), with the same words, and `CanvasShapeAgreementTests`
+(NatterCompositionTests) compares the two.
 
 ### The kit and how it reaches the app
 
@@ -446,6 +450,8 @@ unless marked otherwise:
   (every node, edge, point, bar and event has one) are present in the DOM; that
   macOS shows them in the Display window is not verified. A step's
   `scrollIntoView` is tested in a headless web view, not in the real window.
+  A spoken `present` step lighting a node in the real Display window was not run
+  live.
 - **Wide graphs scroll.** The drawing is never larger than its layout and never
   smaller than 65% of it; a graph wider than that scrolls sideways rather than
   shrinking its labels. Measured: 200 isolated nodes labelled "node number 150"
