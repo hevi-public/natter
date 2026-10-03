@@ -91,6 +91,30 @@ struct DisplayMCPServerTests {
         #expect(say["maxLength"] as? Int == 240)
     }
 
+    /// The owner's rule for where a highlighted range ends (2026-10-03): the
+    /// model kept ending a range one line before the next declaration, which
+    /// lit that declaration's blank line and doc comment.
+    @Test("present's lines description says a range ends at its own last line, not the next declaration's start minus one")
+    func linesDescriptionSaysWhereARangeEnds() async throws {
+        let lines = try Self.loadFixtureLines()
+        let server = DisplayMCPServer { _ in .error("unused") }
+        let result = try #require(try await object(server.handle(line: lines[2]))["result"] as? [String: Any])
+        let tools = try #require(result["tools"] as? [[String: Any]])
+        let present = try #require(tools.first { $0["name"] as? String == "present" })
+        let schema = try #require(present["inputSchema"] as? [String: Any])
+        let steps = try #require((schema["properties"] as? [String: Any])?["steps"] as? [String: Any])
+        let item = try #require(steps["items"] as? [String: Any])
+        let linesProperty = try #require((item["properties"] as? [String: Any])?["lines"] as? [String: Any])
+        let description = try #require(linesProperty["description"] as? String)
+        #expect(description == """
+            new-file line numbers to highlight while this step is spoken: "12" or "12-18". End a range at its \
+            own last line, never at the next declaration's start minus one — the blank line and doc comment in \
+            that gap belong to the declaration below them. Take a diff hunk's boundaries or a symbol's full \
+            extent, and read the span when unsure.
+            """)
+        #expect(description.contains("next declaration's start minus one"))
+    }
+
     /// Without `readOnlyHint` the CLI runs the other tool calls of the same
     /// assistant message only after a display call returns (verified
     /// 2026-09-28, CLI 2.1.274): an approval from that message cannot land in

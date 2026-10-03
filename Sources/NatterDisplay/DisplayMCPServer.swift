@@ -133,8 +133,17 @@ public struct DisplayMCPServer: Sendable {
                                 "lines": [
                                     "type": "string",
                                     "pattern": "^[0-9]+(-[0-9]+)?$",
-                                    "description":
-                                        "new-file line numbers to highlight while this step is spoken: \"12\" or \"12-18\"",
+                                    // Where a range ends (owner rule, 2026-10-03): a range
+                                    // that runs to the next declaration's start minus one
+                                    // lights that declaration's blank line and doc comment.
+                                    "description": """
+                                        new-file line numbers to highlight while this step is spoken: \
+                                        "12" or "12-18". End a range at its own last line, never at the \
+                                        next declaration's start minus one — the blank line and doc \
+                                        comment in that gap belong to the declaration below them. Take a \
+                                        diff hunk's boundaries or a symbol's full extent, and read the \
+                                        span when unsure.
+                                        """,
                                 ],
                             ],
                             "required": ["say"],
