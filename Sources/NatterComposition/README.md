@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 86d3bdf by Claude (the d3 clause, `CanvasShapeAgreementTests`)
 
 ## Purpose
 
@@ -100,6 +100,20 @@ display command the scheduler hands it through `showDisplay`. Its
 clause naming `mcp__natter-display__show_file` and that `present` can drive
 its panel.
 
+*As implemented 2026-10-03 (natter#215):* the display addendum's `show`
+sentence gained one clause, "and with the graph, chart or timeline template for a
+diagram, numbers or a trace they should see". The voice rules are unchanged, and
+the tool's own description (built from `CanvasTemplateName`) carries each
+template's data shape, so the prompt names the choice and the tool lists the how.
+It shares that sentence with natter#205's `show_file` clause: the markdown
+template for reading matter, the graph, chart or timeline template for something
+to see, and `show_file` for a workspace file. `SystemPromptCompositionTests` pins
+both clauses and checks the addendum names every other template the agent may
+choose (`agentSelectable`: `diff` and `code` are natter's own). This module's
+test target is also where `CanvasShapeAgreementTests` lives, because
+`NatterCompositionTests` is the one test target that imports both `NatterDisplay`
+(the tool's shape check) and `NatterCanvas` (the page's); see those READMEs.
+
 ## Public surface
 
 `VoiceSession`, `ChatConfig`, `DisplayOptions`, `PipelineBackends`,
@@ -158,6 +172,14 @@ harness launch (`ChatModelPersistsTests`, natter#22), and
 the SAME `VoiceSession` through `TraceReplayer` for the golden-pinned
 scenario suite (`ReplayScenarioTests`, `LegacyTraceReplayTests`) and is
 where the G2/G3/epoch invariants get their integration-level proof.
+
+*Added 2026-10-03 (natter#215):* `CanvasShapeAgreementTests` (the tool's shape
+check and the page's `normalise` accept and refuse the same data and say the same
+thing, over an 88-case table, 2,000 seeded random mutations of valid data, 3,000
+random edits of ISO-8601 strings and every ordered pair of 18 times, with a
+check that the page's counts are `CanvasDataLimits`'s; mutation-checked 2026-10-03:
+Swift treating "e" plus U+0301 and U+00E9 as one id, a dropped JavaScript rule, a
+reworded message and a changed limit are each caught).
 
 *Added 2026-09-28 (natter#204):* `VoiceSessionPresentationTests` (a
 presentation completing with its displays in step order, each only after its

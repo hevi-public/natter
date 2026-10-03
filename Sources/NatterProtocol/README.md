@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`); natter#214 note added and restamped 2026-10-03 over 3a7f0e3 by Claude (`CanvasTemplateName.diff`, `isAgentSelectable`); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`ReadScope`, `showFile`, `step`, `code`)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`); natter#214 note added and restamped 2026-10-03 over 3a7f0e3 by Claude (`CanvasTemplateName.diff`, `isAgentSelectable`); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`ReadScope`, `showFile`, `step`, `code`); natter#215 notes added and restamped 2026-10-03 over 86d3bdf by Claude (`CanvasTemplateName` gains `graph`, `chart`, `timeline`; `CanvasDataLimits`)
 
 ## Purpose
 
@@ -128,6 +128,19 @@ it. `CanvasTemplateName` gains `code`, not agent-selectable.
 (1024), and `DisplayMCP` gains `showFileToolName`. Every older message
 encodes as before.
 
+*As implemented 2026-10-03 (natter#215, ADR 0019 item 3):* `CanvasTemplateName`
+gains `graph`, `chart` and `timeline`, all agent-selectable, each with its
+`defaultTitle` and its `dataDescription`, the data shape and limits as the `show`
+tool's description states them to the model. Their `requiredStringKeys` are
+empty: their shapes are richer than string keys, and NatterDisplay's
+`ShowDataShape` checks them.
+`CanvasDataLimits` (a new file) is the one list of the counts the d3 templates
+accept (200 nodes, 800 edges, 8 series of 1,000 points, 1,000 events); the
+description, the shape check and the templates' own JavaScript state them, and
+`CanvasShapeAgreementTests` (NatterCompositionTests) compares the JavaScript's
+with these. No older message changes: a `show` for a new template is the same
+`DisplayCommand.show`, with the template's name as its wire form.
+
 ## Public surface
 
 Wire envelopes/transport: `ClientEnvelope`, `ServerEnvelope`, `Ack`,
@@ -155,7 +168,9 @@ either importing the other).
 where it was `CanvasJSON`), `CanvasTemplateName`, `DisplayLimits`,
 `PanelID.isValidCanvasName`/`isCanvasPanel`/`mintCanvas()`,
 `DisplayMCP.showToolName`, and the `DisplayCommand` cases `show` and
-`showElided`.
+`showElided`. *Added 2026-10-03
+(natter#215):* `CanvasDataLimits`; `CanvasTemplateName.graph`, `.chart` and
+`.timeline`.
 
 *Added 2026-10-03 (natter#205):* `ReadScope` (`denyPaths`, `resolve`,
 `permitsResolved`, `refusalMessage`, `ResolvedFile`, `Refused`),
@@ -199,7 +214,9 @@ without it, invalid ranges refused by the decoder).
 `JSONValueTests` (moved from NatterCanvasTests, plus Foundation bridging),
 `DisplayShowCodableTests` (the pinned `show`/`showElided` forms, a show
 inside `ServerMessage.display`, an unknown template refused by the decoder)
-and `PanelIDCanvasNameTests`.
+and `PanelIDCanvasNameTests`. *Added 2026-10-03 (natter#215):* the wire
+forms of a graph, a chart and a timeline `show` and of an elided graph, pinned in
+`DisplayShowCodableTests`.
 
 *Added 2026-10-03 (natter#205):* `ReadScopeTests` (`.security`, this
 target's first, with its own `Tags.swift`): the read rule's corpus in
