@@ -290,6 +290,25 @@ let package = Package(
                 .treatAllWarnings(as: .error),
             ]
         ),
+        // The page-facing half of the display canvas (ADR 0019 item 7,
+        // natter#206 phase A, 2026-10-03): the `natter-canvas:` scheme
+        // handler, the content rule list, the CSP, the bridges, the guarded
+        // private WebKit switches and the bundled kit. Edges NatterProtocol
+        // and NatterSupport only — not `shared`, for the same reason as
+        // NatterDisplay — and a forbidden pair with NatterApprovals
+        // (architecture/modules.json). The kit is copied verbatim
+        // (`.copy`), so its directory layout is what the scheme handler
+        // serves; `make-app.sh` copies the same directory into the app.
+        .target(
+            name: "NatterCanvas",
+            dependencies: ["NatterSupport", "NatterProtocol"],
+            resources: [.copy("Resources/DisplayKit")],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .treatAllWarnings(as: .error),
+            ],
+            linkerSettings: [.linkedFramework("WebKit")]
+        ),
         // client
         natterTarget("NatterAudio", dependencies: shared),
         natterTarget("NatterVoiceGate", dependencies: shared),
@@ -385,6 +404,19 @@ let package = Package(
             name: "NatterDisplayTests",
             dependencies: ["NatterDisplay", "NatterSupport", "NatterProtocol"],
             resources: [.copy("Fixtures")],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterCanvas (ADR 0019, natter#206 phase A, 2026-10-03): kit path
+        // confinement, status validation, the vendored-file checksums, and
+        // WKWebView containment tests that run under `swift test` with no
+        // NSApplication and no window (they wait with `await`, never by
+        // pumping RunLoop.main — docs/design/2026-09-29-canvas-spike-results.md
+        // check 6). Measured on a machine with Xcode only.
+        .testTarget(
+            name: "NatterCanvasTests",
+            dependencies: ["NatterCanvas"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
