@@ -46,6 +46,16 @@
   };
 
   const text = (value) => (typeof value === 'string' ? value : '');
+
+  // A path that loses its head, not its file name, when it is too long:
+  // the container runs right to left so the ellipsis lands at the start,
+  // and the text sits in a <bdi> so bidi never moves its characters (a
+  // leading "." or a trailing "/" would otherwise jump to the other end).
+  const truncatedAtHead = (tag, className, value) => {
+    const node = element(tag, className);
+    node.appendChild(element('bdi', '', value));
+    return node;
+  };
   const count = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
 
   const ui = {
@@ -100,7 +110,7 @@
       meta.appendChild(element('span', 'count-added', `+${file.added}`));
       meta.appendChild(element('span', 'count-removed', `−${file.removed}`));
     }
-    if (file.directory) { meta.appendChild(element('span', 'file-directory', file.directory)); }
+    if (file.directory) { meta.appendChild(truncatedAtHead('span', 'file-directory', file.directory)); }
     item.appendChild(meta);
     return item;
   };
@@ -172,7 +182,7 @@
   const showFile = (resetScroll) => {
     const file = currentFile();
     ui.name.textContent = file ? file.name : '';
-    ui.subtitle.textContent = file ? file.subtitle : '';
+    ui.subtitle.replaceChildren(...(file ? [element('bdi', '', file.subtitle)] : []));
     ui.latest.hidden = !(state.follow && state.pinned !== null && state.files.length > 0
       && state.files[0].id !== state.pinned);
     if (!file) {
