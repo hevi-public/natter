@@ -1,6 +1,6 @@
 # DiffViewKit
 
-> Verified against source: 2026-09-27, commit b009cdf, by Claude (ADR 0017, natter#190); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
+> Verified against source: 2026-09-27, commit b009cdf, by Claude (ADR 0017, natter#190); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#214 retirement notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the SwiftUI view retired for the canvas `diff` template)
 
 ## Purpose
 
@@ -25,9 +25,22 @@ range that covers no row lights nothing and scrolls nowhere — not an error.
 Both rules are pure: `DiffRow.highlighted(_:newLines:)` and
 `DiffRow.firstHighlighted(_:newLines:)`.
 
+*Retired 2026-10-03 (natter#214, ADR 0019 item 5):* `DiffView`, its row
+view and `DiffRow` are deleted. The Display window renders diffs with the
+canvas `diff` template (`NatterCanvas`'s `templates/diff/`), and #204's two
+rules above now live in that template's `diff-model.js`, unchanged in
+meaning. What stays here is Foundation only: `LineDiff`, `UnifiedDiff`,
+`FileDiff`, `DiffLine` and `DiffHunk` (moved to `DiffHunk.swift`). The
+parsing stays in Swift, as the issue asked. The module keeps its name, so no
+edge moved; it is a diff library now, not a view kit, and "pure SwiftUI"
+above no longer holds. NatterApp's `DiffTemplateData` lays these values
+out for the template.
+
 ## Public surface
 
 `FileDiff` (with `Status`), `UnifiedDiff.parse(_:)`, `DiffLine` (with `Kind`), `LineDiff.lines(old:new:)`, `[DiffLine].addedCount` and `.removedCount`, `DiffHunk`, and `DiffView`. `DiffRow` (the flat row list the view renders) is internal and visible to tests through `@testable`.
+
+*Since 2026-10-03 (natter#214):* `DiffView` and `DiffRow` are gone; the rest is unchanged.
 
 ## What it must never depend on
 
@@ -50,6 +63,13 @@ None.
   highlighted rows, nothing outside the hunks, no reach across a hunk
   boundary) and the scroll target.
 
+*Changed 2026-10-03 (natter#214):* `DiffRowIdentityTests` and
+`DiffRowHighlightTests` were deleted with `DiffRow`. Neither was `.security`.
+Every case they held runs against the template's `diff-model.js` under
+JavaScriptCore in NatterCanvasTests' `DiffRowsTests` and
+`DiffHighlightTests`, case for case. `LineDiffRowsTests` and
+`UnifiedDiffParseTests` are unchanged.
+
 ## Open hazards
 
 None carded. The view's layout (top-left anchoring, row tints spanning the widest line) was checked by rendering, not by a test.
@@ -63,3 +83,7 @@ x 0. Changed to line 30: visible 426–726, in view. Changed to a range no row
 has: no scroll. The anchor is approximate (the lazy stack's estimated height
 moved from 5058 to 4870 as rows were measured), so the row lands in view,
 not exactly a quarter down. The tint itself was not looked at.
+
+*Moot since 2026-10-03 (natter#214):* the layout notes above were about the
+SwiftUI view, which is gone. The template's rendering was checked the same
+day by a snapshot from a scratch test, not by the app.

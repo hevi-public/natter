@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels)
 
 ## Purpose
 
@@ -165,6 +165,16 @@ closes every panel; and the `.security` `errorStatusOnlyChangesTheFixedState`,
 INV-CANVAS-status-never-speaks-or-approves's `verified_by`).
 `TempAppSupport` builds every test `AppModel` over stub canvas panels, so no
 `AppModel` test starts a WebContent process.
+
+*Added 2026-10-03 (natter#214):* `AppModelDiffCanvasTests` over
+`StubCanvasHost.diffPanel` (`show_diff` and `present` steps reach the
+Workspace panel's `step` in order; a step before the tab appears waits for
+it; a scratch repository's git diff reaches `render`; edits newest first;
+recovery and quit; the `.security` `errorStatusOnlyChangesTheFixedState` for
+the diff panels) and `DiffTemplateDataTests` (the template's document, the
+omission rule, the step payload). `TempAppSupport` gives every test
+`AppModel` stub diff panels as well. `VoiceSessionPresentationTests` is
+unchanged: the scheduler still emits one `showDiff` per step.
 
 ## Open hazards
 

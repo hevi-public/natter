@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`); natter#214 note added and restamped 2026-10-03 over 3a7f0e3 by Claude (`CanvasTemplateName.diff`, `isAgentSelectable`)
 
 ## Purpose
 
@@ -97,6 +97,14 @@ KiB data, 80-character title, 8 panels) and the canvas panel-name alphabet
 panel of its own; `showElided(template:title:)` is what the replay ring
 leaves when it drops a show's data. Both are pinned in
 `DisplayShowCodableTests`. Every older message encodes as before.
+
+*Added 2026-10-03 (natter#214):* `CanvasTemplateName` gains `diff`, the
+Workspace tab's template, and `isAgentSelectable` (an exhaustive switch, so
+each new case decides). `diff` is not selectable: it renders natter's own
+git read (ADR 0019 item 8), so NatterDisplay's `ShowCall.validate` refuses
+it and the `show` tool lists only `agentSelectable`. Its `requiredStringKeys`
+is `["json"]` and its data description says it is not available to show.
+The "`markdown` only" above was true until this change.
 
 ## Public surface
 

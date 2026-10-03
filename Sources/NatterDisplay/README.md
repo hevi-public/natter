@@ -1,6 +1,6 @@
 # NatterDisplay
 
-> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8)
+> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description)
 
 ## Purpose
 
@@ -89,6 +89,22 @@ panel and title (`DisplaySocketShowTests.largestShowFits`). The tool's
 description is built from `CanvasTemplateName`, so a new template describes
 itself without editing `DisplayMCPServer`. Like the other two tools it has
 no `readOnlyHint`.
+
+*As implemented 2026-10-03 (natter#214):*
+- **`show` refuses `diff`.** `CanvasTemplateName.diff` exists so the
+  Workspace tab can name the template, but it renders natter's own git read
+  (ADR 0019 item 8), so `ShowCall.validate` refuses any template whose
+  `isAgentSelectable` is false (`Problem.reservedTemplate`, worded "use
+  show_diff or present"). The refusal is in `validate`, not only `parse`,
+  because `diff` decodes on the socket and `validate` is the rule
+  `DisplaySocketServer` runs. The tool's schema enum, its description and
+  the unknown-template message list `CanvasTemplateName.agentSelectable`
+  only.
+- **`present`'s `lines` description** says where a range ends: at its own
+  last line, never at the next declaration's start minus one (the owner's
+  rule, 2026-10-03). It is in its own commit so it can move to natter#212.
+- `present` and `show_diff` are otherwise unchanged; the app now renders
+  their steps through the `diff` template's `step` (NatterApp README).
 
 ## Public surface
 
@@ -179,6 +195,12 @@ its panel; the tool listing), `DisplaySocketShowTests` (the `.security`
 `refusedBeforeTheHandler` for the same rules and an elided show; panel
 minting; the largest legal show crossing the socket) and
 `DisplayLineCapTests` (a 200 KiB line passes, one over 256 KiB is refused).
+
+*Added 2026-10-03 (natter#214):* `DisplayShowReservedTemplateTests` (the
+`.security` `diffTemplateIsRefused`: `validate` and `parse` refuse `diff`,
+a `tools/call` naming it is an `isError` that never reaches the socket, and
+`tools/list` never offers it) and
+`DisplayMCPServerTests.linesDescriptionSaysWhereARangeEnds`.
 
 ## Open hazards
 

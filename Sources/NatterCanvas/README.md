@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement)
 
 ## Purpose
 
@@ -88,6 +88,58 @@ Display window and the `markdown` template are phase B.
   now calls `PanelID.isValidCanvasName`, one alphabet for both.
 - The host is `NatterApp`'s `CanvasPanels` (see that README).
 
+*As implemented 2026-10-03 (natter#214, ADR 0019 item 5):*
+- **`diff`** (`DisplayKit/templates/diff/`), the second registry entry: the
+  Display window's Workspace and Agent edits tabs, replacing DiffViewKit's
+  SwiftUI view. It is natter's own and never the agent's:
+  `CanvasTemplateName.diff.isAgentSelectable` is false, so `show` refuses
+  it, and its limit is `CanvasTemplateRegistry.diffMaxDataBytes` (32 MiB),
+  not the show tool's 240 KiB.
+- **`diff-model.js`** holds every rule that needs no DOM, as one global
+  (`natterDiffModel`) that touches no `window` or `document`. That covers
+  the flat row list (title, "(empty)" placeholder, lines) and #204's
+  highlight rule: a removed row takes the highlight of the next numbered
+  row in its hunk, and removals at a hunk's end take none. It also covers
+  the scroll target (the first highlighted row, a quarter of the way down),
+  which file is selected (the pinned one while it exists, else the first),
+  the virtualised window, and the widest row. JavaScriptCore runs it under
+  `swift test`.
+- **`diff.js`** draws it. The file list is plain DOM. The selected file's
+  rows are virtualised by arithmetic on a fixed 18 px row (`white-space:
+  pre`, no wrapping) and redrawn from the scroll and resize handlers, never
+  from `requestAnimationFrame`. Every string goes in through `textContent`.
+  `render({json})` parses natter's encoded document. `step({path, lines})`
+  selects, highlights and scrolls; one that arrives before its file is kept
+  until a render brings it. A click pins a file, and "Latest" (Agent edits)
+  follows the newest again.
+- **Theme.** `theme.css` gains the diff tints, light and dark, and follows
+  natter's `data-appearance` as well as the system's, since natter does not
+  inject them. The highlight is the injected accent.
+
+**Large diffs, measured 2026-10-03** (debug build, this Mac, macOS 27.0).
+The largest diff this repository produces is `git diff bf331c6 HEAD`: 4.6 MB
+of text, 513 files, 72,642 lines, 5.8 MB as the template's JSON. Parsing it
+(`UnifiedDiff.parse`) took 0.21 s, off the main actor as before. Building a
+nested `JSONValue` took 21 ms. Two ways to hand it to a page:
+- **as a nested object:** `encodedByteCount` (which `render` runs) took
+  146–155 ms, and `callAsyncJavaScript` took 250–290 ms on each of three
+  runs, all on the main actor;
+- **as one JSON string that the page `JSON.parse`s:** the string encode took
+  147–165 ms and moves off the main actor; counting it took 22 ms, and the
+  call took 22–23 ms once warm (101–113 ms on the first call).
+- The largest single file (2,105 lines, 152 KB) crossed as an object in
+  11 ms.
+
+So the diff travels whole, as `{"json": string}`, in one call. Sending per
+file on selection would need the page to tell natter what was selected,
+which the status-only bridge cannot do. Chunking would not reduce the total
+main-actor time. `JSON.parse` of a data argument is not script assembly
+under ADR 0019 item 2(h): the function body is still a fixed `StaticString`,
+and the string is parsed as data, never evaluated. Plain DOM for the rows
+was not measured. The list is virtualised as the issue asked, so a
+generated file with tens of thousands of lines draws only about a screenful
+plus 40 rows either side.
+
 ### The kit and how it reaches the app
 
 `Resources/DisplayKit/` is a SwiftPM `.copy` resource, so `swift build`,
@@ -120,7 +172,8 @@ integrity; `vendor/checksums.json` is what the checksum test reads.
 `CanvasPrivateSwitches`, `CanvasKillMethod`. *Added 2026-10-03 (phase B):*
 `CanvasPanel.applyTheme`, `CanvasTemplateRegistry[name:]`,
 `CanvasPanelPhase`, `CanvasPanelEvent.traceName`; `JSONValue` is now
-NatterProtocol's.
+NatterProtocol's. *Added 2026-10-03 (natter#214):*
+`CanvasTemplateRegistry.diffMaxDataBytes`.
 
 ## What it must never depend on
 
@@ -215,6 +268,21 @@ with Xcode 27.0 (2026-10-03). Whether `swift test` hosts a WKWebView on the
 Neo, which has only the Command Line Tools, is not known. The tests do not
 skip there on purpose: a failure on the Neo is information.
 
+*Added 2026-10-03 (natter#214):* `DiffModelTests.swift` runs
+`diff-model.js` in a `JSContext`: `DiffHighlightTests` and `DiffRowsTests`
+are DiffViewKit's former `DiffRowHighlightTests` and `DiffRowIdentityTests`,
+case for case, plus a malformed-line case; `DiffNavigationTests` covers the
+step payload, the selection, the virtualised window, the scroll target and
+the widest row. `DiffTemplateTests` runs the template in a panel: the
+`.security` `markupIsInert` (`<script>` and `<img onerror>` in a path, a
+name, a status label, a hunk title and lines, with every file clicked: no
+script ran, no live element or handler exists, the markup is visible as
+text); a step highlighting a replaced block whole and setting `scrollTop` to
+the model's target on a 2,001-row file of which fewer than 200 rows are
+drawn; a step before its file applied on render; plain steps; malformed
+data reported. `CanvasTemplateRegistryTests.limitsAgree` now holds the
+agent-selectable templates to the show cap and `diff` to its own.
+
 ## Open hazards
 
 None carded yet. Worth knowing, all measured 2026-10-03 on macOS 27.0
@@ -247,3 +315,9 @@ unless marked otherwise:
   `markupIsInert` exercises it only through what markdown-it can emit with
   `html: false`. It is the second line under that setting and the CSP the
   third.
+- *Added 2026-10-03 (natter#214):* **The diff body assumes one line per
+  row.** Virtualisation is arithmetic on an 18 px row, so anything that
+  makes a row taller (wrapping, a font fallback with a taller line box)
+  would misplace rows and the scroll target. `white-space: pre` and a fixed
+  `height` hold it today. The look was checked from a scratch snapshot
+  (2026-10-03, light and dark), not in the app.

@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template)
 
 ## Purpose
 
@@ -143,6 +143,48 @@ for opening (only when the window is not visible) and never re-reads the git
 diff for one; `lastDisplayCommand` now remembers the previous `showDiff`
 only.
 
+*As implemented 2026-10-03 (natter#214, ADR 0019 item 5):* the Workspace
+and Agent edits tabs render through the canvas `diff` template;
+`WorkspaceDiffView`, `ChangesView` and DiffViewKit's SwiftUI `DiffView` are
+gone (the notes above describing them are history).
+- **`DiffCanvasPanel`** owns one fixed tab's web view: `AppModel
+  .workspaceDiffPanel` and `.agentEditsPanel`. It is deliberately not a
+  `CanvasPanels` entry, because those are the agent's `show` panels, evicted
+  at eight and closed on every engine bind, and each is a tab of its own. The
+  web view is made when the tab first appears (`activate`, from the tab's
+  `onAppear`), so no WebContent process starts until someone looks. Data and
+  a step that arrive earlier are delivered then, theme first. Once live,
+  each render and step is queued in order. After a recovery the latest data
+  and step are delivered again. `stopAncillary` closes both at quit. Its
+  `receive` folds events into the fixed `CanvasPanelPhase` and logs them by
+  name, the same shape INV-CANVAS-status-never-speaks-or-approves cards.
+- **`DiffTemplateData`** lays the parsed diffs out for the template (the
+  shape is documented in `diff-model.js`): one entry per file with its
+  status label, counts and `[kind, old, new, text]` lines; for edits, one
+  per call, newest first, with `ChangeHunks`' titles (moved here), following
+  the newest until a file is clicked. It travels as one `{"json": string}`,
+  encoded off the main actor, because a few-MB diff crosses
+  `callAsyncJavaScript` an order of magnitude faster that way (measured
+  2026-10-03, NatterCanvas README). Over the template's 32 MiB limit
+  (`CanvasTemplateRegistry.diffMaxDataBytes`), the largest files' lines are
+  left out, largest first, and the page says so for each.
+- **Wiring.** `AppModel` sends every loaded `workspaceChanges` diff to the
+  Workspace panel and this engine's `fileEdits` to the Agent edits panel. A
+  `show_diff`, and so each `present` step at its playback start, still sets
+  `workspaceDiffSelectionRequest` (it switches the tab) and now also calls
+  `workspaceDiffPanel.step({path, lines})` (`DiffStep.payload`). The page
+  selects, highlights and scrolls; a step that arrives before its file is
+  kept until a render brings it. `applyCanvasTheme()` themes all three kinds
+  of panel.
+- **Native still:** the toolbar (directory, "Open automatically", refresh),
+  and the idle, not-a-repository, failed, no-changes and no-edit-calls
+  messages, which are window chrome rather than content.
+- **Lost:** the per-file "Reveal in Finder" button and the Agent edits
+  header's native "Latest" button. The page cannot tell natter which file is
+  selected: the bridge carries status only (ADR 0019 item 2(h)), and adding
+  a selection message would widen it. "Latest" is a button inside the page
+  now. Reveal is not replaced.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -217,6 +259,18 @@ the `.security` `errorStatusOnlyChangesTheFixedState`. `TempAppSupport` now
 builds every test `AppModel` over stub canvas panels. The Display window's
 view code is untested here and was not rendered or launched for this change.
 
+*Added 2026-10-03 (natter#214):* `AppModelDiffCanvasTests` over
+`StubCanvasHost`: `show_diff` and `present` steps reach the Workspace
+panel's `step` in order; a step before the tab appears is delivered when it
+does; a git diff in a scratch repository reaches `render`; edits arrive
+newest first; recovery re-renders and re-steps, and quit closes; and the
+`.security` `errorStatusOnlyChangesTheFixedState` for the diff panels' own
+consumer. `DiffTemplateDataTests` covers the layout, the statuses and the
+omission rule. `TempAppSupport` gives every test `AppModel` stub diff panels
+too. The template itself was rendered on 2026-10-03 in an offscreen window
+from a scratch test (light and dark, a step highlighted) and looked as
+intended; the app itself has not been launched with it.
+
 ## Open hazards
 
 *Added 2026-10-03 (natter#206 phase B):* carded,
@@ -226,6 +280,13 @@ two `show`s that land in one coalesced frame, or a client catching up from
 the replay ring, reconstruct only the last panel. In-process today each
 socket call is one event and one frame, so it does not bite; a remote client
 (natter#36) would need the display requests as a log.
+
+*Added 2026-10-03 (natter#214):* the diff panels' event consumer
+(`DiffCanvasPanel.receive`) is a second consumer under the same card; its
+own `.security` test is in `AppModelDiffCanvasTests`. The diff panels'
+heartbeat runs from the first time their tab appears until quit, hidden or
+not. A git diff larger than the template's limit loses its largest files'
+lines, not the panel.
 
 Also not carded: a panel's heartbeat keeps running while its tab is hidden
 or the window is closed. If the OS suspends a hidden WebContent process and a
