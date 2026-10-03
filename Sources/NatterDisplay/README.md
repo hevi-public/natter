@@ -1,6 +1,6 @@
 # NatterDisplay
 
-> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description)
+> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `ShowFileCall`, `present` panel steps)
 
 ## Purpose
 
@@ -106,6 +106,35 @@ no `readOnlyHint`.
 - `present` and `show_diff` are otherwise unchanged; the app now renders
   their steps through the `diff` template's `step` (NatterApp README).
 
+*As implemented 2026-10-03 (natter#205):*
+- **`show_file(path, lines?, panel?)`**, the fourth tool. `ShowFileCall`
+  holds the call's shape: a non-empty path of at most 1024 bytes with no
+  NUL, a strict `"12"`/`"12-18"` range, and a canvas panel that is not
+  `changes`. Like `ShowCall`, it is applied by `DisplayMCPServer` before the
+  socket and by `DisplaySocketServer` before the handler. Whether natter may
+  READ the path is not decided here, because this module cannot see the
+  conversation's workspace or private folders. The socket's handler in
+  `VoiceSession` decides it with `ReadScope.resolve` (NatterProtocol), and
+  its refusal reaches the agent verbatim, the same for a missing file as for
+  a forbidden one. A panel is minted when the call names none, as for `show`.
+  Like the others, the tool has no `readOnlyHint`. The issue's `highlight?`
+  argument is not there: the wire carries one range, so `lines` is the range
+  highlighted and scrolled to.
+- **The socket refuses a `step`.** `DisplayCommand.step` comes only from a
+  presentation's scheduler, after `present`'s own validation, so
+  `resolvePanel` refuses one from a token holder.
+- **`present` steps may drive a canvas panel.** `PresentationStep` gains
+  `panel` and `focus`. `displayCommand(forStep:)` returns `.step(panel:focus:)`
+  for a step with a panel, with `{}` when it has no focus, and returns the
+  diff command otherwise. `validationError` adds the panel rules (canvas
+  alphabet, not `changes`, no `file` or `lines` beside it) and the focus
+  rules (an object, at most 4 KiB encoded, only with a panel); both sides of
+  the socket apply them. The scheduler itself did not change. The `present`
+  description says "Display window" where it said "Changes window" (#214's
+  `lines` sentence is verbatim) and describes panel steps.
+- `show` refuses the new `code` template, pointing at `show_file`
+  (`Problem.reservedTemplate`).
+
 ## Public surface
 
 `DisplayToken`, `DisplaySocketRequest`, `DisplayResponse`, `DisplayLineCodec`,
@@ -132,6 +161,9 @@ resolution keeps them apart.
 `validate(_:panel:)`, `Problem`), `DisplayMCPServer.Shower`; the socket
 server's `Handler` now takes `(DisplayCommand, PanelID?)` and
 `DisplaySocketClient.send` takes an optional panel.
+
+*Added 2026-10-03 (natter#205):* `ShowFileCall` (`parse(arguments:)`,
+`validate(_:panel:)`, `Problem`); `PresentationStep.panel`/`.focus`.
 
 ## What it must never depend on
 
@@ -201,6 +233,18 @@ minting; the largest legal show crossing the socket) and
 a `tools/call` naming it is an `isError` that never reaches the socket, and
 `tools/list` never offers it) and
 `DisplayMCPServerTests.linesDescriptionSaysWhereARangeEnds`.
+
+*Added 2026-10-03 (natter#205):* `DisplayShowFileTests.swift` —
+`DisplayShowFileToolTests` (the `.security` `refusedBeforeTheSocket` for
+each shape rule; a valid call reaching the socket with its panel; the
+refusal passed through verbatim; the listing; the `.security`
+`codeTemplateIsRefusedByShow`) and `DisplaySocketShowFileTests` (the
+`.security` `refusedBeforeTheHandler` for a malformed `show_file` and any
+`step`; a minted panel). `PresentationPanelStepTests` covers parsing and
+display actions, Codable with the old form unchanged, the `.security`
+refusals, the scheduler's re-validation and the description.
+`DisplayMCPServerTests` now expects four tools, and its pinned phrase reads
+"highlighted in the Display window".
 
 ## Open hazards
 

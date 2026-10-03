@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps)
 
 ## Purpose
 
@@ -185,6 +185,33 @@ gone (the notes above describing them are history).
   a selection message would widen it. "Latest" is a button inside the page
   now. Reveal is not replaced.
 
+*As implemented 2026-10-03 (natter#205):*
+- **`show_file`.** `AppModel` opens a canvas panel through the `code`
+  template, titled by the file's name (`lastPathComponent`, plain text).
+  Its data is natter's own read, `WorkspaceFile.read`, run off the main
+  actor with the bound engine's workspace and private folders
+  (`bindEngine` keeps them).
+- **`WorkspaceFile.read`** applies the read rule again, as defence in depth
+  behind `VoiceSession`'s check (INV-DISPLAY-read-never-wider-than-agent).
+  It runs `ReadScope.resolve`, opens the resolved file
+  `O_NOFOLLOW | O_NONBLOCK`, and checks the descriptor's own path
+  (`F_GETPATH`) with `ReadScope.permitsResolved`, so a folder swapped for a
+  link after the check is caught. It then requires a regular file.
+- **What the panel shows instead of content.** Over 256 KiB
+  (`GitWorkspace.untrackedByteLimit`, the cap natter already uses to read an
+  untracked file), with a NUL, or not UTF-8, the panel shows one of three
+  fixed sentences. A refusal shows a fourth, the same for a missing file as
+  a forbidden one.
+- **`CanvasPanels`** gains a `show` whose data is fetched on the panel's own
+  queue, so the tab appears at once and renders stay in call order. It also
+  gains `step(_:focus:)`, a `present` step for a canvas panel, queued behind
+  the panel's renders. After a recovery a panel gets its last data and then
+  its last step again.
+- **Panel steps.** `AppModel.show` ignores a step for a panel it does not
+  have: no step, no tab, no window, since the server cannot know which panels
+  exist. A known one selects its tab, and `displayRequestEffects` opens the
+  window on the same rule as `show`.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -270,6 +297,12 @@ omission rule. `TempAppSupport` gives every test `AppModel` stub diff panels
 too. The template itself was rendered on 2026-10-03 in an offscreen window
 from a scratch test (light and dark, a step highlighted) and looked as
 intended; the app itself has not been launched with it.
+
+*Added 2026-10-03 (natter#205):* `AppModelShowFileTests` and
+`WorkspaceFileReadTests` (`.security`), in NatterComposition's README's
+list. The `code` template was exercised only through `CodeTemplateTests`
+(an offscreen web view under `swift test`). The app was not launched with
+it, and the Display window was not looked at.
 
 ## Open hazards
 

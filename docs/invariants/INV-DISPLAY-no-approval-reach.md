@@ -70,6 +70,13 @@ also imports `NatterApprovals` for `natter narrate`. Like
 `NatterComposition` below, that is a module reaching both, not either leaf
 gaining an edge to the other, so rule 9 is unaffected.
 
+*Added 2026-10-03 (natter#205):* `show_file` is the fourth tool on the same
+server, so the server-level `mcp__natter-display` allow rule already keeps
+it off `can_use_tool`; no launch flag changed. Its read of the file goes
+through `NatterProtocol`'s `ReadScope`, a leaf both sides already reach, and
+no module edge changed. What it may read is carded separately, as
+`INV-DISPLAY-read-never-wider-than-agent`.
+
 ## What is enforced, and how
 
 `architecture/modules.json`'s `"forbidden"` map declares the pair both ways:

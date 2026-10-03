@@ -62,6 +62,9 @@ struct CanvasTemplateRegistryTests {
             #expect(template.maxDataBytes == DisplayLimits.maxShowDataBytes, "\(template.id)")
         }
         #expect(CanvasTemplateRegistry.builtIn[.diff]?.maxDataBytes == CanvasTemplateRegistry.diffMaxDataBytes)
+        // natter#205: the code template takes natter's own read of a file, up to 256 KiB.
+        #expect(CanvasTemplateRegistry.builtIn[.code]?.maxDataBytes == CanvasTemplateRegistry.codeMaxDataBytes)
+        #expect(CanvasTemplateRegistry.codeMaxDataBytes >= 6 * 256 * 1024, "room for 256 KiB escaped as \\u00XX")
     }
 
     @Test("a registry finds its templates by id")

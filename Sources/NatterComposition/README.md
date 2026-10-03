@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps)
 
 ## Purpose
 
@@ -81,6 +81,24 @@ launch flag changed: the server-level `mcp__natter-display` that
 `ClaudeCLIHarness.restrictionArguments` already appends to `--allowedTools`
 covers the new tool. `AppModel`'s half (the Display window's canvas tabs)
 is NatterApp's; its tests live in this module's test target.
+
+*As implemented 2026-10-03 (natter#205):* the display socket's handler
+checks a `show_file` before anything reaches `SessionServer`:
+`VoiceSession.checkedForDisplay` runs `ReadScope.resolve` with the
+conversation's workspace and `privateFolders`, captured when the channel
+opens. It runs in the handler closure, off the actor, because it touches the
+file system (G2/G3 untouched). A refusal is the agent's tool error,
+`ReadScope.refusalMessage`, the same for a missing file as for a forbidden
+one. An allowed path is sent on relative to the resolved workspace. With no
+workspace configured (the headless `natter` CLI may have none), every
+`show_file` is refused. This is the first of three checks carded as
+INV-DISPLAY-read-never-wider-than-agent. A presentation step for a canvas
+panel needs nothing new here: `apply(.stepStarted)` already sends whatever
+display command the scheduler hands it through `showDisplay`. Its
+`present.step` event records no file or lines for a panel step; the
+`EventKind` is unchanged. The display addendum's third sentence gained one
+clause naming `mcp__natter-display__show_file` and that `present` can drive
+its panel.
 
 ## Public surface
 
@@ -175,6 +193,20 @@ the diff panels) and `DiffTemplateDataTests` (the template's document, the
 omission rule, the step payload). `TempAppSupport` gives every test
 `AppModel` stub diff panels as well. `VoiceSessionPresentationTests` is
 unchanged: the scheduler still emits one `showDiff` per step.
+
+*Added 2026-10-03 (natter#205):* `VoiceSessionShowFileTests` (`.security`,
+INV-DISPLAY-read-never-wider-than-agent's `verified_by`: forbidden and
+missing paths over the real socket get one message and no display request
+is broadcast; an allowed one arrives relative to the workspace; no
+workspace refuses), `VoiceSessionPresentationPanelTests` (panel steps fire
+at their own playback start, in order, a repeat fires nothing; a refused
+script speaks nothing), `WorkspaceFileReadTests` (`.security`: the app's own
+read refuses again, re-checks the opened file, caps and detects binary
+content) and `AppModelShowFileTests` (a code panel titled by the file's
+name with natter's read; the app's refusal shows the fixed notice; panel
+steps reach the panel's `step` in order and select its tab; an unknown
+panel is ignored; recovery re-applies the last step).
+`VoiceSessionPresentationTests` is unchanged.
 
 ## Open hazards
 

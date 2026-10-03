@@ -5,7 +5,7 @@ status: enforced
 incident: none — design constraint from ADR 0018 decision 7 (owner decision 2026-09-28, "an approval is an interruption, not new focus normally"), as implemented for natter#204
 enforced_in: NatterDisplay/PresentationScheduler.swift#enqueueNextStep(_:)
 verified_by: NatterDisplayTests/PresentationSchedulerTests/noStepEnqueuedWhileApprovalPending
-last_verified: 2026-09-28 by test run (local), natter#204
+last_verified: 2026-10-03 by test run (local), natter#205 (the enforcing code unchanged; both tests pass unchanged)
 ---
 ## Why
 
@@ -60,6 +60,12 @@ Two tests, both `.security`-tagged:
 Mutation-checked for natter#204: forcing the scheduler's check off fails both
 scheduler tests; forcing the host's `approvalsPending` fact to false fails
 the VoiceSession test.
+
+*Added 2026-10-03 (natter#205):* a step may now drive a canvas panel
+(`panel`, `focus`) instead of the Workspace diff. Only the display action a
+step carries changed (`PresentationScript.displayCommand(forStep:)`); every
+step, panel or not, is still enqueued only through `enqueueNextStep`, so
+this card covers panel steps unchanged.
 
 ## Where this does not hold
 

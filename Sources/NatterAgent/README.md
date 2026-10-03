@@ -1,6 +1,6 @@
 # NatterAgent
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`)
 
 ## Purpose
 
@@ -51,6 +51,15 @@ serverName`, lives in `NatterProtocol` rather than either module importing
 the other — this module must not depend on `NatterDisplay` (see that
 module's README on why the two are kept apart architecturally).
 
+*As implemented 2026-10-03 (natter#205):* the "Private folders" block of
+`restrictionArguments` (expand `~`, standardise, skip a folder the workspace
+lies inside) moved unchanged to `NatterProtocol`'s `ReadScope.denyPaths`, and
+`restrictionArguments` calls it. Natter's own reads for the display
+(`show_file`) deny the same paths through `ReadScope.resolve`, so the two
+cannot drift. The argv is byte-identical: `RestrictionArgumentsTests`,
+`goldenPerCapability` included, passed unchanged. `show_file` needs no new
+launch flag; the server-level `mcp__natter-display` allow rule covers it.
+
 ## Public surface
 
 `AgentHarness`/`AgentHarnessFactory`, `ClaudeCLIHarness`/
@@ -81,6 +90,11 @@ same argument), `RestrictionArgumentsTests` (the security goldens),
 `LaunchArgumentsTests` (launch-spec → argv), `LineSplitterTests`,
 `HarnessLifecycleTests` (process lifecycle against a stand-in subprocess),
 `ChatTitlerTests`.
+
+*Added 2026-10-03 (natter#205):* `ReadScopeAgreementTests` (`.security`):
+for the same private folders and workspace, `restrictionArguments` denies
+exactly `ReadScope.denyPaths`' output, and `ReadScope.resolve` refuses each
+of those paths (INV-DISPLAY-read-never-wider-than-agent).
 
 *Added 2026-09-28 (natter#204):* two real CLI 2.1.274 captures from the
 `present` probe, pinned in `ClaudeCLIHarnessParseTests`: the `tool_progress`
