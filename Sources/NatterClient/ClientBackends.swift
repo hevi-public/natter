@@ -31,6 +31,12 @@ public struct ClientBackends: Sendable {
     /// Whether `ensureLocalVoicesInstalled` runs (it still skips itself for
     /// the `apple` engine). False for headless: the synthesizer is a fake.
     public var provisionsLocalVoices: Bool
+    /// Whether this session's speech timing belongs in the speech-timing
+    /// history (natter#191). False for headless: its synthesizer invents a
+    /// latency (0.3 s a word) and its player makes no sound, so its numbers
+    /// would skew the real averages the history exists to collect. False
+    /// unless a caller opts in, so no test fake writes to it by accident.
+    public var recordsSpeechTiming: Bool
     /// Built prepared: a long await the host re-checks its generation after.
     public var speechSource: @Sendable (ClientAudioConfig) async throws -> any SpeechSource
     public var audio: @Sendable () throws -> any AudioBackend
@@ -41,10 +47,12 @@ public struct ClientBackends: Sendable {
         provisionsLocalVoices: Bool,
         speechSource: @escaping @Sendable (ClientAudioConfig) async throws -> any SpeechSource,
         audio: @escaping @Sendable () throws -> any AudioBackend,
-        synthesizer: @escaping @Sendable (ClientAudioConfig) throws -> any Synthesizer
+        synthesizer: @escaping @Sendable (ClientAudioConfig) throws -> any Synthesizer,
+        recordsSpeechTiming: Bool = false
     ) {
         self.microphoneAuthorization = microphoneAuthorization
         self.provisionsLocalVoices = provisionsLocalVoices
+        self.recordsSpeechTiming = recordsSpeechTiming
         self.speechSource = speechSource
         self.audio = audio
         self.synthesizer = synthesizer
@@ -68,7 +76,8 @@ public struct ClientBackends: Sendable {
                 return AppleSynthesizer()
             }
             return try TTSWorker(engine: config.ttsEngine)
-        }
+        },
+        recordsSpeechTiming: true
     )
 
     /// No microphone, no speakers, no local voices.

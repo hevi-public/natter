@@ -116,6 +116,9 @@ struct SpeechPipelineSignalTests {
         let (pipeline, tasks) = SpeechPipeline.start(
             synthesizer: synthesizer,
             epoch: epoch,
+            // Timing is `SpeechPipelineTimingTests`' subject (natter#191); a
+            // clock nobody advances is enough here.
+            clock: ManualClock(),
             playbackFormat: format,
             convert: { wav, format in
                 if wav.lastPathComponent.hasSuffix("fail_conversion.wav") { return nil }
@@ -129,7 +132,8 @@ struct SpeechPipelineSignalTests {
             onSpokenEnd: { id, cancelled, type in
                 recorder.record(.ended(id, cancelled: cancelled, type: type))
             },
-            onSpeechDropped: { recorder.record(.dropped($0)) })
+            onSpeechDropped: { recorder.record(.dropped($0)) },
+            onTiming: { _ in })
         return Running(
             pipeline: pipeline, tasks: tasks, epoch: epoch, synthesizer: synthesizer,
             recorder: recorder)

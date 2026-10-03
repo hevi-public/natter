@@ -37,7 +37,9 @@ enum CanvasConfiguration {
         installStatusBridge(configuration.userContentController, receiver: receiver)
         let switches = CanvasPrivateSwitches(
             peerConnectionDisabled: PrivateWebKit.disablePeerConnection(configuration.preferences),
-            networkLoadsDisabled: layers.contains(.loadsFromNetworkOff) && PrivateWebKit.disableNetworkLoads(configuration))
+            networkLoadsDisabled: layers.contains(.loadsFromNetworkOff) && PrivateWebKit.disableNetworkLoads(configuration),
+            // (g): a clipboard read is refused with no native "Paste" prompt.
+            domPasteRequestsDisabled: PrivateWebKit.disableDOMPasteRequests(configuration.preferences))
         return (configuration, switches)
     }
 

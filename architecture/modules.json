@@ -69,8 +69,6 @@
     "NatterDisplayTests": ["NatterProtocol", "NatterSupport"],
     "_comment_NatterCanvasTests": "2026-10-03 (natter#206 phase B): NatterProtocol for JSONValue, the canvas bridge's argument type, which moved there from NatterCanvas (`CanvasJSON`) so the MCP helper, the socket, the replay ring and the canvas share one JSON type (ADR 0019 item 8). NatterCanvas imports NatterProtocol itself, so nothing here reaches anywhere new.",
     "NatterCanvasTests": ["NatterProtocol"],
-    "_comment_NatterSpeechTests": "2026-09-28 (natter#204): NatterProtocol for SpeechID/SpeechType and NatterSupport for Epoch — SpeechPipelineSignalTests builds a real SpeechPipeline and checks the id each of its three signals carries. NatterSpeech imports both itself, so nothing here reaches anywhere new.",
-    "NatterSpeechTests": ["NatterProtocol", "NatterSupport"],
     "_comment_NatterSupportTests": "PR 6.3: NatterProtocol for PermissionDecision — ApprovalVoiceAnswerTests moved here with the classifier and pins which decision each answer maps to. NatterProtocol imports NatterSupport itself.",
     "NatterSupportTests": ["NatterProtocol"],
     "_comment_NatterApprovalsTests": "PR 5.1: NatterProtocol for PermissionAsk; NatterAgent for ClaudePermissionRequest, because the narration fixture rows are can_use_tool input objects and the test must build the ask exactly as `natter narrate` does. A test target reaching across to a sibling server module is allowed here and nowhere in the product: NatterApprovals itself does not import NatterAgent.",
@@ -84,6 +82,8 @@
     "_comment_NatterPersistenceTests": "PR 7.4: NatterProtocol for ChatTurn and ConversationConfig \u2014 the persisted conversation record is built from them, and NatterPersistence imports NatterProtocol itself.",
     "NatterPersistenceTests": ["NatterProtocol"],
     "NatterTraceTests": ["NatterSupport"],
+    "_comment_NatterSpeechTests": "2026-09-26 (natter#191): NatterSupport for ManualClock and Epoch, NatterProtocol for SpeechType \u2014 SpeechPipelineTimingTests drives the pipeline on a hand-turned clock so every measured duration is exact. NatterSpeech imports both itself, so nothing reaches anywhere new. 2026-09-28 (natter#204): NatterProtocol for SpeechID/SpeechType and NatterSupport for Epoch \u2014 SpeechPipelineSignalTests builds a real SpeechPipeline and checks the id each of its three signals carries. NatterSpeech imports both itself, so nothing here reaches anywhere new. (Both PRs declared this entry independently; merged into one key when the display stack was synced with main, 2026-10-03.)",
+    "NatterSpeechTests": ["NatterSupport", "NatterProtocol"],
     "NatterCuesTests": ["NatterSupport"],
     "NatterReplayTests": ["NatterComposition", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterApprovals", "NatterCues", "NatterAudio", "NatterSpeech"]
   }
