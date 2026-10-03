@@ -106,9 +106,10 @@ public struct DisplayMCPServer: Sendable {
             characters each. The call returns when the narration ends, and \
             says whether every step was spoken. A step may instead name a \
             `panel` you got back from show or show_file, with a `focus` for \
-            that panel's template (for show_file, {"lines": "12-18"}); such a \
-            step names no `file` or `lines`, and a panel no longer open is \
-            ignored.
+            that panel's template (for show_file, {"lines": "12-18"}; for a \
+            graph, {"node": id}; a chart, {"series": name}; a timeline, \
+            {"start": t, "end"?: t}); such a step names no `file` or `lines`, \
+            and a panel no longer open is ignored.
             """,
             "inputSchema": [
                 "type": "object",
@@ -158,7 +159,8 @@ public struct DisplayMCPServer: Sendable {
                                 ],
                                 "focus": [
                                     "type": "object",
-                                    "description": #"what the panel highlights, e.g. {"lines": "12-18"} for show_file"#,
+                                    // natter#215: the shapes the templates' own `step` reads.
+                                    "description": #"what the panel highlights, in its template's own shape: {"lines": "12-18"} for show_file, {"node": id} for a graph, {"series": name} for a chart, {"start": t, "end"?: t} for a timeline (t as in its data)"#,
                                 ],
                             ],
                             "required": ["say"],

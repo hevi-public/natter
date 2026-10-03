@@ -97,10 +97,19 @@ struct PresentationPanelStepTests {
                        "names no `file` or `lines`", "no longer open is ignored"] {
             #expect(description.contains(phrase), "description lacks \"\(phrase)\"")
         }
+        // natter#215: each d3 template's own `step` payload, so a graph can be narrated.
+        let focusShapes = [#"{"node": id}"#, #"{"series": name}"#, #"{"start": t, "end"?: t}"#]
+        for shape in focusShapes {
+            #expect(description.contains(shape), "description lacks the focus \(shape)")
+        }
         let steps = try #require((present["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
         let item = try #require((steps["steps"] as? [String: Any])?["items"] as? [String: Any])
         let properties = try #require(item["properties"] as? [String: Any])
         #expect((properties["focus"] as? [String: Any])?["type"] as? String == "object")
+        let focusDescription = try #require((properties["focus"] as? [String: Any])?["description"] as? String)
+        for shape in [#"{"lines": "12-18"}"#] + focusShapes {
+            #expect(focusDescription.contains(shape), "the focus property lacks \(shape)")
+        }
         #expect((properties["panel"] as? [String: Any])?["pattern"] as? String == "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$")
     }
 }
