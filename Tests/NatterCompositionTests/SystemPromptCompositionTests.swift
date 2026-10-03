@@ -40,6 +40,12 @@ struct SystemPromptCompositionTests {
                 "natter#206 phase B: show is named in full, with the template to use for reading matter")
         #expect(sentence.contains("mcp__natter-display__show_file for a workspace file"),
                 "natter#205: show_file is named in full, and present can drive its panel")
+        #expect(sentence.contains("with the graph, chart or timeline template for a diagram, numbers or a trace they should see"),
+                "natter#215: one clause for the d3 templates")
+        // Only the templates the agent may choose: `diff` and `code` are natter's own, opened by show_diff and show_file.
+        for template in CanvasTemplateName.agentSelectable where template != .markdown {
+            #expect(sentence.contains(template.rawValue), "the addendum names the \(template) template")
+        }
         #expect(!sentence.contains("\n"))
     }
 }
