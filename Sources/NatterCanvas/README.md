@@ -260,11 +260,11 @@ unless marked otherwise:
   test target.
 - **Parallel processes compiling the rule list can fail.** Seen 2026-10-03
   in two of forty runs, both at the start of four test processes launched
-  together: `WKErrorDomain` 6, "Rule list compilation failed". Every process
-  compiles into the same store under the user's temporary directory
-  (`CanvasContentRules`), so sibling worktrees running the canvas tests at
-  the same moment can collide. It fails loudly, unlike the exit above. Not
-  fixed.
+  together: `WKErrorDomain` 6, "Rule list compilation failed". Hypothesis,
+  not verified: every process compiles into the same store under the user's
+  temporary directory (`CanvasContentRules`), so processes compiling at the
+  same moment, sibling worktrees included, collide. It fails loudly, unlike
+  the exit above. Not fixed.
 - **getUserMedia on a hidden page pends forever** rather than reaching the
   UI delegate. It is still never granted, but the delegate's denial is only
   exercised once the page is visible.
