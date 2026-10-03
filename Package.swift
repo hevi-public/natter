@@ -157,6 +157,10 @@ let package = Package(
         // SwiftUI, no wire types (the app maps `FileEdit` onto `DiffHunk`) — and
         // its own target so the diff walk can be tested, which it could not be
         // inside the NatterApp executable.
+        // 2026-10-03 (natter#214): the SwiftUI view is retired; the Display
+        // window renders diffs with the canvas `diff` template (ADR 0019 item
+        // 5). What stays is Foundation only: `LineDiff`, `UnifiedDiff`,
+        // `FileDiff`, `DiffHunk`. The name stays, so no edge moves.
         .target(
             name: "DiffViewKit",
             swiftSettings: [
