@@ -147,6 +147,13 @@ window with the private, test-only `windowOcclusionDetectionEnabled = false`.
   off; WebRTC constructors undefined.
 - `CanvasPageContractTests` — a nested payload round-trips unchanged;
   `render` puts markup in as inert text.
+- `CanvasNetworkLayerTests` — one plain `fetch` and one plain `<img>` to a
+  127.0.0.1 listener the test opens record zero connections under the rule
+  list alone, the CSP header alone, `loadsFromNetwork = NO` alone, and all
+  three; an untagged control arm with no layer shows both requests reach
+  the listener. The layer subsets are an internal `CanvasNetworkLayers`
+  option reached through `@testable import`; production always uses all
+  three and has no public way to drop one.
 - `CanvasRunawayTests` — heartbeat, kill and reload of a `while(true){}`
   page; closing a spinning panel kills its process.
 - `VendorChecksumTests` — every vendored file against `checksums.json`, and

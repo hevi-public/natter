@@ -33,10 +33,14 @@ public final class CanvasPanel {
         CanvasPanel(kit: kit, rules: try await CanvasContentRules.compiled(), heartbeat: heartbeat)
     }
 
-    init(kit: DisplayKit, rules: WKContentRuleList, heartbeat: CanvasHeartbeatPolicy) {
+    init(
+        kit: DisplayKit, rules: WKContentRuleList, heartbeat: CanvasHeartbeatPolicy,
+        layers: CanvasNetworkLayers = .all
+    ) {
         scheme = CanvasSchemeHandler(kit: kit)
         heartbeatPolicy = heartbeat
-        let (configuration, switches) = CanvasConfiguration.make(scheme: scheme, rules: rules, receiver: receiver)
+        let (configuration, switches) = CanvasConfiguration.make(
+            scheme: scheme, rules: rules, receiver: receiver, layers: layers)
         privateSwitches = switches
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
         webView.navigationDelegate = navigation

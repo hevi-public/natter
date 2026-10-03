@@ -19,6 +19,8 @@ public final class CanvasSchemeHandler: NSObject, WKURLSchemeHandler {
     private var documents: [String: Data] = [:]
     /// Requests answered with a 404, for tests and tracing.
     public private(set) var refusedCount = 0
+    /// Always true in production; see `CanvasNetworkLayers`.
+    var sendsContentSecurityPolicy = true
 
     public init(kit: DisplayKit) {
         resolver = KitPathResolver(root: kit.root)
@@ -70,16 +72,17 @@ public final class CanvasSchemeHandler: NSObject, WKURLSchemeHandler {
     public func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
 
     private func ok(_ body: Data, contentType: String) -> CanvasResponse {
-        CanvasResponse(statusCode: 200, headers: Self.headers(contentType: contentType), body: body)
+        CanvasResponse(statusCode: 200, headers: headers(contentType: contentType), body: body)
     }
 
     private func notFound() -> CanvasResponse {
         CanvasResponse(
-            statusCode: 404, headers: Self.headers(contentType: "text/plain; charset=utf-8"), body: Data("not found".utf8))
+            statusCode: 404, headers: headers(contentType: "text/plain; charset=utf-8"), body: Data("not found".utf8))
     }
 
-    private static func headers(contentType: String) -> [String: String] {
-        ["Content-Type": contentType, "Content-Security-Policy": CanvasPolicy.contentSecurityPolicy]
+    private func headers(contentType: String) -> [String: String] {
+        guard sendsContentSecurityPolicy else { return ["Content-Type": contentType] }
+        return ["Content-Type": contentType, "Content-Security-Policy": CanvasPolicy.contentSecurityPolicy]
     }
 
     static func contentType(forExtension ext: String) -> String {
