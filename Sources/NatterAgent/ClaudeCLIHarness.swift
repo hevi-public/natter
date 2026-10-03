@@ -445,15 +445,17 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
     }
 
     /// One stream-json `user` line, without its newline: each of natter's
-    /// `notes` as its own text block, then the user's words as the last block
-    /// (natter#211). Keys sorted, so the bytes are stable for a golden.
+    /// `notes` as its own text block ending in a newline, then the user's
+    /// words, unchanged, as the last block (natter#211). Keys sorted, so the
+    /// bytes are stable for a golden.
     ///
-    /// The CLI keeps the blocks apart: verified against CLI 2.1.277 on
-    /// 2026-10-03 (a two-block message over `--input-format stream-json`; the
-    /// session's jsonl stored both blocks unmerged, and the model quoted the
-    /// note and the user's words back separately).
+    /// The CLI keeps the blocks apart in its transcript, but the model reads
+    /// them joined with nothing between: verified against CLI 2.1.277 on
+    /// 2026-10-03. Blocks "alpha" and "beta…" came back as "alphabeta" from
+    /// both haiku and sonnet; with "alpha\n" they came back on two lines. Hence
+    /// the newline.
     static func userMessageLine(_ text: String, notes: [String]) -> Data? {
-        let blocks = (notes + [text]).map { ["type": "text", "text": $0] }
+        let blocks = (notes.map { $0 + "\n" } + [text]).map { ["type": "text", "text": $0] }
         let object: [String: Any] = [
             "type": "user",
             "message": ["role": "user", "content": blocks],

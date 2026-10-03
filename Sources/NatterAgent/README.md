@@ -76,7 +76,10 @@ tests, like the harness.
 `send(_:notes:)`: the user's words plus natter's own notes to the agent.
 `send(_:)` remains as a protocol-extension forwarder with no notes, so no
 caller changed. `ClaudeCLIHarness` writes each note as its own text block
-ahead of the user's words, which stay the last block. The line is built by
+ahead of the user's words, which stay the last block, unchanged. Each note
+block ends in a newline. The model reads consecutive text blocks joined with
+nothing between: blocks "alpha" and "beta" came back as "alphabeta" from
+haiku and sonnet, probed through CLI 2.1.277 on 2026-10-03. The line is built by
 `userMessageLine(_:notes:)` with sorted keys, so a note-less line has the
 same content as before in a different key order. The two-block shape was
 probed against CLI 2.1.277 on 2026-10-03: the CLI accepted it over

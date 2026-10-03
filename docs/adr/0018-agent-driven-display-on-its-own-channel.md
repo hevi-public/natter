@@ -108,10 +108,14 @@ The first proposal, in conversation on 2026-09-28, put the display tools on that
      A second probe resumed that session (`--resume`, same day) and asked
      whether the note had been in the same block as the user's words. The
      model answered that they were "all together, no line break between
-     them". Whether the model sees two blocks joined with no separator was
-     not established, and a model's account of its own input is weak
-     evidence. So the note does not rely on the block boundary to be told
-     apart: it is bracketed and starts with `natter:`.
+     them". A third probe settled it the same day. Two blocks, "alpha" and
+     "beta. Reproduce this message exactly…", came back as "alphabeta" from
+     both haiku and sonnet: the model reads consecutive text blocks joined
+     with nothing between. With "alpha\n" both reproduced a line break. So
+     `ClaudeCLIHarness` ends each note block with a newline. The block
+     boundary keeps the note apart in the CLI's transcript. What keeps it
+     apart for the model is that line break, and the note's brackets and
+     `natter:` prefix.
      The note reads, for example, `[natter: the user interrupted your
      presentation during step 2 of 4, while the user was hearing: "…". Steps
      3–4 were not spoken.]`. It is bracketed and signed so it never reads as
