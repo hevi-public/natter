@@ -125,6 +125,28 @@ struct GraphTemplateTests {
         #expect(try await Self.ids(panel, ".edge.is-highlighted") == ["2"])
     }
 
+    @Test("a step brings the node it names into view when the graph is taller than the panel")
+    func stepScrollsTheNodeIntoView() async throws {
+        let panel = try await CanvasTest.templatePanel(.graph)
+        defer { panel.close() }
+        let names = (0..<14).map { "n\($0)" }
+        let tall = JSONValue.object([
+            "nodes": .array(names.map { .object(["id": .string($0)]) }),
+            "edges": .array(zip(names, names.dropFirst()).map { .object(["from": .string($0), "to": .string($1)]) }),
+        ])
+        _ = try await panel.render(tall)
+        let scrolled: StaticString = "return {top: window.scrollY, tall: document.documentElement.scrollHeight > window.innerHeight};"
+        let before = try await panel.evaluate(scrolled)
+        #expect(before["tall"] == true, "the graph is taller than the panel")
+        #expect(before["top"] == 0)
+        _ = try await panel.step(.object(["node": "n13"]))
+        let after = try await panel.evaluate(scrolled)
+        #expect(try #require(after["top"]?.double) > 100, "scrolled down to the last node: \(after)")
+        _ = try await panel.step(.object(["node": "n0"]))
+        let top = try #require(try await panel.evaluate(scrolled)["top"]?.double)
+        #expect(top < 60, "and back up, far enough to see the first node: \(top)")
+    }
+
     @Test("a step that names nothing, or something absent, clears the highlight and never reports an error")
     func stepOnNothingClears() async throws {
         let panel = try await CanvasTest.templatePanel(.graph)
