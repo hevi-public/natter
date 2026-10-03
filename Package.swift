@@ -416,7 +416,9 @@ let package = Package(
         // NatterCanvas (ADR 0019, natter#206 phase A, 2026-10-03): kit path
         // confinement, status validation, the vendored-file checksums, and
         // WKWebView containment tests that run under `swift test` with no
-        // NSApplication and no window (they wait with `await`, never by
+        // NSApplication and, except the media-capture test (an offscreen
+        // window, because WebKit never asks the delegate for a hidden page,
+        // measured 2026-10-03), no window (they wait with `await`, never by
         // pumping RunLoop.main — docs/design/2026-09-29-canvas-spike-results.md
         // check 6). Measured on a machine with Xcode only.
         .testTarget(

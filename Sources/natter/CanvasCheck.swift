@@ -100,14 +100,15 @@ private func checkRunaway() async throws -> Bool {
     let armed = clock.now - start
     print("[runaway] armed while(true){} at \(ms(armed)); monitoring every \(policy.interval), timeout \(policy.timeout)")
     panel.startMonitoring()
-    let recovered = await waitFor(seconds: 20) { events.contains { $0.1 == .recovered || $0.1 == .recoveryFailed } }
+    let settled = await waitFor(seconds: 20) { events.contains { $0.1 == .recovered || $0.1 == .recoveryFailed } }
+    let recovered = events.contains { $0.1 == .recovered }
     panel.stopMonitoring()
     for (at, event) in events where at >= armed { print("[runaway]   +\(ms(at)) \(event)") }
     let answers = await panel.isResponsive()
     let newPID = panel.webProcessIdentifier
     let oldGone = await waitFor(seconds: 3) { kill(spinningPID, 0) != 0 }
     let killed = events.contains { if case .processKilled = $0.1 { true } else { false } }
-    let ok = recovered && killed && events.contains { $0.1 == .recovered } && answers && newPID != spinningPID && oldGone
+    let ok = settled && recovered && killed && answers && newPID != spinningPID && oldGone
     print("[runaway] recovered: \(recovered), answers after: \(answers), pid \(spinningPID) -> "
         + "\(newPID.map(String.init) ?? "none"), old process gone: \(oldGone) -> \(ok ? "PASS" : "FAIL")")
     return ok
