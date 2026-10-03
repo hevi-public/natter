@@ -40,6 +40,7 @@ struct ChangesWindowRoot: View {
 
     @EnvironmentObject var model: AppModel
     @State private var tab: Tab = .workspace
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         DisplayWindowContent(tab: $tab, canvasPanels: model.canvasPanels)
@@ -47,7 +48,13 @@ struct ChangesWindowRoot: View {
             .onAppear {
                 model.changesWindowVisible = true
                 model.workspaceChanges.refreshNow()
+                // natter#206 phase B: an appearance change while the window
+                // was closed reaches the canvas panels when it reopens.
+                model.canvasPanels.applyTheme()
             }
+            // Here rather than on a canvas tab, so a change while another
+            // tab is selected still re-themes every panel.
+            .onChange(of: colorScheme) { model.canvasPanels.applyTheme() }
             .onDisappear { model.changesWindowVisible = false }
             // An explicit agent `show_diff` always switches to Workspace — the
             // only tab that request means anything on (ADR 0018, natter#202
@@ -163,7 +170,6 @@ private struct ChangesToolbar: View {
 private struct CanvasPanelView: View {
     let panel: CanvasPanelState
     let canvasPanels: CanvasPanels
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack {
@@ -181,7 +187,6 @@ private struct CanvasPanelView: View {
                 ProgressView()
             }
         }
-        .onChange(of: colorScheme) { canvasPanels.applyTheme() }
     }
 }
 
