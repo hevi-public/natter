@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 86d3bdf by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 208e9d8 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours)
 
 ## Purpose
 

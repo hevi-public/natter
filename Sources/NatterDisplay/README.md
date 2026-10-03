@@ -1,6 +1,6 @@
 # NatterDisplay
 
-> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `ShowFileCall`, `present` panel steps); natter#215 notes added and restamped 2026-10-03 over 86d3bdf by Claude (`ShowDataShape`, `ISOTime`)
+> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `ShowFileCall`, `present` panel steps); natter#215 notes added and restamped 2026-10-03 over 208e9d8 by Claude (`ShowDataShape`, `ISOTime`)
 
 ## Purpose
 
@@ -148,7 +148,9 @@ valid data, random edits of ISO-8601 strings and every ordered pair of times go
 through both implementations. Ids, series names and categories are compared by
 their UTF-8 bytes, as the page compares them; Swift `String` equality treats
 "e" plus U+0301 and U+00E9 as one string and would have accepted an edge to a
-node the page cannot find. `ISOTime` is the byte-level reader for the
+node the page cannot find. A quoted id is one line in the message, collapsed by
+JavaScript's own whitespace set (Swift's `isWhitespace` has U+0085 and lacks
+U+FEFF, and a test case found the two wording a message differently). `ISOTime` is the byte-level reader for the
 timeline's times (the page's `parseTime`, not a regular expression or
 `ISO8601DateFormatter`, which accept more): `YYYY-MM-DD` or
 `YYYY-MM-DDTHH:MM[:SS[.f to fffffffff]]` with an optional `Z` or `±HH:MM`, UTC
