@@ -57,5 +57,17 @@ public struct CanvasTemplateRegistry: Sendable {
         CanvasTemplate(
             id: CanvasTemplateName.markdown.rawValue, entryDocument: "templates/markdown/index.html",
             maxDataBytes: DisplayLimits.maxShowDataBytes),
+        // natter#214: natter's own diff, never the agent's (`isAgentSelectable`),
+        // so not bound by the show tool's cap. Its data is one encoded string,
+        // `{"json": …}`.
+        CanvasTemplate(
+            id: CanvasTemplateName.diff.rawValue, entryDocument: "templates/diff/index.html",
+            maxDataBytes: diffMaxDataBytes),
     ])
+
+    /// The diff template's data limit (natter#214, 2026-10-03): 32 MiB of
+    /// encoded data, about five and a half times the largest diff measured
+    /// (5.8 MB, NatterCanvas README). Past it natter leaves the largest
+    /// files' lines out rather than failing the whole panel.
+    public static let diffMaxDataBytes = 32 * 1024 * 1024
 }

@@ -160,7 +160,8 @@ public struct DisplayMCPServer: Sendable {
     /// template with its data shape, from `CanvasTemplateName`, so a new
     /// template describes itself here without editing this function.
     private static func showTool() -> [String: Any] {
-        let templates = CanvasTemplateName.allCases
+        // Only what the agent may choose (natter#214): `diff` is natter's own.
+        let templates = CanvasTemplateName.agentSelectable
         let shapes = templates.map { "\($0.rawValue): \($0.dataDescription)" }.joined(separator: "; ")
         return [
             "name": DisplayMCP.showToolName,

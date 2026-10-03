@@ -14,13 +14,33 @@ import Foundation
 /// `CanvasTemplateRegistry.builtIn` (a test there fails until every case has
 /// one). natter#214, #205 and #215 add `diff`, `code`, `graph`, `chart` and
 /// `timeline`.
+///
+/// *natter#214, 2026-10-03:* not every name is the agent's to choose.
+/// `diff` renders natter's own `git diff` in the Workspace tab, fed by
+/// reference from natter's read (ADR 0019 item 8), so `show` refuses it
+/// (`isAgentSelectable`) and the tool's schema never offers it.
 public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
     case markdown
+    case diff
+
+    /// Whether the agent may name this template in `show`. A template natter
+    /// feeds itself is not: an agent drawing into it could pass its own
+    /// data off as natter's reading of the workspace.
+    public var isAgentSelectable: Bool {
+        switch self {
+        case .markdown: return true
+        case .diff: return false
+        }
+    }
+
+    /// The templates the `show` tool offers, in declaration order.
+    public static var agentSelectable: [CanvasTemplateName] { allCases.filter(\.isAgentSelectable) }
 
     /// The panel title when the agent gives none.
     public var defaultTitle: String {
         switch self {
         case .markdown: return "Markdown"
+        case .diff: return "Diff"
         }
     }
 
@@ -30,6 +50,8 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
         case .markdown:
             return #"{"markdown": string} — a document, notes or a summary, rendered as Markdown; "#
                 + "raw HTML in it is shown as text, links are not followed, remote images do not load"
+        case .diff:
+            return "natter's own workspace diff; not available to show (use show_diff or present)"
         }
     }
 
@@ -39,6 +61,7 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
     public var requiredStringKeys: [String] {
         switch self {
         case .markdown: return ["markdown"]
+        case .diff: return ["json"]
         }
     }
 }

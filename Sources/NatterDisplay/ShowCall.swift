@@ -17,6 +17,8 @@ public struct ShowCall: Sendable, Equatable {
     /// What was wrong with a call, worded for the agent.
     public enum Problem: Error, Sendable, Equatable {
         case unknownTemplate(String)
+        /// A template natter feeds itself (natter#214): `diff`.
+        case reservedTemplate(CanvasTemplateName)
         case invalidPanel
         case reservedPanel
         case titleNotAString
@@ -30,8 +32,11 @@ public struct ShowCall: Sendable, Equatable {
         public var message: String {
             switch self {
             case .unknownTemplate(let name):
-                let known = CanvasTemplateName.allCases.map(\.rawValue).joined(separator: ", ")
+                let known = CanvasTemplateName.agentSelectable.map(\.rawValue).joined(separator: ", ")
                 return "unknown template \"\(name)\"; the templates are: \(known)"
+            case .reservedTemplate(let template):
+                return "the \(template.rawValue) template shows natter's own reading of the workspace and "
+                    + "cannot be chosen; use show_diff or present"
             case .invalidPanel:
                 return "panel must be 1 to 64 letters, digits, '-', '_' or '.', and must not start with '.'"
             case .reservedPanel:
@@ -79,6 +84,9 @@ public struct ShowCall: Sendable, Equatable {
     /// Every rule a `show` is held to; nil when it passes.
     public static func validate(_ command: DisplayCommand, panel: PanelID?) -> Problem? {
         guard case .show(let template, let data, let title) = command else { return .notAShow }
+        // natter#214: checked here, not only in `parse`, because `diff` is a
+        // name that decodes on the socket; this is the rule the socket runs.
+        guard template.isAgentSelectable else { return .reservedTemplate(template) }
         if let panel {
             if panel == .changes { return .reservedPanel }
             if !panel.isCanvasPanel { return .invalidPanel }
