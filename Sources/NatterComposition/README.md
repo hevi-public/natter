@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
 
 ## Purpose
 
@@ -105,10 +105,19 @@ both halves meet" property stops being true by construction.
 ## Events it emits
 
 `.engineStart(capability:tts:aecRequested:thinkCueScale:)` and
-`.engineStop` — the only two typed `EventKind` cases that exist today
-(`VoiceSession.swift:453` and `:979`) — plus every `.raw` prose line relayed from
+`.engineStop` (`VoiceSession.swift:453` and `:1011`); `.ttsSynth`/`.ttsPlay`
+(`:532`, natter#191), which `logEvent` records from the `.speechTiming` event
+that `SpeechPipeline`'s timing hook yields, and which `handle` otherwise
+ignores. Those four, and natter#204's `present.*` family below, are the only
+typed `EventKind` cases today. Plus every
+`.raw` prose line relayed from
 `ClientEffect.log`/`ApprovalEffect.log`/`ConversationEffect.log` across the
 whole engine.
+
+Where they go is `VoiceSession.resolvedSinks` (`:463`): the prose log, JSONL
+when asked for, and, for backends with `recordsSpeechTiming` (`.live`, never
+`.headless`), the speech-timing history (natter#191). A test that injects its
+own sinks never reaches it.
 
 *Added 2026-09-28 (natter#204):* the typed `present.*` family
 (`presentStart`, `presentStep`, `presentPause`, `presentResume`,
@@ -135,7 +144,8 @@ its first start began (`VoiceSessionRestartResumeTests`, natter#165), a
 chat's picked model surviving a save, a fresh-store load and reaching the
 harness launch (`ChatModelPersistsTests`, natter#22), and
 `AppModel`'s half of the same
-(`AppModelApprovalRecordingTests`); also `InProcessCompositionTests`,
+(`AppModelApprovalRecordingTests`), and which backends may write the
+speech-timing history (`SpeechTimingHistoryGateTests`, natter#191); also `InProcessCompositionTests`,
 `ConfigSplitTests`, `ModelCatalogTests`. `Tests/NatterReplayTests` drives
 the SAME `VoiceSession` through `TraceReplayer` for the golden-pinned
 scenario suite (`ReplayScenarioTests`, `LegacyTraceReplayTests`) and is

@@ -7,7 +7,10 @@ import Foundation
 /// `PermissionAsk`, `BargeInMode`) — too heavy for a command whose code path
 /// is scoped to NatterTrace/NatterSupport/NatterProtocol (plan §3 PR 8.5).
 /// This converter only has to invert what `FlightRecorder.legacyText` can
-/// produce: the stamp column, and the `.engineStart`/`.engineStop` cases.
+/// produce: the stamp column, the `.engineStart`/`.engineStop` cases, and
+/// natter#191's `.ttsSynth`/`.ttsPlay` — the always-on prose log is the one
+/// place a GUI session's speech timing lands by default, so it has to come
+/// back typed.
 /// Everything else becomes `.raw`, exactly like the day-one migration case
 /// (RecordedEvent.swift) — a legacy log converts losslessly by construction,
 /// since `.raw` is defined to carry the line verbatim.
@@ -68,7 +71,66 @@ public enum LegacyConverter {
         if body.hasPrefix("=== engine start "), let parsed = parseEngineStart(body) {
             return parsed
         }
+        if let parsed = parseTTSSynth(body) ?? parseTTSPlay(body) { return parsed }
         return .raw(body)
+    }
+
+    /// Inverts `.ttsSynth`:
+    /// `tts  synth #<n> <type> <outcome> <s>s chars=<c> words=<w>[ voice=<v>]`.
+    /// The voice goes last and is read to the end of the line, so an id is
+    /// never cut at a space. Durations come back at the prose's millisecond
+    /// precision. Anything that does not fit the shape stays `.raw`.
+    static func parseTTSSynth(_ body: String) -> EventKind? {
+        guard body.hasPrefix("tts  synth ") else { return nil }
+        var rest = body.dropFirst("tts  synth ".count)
+        var voice: String?
+        if let marker = rest.range(of: " voice=") {
+            voice = String(rest[marker.upperBound...])
+            rest = rest[..<marker.lowerBound]
+        }
+        let fields = rest.split(separator: " ")
+        guard fields.count == 6,
+              let sentence = sentenceNumber(fields[0]),
+              let seconds = secondsValue(fields[3]),
+              let characters = value(fields[4], after: "chars=").flatMap({ Int($0) }),
+              let words = value(fields[5], after: "words=").flatMap({ Int($0) })
+        else { return nil }
+        return .ttsSynth(
+            sentence: sentence, type: String(fields[1]), voice: voice,
+            characters: characters, words: words, seconds: seconds, outcome: String(fields[2]))
+    }
+
+    /// Inverts `.ttsPlay`:
+    /// `tts  play #<n> <type> audio=<a>s played=<p>s[ (cancelled)]`.
+    static func parseTTSPlay(_ body: String) -> EventKind? {
+        guard body.hasPrefix("tts  play ") else { return nil }
+        var rest = body.dropFirst("tts  play ".count)
+        let cancelled = rest.hasSuffix(" (cancelled)")
+        if cancelled { rest = rest.dropLast(" (cancelled)".count) }
+        let fields = rest.split(separator: " ")
+        guard fields.count == 4,
+              let sentence = sentenceNumber(fields[0]),
+              let audio = value(fields[2], after: "audio=").flatMap(secondsValue),
+              let played = value(fields[3], after: "played=").flatMap(secondsValue)
+        else { return nil }
+        return .ttsPlay(
+            sentence: sentence, type: String(fields[1]),
+            audioSeconds: audio, playedSeconds: played, cancelled: cancelled)
+    }
+
+    /// `#3` → 3.
+    private static func sentenceNumber(_ field: Substring) -> Int? {
+        field.hasPrefix("#") ? Int(field.dropFirst()) : nil
+    }
+
+    /// `1.250s` → 1.25 (`FlightRecorder.secondsText`'s format).
+    private static func secondsValue(_ field: Substring) -> Double? {
+        field.hasSuffix("s") ? Double(field.dropLast()) : nil
+    }
+
+    /// `chars=42` → `42` when the key matches.
+    private static func value(_ field: Substring, after key: String) -> Substring? {
+        field.hasPrefix(key) ? field.dropFirst(key.count) : nil
     }
 
     /// Inverts the `.engineStart` branch of `FlightRecorder.legacyText`:

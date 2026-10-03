@@ -50,6 +50,14 @@ public final class FlightRecorder: Sendable {
                 + (thinkCueScale == 1.0 ? "" : " thinkCueScale=\(String(format: "%.2f", thinkCueScale))")
         case .engineStop:
             "=== engine stop"
+        case .ttsSynth(let sentence, let type, let voice, let characters, let words, let seconds, let outcome):
+            // natter#191. New, not a replaced line; `LegacyConverter` reads it
+            // back, so the always-on prose log keeps the timing typed too.
+            "tts  synth #\(sentence) \(type) \(outcome) \(secondsText(seconds)) chars=\(characters) words=\(words)"
+                + (voice.map { " voice=\($0)" } ?? "")
+        case .ttsPlay(let sentence, let type, let audioSeconds, let playedSeconds, let cancelled):
+            "tts  play #\(sentence) \(type) audio=\(secondsText(audioSeconds)) played=\(secondsText(playedSeconds))"
+                + (cancelled ? " (cancelled)" : "")
         // natter#204: a `present` family of its own, deliberately outside the
         // golden decision vocabulary (`DecisionTrace` reads `.raw` lines only).
         case .presentStart(let steps):
@@ -65,5 +73,11 @@ public final class FlightRecorder: Sendable {
         case .presentFinish(_, let result):
             "present finish \(result)"
         }
+    }
+
+    /// Milliseconds are as fine as a synthesis or playback duration is worth
+    /// reading; the JSONL sink keeps the full value.
+    static func secondsText(_ seconds: Double) -> String {
+        String(format: "%.3fs", seconds)
     }
 }
