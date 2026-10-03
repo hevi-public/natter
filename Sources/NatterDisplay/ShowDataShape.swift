@@ -36,29 +36,44 @@ enum ShowDataShape {
         if let problem = tooMany(nodes.count, of: "nodes", limit: CanvasDataLimits.graphNodes) { return problem }
         var ids = Set<[UInt8]>()
         for (at, node) in nodes.enumerated() {
-            guard case .object(let fields) = node else { return "nodes[\(at)] must be an object" }
-            guard case .string(let id)? = fields["id"], !id.isEmpty else {
-                return "nodes[\(at)].id must be a non-empty string"
-            }
-            if !ids.insert(exact(id)).inserted { return "nodes[\(at)].id repeats \(quote(id))" }
-            if let problem = optionalText(fields["label"], "nodes[\(at)].label")
-                ?? optionalText(fields["group"], "nodes[\(at)].group") { return problem }
+            if let problem = graphNode(node, at: at, ids: &ids) { return problem }
         }
         guard let rawEdges = data["edges"], !isAbsent(rawEdges) else { return nil }
         guard case .array(let edges) = rawEdges else { return "data.edges must be an array" }
         if let problem = tooMany(edges.count, of: "edges", limit: CanvasDataLimits.graphEdges) { return problem }
         for (at, edge) in edges.enumerated() {
-            guard case .object(let fields) = edge else { return "edges[\(at)] must be an object" }
-            for end in ["from", "to"] {
-                guard case .string(let id)? = fields[end] else { return "edges[\(at)].\(end) must be a string" }
-                if !ids.contains(exact(id)) { return "edges[\(at)].\(end) \(quote(id)) is not a node id" }
-            }
-            if let problem = optionalText(fields["label"], "edges[\(at)].label") { return problem }
+            if let problem = graphEdge(edge, at: at, ids: ids) { return problem }
         }
         return nil
     }
 
+    /// One node: an object with a unique non-empty string id and, if given, a string label and group.
+    private static func graphNode(_ node: JSONValue, at: Int, ids: inout Set<[UInt8]>) -> String? {
+        guard case .object(let fields) = node else { return "nodes[\(at)] must be an object" }
+        guard case .string(let id)? = fields["id"], !id.isEmpty else { return "nodes[\(at)].id must be a non-empty string" }
+        if !ids.insert(exact(id)).inserted { return "nodes[\(at)].id repeats \(quote(id))" }
+        return optionalText(fields["label"], "nodes[\(at)].label") ?? optionalText(fields["group"], "nodes[\(at)].group")
+    }
+
+    /// One edge: an object whose `from` and `to` are ids of nodes, and, if given, a string label.
+    private static func graphEdge(_ edge: JSONValue, at: Int, ids: Set<[UInt8]>) -> String? {
+        guard case .object(let fields) = edge else { return "edges[\(at)] must be an object" }
+        for end in ["from", "to"] {
+            guard case .string(let id)? = fields[end] else { return "edges[\(at)].\(end) must be a string" }
+            if !ids.contains(exact(id)) { return "edges[\(at)].\(end) \(quote(id)) is not a node id" }
+        }
+        return optionalText(fields["label"], "edges[\(at)].label")
+    }
+
     // MARK: - chart
+
+    /// What a chart's series share while they are checked: the kind of chart,
+    /// the names seen so far, and the kind of x the first point had.
+    private struct ChartState {
+        let kind: String
+        var names = Set<[UInt8]>()
+        var xKind: String?
+    }
 
     private static func chart(_ data: [String: JSONValue]) -> String? {
         var kind = "line"
@@ -74,36 +89,50 @@ enum ShowDataShape {
         guard case .array(let series)? = data["series"] else { return "data.series must be an array" }
         if series.isEmpty { return "data.series is empty" }
         if let problem = tooMany(series.count, of: "series", limit: CanvasDataLimits.chartSeries) { return problem }
-        var names = Set<[UInt8]>()
-        var xKind: String?
+        var state = ChartState(kind: kind)
         for (at, entry) in series.enumerated() {
-            guard case .object(let fields) = entry else { return "series[\(at)] must be an object" }
-            guard case .string(let name)? = fields["name"], !name.isEmpty else {
-                return "series[\(at)].name must be a non-empty string"
-            }
-            if !names.insert(exact(name)).inserted { return "series[\(at)].name repeats \(quote(name))" }
-            guard case .array(let points)? = fields["points"] else { return "series[\(at)].points must be an array" }
-            if points.isEmpty { return "series[\(at)].points is empty" }
-            if points.count > CanvasDataLimits.chartPointsPerSeries {
-                return "series[\(at)].points has \(points.count) entries; the limit is \(CanvasDataLimits.chartPointsPerSeries)"
-            }
-            var seen = Set<XValue>()
-            for (index, point) in points.enumerated() {
-                let place = "series[\(at)].points[\(index)]"
-                guard case .array(let pair) = point, pair.count == 2 else { return "\(place) must be [x, y]" }
-                let x: XValue
-                switch pair[0] {
-                case .number(let value): x = .number(value)
-                case .string(let value): x = .text(exact(value), shown: value)
-                default: return "\(place)[0] must be a number or a string"
-                }
-                if let xKind, xKind != x.kind { return "\(place)[0] must be a \(xKind), like the first x" }
-                guard case .number = pair[1] else { return "\(place)[1] must be a number" }
-                xKind = xKind ?? x.kind
-                if (kind == "bar" || xKind == "string"), !seen.insert(x).inserted {
-                    return "series[\(at)] repeats the x value \(quote(x.shown))"
-                }
-            }
+            if let problem = chartSeries(entry, at: at, state: &state) { return problem }
+        }
+        return nil
+    }
+
+    /// One series: an object with a unique non-empty name and a list of points.
+    private static func chartSeries(_ entry: JSONValue, at: Int, state: inout ChartState) -> String? {
+        guard case .object(let fields) = entry else { return "series[\(at)] must be an object" }
+        guard case .string(let name)? = fields["name"], !name.isEmpty else {
+            return "series[\(at)].name must be a non-empty string"
+        }
+        if !state.names.insert(exact(name)).inserted { return "series[\(at)].name repeats \(quote(name))" }
+        guard case .array(let points)? = fields["points"] else { return "series[\(at)].points must be an array" }
+        if points.isEmpty { return "series[\(at)].points is empty" }
+        if points.count > CanvasDataLimits.chartPointsPerSeries {
+            return "series[\(at)].points has \(points.count) entries; the limit is \(CanvasDataLimits.chartPointsPerSeries)"
+        }
+        var seen = Set<XValue>()
+        for (index, point) in points.enumerated() {
+            if let problem = chartPoint(point, in: at, at: index, state: &state, seen: &seen) { return problem }
+        }
+        return nil
+    }
+
+    /// One point: [x, y], x a number or a string of the chart's one kind, y a
+    /// number; a text x, or any x of a bar chart, once per series.
+    private static func chartPoint(
+        _ point: JSONValue, in series: Int, at index: Int, state: inout ChartState, seen: inout Set<XValue>
+    ) -> String? {
+        let place = "series[\(series)].points[\(index)]"
+        guard case .array(let pair) = point, pair.count == 2 else { return "\(place) must be [x, y]" }
+        let x: XValue
+        switch pair[0] {
+        case .number(let value): x = .number(value)
+        case .string(let value): x = .text(exact(value), shown: value)
+        default: return "\(place)[0] must be a number or a string"
+        }
+        if let first = state.xKind, first != x.kind { return "\(place)[0] must be a \(first), like the first x" }
+        guard case .number = pair[1] else { return "\(place)[1] must be a number" }
+        state.xKind = state.xKind ?? x.kind
+        if state.kind == "bar" || state.xKind == "string", !seen.insert(x).inserted {
+            return "series[\(series)] repeats the x value \(quote(x.shown))"
         }
         return nil
     }
@@ -160,23 +189,30 @@ enum ShowDataShape {
         if let problem = tooMany(events.count, of: "events", limit: CanvasDataLimits.timelineEvents) { return problem }
         if let problem = optionalText(data["unit"], "data.unit") { return problem }
         var kind: String?
-        for (at, entry) in events.enumerated() {
-            guard case .object(let fields) = entry else { return "events[\(at)] must be an object" }
-            guard case .string? = fields["label"] else { return "events[\(at)].label must be a string" }
-            if let problem = optionalText(fields["lane"], "events[\(at)].lane") { return problem }
-            let start: (value: Double, kind: String)
-            switch readTime(fields["start"], "events[\(at)].start", kind) {
-            case .failure(let problem): return problem.message
-            case .success(let time): start = time
-            }
-            kind = start.kind
-            guard let rawEnd = fields["end"], !isAbsent(rawEnd) else { continue }
-            switch readTime(rawEnd, "events[\(at)].end", kind) {
-            case .failure(let problem): return problem.message
-            case .success(let end): if end.value < start.value { return "events[\(at)].end is before its start" }
-            }
+        for (at, event) in events.enumerated() {
+            if let problem = timelineEvent(event, at: at, kind: &kind) { return problem }
         }
         return nil
+    }
+
+    /// One event: an object with a string label, an optional string lane, a
+    /// start and an optional end that is not before it. `kind` is the kind of
+    /// time the first start was, which every later time must be too.
+    private static func timelineEvent(_ event: JSONValue, at: Int, kind: inout String?) -> String? {
+        guard case .object(let fields) = event else { return "events[\(at)] must be an object" }
+        guard case .string? = fields["label"] else { return "events[\(at)].label must be a string" }
+        if let problem = optionalText(fields["lane"], "events[\(at)].lane") { return problem }
+        let start: (value: Double, kind: String)
+        switch readTime(fields["start"], "events[\(at)].start", kind) {
+        case .failure(let problem): return problem.message
+        case .success(let time): start = time
+        }
+        kind = start.kind
+        guard let rawEnd = fields["end"], !isAbsent(rawEnd) else { return nil }
+        switch readTime(rawEnd, "events[\(at)].end", kind) {
+        case .failure(let problem): return problem.message
+        case .success(let end): return end.value < start.value ? "events[\(at)].end is before its start" : nil
+        }
     }
 
     /// One start or end: a number, or an ISO-8601 string, of the kind the
