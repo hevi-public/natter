@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 79d9c0b, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day)
 
 ## Purpose
 
