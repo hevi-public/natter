@@ -222,6 +222,111 @@ struct CanvasPanelArchiveTests {
     }
 }
 
+/// Holds a `show`'s data back (the closure overload, natter#205's `show_file`
+/// read) until the test lets it go, so a panel can be archived while its data
+/// is still being fetched.
+private final class HeldData: Sendable {
+    let value: JSONValue
+    private let entered: AsyncStream<Void>
+    private let enteredSignal: AsyncStream<Void>.Continuation
+    private let released: AsyncStream<Void>
+    private let releaseSignal: AsyncStream<Void>.Continuation
+
+    init(_ value: JSONValue) {
+        self.value = value
+        let enteredStream = AsyncStream.makeStream(of: Void.self)
+        entered = enteredStream.stream
+        enteredSignal = enteredStream.continuation
+        let releasedStream = AsyncStream.makeStream(of: Void.self)
+        released = releasedStream.stream
+        releaseSignal = releasedStream.continuation
+    }
+
+    /// The `data` closure: says it has started, then waits to be released.
+    func fetch() async -> JSONValue {
+        enteredSignal.yield()
+        for await _ in released { break }
+        return value
+    }
+
+    /// Returns once `fetch` is running.
+    func untilFetching() async {
+        for await _ in entered { break }
+    }
+
+    func release() { releaseSignal.yield() }
+}
+
+/// Archiving a panel whose `show` has not finished (natter#228). Archiving
+/// leaves the panel's queue running, so the show's data still arrives and is
+/// kept, and unarchiving renders it. Before that, the data was dropped and an
+/// unarchived panel stayed `loading`, with no web view, for good.
+@MainActor
+struct CanvasPanelArchiveWhileLoadingTests {
+    @Test("a panel archived before its show's data was fetched comes back with that data")
+    func archiveBeforeTheShowRuns() async throws {
+        let made = StubCanvasHosts()
+        let panels = StubCanvasHost.store(recording: made)
+        let data = JSONValue.object(["markdown": .string("# Late")])
+        panels.show(panel("notes"), template: .markdown, data: data, title: "Notes")
+        panels.archive(panel("notes"))   // the show's job has not started yet
+        await panels.settled()
+        #expect(made.hosts.isEmpty, "nothing renders into an archived panel")
+
+        panels.unarchive(panel("notes"))
+        await panels.settled()
+
+        let live = try #require(panels.panels.first)
+        #expect(live.phase == .rendered, "not stuck at loading")
+        #expect(live.hasView)
+        #expect(made.hosts.count == 1)
+        #expect(made.hosts.first?.rendered == [data])
+    }
+
+    @Test("a panel archived while its show's data is being fetched keeps the data and renders it when unarchived")
+    func archiveWhileFetching() async throws {
+        let made = StubCanvasHosts()
+        let panels = StubCanvasHost.store(recording: made)
+        let held = HeldData(.object(["markdown": .string("# Slow")]))
+        panels.show(panel("file"), template: .markdown, title: "File") { await held.fetch() }
+        await held.untilFetching()
+        panels.archive(panel("file"))
+
+        held.release()
+        await panels.settled()
+        #expect(made.hosts.isEmpty, "the data arrived while archived: kept, not rendered")
+
+        panels.unarchive(panel("file"))
+        await panels.settled()
+
+        let live = try #require(panels.panels.first)
+        #expect(live.phase == .rendered, "not stuck at loading")
+        #expect(live.hasView)
+        #expect(made.hosts.count == 1)
+        #expect(made.hosts.first?.rendered == [held.value])
+    }
+
+    @Test("a panel unarchived while its show's data is still being fetched renders that data once")
+    func unarchiveWhileFetchingRendersOnce() async throws {
+        let made = StubCanvasHosts()
+        let panels = StubCanvasHost.store(recording: made)
+        let held = HeldData(.object(["markdown": .string("# Slow")]))
+        panels.show(panel("file"), template: .markdown, title: "File") { await held.fetch() }
+        await held.untilFetching()
+        panels.archive(panel("file"))
+        panels.unarchive(panel("file"))
+
+        held.release()
+        await panels.settled()
+
+        let live = try #require(panels.panels.first)
+        #expect(live.phase == .rendered)
+        #expect(made.hosts.count == 1)
+        #expect(made.hosts.first?.rendered == [held.value],
+                "the show renders it; the unarchive, queued behind it, does not render it again")
+    }
+}
+
 /// The order the Display window's list puts panels in (natter#228): the live
 /// ones most recently shown first, so the panel just shown is at the top.
 @MainActor

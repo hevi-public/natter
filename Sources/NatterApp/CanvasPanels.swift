@@ -132,8 +132,11 @@ final class CanvasPanels: ObservableObject {
         lastStep[id] = nil
         enqueue(id) { panels in
             let value = await data()
-            guard panels.panels.contains(where: { $0.id == id }) else { return }
+            // Kept for an archived panel too, so unarchiving has it to render;
+            // rendered only into a live one.
+            guard panels.contains(id) || panels.archived.contains(where: { $0.id == id }) else { return }
             panels.lastData[id] = value
+            guard panels.contains(id) else { return }
             await panels.render(id, template: template, data: value)
         }
     }
@@ -191,9 +194,16 @@ final class CanvasPanels: ObservableObject {
     /// and it stops counting toward the live cap. The phase it had is left
     /// alone — nothing shows an archived panel's phase, and `unarchive` sets
     /// it afresh.
+    ///
+    /// Its queue is left to run, not cancelled as `close` does: a `show`
+    /// whose data is still being read, or is waiting behind another render,
+    /// must still deliver that data, or unarchiving would have nothing to
+    /// render and the panel would stay `loading`. The show keeps the data
+    /// without rendering it, and every other queued job does nothing to a
+    /// panel with no host. Since only `close` cancels a queue, and it removes
+    /// the panel, an archived panel that is not elided always gets its data.
     func archive(_ id: PanelID) {
         guard let index = panels.firstIndex(where: { $0.id == id }) else { return }
-        work.removeValue(forKey: id)?.cancel()
         hosts.removeValue(forKey: id)?.close()
         loadedTemplates[id] = nil
         recency.removeAll { $0 == id }
@@ -219,8 +229,12 @@ final class CanvasPanels: ObservableObject {
         // Not `restore(_:)`: that one needs a live host, and archiving took
         // this panel's away. `render` makes a fresh one (themed and
         // monitored), then the last step goes on top, as a recovery does.
-        guard !state.isElided, let data = lastData[id] else { return }
+        // The data is read when the job runs, behind any `show` still queued
+        // from before the archive; if that show already rendered into a
+        // fresh host, there is nothing left to do.
+        guard !state.isElided else { return }
         enqueue(id) { panels in
+            guard panels.contains(id), panels.hosts[id] == nil, let data = panels.lastData[id] else { return }
             await panels.render(id, template: state.template, data: data)
             guard let host = panels.hosts[id], let focus = panels.lastStep[id] else { return }
             _ = try? await host.step(focus, timeout: .seconds(5))
