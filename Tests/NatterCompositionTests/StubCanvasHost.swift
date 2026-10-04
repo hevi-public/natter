@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 @testable import NatterApp
 import NatterCanvas
 import NatterProtocol
@@ -43,12 +44,37 @@ final class StubCanvasHost: CanvasPanelHosting {
     func close() { isClosed = true }
 
     /// A store whose every panel is a stub, each kept in `made` in order.
-    static func store(recording made: StubCanvasHosts = StubCanvasHosts()) -> CanvasPanels {
-        CanvasPanels(factory: {
+    /// Its clock stands still at `StubCanvasHost.shownAt` unless a test passes
+    /// one, so a `CanvasPanelState` can be compared against a literal
+    /// (natter#228).
+    static func store(
+        recording made: StubCanvasHosts = StubCanvasHosts(),
+        now: (@MainActor () -> Date)? = nil
+    ) -> CanvasPanels {
+        let clock = now ?? { StubCanvasHost.shownAt }
+        return CanvasPanels(factory: {
             let host = StubCanvasHost()
             made.hosts.append(host)
             return host
-        }, theme: { ["appearance": "light"] })
+        }, theme: { ["appearance": "light"] }, now: clock)
+    }
+
+    /// The one instant a stub store's clock reads.
+    static let shownAt = Date(timeIntervalSince1970: 1_000_000)
+
+    /// A clock that moves one second on every reading, for a test that cares
+    /// which panel was shown when.
+    static func tickingClock() -> @MainActor () -> Date {
+        let ticks = Ticks()
+        return {
+            ticks.count += 1
+            return shownAt.addingTimeInterval(TimeInterval(ticks.count))
+        }
+    }
+
+    @MainActor
+    private final class Ticks {
+        var count = 0
     }
 
     /// A diff panel over stubs (natter#214), each kept in `made` in order.

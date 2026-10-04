@@ -135,8 +135,27 @@ struct NatterApp: App {
         Window(ChangesWindow.title, id: ChangesWindow.id) {
             ChangesWindowRoot()
                 .environmentObject(model)
+                // natter#228 item 4. HYPOTHESIS, stated as one because this
+                // was written where no macOS screen could be looked at: the
+                // tall empty band above the window's own content, and the
+                // small square control at its trailing end, are the window's
+                // unified toolbar region. This scene declares no toolbar
+                // content at all (grep `toolbar` in NatterApp: only
+                // `ChatView`'s, on the main window), so what is up there can
+                // only be SwiftUI's own — the scene title as a default
+                // toolbar item in a full-height unified titlebar, and the
+                // affordance AppKit draws for an otherwise empty toolbar.
+                // Removing the title item and hiding the toolbar background
+                // should leave the thin titlebar with the window buttons and
+                // nothing else. To check: open the Display window and look.
+                // If the band survives this, it is not the toolbar and this
+                // needs a different fix — say so rather than piling more
+                // modifiers on.
+                .toolbar(removing: .title)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
         .defaultSize(width: 860, height: 560)
+        .windowToolbarStyle(.unifiedCompact)
     }
 }
 
