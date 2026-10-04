@@ -9,7 +9,7 @@ deciders: Hevi (direction: "a diff view, in a different panel"), with Claude
 
 *As implemented 2026-10-03 (natter#214):* both tabs, Workspace and Agent edits, render through the `diff` template, and DiffViewKit's SwiftUI views are deleted. The per-call edit list, newest first and following the newest until a row is picked, is kept in the template. The native "Reveal in Finder" button is not: the page cannot tell natter which file is selected.
 
-*Amended 2026-10-03 by natter#228:* the **tabs** this ADR and its 2026-09-28 amendment name are no longer tabs. The Display window is a sidebar list, with Workspace and Agent edits as its two pinned rows at the top; what each one shows, and every decision below about how it is read, are unchanged. The reasoning is in ADR 0019 item 5's natter#228 note. Read "tab" below as "row".
+*Amended 2026-10-04 by natter#228:* the **tabs** this ADR and its 2026-09-28 amendment name are no longer tabs. The Display window is a sidebar list, with Workspace and Agent edits as its two pinned rows at the top; what each one shows, and every decision below about how it is read, are unchanged. The reasoning is in ADR 0019 item 5's natter#228 note. Read "tab" below as "row".
 
 ## Context
 
