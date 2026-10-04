@@ -177,6 +177,35 @@ struct CanvasPanelArchiveTests {
         #expect(made.hosts.isEmpty, "there is no data to render, so no web view is made for it")
     }
 
+    /// natter#228's issue left this open: "a later `show` or `present` step
+    /// naming that panel id is then ignored, as today for an unknown panel;
+    /// or it reopens it, which is a decision to make here." It falls out of
+    /// the existing shapes, and this pins both halves so neither drifts.
+    @Test("a show to a closed panel opens it afresh, with none of its old data; a present step for one is ignored")
+    func showReopensAClosedPanelButAStepDoesNot() async throws {
+        let made = StubCanvasHosts()
+        let panels = StubCanvasHost.store(recording: made)
+        await show(panels, "notes", "one", title: "First")
+        panels.step(panel("notes"), focus: .object(["path": .string("a.swift")]))
+        await panels.settled()
+        panels.close(panel("notes"))
+
+        // A step naming a panel the app does not have does nothing at all:
+        // the server cannot know which panels the app still holds.
+        panels.step(panel("notes"), focus: .object(["path": .string("b.swift")]))
+        await panels.settled()
+        #expect(panels.panels.isEmpty, "a step never opens a panel")
+        #expect(made.hosts.count == 1)
+
+        // A show does open it, as a fresh panel: closing dropped its data.
+        await show(panels, "notes", "two")
+        #expect(panels.panels.map(\.id) == [panel("notes")])
+        #expect(made.hosts.count == 2, "a new web view, not the closed one")
+        let host = try #require(made.hosts.last)
+        #expect(host.rendered == [.object(["markdown": .string("two")])])
+        #expect(host.steps.isEmpty, "the closed panel's last step went with it")
+    }
+
     @Test("closing every panel closes the archived ones too")
     func closeAllIncludesTheArchive() async {
         let made = StubCanvasHosts()
