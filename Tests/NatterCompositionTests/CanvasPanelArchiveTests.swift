@@ -325,6 +325,21 @@ struct CanvasPanelArchiveWhileLoadingTests {
         #expect(made.hosts.first?.rendered == [held.value],
                 "the show renders it; the unarchive, queued behind it, does not render it again")
     }
+
+    @Test("a panel archived again before its unarchive rendered gets no web view")
+    func archiveAgainBeforeTheUnarchiveRenders() async throws {
+        let made = StubCanvasHosts()
+        let panels = StubCanvasHost.store(recording: made)
+        await show(panels, "notes", "# Kept")
+        panels.archive(panel("notes"))
+
+        panels.unarchive(panel("notes"))
+        panels.archive(panel("notes"))   // the unarchive's render has not run yet
+        await panels.settled()
+
+        #expect(panels.archived.map(\.id) == [panel("notes")])
+        #expect(made.hosts.count == 1, "no web view is made, even briefly, for a panel that is archived again")
+    }
 }
 
 /// The order the Display window's list puts panels in (natter#228): the live
