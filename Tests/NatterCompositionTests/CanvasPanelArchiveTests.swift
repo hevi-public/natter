@@ -218,7 +218,7 @@ struct CanvasPanelArchiveTests {
 
         #expect(panels.panels.isEmpty)
         #expect(panels.archived.isEmpty, "an archived panel does not outlive the session's panels")
-        #expect(made.hosts.allSatisfy(\.isClosed))
+        #expect(made.hosts.allSatisfy { $0.isClosed })
     }
 }
 
@@ -328,7 +328,7 @@ struct AppModelCanvasArchiveSelectionTests {
 
             #expect(model.canvasPanels.panels.isEmpty)
             #expect(model.canvasPanels.archived.isEmpty, "panels belong to the engine that showed them, archived or not")
-            #expect(made.hosts.allSatisfy(\.isClosed))
+            #expect(made.hosts.allSatisfy { $0.isClosed })
             #expect(model.canvasSelectionRequest == nil)
         }
     }
