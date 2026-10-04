@@ -8,8 +8,7 @@ import SwiftUI
 /// 2026-10-03; ADR 0017's amendment by ADR 0019): the selected conversation's
 /// file changes as diffs — the working tree's, and each edit call's
 /// (natter#190's display channel, first slice; ADR 0017) — and one row per
-/// canvas panel the agent showed (ADR 0019 item 5; a list since natter#228,
-/// a segmented control before it).
+/// canvas panel the agent showed (ADR 0019 item 5, natter#228).
 ///
 /// Its own window rather than a pane, as #190 decided: it can sit on another
 /// monitor, it does not cramp the chat, and nothing tall and variable-height
@@ -33,15 +32,14 @@ enum ChangesWindow {
 /// per canvas panel the agent showed, titled with the agent's plain-text
 /// title, then a collapsed **Archived** section.
 ///
-/// *natter#228, 2026-10-03:* a sidebar list rather than the segmented control
+/// *natter#228, 2026-10-04:* a sidebar list rather than the segmented control
 /// natter#206 phase B shipped. A segmented control divides a fixed width
 /// between its segments, so eight panels made eight unreadable slivers and a
 /// ninth would have made nine; a list scales down one axis the window already
 /// has, and it has somewhere to put a row's icon, its time and its per-row
 /// actions.
 struct ChangesWindowRoot: View {
-    /// One row of the sidebar list. Named `Row` rather than natter#206 phase
-    /// B's `Tab`, because natter#228 made the tabs a list.
+    /// One row of the sidebar list.
     enum Row: Hashable {
         case workspace
         case agentEdits
@@ -73,8 +71,7 @@ struct ChangesWindowRoot: View {
                 guard newValue != nil else { return }
                 row = .workspace
             }
-            // A `show` selects its panel's row (natter#206 phase B; a tab
-            // until natter#228 made the list).
+            // A `show` selects its panel's row (natter#206 phase B).
             .onChange(of: model.canvasSelectionRequest) { _, newValue in
                 guard let newValue else { return }
                 row = .canvas(newValue.panel)
@@ -143,9 +140,9 @@ private struct DisplayWindowContent: View {
     }
 }
 
-/// The list that replaced natter#206 phase B's segmented control
-/// (natter#228): Workspace and Agent edits pinned at the top, then the live
-/// canvas panels most recently shown first, then a collapsed Archived section.
+/// The sidebar list (natter#228): Workspace and Agent edits pinned at the
+/// top, then the live canvas panels most recently shown first, then a
+/// collapsed Archived section.
 private struct DisplaySidebar: View {
     @Binding var row: ChangesWindowRoot.Row
     @ObservedObject var canvasPanels: CanvasPanels
@@ -223,8 +220,7 @@ private struct CanvasPanelRow: View {
 }
 
 /// The selected view's own strip: what it is on the left, what can be done to
-/// it on the right. It replaces the segmented control's row (natter#228) and
-/// keeps that row's two window-wide controls.
+/// it on the right, then the two window-wide controls (natter#228).
 private struct DisplayDetailBar: View {
     let row: ChangesWindowRoot.Row
     @ObservedObject var canvasPanels: CanvasPanels

@@ -27,9 +27,8 @@ extension CanvasPanel: CanvasPanelHosting {
 /// plain text; nothing here is ever the page's own words.
 struct CanvasPanelState: Identifiable, Equatable {
     let id: PanelID
-    /// The template the panel's data renders with. Kept on the state since
-    /// natter#228 for two reasons: the list row's icon, and unarchiving,
-    /// which renders the panel's last data again without the agent.
+    /// The template the panel's data renders with: the list row's icon, and
+    /// what unarchiving renders the panel's last data with (natter#228).
     var template: CanvasTemplateName
     var title: String
     var phase: CanvasPanelPhase
@@ -53,7 +52,7 @@ struct CanvasPanelState: Identifiable, Equatable {
 /// and at quit. Closing a panel kills its WebContent process
 /// (`CanvasPanel.close`). Each panel's heartbeat runs while it exists.
 ///
-/// *natter#228, 2026-10-03:* a panel can also be **archived** for the rest of
+/// *natter#228, 2026-10-04:* a panel can also be **archived** for the rest of
 /// the session. An archived panel keeps only its last data, not a live web
 /// view: archiving closes its host, which kills its WebContent process, and
 /// unarchiving makes a fresh one and renders that data again. So an archived
@@ -118,7 +117,7 @@ final class CanvasPanels: ObservableObject {
     }
 
     /// The same, for data natter must fetch first (natter#205: `show_file`'s
-    /// read, run off the main actor). The tab appears at once; `data` runs
+    /// read, run off the main actor). The row appears at once; `data` runs
     /// on the panel's own queue, so the panel's renders stay in call order.
     /// A `show` to an archived panel brings it back (natter#228): the agent is
     /// replacing that panel's content, which is not something to do to a panel
