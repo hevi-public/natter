@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added 2026-10-03 and restamped 2026-10-04 over 2bbea10 by Claude, after a rebase onto `claude/canvas-d3-215` (the panel list and archive; this module's own source is unchanged, and the entry was NOT verified by a test run — see it for why)
 
 ## Purpose
 
@@ -284,6 +284,21 @@ name with natter's read; the app's refusal shows the fixed notice; panel
 steps reach the panel's `step` in order and select its tab; an unknown
 panel is ignored; recovery re-applies the last step).
 `VoiceSessionPresentationTests` is unchanged.
+
+*Added 2026-10-03 (natter#228):* `CanvasPanelArchiveTests.swift`, over the same
+`StubCanvasHost` — `CanvasPanelArchiveTests` (closing kills the process;
+archiving gives up the web view and keeps the data; unarchiving renders that
+data in a fresh view; archived panels do not count toward the eight; eviction
+still takes the least recently shown live panel; a `show` to an archived panel
+brings it back; an archived elided panel stays elided; `closeAll` takes the
+archive too), `CanvasPanelListOrderTests` (the list's newest-first order and
+`shownAt`), `AppModelCanvasArchiveSelectionTests` (a `show` to an archived
+panel selects it without re-fronting a visible window; a new engine closes the
+archive as well) and `CanvasThemeTokenTests` (the theme tokens `CanvasTheme`
+sends are the ones the kit's `theme.js`/`theme.css` declare). `StubCanvasHost
+.store` takes a clock, standing still by default so a `CanvasPanelState`
+compares against a literal. **These have never been executed:** natter#228 was
+written where there is no Swift toolchain and no macOS.
 
 ## Open hazards
 

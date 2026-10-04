@@ -84,9 +84,18 @@ into the page, each failed it). `enforced_in` still names
   for its own tests). Nothing in the app reads it today; a new consumer that
   did would be outside this card and should go through `CanvasPanels.receive`
   instead.
-- **The agent's own text is shown.** A panel's tab title is the `title` the
+- **The agent's own text is shown.** A panel's row title is the `title` the
   agent passed to `show`, shown as plain text. That is agent text in native
   chrome, decided on purpose (natter#206, 2026-10-03), and it is not page
   text: a page cannot change it.
+  - *natter#228, 2026-10-03:* the Display window's tabs became a list, so that
+    title is now a sidebar row's label and the selected panel's strip label,
+    both still `Text(verbatim:)`. Beside it a row shows only values natter
+    owns: the panel's template as an SF Symbol, and `shownAt`, the time natter
+    stamped when the `show` arrived. An archived panel shows no page content at
+    all — its web view is gone — and its placeholder's words are natter's fixed
+    ones. Nothing page-written reaches any of it. **Read against the source,
+    not re-run:** that change was written where no Swift toolchain exists, so
+    `last_verified` below is still natter#206's test run.
 - **The unified log gets the panel id**, which the agent may choose, from a
   64-character ASCII alphabet. It never gets the status message.
