@@ -220,6 +220,43 @@ struct CanvasPanelArchiveTests {
         #expect(panels.archived.isEmpty, "an archived panel does not outlive the session's panels")
         #expect(made.hosts.allSatisfy { $0.isClosed })
     }
+
+    /// `step` acts only on a live panel, for the reason it ignores a closed
+    /// one: the server cannot know which panels the app still holds.
+    @Test("a present step for an archived panel is ignored, so unarchiving re-applies the step it had")
+    func stepToAnArchivedPanelIsIgnored() async throws {
+        let made = StubCanvasHosts()
+        let panels = StubCanvasHost.store(recording: made)
+        await show(panels, "notes", "# Kept")
+        panels.step(panel("notes"), focus: .object(["path": .string("a.swift")]))
+        await panels.settled()
+        panels.archive(panel("notes"))
+
+        panels.step(panel("notes"), focus: .object(["path": .string("b.swift")]))
+        await panels.settled()
+        #expect(panels.archived.map(\.id) == [panel("notes")], "a step does not unarchive a panel")
+
+        panels.unarchive(panel("notes"))
+        await panels.settled()
+        let host = try #require(made.hosts.last)
+        #expect(host.steps == [.object(["path": .string("a.swift")])])
+    }
+
+    @Test("a show straight after an unarchive renders only the new data, never the archived data first")
+    func showRightAfterUnarchiveSkipsTheArchivedData() async throws {
+        let made = StubCanvasHosts()
+        let panels = StubCanvasHost.store(recording: made)
+        await show(panels, "notes", "old")
+        panels.archive(panel("notes"))
+
+        panels.unarchive(panel("notes"))
+        panels.show(panel("notes"), template: .markdown, data: .object(["markdown": .string("new")]), title: nil)
+        await panels.settled()
+
+        #expect(made.hosts.count == 2)
+        let host = try #require(made.hosts.last)
+        #expect(host.rendered == [.object(["markdown": .string("new")])])
+    }
 }
 
 /// Holds a `show`'s data back (the closure overload, natter#205's `show_file`
