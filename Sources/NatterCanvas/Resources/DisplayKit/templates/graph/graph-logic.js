@@ -23,7 +23,7 @@
   // in NatterCompositionTests compares the two.
   const limits = Object.freeze({nodes: 200, edges: 800});
   const metrics = Object.freeze({
-    nodeHeight: 30, minNodeWidth: 60, maxNodeWidth: 220, labelChars: 28, padX: 14,
+    nodeHeight: 30, cardHeight: 54, cardPadX: 18, captionSize: 11, minNodeWidth: 60, maxNodeWidth: 220, labelChars: 28, padX: 14,
     nodeGap: 28, dummyGap: 14, dummyWidth: 6, layerGap: 72, margin: 28, loopWidth: 26,
   });
   // The categorical slots theme.css defines; later groups share neutral slot 0.
@@ -63,6 +63,8 @@
         // null: no group; 1 to 8: a categorical slot; 0: the neutral colour of every later group.
         slot: position < 0 ? null : position < slots ? position + 1 : 0,
         text: truncate(label, metrics.labelChars),
+        // The group as a card's caption (natter#228), cut like a label.
+        caption: group === null ? null : truncate(oneLine(group), metrics.labelChars),
       });
     }
     const edges = [];
@@ -91,8 +93,11 @@
 
   // ---- layers ----
 
-  const nodeWidth = (node) =>
-    clamp(textWidth(node.text) + 2 * metrics.padX, metrics.minNodeWidth, metrics.maxNodeWidth);
+  // A node is as wide as its label, or its caption when it is drawn as a card.
+  const nodeWidth = (node, cards) => clamp(
+    Math.max(textWidth(node.text), cards && node.caption !== null ? textWidth(node.caption, metrics.captionSize) : 0)
+      + 2 * (cards ? metrics.cardPadX : metrics.padX),
+    metrics.minNodeWidth, metrics.maxNodeWidth);
 
   // Each distinct directed pair of different nodes, in first-seen order.
   function distinctPairs(model, index) {
@@ -159,7 +164,7 @@
       items.up.push([]); items.down.push([]);
       return items.layer.length - 1;
     };
-    model.nodes.forEach((node, i) => add(layerOf[i], nodeWidth(node), i));
+    model.nodes.forEach((node, i) => add(layerOf[i], nodeWidth(node, model.groups.length > 0), i));
     // Shortest edges first, so the budget runs out on the longest.
     const order = dag.map((pair, i) => i).sort((p, q) => {
       const [a, b] = dag[p]; const [c, d] = dag[q];
@@ -344,8 +349,10 @@
     assignX(graph);
 
     const {items, layers, x, chains} = graph;
-    const h = metrics.nodeHeight;
-    const rowY = (k) => metrics.margin + h / 2 + k * metrics.layerGap;
+    // A graph with groups draws its nodes as cards, the group's name above the
+    // label (natter#228): taller, with the gap between layers kept.
+    const h = model.groups.length > 0 ? metrics.cardHeight : metrics.nodeHeight;
+    const rowY = (k) => metrics.margin + h / 2 + k * (metrics.layerGap + h - metrics.nodeHeight);
     let left = Infinity; let right = -Infinity;
     for (let i = 0; i < items.layer.length; i++) {
       left = Math.min(left, x[i] - items.width[i] / 2); right = Math.max(right, x[i] + items.width[i] / 2);

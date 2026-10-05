@@ -35,9 +35,15 @@
     items.append('span').text((d) => d.name);
   }
 
+  // One arrowhead per edge colour: neutral, one per group slot, and the
+  // highlight's. An edge takes the colour of the node it leaves (natter#228).
+  const arrowFor = (slot) => (slot === null ? 'url(#natter-arrow)' : `url(#natter-arrow-s${slot})`);
+
   function drawMarkers(svg) {
     const defs = svg.append('defs');
-    for (const [id, cls] of [['natter-arrow', 'arrow'], ['natter-arrow-hot', 'arrow is-hot']]) {
+    const kinds = [['natter-arrow', 'arrow'], ['natter-arrow-hot', 'arrow is-hot']];
+    for (let slot = 0; slot <= 8; slot++) { kinds.push([`natter-arrow-s${slot}`, `arrow is-group s${slot}`]); }
+    for (const [id, cls] of kinds) {
       defs.append('marker')
         .attr('id', id).attr('viewBox', '0 0 10 10').attr('refX', 9).attr('refY', 5)
         .attr('markerWidth', 9).attr('markerHeight', 9).attr('markerUnits', 'userSpaceOnUse').attr('orient', 'auto')
@@ -45,33 +51,59 @@
     }
   }
 
+  // An edge label's pill: as wide as its text at the caption size, plus room.
+  const PILL_HEIGHT = 18;
+  const pillWidth = (text) => globalThis.natterCanvasLogic.textWidth(text, 11) + 14;
+
   function drawEdges(svg, edges, nodesByID) {
     const bump = d3.line().curve(d3.curveBumpY);
     const smooth = d3.line().curve(d3.curveMonotoneY);
     const group = svg.append('g').attr('class', 'edges').selectAll('g').data(edges).join('g')
-      .attr('class', 'edge')
+      .attr('class', (d) => 'edge' + slotClass(nodesByID.get(d.from).slot))
       .attr('data-edge', (d) => d.index);
     group.append('path')
       .attr('d', (d) => {
         if (d.self) { return logic.loopPath(nodesByID.get(d.from)); }
         return (d.points.length === 2 ? bump : smooth)(d.points);
       })
-      .attr('marker-end', 'url(#natter-arrow)');
-    group.filter((d) => d.text !== '' && !d.self)
-      .append('text').attr('x', (d) => d.labelAt[0]).attr('y', (d) => d.labelAt[1]).text((d) => d.text);
+      .attr('marker-end', (d) => arrowFor(nodesByID.get(d.from).slot));
+    // A port where the edge leaves its node, in the colour it leaves in.
+    group.filter((d) => !d.self).append('circle').attr('class', 'port')
+      .attr('cx', (d) => d.points[0][0]).attr('cy', (d) => d.points[0][1]).attr('r', 3);
+    const labelled = group.filter((d) => d.text !== '' && !d.self).append('g').attr('class', 'edge-label')
+      .attr('transform', (d) => `translate(${d.labelAt[0]},${d.labelAt[1]})`);
+    labelled.append('rect').attr('class', 'pill')
+      .attr('x', (d) => -pillWidth(d.text) / 2).attr('y', -PILL_HEIGHT / 2)
+      .attr('width', (d) => pillWidth(d.text)).attr('height', PILL_HEIGHT).attr('rx', PILL_HEIGHT / 2);
+    labelled.append('text').attr('dominant-baseline', 'central').text((d) => d.text);
     group.append('title').text((d) => `${d.from} → ${d.to}` + (d.label === '' ? '' : `: ${d.label}`));
     return group;
   }
 
-  function drawNodes(svg, nodes) {
+  // A node is a rounded card tinted with its group's colour. In a graph with
+  // groups the card names its group above the label, in the group's colour,
+  // over an inner panel that holds the label (natter#228).
+  function drawNodes(svg, nodes, cards) {
     const group = svg.append('g').attr('class', 'nodes').selectAll('g').data(nodes).join('g')
-      .attr('class', (d) => 'node' + slotClass(d.slot))
+      .attr('class', (d) => 'node' + slotClass(d.slot) + (cards ? ' is-card' : ''))
       .attr('data-node-id', (d) => d.id)
       .attr('transform', (d) => `translate(${d.x},${d.y})`);
-    group.append('rect')
+    group.append('rect').attr('class', 'card')
       .attr('x', (d) => -d.w / 2).attr('y', (d) => -d.h / 2).attr('width', (d) => d.w).attr('height', (d) => d.h)
-      .attr('rx', 6);
-    group.append('text').attr('text-anchor', 'middle').attr('dominant-baseline', 'central').text((d) => d.text);
+      .attr('rx', cards ? 9 : 7);
+    if (cards) {
+      const CAPTION = 22; // the caption band at the top of a card
+      group.append('rect').attr('class', 'panel')
+        .attr('x', (d) => -d.w / 2 + 3).attr('y', (d) => -d.h / 2 + CAPTION).attr('width', (d) => d.w - 6)
+        .attr('height', (d) => d.h - CAPTION - 3).attr('rx', 6);
+      group.append('text').attr('class', 'caption').attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+        .attr('y', (d) => -d.h / 2 + CAPTION / 2 + 1).text((d) => d.caption ?? '');
+      group.append('text').attr('class', 'label').attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+        .attr('y', (d) => CAPTION / 2 - 1.5).text((d) => d.text);
+    } else {
+      group.append('text').attr('class', 'label').attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+        .text((d) => d.text);
+    }
     group.append('title').text(tooltip);
     return group;
   }
@@ -90,7 +122,7 @@
       .attr('aria-label', `Graph of ${nodes.length} nodes and ${edges.length} edges`)
       .style('--natter-width', layout.width);
     drawMarkers(svg);
-    view = {svg, edges: drawEdges(svg, edges, nodesByID), nodes: drawNodes(svg, nodes)};
+    view = {svg, nodesByID, edges: drawEdges(svg, edges, nodesByID), nodes: drawNodes(svg, nodes, model.groups.length > 0)};
     return {nodes: nodes.length, edges: edges.length, layers: layout.layers, crossings: layout.crossings};
   }
 
@@ -113,7 +145,7 @@
       .classed('is-highlighted', (d) => touched.has(d.index))
       .classed('is-dimmed', (d) => active && !touched.has(d.index))
       .select('path')
-      .attr('marker-end', (d) => (touched.has(d.index) ? 'url(#natter-arrow-hot)' : 'url(#natter-arrow)'));
+      .attr('marker-end', (d) => (touched.has(d.index) ? 'url(#natter-arrow-hot)' : arrowFor(view.nodesByID.get(d.from).slot)));
     if (active) {
       const focused = view.nodes.filter((d) => d.id === focus.node).node();
       if (focused && typeof focused.scrollIntoView === 'function') { focused.scrollIntoView({block: 'nearest', inline: 'nearest'}); }

@@ -153,6 +153,24 @@ struct GraphLogicTests {
         #expect(points[1].array == [bx, .number(by - 15)])
     }
 
+    @Test("with groups, nodes are cards: taller, as wide as their caption if that is wider, and the gap between layers is kept")
+    func cardsAreTaller() throws {
+        let logic = try Self.logic()
+        let plain = try Self.nodes(try Self.laidOut(logic, try .json(#"{"nodes":[{"id":"a"},{"id":"b"}],"edges":[{"from":"a","to":"b"}]}"#)))
+        let carded = try Self.laidOut(logic, try .json(
+            #"{"nodes":[{"id":"a","group":"a rather long group name"},{"id":"b"}],"edges":[{"from":"a","to":"b"}]}"#))
+        let cards = try Self.nodes(carded)
+        #expect(plain["a"]?["h"] == 30 && cards["a"]?["h"] == 54 && cards["b"]?["h"] == 54, "every node of a grouped graph is a card")
+        let gap = { (nodes: [String: JSONValue], h: Double) throws -> Double in
+            try #require(nodes["b"]?["y"]?.double) - (try #require(nodes["a"]?["y"]?.double)) - h
+        }
+        #expect(try gap(plain, 30) == gap(cards, 54), "the same clear space between layers")
+        let caption = try #require(try logic.call("natterCanvasLogic.textWidth", "a rather long group name", 11).double)
+        #expect(cards["a"]?["w"]?.double == caption + 36, "as wide as its caption, with a card's padding")
+        let points = try #require(carded["edges"]?[0]?["points"]?.array)
+        #expect(points[0][1]?.double == (try #require(cards["a"]?["y"]?.double)) + 27, "the edge still leaves the card's border")
+    }
+
     @Test("edges that share a side of a node meet it at different points, in the order of their neighbours")
     func portsSpreadAlongTheBorder() throws {
         let logic = try Self.logic()
