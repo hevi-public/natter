@@ -1,0 +1,147 @@
+---
+status: proposed
+date: 2026-09-28
+deciders: Hevi (direction: a WebView canvas, "keep the UX consistent", "the webview should be restricted", templates, "any 3rd party library should ship in the package, not loaded from a URL", "it's just the display layer that's WebView, control still belongs to natter"), with Claude
+---
+# 0019. Everything the agent shows renders in one contained web canvas; natter keeps the data and the control
+
+## Context
+
+ADR 0018 gave the agent a display channel of its own. natter#202/#203 (`show_diff`) and natter#204 (`present`) built the first uses on it: a native SwiftUI diff view whose highlights follow the narration. Hevi tried `present` live on 2026-09-28 and it worked as intended.
+
+The same day Hevi set the next direction. The diff explainer should grow into a full explanation and artifact engine: diagrams, graphs, charts, rendered documents. It should use WebViews with d3.js and similar libraries, "that can be generated without changing the source code of the app, so it's malleable". Asked whether native diff and file views should stay beside a web canvas, Hevi answered that the UX should be consistent. The constraints were stated in the same conversation:
+
+- the WebView is restricted;
+- common templates speed up generation;
+- every third-party library ships in the package and is never loaded from a URL;
+- "It's just the display layer that's WebView, control still belongs to natter."
+
+Three facts shape the decision:
+
+- **The model writes HTML, SVG and d3 fluently.** Any display vocabulary natter invented, it would learn only from tool descriptions.
+- **Agent-written content is untrusted.** In ADR 0018 that meant a markdown renderer "must not execute anything". A canvas that runs d3 does execute scripts, so the question moves from *whether* code runs to *where* it runs and what it can reach.
+- **Latency matters more than tokens.** Tokens are no longer a constraint (ADR 0018, Max 20x), but a page written from scratch takes the model seconds while the voice waits. Handing a bundled template a small JSON object costs almost nothing.
+
+## Decision
+
+1. **One display surface; natter keeps data and control.**
+   - Every panel's content renders in a WKWebView canvas.
+   - Window chrome (the window, its tabs, toolbar and settings) stays SwiftUI.
+   - The data stays in Swift: git reads and diff parsing (`WorkspaceChanges`, `UnifiedDiff`, `LineDiff`), file reads under ADR 0018 item 8, and anything else natter reads on the agent's behalf.
+   - So does all control: timing, the `present` scheduler, approvals and panel lifecycle.
+   - A page renders what natter hands it and nothing else. It owns no timer that drives narration, and it makes no decision natter acts on.
+
+2. **Containment.** Every rule below is written as a bypass a test attempts, not only as a setting. A `.security` test or a verify-script check asserts that the attempt fails. In v1, which is templates only (item 3), those tests are the benign checks in item 9. The full adversarial corpus listed under (a), and WebRTC, belong to natter#220, which gates `show_html`.
+   - **(a) No network.** A `WKContentRuleList` blocks every load except the custom `natter-canvas:` scheme. The bypass corpus:
+     - requests: `fetch`/XHR, `WebSocket`, `EventSource`, `navigator.sendBeacon`, `<a ping>`;
+     - subresources and navigation: `<img>`/`<script>`/`<link>`/`import()` from `https:`, `<iframe src=https:>`, `<form action=https:>`, `meta refresh`, and assigning `location`.
+     Each is aimed at a local listener that records any connection.
+   - **(b) Only the kit is served.** The `natter-canvas:` scheme handler serves files from the bundled kit (`Contents/Resources/DisplayKit/`) and from natter's own in-memory panel documents. Paths are resolved and confined, and anything else is a 404.
+   - **(c) CSP on every document.**
+     - The scheme handler attaches `Content-Security-Policy` to each document it serves, agent HTML included: `default-src 'none'`, with script, style and font from `natter-canvas:`, and `img-src natter-canvas: data:`.
+     - `data:` is allowed for images only, so inline images in agent markdown work.
+     - A `<meta>` policy inside agent HTML can only tighten this.
+     - *Spike, 2026-09-29:* WebKit honours the header on a scheme-handler response. It blocks inline scripts and inline handlers, runs kit scripts, loads `data:` images, and lets a stricter `<meta>` tighten the policy but a looser one not loosen it. No shell page is needed.
+     - **Consequences for templates.** `script-src natter-canvas:` also blocks inline event-handler attributes, so templates attach listeners from script. `connect-src` falls back to `'none'`, so a template cannot `fetch()` anything, kit files included. Kit code loads as `<script src>` or as ES modules with static imports, and data arrives only through the bridge (h). The policy keeps `connect-src 'none'`.
+   - **(d) No persistence.** Each panel gets a non-persistent `WKWebsiteDataStore`: no cookies, storage or IndexedDB survive the panel. Each panel is its own `WKWebView`. *Spike, 2026-09-29:* a `WKProcessPool` per panel was dropped. The macOS 27 SDK marks multiple pools as having "no longer any effect", and two web views sharing one pool still ran in separate WebContent processes. That separation is observed behaviour (read through a private getter), not a documented guarantee.
+   - **(e) No navigation.** `decidePolicyFor` cancels everything but the initial load. A link opens only on an explicit click, and only after native UI shows its URL (ADR 0018's rule, carried over).
+   - **(f) No device or window access.** The `WKUIDelegate` denies `window.open`, media capture (`getUserMedia`: the microphone is natter's), downloads, geolocation and file pickers.
+   - **(g) Clipboard.** A page may write the pasteboard on a user click, the same as copying text from the transcript. It may not read it. The test reads the pasteboard from script and expects nothing.
+   - **(h) Bridges run one way in authority.**
+     - *natter → page:* only `callAsyncJavaScript(_:arguments:in:contentWorld:)`, with JSON arguments. JavaScript is never assembled from strings.
+     - *page → natter:* one `WKScriptMessageHandler`, installed in an isolated `WKContentWorld`. It accepts `{type: "ready" | "rendered" | "error", …}` only, validated and length-capped. It reports status and can command nothing.
+     - What a page sends is never spoken, never shown verbatim in native UI, and never reaches the approval path. INV-DISPLAY-no-approval-reach extends to the canvas module (item 7).
+     - *Spike, 2026-09-29: the shape.* No page-world message handler is registered, so `window.webkit` does not exist in the page at all. A relay user script in the named `natter` world listens for a CustomEvent whose `detail` is a JSON string. It caps the length, checks `type`, and posts; Swift validates again. `callAsyncJavaScript` passed a nested payload through unchanged, except integers above 2^53, which travel as strings. It needs no `'unsafe-eval'`.
+   - **(i) Spoofing.** Approvals are never rendered in, or answerable from, web content. The native approval card and the voice remain the only places. The canvas sits inside a persistent native frame, so agent content always looks like agent content.
+   - **(j) Resource bounds.** A display failure never becomes a voice failure (ADR 0018). *Spike, 2026-09-29:*
+     - A runaway page (`while(true){}`) does not freeze natter or other panels: the main thread's worst gap was 11 ms, and another panel loaded in 50–63 ms.
+     - **With public API alone, a runaway page cannot be recovered.** `reload()` never completes, and the spinning process outlives its released `WKWebView` until natter quits.
+     - So natter detects a hung panel with a heartbeat (`callAsyncJavaScript` with a timeout). It kills the panel's WebContent process with the **private** `_killWebContentProcessAndResetState`, falling back to SIGKILL of the private `_webProcessIdentifier`. The public `webViewWebContentProcessDidTerminate` confirms it, and the reload takes about 50 ms.
+     - Closing a panel kills its process first.
+     - `_killWebContentProcess` is not used: on macOS 27.0 it neither kills the process nor leaves the view usable.
+
+3. **Templates.**
+   - **The kit.** `DisplayKit/templates/` holds `diff`, `code`, `markdown`, `graph`, `chart` and `timeline`. Each takes a JSON `data` object and exposes `step(payload)` for `present`. The agent chooses a template and supplies data.
+   - **The escape hatch: raw agent-written HTML** (`show_html`). It runs in the same containment, with inline scripts allowed there. It ships only after a spike of its own (natter#220 — see below) confirms that every rule in item 2 holds against deliberate escape attempts, WebRTC included. If any path remains open, `show_html` waits.
+   - **v1 is templates only (Hevi, 2026-09-29).** The agent sends data, never code. The only JavaScript on a page is natter's bundled templates and vendored libraries, and markdown renders with raw HTML disabled. That only holds if templates put agent data into the page as text and attributes, never as HTML. Each template gets a `.security` test that markup in its data (`<script>`, `<img onerror>`) renders as inert text. Item 2's containment is therefore a second line of defence in v1, not the only one. No agent-written script exists to attempt an escape. That is why v1 can proceed on the reduced spike in item 9, while the adversarial corpus (every exfiltration path, TURN credentials and so on) moves to natter#220 and gates only `show_html`. The first attempt at the full corpus was stopped on 2026-09-28 by a safety classifier partway through writing the probes, and Hevi chose not to push through it for v1.
+
+4. **Third-party libraries ship in the bundle.**
+   - They live in `DisplayKit/vendor/` with a pinned version, the licence file, and a SHA-256 checksum that a test verifies.
+   - The first set is d3 (ISC), markdown-it (MIT) and highlight.js (BSD-3). Mermaid is deferred for its size.
+   - An update is one PR that changes the version, checksum and licence together. `make-app.sh` copies the kit into the bundle.
+   - Nothing is fetched at runtime, and item 2(a) makes a URL load fail rather than merely go unused.
+   - There is still no Swift package dependency. This answers #190's and #206's "first dependency" question: the renderer is vendored JavaScript inside the sandbox.
+
+5. **Panels.** The Changes window (ADR 0017) becomes the Display window, with one tab per stable `PanelID` (#190's requirement) and one web view per panel. The workspace diff becomes the `diff` template, fed natter's parsed `FileDiff` data. `DiffViewKit`'s SwiftUI rendering retires once the web diff reaches parity: highlight, scroll to lines, and large diffs through a virtualised list. Its parser and `LineDiff` stay.
+
+6. **The tools keep their names.**
+   - `show_diff`, `show_file` (#205) and `present` keep their agent-facing names, which the prompt sentence, the tests and ADR 0018 already use. Internally they render through templates.
+   - New tools: `show(template, data, panel?)` and, subject to item 3, `show_html(html, panel?)`.
+   - Each `present` step's display action becomes a `step()` payload for its panel's template. It still fires at the step's playback start, and the scheduler, the hold rule (INV-PRESENT) and the epoch guard do not change.
+
+7. **Where it lives.**
+   - A new module, `NatterCanvas`, holds the page-facing half: the scheme handler, content rules, CSP, bridge validation and panel documents. It is the only module besides `NatterApp` that imports WebKit.
+   - Its allowed edges are `NatterProtocol` and `NatterSupport`. It joins the `forbidden` pair with `NatterApprovals` in `architecture/modules.json`, enforced by `check-architecture.py` rule 9 and carded by INV-DISPLAY-no-approval-reach.
+   - The kit's files are resources, not Swift.
+
+8. **Payload size, and what travels on the wire.**
+   - Data natter reads itself (a diff, a file) travels by reference while the client shares the workspace, as today's in-process client does: the panel names a path, and natter reads it under the existing rules. A remote client (natter#36) needs that data sent to it, which is a later protocol step.
+   - Only agent-authored content (template data, `show_html`) travels as bytes, capped per message.
+   - The cap is chosen with the cost of storing it in mind. `SessionServer`'s replay ring keeps up to `ReplayBuffer.defaultCapacity` envelopes (4,000, verified 2026-09-28), counted by number, not bytes. A 256 KiB payload per step could therefore hold about 1 GiB in the worst case.
+   - The first implementation step sets the cap, and decides whether display payloads get their own byte budget in the ring, then records both here.
+   - The display socket's per-line limit (64 KiB, `DisplayLineCodec.maxLineBytes`) rises to the same cap.
+
+9. **A spike comes first** (natter#213, reduced on 2026-09-29 to what templates-only v1 needs). Before step 1, a scratch harness answers these benign questions, and the answers are recorded here with the date:
+   - whether a `Content-Security-Policy` header on a scheme-handler response is honoured, and whether a stricter `<meta>` applies on top;
+   - whether the content rule list blocks a plain fetch and a plain `<img>` aimed at a local port;
+   - whether the WebRTC off-switch (`peerConnectionEnabled`, private) leaves `RTCPeerConnection` undefined, and what Lockdown Mode and the engine-level network switches change for a plain fetch;
+   - that `callAsyncJavaScript` passes a JSON dictionary unchanged, and that a message handler in an isolated content world is unreachable from page script;
+   - whether a runaway page freezes the host, and whether the panel can be reloaded;
+   - **where the tests can run:** whether a WKWebView runs under `swift test`. This machine has Xcode 27 (verified 2026-09-28), so the no-Xcode case needs its own run on the Neo. Template logic that needs no DOM is tested through `JavaScriptCore.JSContext` from `swift test`.
+   The adversarial corpus (every exfiltration path, WebRTC ICE and TURN, workers) is natter#220 and gates only `show_html`.
+
+   **Spike results, 2026-09-29** (macOS 27.0 26A428, WebKit 22625.1.29.11.27, Swift 6.4 from Xcode 27.0). The full tables and the exact configurations are in `docs/design/2026-09-29-canvas-spike-results.md`.
+   - **CSP header:** honoured; see 2(c).
+   - **Plain requests to a local port** (one `fetch` and one `<img>` to a listener on 127.0.0.1): they reached it with no protections, and also under Lockdown Mode. The content rule list blocked both, as did CSP `connect-src`/`img-src` alone, `loadsFromNetwork = NO` and `allowedNetworkHosts = []` (both private). Kit subresources loaded under every arm, except where that arm's own CSP forbade them.
+   - **WebRTC off-switch:** `peerConnectionEnabled = false` (private, via KVC) leaves `RTCPeerConnection`, `RTCDataChannel` and `RTCSessionDescription` undefined. Lockdown Mode does the same. Only their presence was checked.
+   - **Bridges:** see 2(h). **Runaway page:** see 2(j).
+   - **Tests:** a `@MainActor` swift-testing test loads a `natter-canvas:` page and awaits JavaScript under `swift test`, with no app and no window, provided it waits with `await` and never pumps `RunLoop.main` (that deadlocked). `JSContext` works under `swift test`. Six harness runs in a row agreed. **Not measured:** the Neo, which has no Xcode.
+   - **Adopted switches.**
+     - Public: the content rule list and the CSP header.
+     - **Private**, each set only after `responds(to:)` and each with a test that fails loudly if WebKit stops honouring it: `peerConnectionEnabled = false`, `loadsFromNetwork = NO` (defence in depth), and the kill selector for 2(j). *Decided by Hevi, 2026-10-03: keep all three.* natter is not an App Store app, so the cost is fragility across macOS updates, which the loud-fail tests surface.
+     - Not adopted: Lockdown Mode (it does not block requests, and its effects on templates are unmeasured), and a `WKProcessPool` per panel (no effect).
+   - **Where the tests live.** CSP, the bridges, the WebRTC off-switch and each template's text-not-HTML test go in `swift test` (`.security`). The rule list against a local listener and the runaway recovery go in a `natter canvas-check` verify-script subcommand first.
+
+
+## Alternatives rejected
+
+- **Native SwiftUI for every kind of display.** Every new visualisation would cost a release. The model writes HTML and d3 far better than it writes SwiftUI, and none of it could be generated at run time.
+- **A split: native diff and file views, web for open-ended content.** It was proposed on 2026-09-28, and Hevi preferred a consistent UX. Two surfaces would mean two highlight styles, two themes and two `present` step protocols.
+- **Loading libraries from a CDN.** Hevi ruled it out. It would also contradict item 2(a), and it would make what the page runs depend on a third party's server at the moment of display.
+- **A local HTTP server for pages.** It opens a network listener, which ADR 0018 rejected for the same reason; the scheme handler needs none.
+- **`AttributedString(markdown:)` or a native markdown renderer** (#206's original options). They handle markdown only: no diagrams, no d3, nothing generated.
+- **Only raw agent HTML, no templates.** The page would be slow to produce while the voice waits. Its output would be inconsistent from one call to the next, and every page would restate what a template already knows.
+
+## Consequences
+
+- **The web view runs scripts, which ADR 0018's consequences ruled out.** That sentence is superseded: scripts run only inside the containment in item 2, and nothing loads from the network. ADR 0018 gets a dated amendment in the same PR.
+- **ADR 0017's Changes window becomes the Display window,** and its SwiftUI diff rendering becomes transitional. ADR 0017 gets a dated amendment.
+- **#206 is reshaped** from "`show_markdown` plus a renderer dependency decision" to "canvas host, containment and the markdown template". **#205 is reshaped** to render through the `code` template; its read rules are unchanged.
+- **Rendering is harder to test than DiffViewKit's pure views.**
+  - Native tests keep covering the data and the timing.
+  - `JSContext` tests cover DOM-free template logic.
+  - Containment is tested by attempted bypasses, where the spike shows a WKWebView can run.
+- **The bundle grows** by the vendored libraries: roughly 280 KB for d3, 100 KB for markdown-it, and 100–300 KB for highlight.js with its languages (minified, approximate, to be measured when vendored).
+- **Other clients.** Template id and data are plain values on the wire, so a future phone client (natter#36) renders the same kit.
+- **Persistence.** Panels live for the session, like the Changes edits (ADR 0017, decided 2026-09-28). Keeping artifacts across relaunches is a later decision, and it would belong in the conversation record.
+
+## Order of work
+
+Each step is an issue under natter#190:
+
+0. natter#213: the reduced spike (item 9). It records its answers in this ADR and flips `status` to `accepted` or amends the decision.
+1. natter#206 (reshaped): the canvas host: `NatterCanvas`, the scheme handler, content rules, CSP, bridges, theming, the Display window shell, and the `markdown` template. Every containment rule gets its bypass test.
+2. natter#214: the `diff` template reaches parity with DiffViewKit (highlight, scroll to lines, large diffs), and `present` drives it through `step()`. The SwiftUI diff rendering is retired.
+3. natter#205 (reshaped): the `code` template, with `show_file` on top of it.
+4. natter#215: the d3 templates (`graph`, `chart`, `timeline`) and the generic `show`.
+5. natter#220: the adversarial containment spike, then `show_html` if it passes.
