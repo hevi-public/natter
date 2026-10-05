@@ -1,28 +1,32 @@
 /* The timeline template's layout. Colour comes only from theme.css's
    variables, so natter's injected tokens restyle it. Events are one hue
    (the first categorical slot): the lane already says which row is which, and
-   one hue lets a step's highlight be the only emphasis on the page. */
+   one hue lets a step's highlight be the only emphasis on the page. Type
+   sizes are theme.css's scale, and they are the sizes on screen: timeline.js
+   lays out at the stage's own width (natter#228). */
 #stage {
   box-sizing: border-box;
-  padding: 12px 16px 24px;
+  padding: 14px 16px 24px;
+  overflow-x: auto;
 }
 
-svg { display: block; width: 100%; height: auto; }
+svg { display: block; overflow: visible; }
 
 .lane .band { fill: transparent; }
-.lane.is-odd .band { fill: var(--natter-code-background); fill-opacity: 0.6; }
-.lane-label { fill: var(--natter-secondary-text); font: 12px var(--natter-font); text-anchor: end; }
+.lane.is-odd .band { fill: var(--natter-surface); }
+.lane-label { fill: var(--natter-text); font: 500 var(--natter-size-small) var(--natter-font); text-anchor: end; }
 
-.axis text, .unit { fill: var(--natter-secondary-text); font: 11px var(--natter-font); }
-.axis .domain { stroke: var(--natter-separator); }
-.axis .tick line { stroke: var(--natter-separator); stroke-width: 1; }
+.axis text { fill: var(--natter-secondary-text); font: var(--natter-size-caption) var(--natter-font); font-variant-numeric: tabular-nums; }
+.unit { fill: var(--natter-secondary-text); font: var(--natter-size-caption) var(--natter-font); }
+.axis .domain { display: none; }
+.axis .tick line { stroke: var(--natter-grid); stroke-width: 1; }
 
 .event .bar { fill: var(--natter-series-1); }
 .event .instant { fill: var(--natter-series-1); stroke: var(--natter-background); stroke-width: 2; }
 /* The halo keeps a label legible over a bar when it has nowhere else to go. */
 .event .label {
   fill: var(--natter-text);
-  font: 12px var(--natter-font);
+  font: var(--natter-size-small) var(--natter-font);
   paint-order: stroke;
   stroke: var(--natter-background);
   stroke-width: 3px;
@@ -30,7 +34,8 @@ svg { display: block; width: 100%; height: auto; }
 }
 
 /* A step: the time range is a wash over the lanes, the events it touches stand out, the rest recede. */
-.range { display: none; fill: var(--natter-accent); fill-opacity: 0.14; stroke: var(--natter-accent); stroke-opacity: 0.5; }
+.range { display: none; fill: var(--natter-accent); fill-opacity: 0.12; stroke: var(--natter-accent); stroke-opacity: 0.5; }
 .range.is-shown { display: inline; }
 .has-highlight .event.is-dimmed { opacity: 0.25; }
 .event.is-highlighted .bar, .event.is-highlighted .instant { stroke: var(--natter-text); stroke-width: 1.5; }
+.event.is-highlighted .label { font-weight: 600; }

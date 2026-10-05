@@ -10,11 +10,17 @@
 // wrong kind of time, clears it. It reports no error: only `render` does
 // (canvas-page.js). No transition and no requestAnimationFrame: a hidden page
 // gets none.
+//
+// The timeline is laid out at the stage's own width in CSS pixels, so its
+// text is set at its own size rather than scaled with the window, and laid
+// out again, with its step, when that width changes (natter#228). A
+// ResizeObserver callback is not a frame callback; it only redraws.
 (() => {
   'use strict';
   const logic = globalThis.natterTimelineLogic;
   const {metrics} = logic;
   const stage = document.getElementById('stage');
+  let current = null; // {model, payload}: what a redraw at a new width needs
   let view = null; // the selections of the timeline on the page, for a step
 
   // A time as a position on the axis: ISO-8601 data is on a UTC axis of dates.
@@ -60,16 +66,25 @@
     return events;
   }
 
-  function draw(model) {
-    const layout = logic.layout(model);
+  // The stage's content width: what the timeline is laid out to fill.
+  const measure = () => {
+    const style = getComputedStyle(stage);
+    return stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  };
+
+  function paint() {
+    const {model} = current;
+    const layout = logic.layout(model, measure());
     const scale = scaleFor(model, layout);
     stage.replaceChildren();
     const svg = d3.select(stage).append('svg')
+      .attr('width', layout.width).attr('height', layout.height)
       .attr('viewBox', `0 0 ${layout.width} ${layout.height}`)
       .attr('role', 'img')
       .attr('aria-label', `Timeline of ${model.events.length} events`);
     drawLanes(svg, layout);
-    const axis = d3.axisTop(scale).ticks(8).tickSize(-(layout.plotBottom - layout.axisY));
+    const ticks = Math.max(3, Math.min(10, Math.floor((layout.right - layout.left) / 110)));
+    const axis = d3.axisTop(scale).ticks(ticks).tickSize(-(layout.plotBottom - layout.axisY)).tickPadding(8);
     svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${layout.axisY})`).call(axis);
     if (model.unit !== '') {
       svg.append('text').attr('class', 'unit').attr('x', layout.right).attr('y', 12).attr('text-anchor', 'end').text(model.unit);
@@ -77,10 +92,17 @@
     const band = svg.append('rect').attr('class', 'range').attr('y', layout.axisY).attr('height', layout.plotBottom - layout.axisY);
     const events = drawEvents(svg, model, layout);
     view = {svg, band, events, scale, layout, isTime: model.timeKind === 'time'};
-    return {events: model.events.length, lanes: layout.lanes.length};
+    if (current.payload !== null) { mark(model, current.payload); }
+  }
+
+  function draw(model) {
+    current = {model, payload: null};
+    paint();
+    return {events: model.events.length, lanes: view.layout.lanes.length};
   }
 
   function clear() {
+    current = null;
     view = null;
     stage.replaceChildren();
   }
@@ -88,6 +110,11 @@
   const position = (time) => view.scale(view.isTime ? new Date(time) : time);
 
   function step(model, payload) {
+    current.payload = payload;
+    return mark(model, payload);
+  }
+
+  function mark(model, payload) {
     const focus = logic.focus(model, payload);
     const active = focus.range !== null;
     const touched = new Set(focus.events);
@@ -105,6 +132,14 @@
     }
     return {matched: touched.size};
   }
+
+  // A new width lays the timeline out again; a change of height alone (the
+  // drawing's own) does nothing.
+  new ResizeObserver(() => {
+    if (current === null || view === null) { return; }
+    const width = measure();
+    if (width > 0 && Math.max(metrics.minWidth, Math.round(width)) !== view.layout.width) { paint(); }
+  }).observe(stage);
 
   window.natterPage.install({parse: logic.normalise, draw, clear, step});
 })();

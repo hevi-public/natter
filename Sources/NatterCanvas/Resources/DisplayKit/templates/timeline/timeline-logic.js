@@ -23,7 +23,7 @@
   const limits = Object.freeze({events: 1000});
   const metrics = Object.freeze({
     width: 960, gutter: 150, gutterNone: 20, right: 28, top: 34, row: 24, lanePad: 6,
-    instant: 6, gap: 10, labelChars: 40, labelPad: 8, minBar: 3, laneChars: 20, bottom: 10,
+    instant: 6, gap: 10, labelChars: 40, labelPad: 8, minBar: 3, laneChars: 20, bottom: 10, minWidth: 480,
   });
 
   const fail = (error) => ({ok: false, error});
@@ -131,11 +131,16 @@
   // the right has no room, or over it (with a halo, in the page) when neither
   // has. Packing is in pixels, because a label is as wide as its text and not
   // as long as its time.
-  function layout(model) {
+  //
+  // `width` is the page's own width in CSS pixels (natter#228), so the page
+  // draws at that size and its text is never scaled; at least `minWidth`
+  // (narrower scrolls), and metrics.width when absent or unmeasured (0).
+  function layout(model, width) {
     const m = metrics;
+    const total = isNumber(width) && width > 0 ? Math.max(m.minWidth, Math.round(width)) : m.width;
     const laneless = model.lanes.length === 1 && model.lanes[0] === '';
     const left = laneless ? m.gutterNone : m.gutter;
-    const right = m.width - m.right;
+    const right = total - m.right;
     const [from, to] = model.domain;
     const x = (time) => left + ((time - from) / (to - from)) * (right - left);
     const placed = new Array(model.events.length);
@@ -154,7 +159,7 @@
         let side = 'right';
         let labelX = markRight + m.labelPad;
         let extent = [markLeft, labelX + width];
-        if (labelX + width > m.width - 8) {
+        if (labelX + width > total - 8) {
           side = 'left';
           labelX = markLeft - m.labelPad;
           extent = [labelX - width, markRight];
@@ -178,7 +183,7 @@
       top += height;
     });
     return {
-      width: m.width, height: round1(top + m.bottom), left, right: round1(right), axisY: m.top, plotBottom: round1(top),
+      width: total, height: round1(top + m.bottom), left, right: round1(right), axisY: m.top, plotBottom: round1(top),
       laneless, lanes, events: placed,
     };
   }

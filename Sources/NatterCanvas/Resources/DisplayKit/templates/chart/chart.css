@@ -1,9 +1,10 @@
 /* The chart template's layout. Colour comes only from theme.css's variables,
    so natter's injected tokens restyle it; a series' colour is --s, set by the
-   .s1 to .s8 classes there. */
+   .s1 to .s8 classes there. Type sizes are theme.css's scale, and they are
+   the sizes on screen: chart.js draws at the stage's own width (natter#228). */
 #stage {
   box-sizing: border-box;
-  max-width: 980px;
+  max-width: 1080px;
   margin: 0 auto;
   padding: 16px 20px 28px;
 }
@@ -14,45 +15,51 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  margin: 0 0 10px;
+  gap: 16px;
+  margin: 0 0 12px;
 }
 
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
+  gap: 6px 18px;
   margin: 0;
-  padding: 0;
+  padding: 2px 0 0;
   list-style: none;
-  font-size: 12px;
-  color: var(--natter-secondary-text);
+  font-size: var(--natter-size-small);
+  color: var(--natter-text);
 }
-.legend li { display: flex; align-items: center; gap: 6px; }
-.key { display: inline-block; background: var(--s); }
-.key.line-key { width: 16px; height: 2px; border-radius: 1px; }
+.legend li { display: flex; align-items: center; gap: 7px; }
+.key { display: inline-block; flex: none; background: var(--s); }
+.key.line-key { width: 14px; height: 3px; border-radius: 1.5px; }
 .key.bar-key { width: 10px; height: 10px; border-radius: 3px; }
 
 .toggle {
   flex: none;
-  font: 12px var(--natter-font);
-  color: var(--natter-secondary-text);
-  background: none;
+  font: 500 var(--natter-size-small) var(--natter-font);
+  color: var(--natter-text);
+  background: var(--natter-surface);
   border: 1px solid var(--natter-separator);
   border-radius: 6px;
-  padding: 3px 10px;
+  padding: 3px 11px;
   cursor: pointer;
 }
-.toggle:hover { color: var(--natter-text); }
+.toggle:hover { background: var(--natter-surface-strong); }
+.toggle:focus-visible { outline: 2px solid var(--natter-accent); outline-offset: 1px; }
 
-svg { display: block; width: 100%; height: auto; }
+/* Narrower than the chart's minimum width scrolls rather than squeezing. */
+.plot { position: relative; overflow-x: auto; overflow-y: hidden; }
+svg { display: block; overflow: visible; }
+svg:focus { outline: none; }
+svg:focus-visible .hit-area { stroke: var(--natter-accent); stroke-width: 2; stroke-opacity: 0.6; }
 
 /* Hairline, solid, recessive: the grid and the axes are one step off the surface. */
-.axis text, .axis-title { fill: var(--natter-secondary-text); font: 11px var(--natter-font); }
-.axis-title { font-size: 12px; }
+.axis text { fill: var(--natter-secondary-text); font: var(--natter-size-caption) var(--natter-font); font-variant-numeric: tabular-nums; }
+.axis-title { fill: var(--natter-secondary-text); font: 500 var(--natter-size-small) var(--natter-font); }
 .axis .domain { stroke: var(--natter-separator); }
-.axis .tick line { stroke: var(--natter-separator); stroke-width: 1; }
+.axis .tick line { stroke: var(--natter-grid); stroke-width: 1; }
 .y-axis .domain { display: none; }
+.x-axis .domain { stroke: var(--natter-secondary-text); stroke-opacity: 0.5; }
 
 .series .line {
   fill: none;
@@ -62,27 +69,63 @@ svg { display: block; width: 100%; height: auto; }
   stroke-linecap: round;
 }
 .series .mark { fill: var(--s); stroke: var(--natter-background); stroke-width: 2; }
-.series .hit { fill: transparent; }
 .series .bar { fill: var(--s); }
+
+.end-label text { fill: var(--natter-text); font: 500 var(--natter-size-small) var(--natter-font); }
+
+/* The hover layer: a hairline crosshair (a wash over the category, for
+   bars), a ring where each line crosses it, and a card of every value. */
+.hit-area { fill: transparent; cursor: crosshair; }
+.guide-line { stroke: var(--natter-secondary-text); stroke-opacity: 0.6; stroke-width: 1; pointer-events: none; }
+.guide-band { fill: var(--natter-text); fill-opacity: 0.05; pointer-events: none; }
+.ring { fill: var(--natter-background); stroke: var(--s); stroke-width: 2.5; pointer-events: none; }
+
+.readout {
+  position: absolute;
+  z-index: 1;
+  min-width: 120px;
+  max-width: 260px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--natter-background);
+  border: 1px solid var(--natter-separator);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  font-size: var(--natter-size-small);
+  pointer-events: none;
+}
+.readout-x {
+  margin: 0 0 5px;
+  color: var(--natter-secondary-text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.readout-row { display: flex; align-items: center; gap: 7px; line-height: 1.6; }
+.readout-row .value { font-weight: 600; color: var(--natter-text); font-variant-numeric: tabular-nums; }
+.readout-row .name { color: var(--natter-secondary-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.readout-row.is-empty .value { color: var(--natter-secondary-text); font-weight: 400; }
 
 /* A step: the named series stands out, in the plot, the legend and the table. */
 .has-highlight .is-dimmed { opacity: 0.25; }
 .has-highlight .legend .is-dimmed, .has-highlight .table .is-dimmed { opacity: 0.55; }
 .series.is-highlighted .line { stroke-width: 3.5; }
-.legend li.is-highlighted { color: var(--natter-text); font-weight: 600; }
+.legend li.is-highlighted { font-weight: 600; }
+.end-label.is-highlighted text { font-weight: 700; }
 
 .table {
   width: 100%;
   border-collapse: collapse;
-  font: 12px var(--natter-font);
+  font: var(--natter-size-small) var(--natter-font);
   color: var(--natter-text);
 }
 .table th, .table td {
-  padding: 4px 10px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--natter-separator);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .table th:first-child { text-align: left; }
-.table thead th { color: var(--natter-secondary-text); font-weight: 600; }
+.table thead th { color: var(--natter-secondary-text); font-weight: 600; background: var(--natter-surface); }
+.table tbody tr:hover { background: var(--natter-surface); }
 .table th.is-highlighted, .table td.is-highlighted { font-weight: 600; }
