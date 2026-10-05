@@ -212,6 +212,20 @@ struct TimelineLogicTests {
         #expect(laned["left"] == 150)
     }
 
+    @Test("the layout is the page's own width, never under the minimum; an unmeasured page gets the default")
+    func layoutTakesTheWidth() throws {
+        let logic = try Self.logic()
+        let model = try Self.model(logic, #"{"events":[{"label":"a","start":0,"end":10,"lane":"x"}]}"#)
+        func laidOut(_ width: JSONValue) throws -> JSONValue { try logic.call("natterTimelineLogic.layout", model, width) }
+        #expect(try laidOut(1200)["width"] == 1200)
+        #expect(try laidOut(1200)["right"] == 1172, "the right margin is kept")
+        #expect(try laidOut(700.6)["width"] == 701)
+        #expect(try laidOut(300)["width"] == 480, "narrower than the minimum scrolls")
+        for unmeasured: JSONValue in [0, -1, .null, "wide"] {
+            #expect(try laidOut(unmeasured)["width"] == 960, "\(unmeasured)")
+        }
+    }
+
     @Test("a label goes right of its event, left when the right has no room, over the event when neither has")
     func labelSides() throws {
         let logic = try Self.logic()
@@ -259,7 +273,10 @@ struct TimelineLogicTests {
         for seed in 1...20 {
             let data = Self.randomTrace(seed: UInt64(seed), events: [3, 12, 40, 120][seed % 4])
             let model = try Self.model(logic, data)
-            let layout = try logic.call("natterTimelineLogic.layout", model)
+            // A narrow stage, the default and a wide one (natter#228): the page lays out at its own width.
+            let stageWidth = [480.0, 960, 1400][seed % 3]
+            let layout = try logic.call("natterTimelineLogic.layout", model, .number(stageWidth))
+            #expect(layout["width"]?.double == stageWidth, "seed \(seed)")
             let events = try #require(model["events"]?.array)
             let placed = try #require(layout["events"]?.array)
             let lanes = try #require(layout["lanes"]?.array)
@@ -290,6 +307,7 @@ struct TimelineLogicTests {
                 for other in occupied[key, default: []] {
                     #expect(to + 10 <= other.from + 0.2 || from >= other.to + 10 - 0.2, "seed \(seed) \(key): two things overlap in a row")
                 }
+                #expect(from >= 8 - 0.2 && to <= stageWidth - 8 + 0.2 || spot["side"]?.string == "over", "seed \(seed): inside the width")
                 occupied[key, default: []].append((from, to))
             }
         }

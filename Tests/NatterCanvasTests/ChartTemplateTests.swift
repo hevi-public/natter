@@ -104,7 +104,7 @@ struct ChartTemplateTests {
               links: all.filter((el) => el.hasAttribute('href') || el.hasAttribute('src') || el.hasAttribute('xlink:href')).length,
               names: Array.from(root.querySelectorAll('[data-series]'), (el) => el.getAttribute('data-series')),
               visible: Array.from(root.querySelectorAll('text, .legend li, th, td'), (el) => el.textContent),
-              tips: Array.from(root.querySelectorAll('title'), (el) => el.textContent),
+              tips: Array.from(root.querySelectorAll('.readout .name'), (el) => el.textContent),
             };
             """)
         #expect(seen["pwned"] == "undefined")
@@ -126,7 +126,7 @@ struct ChartTemplateTests {
             }
         }
         let tips = (seen["tips"]?.array ?? []).compactMap(\.string)
-        #expect(tips.contains { $0.contains("</title><script>__x=5</script>") }, "whole in a tooltip")
+        #expect(tips.contains { $0 == "</title><script>__x=5</script>" }, "whole in the hover readout")
         #expect(panel.statuses.last == CanvasStatus(kind: .rendered))
     }
 
@@ -249,7 +249,12 @@ struct ChartTemplateTests {
         let labels = try await panel.evaluate("return Array.from(document.querySelectorAll('.x-axis .tick text'), (t) => t.textContent);")
         let shown = (labels.array ?? []).compactMap(\.string)
         #expect(shown.count == 10, "every fourth of 40, so at most 12 are labelled: \(shown.count)")
-        #expect(shown.allSatisfy { $0.count <= 9 }, "each cut to about 9 characters, the room one tick has")
+        // The chart is drawn at the page's own width (natter#228), so a tick's
+        // room is the drawn plot's width over the ten labels, at 6.5 px a character.
+        let plotWidth = try #require(try await panel.evaluate("return Number(document.querySelector('.hit-area').getAttribute('width'));").double)
+        let room = Int((plotWidth / 10 / 6.5).rounded(.down))
+        #expect((8...14).contains(room), "a plausible plot width: \(plotWidth)")
+        #expect(shown.allSatisfy { $0.count <= room }, "each cut to the \(room) characters one tick has room for")
         #expect(shown.first?.hasSuffix("\u{2026}") == true)
     }
 
@@ -267,6 +272,107 @@ struct ChartTemplateTests {
         _ = try await panel.render(Self.lines)
         #expect(try await panel.evaluate(markup) == first, "the same data, the same markup")
         #expect(first.string?.isEmpty == false)
+    }
+
+    // MARK: - its own width, the readout, end labels (natter#228)
+
+    /// The width the chart is drawn at, after the stage is made `width` CSS
+    /// pixels wide, once the page has drawn again (or nil if it never did).
+    static func redrawn(_ panel: CanvasPanel, stageWidth width: Int) async throws -> Double? {
+        let drawn = try await panel.evaluate("""
+            const stage = document.getElementById('stage');
+            const before = document.querySelector('svg');
+            stage.style.width = `${width}px`;
+            for (let i = 0; i < 100 && document.querySelector('svg') === before; i++) {
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            return document.querySelector('svg') === before ? null : Number(document.querySelector('svg').getAttribute('width'));
+            """, arguments: ["width": .number(Double(width))])
+        return drawn.double
+    }
+
+    @Test("the chart is drawn at the page's own width, and again at a new width with its step and its table state kept")
+    func drawsAtItsOwnWidth() async throws {
+        let panel = try await CanvasTest.templatePanel(.chart)
+        defer { panel.close() }
+        _ = try await panel.render(Self.lines)
+        let first = try await panel.evaluate("""
+            const svg = document.querySelector('svg');
+            return {width: svg.getAttribute('width'), viewBox: svg.getAttribute('viewBox'), plot: document.querySelector('.plot').clientWidth};
+            """)
+        #expect(first["width"]?.string.flatMap(Double.init) == first["plot"]?.double, "as wide as the plot box, so text is drawn at its own size")
+        #expect(first["viewBox"]?.string?.hasPrefix("0 0 \(first["width"]?.string ?? "?") ") == true, "one viewBox unit is one CSS pixel")
+
+        _ = try await panel.step(.object(["series": "layout"]))
+        #expect(try await Self.redrawn(panel, stageWidth: 520) == 480, "a 520 px stage less its 40 px of padding")
+        #expect(try await Self.attributes(panel, "g.series.is-highlighted", "data-series") == ["layout"], "the step survives the redraw")
+        #expect(try await Self.attributes(panel, ".legend li.is-highlighted", "data-series") == ["layout"])
+
+        _ = try await panel.evaluate("document.querySelector('.toggle').click(); return null;")
+        #expect(try await panel.evaluate("""
+            document.getElementById('stage').style.width = '700px';
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            return document.querySelector('.table').hasAttribute('hidden');
+            """) == false, "the table, once shown, stays shown")
+        #expect(panel.statuses.filter { $0.kind == .rendered }.count == 1, "a redraw is not a render: no second rendered status")
+    }
+
+    @Test("hovering the plot shows every series' value at the nearest x, as text; the arrow keys move it; leaving hides it", .tags(.security))
+    func hoverReadout() async throws {
+        let panel = try await CanvasTest.templatePanel(.chart)
+        defer { panel.close() }
+        _ = try await panel.render(Self.hostile(kind: "line"))
+        let hover: StaticString = """
+            const hit = document.querySelector('.hit-area');
+            const box = hit.getBoundingClientRect();
+            hit.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, clientX: box.right - 2, clientY: box.top + 5}));
+            const card = document.querySelector('.readout');
+            return {
+              hidden: card.hasAttribute('hidden'),
+              x: card.querySelector('.readout-x').textContent,
+              rows: Array.from(card.querySelectorAll('.readout-row'), (row) => [row.querySelector('.value').textContent, row.querySelector('.name').textContent]),
+              guide: document.querySelector('.guide').getAttribute('visibility'),
+              markup: card.querySelectorAll('*').length,
+            };
+            """
+        let shown = try await panel.evaluate(hover)
+        #expect(shown["hidden"] == false)
+        #expect(shown["x"] == "1", "the nearest x to the right edge is the last")
+        #expect(shown["rows"] == (try .json(#"[["2","<iframe src=x></iframe>"],["4","</title><script>__x=5</script>"]]"#)), "value first, the name as text")
+        #expect(shown["guide"] == "visible")
+        #expect(shown["markup"] == 9, "a heading and two rows of key, value and name: nothing came out of the names")
+        #expect(try await panel.evaluate("return typeof window.__x;") == "undefined")
+
+        let keyed = try await panel.evaluate("""
+            const svg = document.querySelector('svg');
+            svg.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true}));
+            return document.querySelector('.readout-x').textContent;
+            """)
+        #expect(keyed == "0", "the left arrow moves the readout one x back")
+
+        let left = try await panel.evaluate("""
+            document.querySelector('.hit-area').dispatchEvent(new PointerEvent('pointerleave'));
+            return [document.querySelector('.readout').hasAttribute('hidden'), document.querySelector('.guide').getAttribute('visibility')];
+            """)
+        #expect(left == .array([true, "hidden"]))
+    }
+
+    @Test("two to four lines that end apart are named at their ends, in text ink; lines that end together are not")
+    func endLabels() async throws {
+        let panel = try await CanvasTest.templatePanel(.chart)
+        defer { panel.close() }
+        _ = try await panel.render(Self.lines)
+        #expect(try await Self.attributes(panel, ".end-label", "data-series") == ["parse", "layout", "render"])
+        #expect(try await panel.evaluate("return Array.from(document.querySelectorAll('.end-label text'), (t) => t.textContent);")
+                == .array(["parse", "layout", "render"]))
+        _ = try await panel.step(.object(["series": "render"]))
+        #expect(try await Self.attributes(panel, ".end-label.is-highlighted", "data-series") == ["render"])
+
+        _ = try await panel.render(.object(["series": .array([
+            .object(["name": "a", "points": .array([.array([0, 1]), .array([1, 10])])]),
+            .object(["name": "b", "points": .array([.array([0, 2]), .array([1, 10])])]),
+        ])]))
+        #expect(try await panel.evaluate("return document.querySelectorAll('.end-label').length;") == 0, "they end at one point: the legend names them")
     }
 
     // MARK: - bad data

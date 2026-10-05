@@ -202,4 +202,45 @@ struct ChartLogicTests {
         #expect(try logic.call("natterChartLogic.tickLabel", "NatterCanvas", 10) == "Nat\u{2026}")
         #expect(try logic.call("natterChartLogic.tickLabel", 42, 10) == "42")
     }
+
+    // MARK: - the frame, hover and end labels (natter#228)
+
+    @Test("the frame is the stage's width in pixels, never under the minimum; the height follows it within bounds; an unmeasured stage gets the default")
+    func frameFollowsTheStage() throws {
+        let logic = try Self.logic()
+        #expect(try logic.call("natterChartLogic.frame", 720) == (try .json(#"{"width":720,"height":360}"#)))
+        #expect(try logic.call("natterChartLogic.frame", 1040) == (try .json(#"{"width":1040,"height":420}"#)), "a wide stage, not a tall chart")
+        #expect(try logic.call("natterChartLogic.frame", 300) == (try .json(#"{"width":360,"height":240}"#)), "narrower than the minimum scrolls")
+        #expect(try logic.call("natterChartLogic.frame", 600.4) == (try .json(#"{"width":600,"height":300}"#)))
+        for unmeasured: JSONValue in [0, -5, .null, "wide"] {
+            #expect(try logic.call("natterChartLogic.frame", unmeasured) == (try .json(#"{"width":720,"height":360}"#)), "\(unmeasured)")
+        }
+    }
+
+    @Test("the readout snaps to the nearest position, the earlier one on a tie, and to none when there are none")
+    func nearestPosition() throws {
+        let logic = try Self.logic()
+        let positions = JSONValue.array([10, 50, 90])
+        #expect(try logic.call("natterChartLogic.nearest", positions, -40) == 0)
+        #expect(try logic.call("natterChartLogic.nearest", positions, 29) == 0)
+        #expect(try logic.call("natterChartLogic.nearest", positions, 30) == 0, "a tie goes to the earlier")
+        #expect(try logic.call("natterChartLogic.nearest", positions, 31) == 1)
+        #expect(try logic.call("natterChartLogic.nearest", positions, 400) == 2)
+        #expect(try logic.call("natterChartLogic.nearest", .array([]), 10) == -1)
+    }
+
+    @Test("two to four lines that end apart are all labelled at their ends; a crowd, a collision or a single line gets none")
+    func endLabelsAllOrNone() throws {
+        let logic = try Self.logic()
+        func labels(_ ys: [Double?]) throws -> JSONValue {
+            let ends = JSONValue.array(ys.enumerated().map { .object(["index": .number(Double($0.offset)), "y": $0.element.map { .number($0) } ?? .null]) })
+            return try logic.call("natterChartLogic.endLabels", ends)
+        }
+        #expect(try labels([20, 80, 50]) == (try .json(#"[{"index":0,"y":20},{"index":1,"y":80},{"index":2,"y":50}]"#)))
+        #expect(try labels([20, 34]) == (try .json(#"[{"index":0,"y":20},{"index":1,"y":34}]"#)), "exactly the gap apart is apart")
+        #expect(try labels([20, 33]) == .array([]), "closer than the gap: the legend alone names them")
+        #expect(try labels([10, 40, 70, 100, 130]) == .array([]), "more than four lines")
+        #expect(try labels([40]) == .array([]), "one line needs no label")
+        #expect(try labels([20, nil]) == .array([]))
+    }
 }

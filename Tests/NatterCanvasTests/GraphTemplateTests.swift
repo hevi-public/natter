@@ -198,9 +198,45 @@ struct GraphTemplateTests {
               legend: Array.from(document.querySelectorAll('.legend li'), (li) => li.textContent + ':' + li.firstChild.getAttribute('class')),
             };
             """)
-        #expect(seen["classes"]?.array?.compactMap(\.string) == (1...8).map { "node s\($0)" } + ["node s0", "node"])
+        #expect(seen["classes"]?.array?.compactMap(\.string)
+                == (1...8).map { "node s\($0) is-card" } + ["node s0 is-card", "node is-card"], "a graph with groups draws cards")
         #expect(seen["legend"]?.array?.compactMap(\.string)
                     == (1...8).map { "group \($0):swatch s\($0)" } + ["1 more groups:swatch s0"])
+    }
+
+    @Test("in a graph with groups a node is a card naming its group over its label; an edge leaves from a port in its source's colour, its label in a pill")
+    func cards() async throws {
+        let panel = try await CanvasTest.templatePanel(.graph)
+        defer { panel.close() }
+        _ = try await panel.render(.object([
+            "nodes": .array([.object(["id": "a", "group": "Core"]), .object(["id": "b", "group": "Shared"]), .object(["id": "c"])]),
+            "edges": .array([.object(["from": "a", "to": "b", "label": "uses"]), .object(["from": "c", "to": "b"])]),
+        ]))
+        let seen = try await panel.evaluate("""
+            const node = (id) => document.querySelector(`.node[data-node-id="${id}"]`);
+            return {
+              captions: ['a', 'b', 'c'].map((id) => node(id).querySelector('.caption').textContent),
+              labels: ['a', 'b', 'c'].map((id) => node(id).querySelector('.label').textContent),
+              height: Number(node('a').querySelector('.card').getAttribute('height')),
+              panels: document.querySelectorAll('.node .panel').length,
+              edges: Array.from(document.querySelectorAll('.edge'), (el) => el.getAttribute('class')),
+              arrows: Array.from(document.querySelectorAll('.edge path'), (p) => p.getAttribute('marker-end')),
+              ports: document.querySelectorAll('.edge .port').length,
+              pills: Array.from(document.querySelectorAll('.edge-label'), (g) => [g.querySelector('.pill') !== null, g.querySelector('text').textContent]),
+            };
+            """)
+        #expect(seen["captions"] == .array(["Core", "Shared", ""]), "an ungrouped node in a grouped graph has an empty caption")
+        #expect(seen["labels"] == .array(["a", "b", "c"]))
+        #expect(seen["height"] == 54)
+        #expect(seen["panels"] == 3)
+        #expect(seen["edges"] == .array(["edge s1", "edge"]), "an edge takes its source's group colour; an ungrouped source is neutral")
+        #expect(seen["arrows"] == .array(["url(#natter-arrow-s1)", "url(#natter-arrow)"]))
+        #expect(seen["ports"] == 2)
+        #expect(seen["pills"] == (try .json(#"[[true,"uses"]]"#)))
+
+        _ = try await panel.render(Self.chain)
+        #expect(try await panel.evaluate("return [document.querySelectorAll('.is-card, .caption, .panel').length, document.querySelectorAll('.node .label').length];")
+                == .array([0, 4]), "with no groups, compact nodes and no captions")
     }
 
     // MARK: - bad data

@@ -1,9 +1,17 @@
 /* The graph template's layout. Colour comes only from theme.css's variables,
    so natter's injected tokens restyle it; a node's group colour is --s, set by
-   the .s1 to .s8 classes there. */
+   the .s1 to .s8 classes there. A node is filled with a tint of its group's
+   colour, so the groups read at a glance and the label stays in text ink
+   (natter#228). */
+/* The graph sits on a quiet dotted canvas, as a diagram on a board. */
 #stage {
   box-sizing: border-box;
+  min-height: 100vh;
   padding: 16px 20px 28px;
+  overflow-x: auto;
+  background-image: radial-gradient(color-mix(in srgb, var(--natter-text) 13%, transparent) 1px, transparent 1.2px);
+  background-size: 18px 18px;
+  background-position: 9px 9px;
 }
 
 .legend {
@@ -13,8 +21,8 @@
   margin: 0 0 14px;
   padding: 0;
   list-style: none;
-  font-size: 12px;
-  color: var(--natter-secondary-text);
+  font-size: var(--natter-size-small);
+  color: var(--natter-text);
 }
 .legend li { display: flex; align-items: center; gap: 6px; }
 .swatch {
@@ -26,50 +34,70 @@
 }
 
 /* The viewBox is the layout's own size. The drawing is shown no larger than
-   that, and no smaller than 65% of it: a wider graph scrolls rather than
-   shrinking its labels past reading. */
+   that, and no smaller than 85% of it: a wider graph scrolls rather than
+   shrinking its 12 px labels past about 10 px. */
 svg {
   display: block;
   margin: 0 auto;
   width: 100%;
   max-width: calc(var(--natter-width) * 1px);
-  min-width: calc(var(--natter-width) * 0.65px);
+  min-width: calc(var(--natter-width) * 0.85px);
   height: auto;
   overflow: visible;
 }
 
-.node rect {
-  fill: var(--natter-code-background);
-  stroke: var(--s, var(--natter-separator));
-  stroke-width: 2;
+/* A node: a card tinted with its group's colour, its border the colour at
+   half strength. As a card (a graph with groups) it names its group in the
+   group's colour above an inner panel holding the label. */
+.node .card {
+  fill: color-mix(in srgb, var(--s, var(--natter-secondary-text)) 12%, var(--natter-background));
+  stroke: color-mix(in srgb, var(--s, var(--natter-secondary-text)) 55%, transparent);
+  stroke-width: 1;
 }
-.node text {
+.node .panel { fill: color-mix(in srgb, var(--s, var(--natter-secondary-text)) 7%, var(--natter-background)); }
+.node .caption {
+  fill: var(--s, var(--natter-secondary-text));
+  font: 600 var(--natter-size-caption) var(--natter-font);
+  pointer-events: none;
+}
+.node .label {
   fill: var(--natter-text);
-  font: 12px var(--natter-font);
+  font: 500 var(--natter-size-small) var(--natter-font);
   pointer-events: none;
 }
 
+/* An edge is drawn in the colour of the node it leaves, softened, and leaves
+   it from a port dot; an ungrouped node's edges are neutral. */
 .edge path {
   fill: none;
-  stroke: var(--natter-secondary-text);
-  stroke-opacity: 0.6;
+  stroke: var(--s, var(--natter-secondary-text));
+  stroke-opacity: 0.55;
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.edge text {
-  fill: var(--natter-secondary-text);
-  font: 11px var(--natter-font);
+.edge .port { fill: var(--s, var(--natter-secondary-text)); stroke: var(--natter-background); stroke-width: 1.5; }
+.edge-label .pill {
+  fill: color-mix(in srgb, var(--s, var(--natter-secondary-text)) 14%, var(--natter-background));
+  stroke: color-mix(in srgb, var(--s, var(--natter-secondary-text)) 45%, transparent);
+  stroke-width: 1;
+}
+.edge-label text {
+  fill: var(--natter-text);
+  font: 600 var(--natter-size-caption) var(--natter-font);
   text-anchor: middle;
-  paint-order: stroke;
-  stroke: var(--natter-background);
-  stroke-width: 4px;
-  stroke-linejoin: round;
 }
 .arrow { fill: var(--natter-secondary-text); fill-opacity: 0.8; }
+.arrow.is-group { fill: var(--s); fill-opacity: 0.75; }
 .arrow.is-hot { fill: var(--natter-accent); fill-opacity: 1; }
 
-/* A step: the named node and its edges stand out, its neighbours stay, the rest recedes. */
+/* A step: the named node and its edges stand out, its neighbours stay, the rest recede. */
 .has-highlight .is-dimmed { opacity: 0.22; }
-.node.is-highlighted rect { stroke: var(--natter-accent); stroke-width: 3; }
-.edge.is-highlighted path { stroke: var(--natter-accent); stroke-opacity: 1; stroke-width: 2.5; }
+.node.is-highlighted .card {
+  stroke: var(--natter-accent);
+  stroke-width: 2;
+  fill: color-mix(in srgb, var(--natter-accent) 16%, var(--natter-background));
+}
+.node.is-highlighted .label { font-weight: 650; }
+.edge.is-highlighted path { stroke: var(--natter-accent); stroke-opacity: 1; stroke-width: 2.25; }
+.edge.is-highlighted .port { fill: var(--natter-accent); }

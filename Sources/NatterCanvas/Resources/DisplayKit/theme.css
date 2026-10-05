@@ -65,12 +65,36 @@
   --natter-diff-removed-sign: #ff453a;
 }
 
+/* Derived tokens and the type scale (natter#228, 2026-10-05). The surfaces
+   are mixed from the text and background natter injects, so they follow
+   natter's colours and appearance without a token of their own: a quiet fill
+   for code, table heads and graph nodes, a stronger one for hover, and a grid
+   line one step lighter than the separator. --natter-code-background (AppKit's
+   unemphasised selection colour) stays a token, but is too heavy a grey to
+   fill a block with, so the kit's templates use --natter-surface instead.
+   The type scale is CSS pixels on screen: the d3 templates draw at the page's
+   own width, so their text is never scaled with the window. */
+:root {
+  --natter-surface: color-mix(in srgb, var(--natter-text) 5%, var(--natter-background));
+  --natter-surface-strong: color-mix(in srgb, var(--natter-text) 10%, var(--natter-background));
+  --natter-grid: color-mix(in srgb, var(--natter-separator) 55%, transparent);
+  --natter-size-body: 14px;
+  --natter-size-small: 12px;
+  --natter-size-caption: 11px;
+  --natter-size-code: 12px;
+}
+
 html, body {
   margin: 0;
   background: var(--natter-background);
   color: var(--natter-text);
   font-family: var(--natter-font);
+  font-size: var(--natter-size-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
+
+::selection { background: color-mix(in srgb, var(--natter-accent) 28%, transparent); }
 
 /* Series colours (natter#215, 2026-10-03): the eight categorical slots of the
    dataviz palette, in its fixed order and never cycled; a ninth series or

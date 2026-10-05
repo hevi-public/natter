@@ -98,13 +98,19 @@
 
   // ---- the table view ----
 
-  // One row per x: numeric x ascending, text x in order of appearance. A
-  // series with no point at an x has an empty cell; the last of two points at one x wins.
-  function rows(model) {
-    const xs = model.xKind === 'number' && model.kind === 'line'
+  // The x values in display order: numeric x ascending for a numeric line
+  // chart, text x in order of appearance. One per table row, and one per
+  // position the hover readout can stop at.
+  function xs(model) {
+    return model.xKind === 'number' && model.kind === 'line'
       ? Array.from(new Set(model.series.flatMap((one) => one.points.map((point) => point[0])))).sort((a, b) => a - b)
       : model.categories;
-    return xs.map((x) => ({
+  }
+
+  // One row per x, in xs order. A series with no point at an x has an empty
+  // cell; the last of two points at one x wins.
+  function rows(model) {
+    return xs(model).map((x) => ({
       x: isString(x) ? x : formatValue(x),
       cells: model.series.map((one) => {
         let found = '';
@@ -171,7 +177,50 @@
   // A tick label cut to what fits `pixels` of axis, at about 6.5 px a character.
   const tickLabel = (value, pixels) => truncate(String(value), Math.max(4, Math.floor(pixels / 6.5)));
 
+  // ---- the frame ----
+
+  // The chart's size in CSS pixels for a stage `width` wide, so its text is
+  // drawn at its own size instead of scaled with the window (natter#228).
+  // Narrower than `minWidth` scrolls; the height follows the width within
+  // bounds, so a wide window gets a wide chart rather than a tall one. A
+  // width the page could not measure (0, before layout) is the default.
+  const frameLimits = Object.freeze({fallback: 720, minWidth: 360, minHeight: 240, maxHeight: 420, ratio: 0.5});
+  function frame(width) {
+    const m = frameLimits;
+    const w = isNumber(width) && width > 0 ? Math.max(m.minWidth, Math.round(width)) : m.fallback;
+    return {width: w, height: Math.round(Math.min(m.maxHeight, Math.max(m.minHeight, w * m.ratio)))};
+  }
+
+  // ---- hover ----
+
+  // The position in `positions` (ascending pixels) nearest to `at`, or -1
+  // when there are none: where the readout's crosshair snaps to. A tie goes
+  // to the earlier position.
+  function nearest(positions, at) {
+    let best = -1;
+    for (let i = 0; i < positions.length; i++) {
+      if (best < 0 || Math.abs(positions[i] - at) < Math.abs(positions[best] - at)) { best = i; }
+    }
+    return best;
+  }
+
+  // ---- direct labels ----
+
+  // End labels for a line chart's series, `ends` being [{index, y}] (y in
+  // pixels, null for a series with no last point): every series gets one, or
+  // none does. With more than `maxSeries` lines, or two labels closer than
+  // `gap`, the legend alone names them, rather than labels that stack or
+  // drift from their lines (dataviz: never stack colliding end labels).
+  function endLabels(ends, gap = 14, maxSeries = 4) {
+    if (ends.length < 2 || ends.length > maxSeries || ends.some((end) => end.y === null)) { return []; }
+    const sorted = ends.slice().sort((a, b) => a.y - b.y);
+    for (let i = 1; i < sorted.length; i++) {
+      if (sorted[i].y - sorted[i - 1].y < gap) { return []; }
+    }
+    return ends.map((end) => ({index: end.index, y: end.y}));
+  }
+
   globalThis.natterChartLogic = Object.freeze({
-    limits, normalise, formatValue, rows, yRange, xRange, barPath, focus, tickLabel,
+    limits, normalise, formatValue, xs, rows, yRange, xRange, barPath, focus, tickLabel, frameLimits, frame, nearest, endLabels,
   });
 })();
