@@ -93,6 +93,11 @@ public struct ClientViewState: Sendable {
     /// O(1) change token for `fileEdits`, bumped only when one is added; the
     /// view model compares this, never the array (H7's rule).
     public let fileEditRevision: UInt64
+    /// The latest thing the agent asked to have shown, or nil (ADR 0018,
+    /// natter#202 phase B). Wire-derived, like `fileEdits`.
+    public let displayRequest: DisplayRequest?
+    /// O(1) change token for `displayRequest`, same rule as `fileEditRevision`.
+    public let displayRequestRevision: UInt64
 
     /// Monotonic emission counter (per engine; seed = 0, first emission = 1).
     /// apply() drops frames older than the last applied one — the rescue path
@@ -112,6 +117,7 @@ public struct ClientViewState: Sendable {
         pendingApprovals: [PermissionAsk],
         pendingSpeechText: String?,
         fileEdits: [FileEdit] = [], fileEditRevision: UInt64 = 0,
+        displayRequest: DisplayRequest? = nil, displayRequestRevision: UInt64 = 0,
         seq: UInt64, emittedAt: Date
     ) {
         self.status = status
@@ -127,6 +133,8 @@ public struct ClientViewState: Sendable {
         self.pendingSpeechText = pendingSpeechText
         self.fileEdits = fileEdits
         self.fileEditRevision = fileEditRevision
+        self.displayRequest = displayRequest
+        self.displayRequestRevision = displayRequestRevision
         self.seq = seq
         self.emittedAt = emittedAt
     }

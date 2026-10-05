@@ -119,6 +119,20 @@ if [[ "$PHASE" != "install" ]]; then
   # APFS volume — see the comment in Package.swift. The capitalised name exists
   # only here, inside the bundle.
   cp ".build/$CONFIG/NatterApp" "$STAGE/Contents/MacOS/Natter"
+  # The display-channel helper (ADR 0018, natter#202): a plain executable,
+  # not a nested bundle, sitting beside the main binary in Contents/MacOS/ —
+  # exactly where `AppModel.defaultDisplayOptions()` looks for it
+  # (`Bundle.main.executableURL`'s sibling). `claude` launches it directly
+  # over `--mcp-config`, never through the app, so it needs no Info.plist of
+  # its own and asks for no TCC permission — it only speaks a Unix socket
+  # `AppModel` already set up. Optional: an app built before this binary
+  # existed, or a `-c release` build that skipped it, still runs — the
+  # display channel is disabled for that session (`AppModel
+  # .defaultDisplayOptions()` returns nil when the file is missing or not
+  # executable), never a launch failure.
+  if [[ -f ".build/$CONFIG/natter-display-mcp" ]]; then
+    cp ".build/$CONFIG/natter-display-mcp" "$STAGE/Contents/MacOS/natter-display-mcp"
+  fi
   cp Resources/AppBundle-Info.plist "$STAGE/Contents/Info.plist"
   # The TTS worker rides inside the bundle; the walk-up locator's "Contents"
   # candidate plus the relative path "Resources/tts_worker.py" resolves to
@@ -174,6 +188,17 @@ if [[ "$PHASE" != "install" ]]; then
   fi
   if [[ -z "$SIGN_ID" ]]; then SIGN_ID="-"; fi
 
+  # The helper needs ITS OWN code signature before the bundle-wide sign
+  # below: codesign, signing a bundle WITHOUT --deep, only seals a loose
+  # executable sitting in Contents/MacOS/ by hash as an ordinary resource
+  # (CodeResources) — it does not give it its own LC_CODE_SIGNATURE the way
+  # a nested framework or XPC service gets. A subprocess `claude` spawns
+  # directly (not through the app) needs a real signature of its own, same
+  # identity as the bundle, so it is signed here, explicitly, first.
+  if [[ -f "$STAGE/Contents/MacOS/natter-display-mcp" ]]; then
+    codesign --force --sign "$SIGN_ID" "$STAGE/Contents/MacOS/natter-display-mcp"
+  fi
+
   # No --options runtime: hardened runtime without entitlements would block
   # the microphone. Plain signing is correct for a local dev app.
   if ! codesign --force --sign "$SIGN_ID" "$STAGE" 2>/tmp/natter-codesign.err; then
@@ -182,6 +207,13 @@ if [[ "$PHASE" != "install" ]]; then
       echo "warning: signing as \"$SIGN_ID\" failed — falling back to ad-hoc." >&2
       echo "         TCC grants (mic, Files & Folders) will reset on every rebuild." >&2
       SIGN_ID="-"
+      # Re-sign the helper too: it was already signed with the identity
+      # that just failed on the bundle, and a nested executable's identity
+      # mismatching its bundle's is exactly the kind of thing
+      # `codesign --verify --deep` below would flag.
+      if [[ -f "$STAGE/Contents/MacOS/natter-display-mcp" ]]; then
+        codesign --force --sign "$SIGN_ID" "$STAGE/Contents/MacOS/natter-display-mcp"
+      fi
       codesign --force --sign "$SIGN_ID" "$STAGE"
     else
       exit 1

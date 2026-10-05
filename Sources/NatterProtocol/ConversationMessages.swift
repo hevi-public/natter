@@ -364,6 +364,14 @@ public enum ServerMessage: Codable, Sendable, Equatable {
     /// Broadcast to everyone. `holder: nil` means the role is FREE — the server
     /// never auto-assigns it (§D.3).
     case leaseHolderChanged(role: ClientRole, holder: LeaseHolder?)
+
+    // MARK: agent-driven display (ADR 0018, natter#202)
+
+    /// The agent showed something. `SessionServer.showDisplay` (natter#202
+    /// phase B) is the one producer: it assigns the panel and broadcasts
+    /// this case; `Projection.apply`'s `.display` case is the one client-side
+    /// fold.
+    case display(PanelID, DisplayCommand)
 }
 
 // MARK: - client → server

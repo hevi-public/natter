@@ -40,7 +40,9 @@ struct ChangesWindowRoot: View {
             Group {
                 switch tab {
                 case .workspace:
-                    WorkspaceDiffView(workspace: model.workspaceChanges)
+                    WorkspaceDiffView(
+                        workspace: model.workspaceChanges,
+                        selectionRequest: model.workspaceDiffSelectionRequest)
                 case .agentEdits:
                     if let viewModel = model.viewModel {
                         ChangesView(viewModel: viewModel)
@@ -60,6 +62,13 @@ struct ChangesWindowRoot: View {
             model.workspaceChanges.refreshNow()
         }
         .onDisappear { model.changesWindowVisible = false }
+        // An explicit agent `show_diff` always switches to Workspace — the
+        // only tab that request means anything on (ADR 0018, natter#202
+        // phase B).
+        .onChange(of: model.workspaceDiffSelectionRequest) { _, newValue in
+            guard newValue != nil else { return }
+            tab = .workspace
+        }
     }
 }
 
@@ -103,10 +112,26 @@ private struct ChangesToolbar: View {
     }
 }
 
+/// An explicit "show this in the workspace diff" request from the agent
+/// (ADR 0018, natter#202 phase B) — `AppModel.workspaceDiffSelectionRequest`.
+/// `path` nil means "the whole workspace", the same as `DisplayCommand
+/// .showDiff(path: nil)`. `token` is not the path: two requests for the
+/// SAME path are still two distinct events (a repeated open, or the same
+/// file after a refresh), and an `Equatable` value that compares equal does
+/// not by itself re-fire a SwiftUI `onChange`.
+struct WorkspaceDiffSelectionRequest: Equatable {
+    let path: String?
+    let token: Int
+}
+
 /// The working tree's diff: changed files on the left, the selected one's
 /// hunks on the right, with real file line numbers.
 struct WorkspaceDiffView: View {
     @ObservedObject var workspace: WorkspaceChanges
+    /// An agent display request to select/scroll to, if any (ADR 0018,
+    /// natter#202 phase B). nil (the default) is the pre-natter#202 shape:
+    /// no external selection, just the click-driven `pinnedPath` below.
+    var selectionRequest: WorkspaceDiffSelectionRequest? = nil
     /// nil follows the first file; a click pins one, until it disappears
     /// from the diff (committed or reverted).
     @State private var pinnedPath: String?
@@ -133,34 +158,49 @@ struct WorkspaceDiffView: View {
                 "No Uncommitted Changes", systemImage: "checkmark.circle",
                 description: Text("The workspace matches its last commit."))
         case .loaded(let files):
-            HSplitView {
-                List(selection: Binding(
-                    get: { selected?.path },
-                    set: { pinnedPath = $0 })
-                ) {
-                    ForEach(files) { file in
-                        WorkspaceFileRow(file: file).tag(file.path)
-                    }
-                }
-                .frame(minWidth: 200, idealWidth: 260, maxWidth: 380)
-                Group {
-                    if let file = selected {
-                        VStack(alignment: .leading, spacing: 0) {
-                            WorkspaceFileHeader(file: file, directory: workspace.directory)
-                            Divider()
-                            if file.status == .binary {
-                                ContentUnavailableView(
-                                    "Binary File", systemImage: "doc",
-                                    description: Text("There is no text diff to show."))
-                            } else {
-                                DiffView(hunks: file.hunks)
-                            }
+            ScrollViewReader { proxy in
+                HSplitView {
+                    List(selection: Binding(
+                        get: { selected?.path },
+                        set: { pinnedPath = $0 })
+                    ) {
+                        ForEach(files) { file in
+                            WorkspaceFileRow(file: file).tag(file.path).id(file.path)
                         }
-                    } else {
-                        Color.clear
+                    }
+                    .frame(minWidth: 200, idealWidth: 260, maxWidth: 380)
+                    Group {
+                        if let file = selected {
+                            VStack(alignment: .leading, spacing: 0) {
+                                WorkspaceFileHeader(file: file, directory: workspace.directory)
+                                Divider()
+                                if file.status == .binary {
+                                    ContentUnavailableView(
+                                        "Binary File", systemImage: "doc",
+                                        description: Text("There is no text diff to show."))
+                                } else {
+                                    DiffView(hunks: file.hunks)
+                                }
+                            }
+                        } else {
+                            Color.clear
+                        }
+                    }
+                    .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                }
+                // ADR 0018, natter#202 phase B: an agent `show_diff(path:)`
+                // selects and scrolls to that file; `path: nil` clears the
+                // pin (follow the newest, today's `selected` fallback) —
+                // either way, a path this diff does not have is simply not
+                // found and `selected` falls back to the first file rather
+                // than crashing or showing nothing.
+                .onChange(of: selectionRequest) { _, newValue in
+                    guard let newValue else { return }
+                    pinnedPath = newValue.path
+                    if let path = newValue.path, files.contains(where: { $0.path == path }) {
+                        withAnimation { proxy.scrollTo(path, anchor: .center) }
                     }
                 }
-                .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }

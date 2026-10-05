@@ -269,6 +269,10 @@ public final class VoiceClient {
     public var pendingApprovals: [PermissionAsk] { projection.pendingApprovals }
     public var fileEdits: [FileEdit] { projection.fileEdits }
     public var fileEditRevision: UInt64 { projection.fileEditRevision }
+    /// The latest thing the agent asked to have shown, or nil (ADR 0018,
+    /// natter#202 phase B).
+    public var displayRequest: DisplayRequest? { projection.displayRequest }
+    public var displayRequestRevision: UInt64 { projection.displayRequestRevision }
     public var hasPendingApprovals: Bool { projection.pendingApprovalCount > 0 }
     public var claudeSessionID: String? { projection.claudeSessionID }
     public var activeModel: String? { projection.activeModel }

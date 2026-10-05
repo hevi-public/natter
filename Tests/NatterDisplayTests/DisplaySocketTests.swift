@@ -1,0 +1,149 @@
+import Foundation
+import NatterProtocol
+import NatterSupport
+import Testing
+import Darwin
+@testable import NatterDisplay
+
+/// A real `DisplaySocketServer` + `DisplaySocketClient` round trip, in a
+/// SHORT temp directory: `sun_path` is 104 bytes on Darwin, and
+/// `FileManager.default.temporaryDirectory` on this machine is long enough
+/// that a socket there would exercise the wrong code path (the length
+/// guard), not the real one. `/private/tmp/nd-<6 random hex>` is always
+/// short.
+struct DisplaySocketTests {
+    /// A fresh short directory, 0700, cleaned up by the caller.
+    private func shortTempDirectory() throws -> String {
+        let suffix = (0..<6).map { _ in "0123456789abcdef".randomElement()! }
+        let directory = "/private/tmp/nd-\(String(suffix))"
+        try FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        return directory
+    }
+
+    @Test("a command round-trips from client to server to handler and back")
+    func roundTrip() throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let socketPath = directory + "/d.sock"
+        let token = DisplayToken()
+
+        let server = try DisplaySocketServer.bind(path: socketPath, token: token) { command in
+            #expect(command == .showDiff(path: "a.swift"))
+            return .success(PanelID(rawValue: "p1"))
+        }
+        defer { server.stop() }
+
+        let client = DisplaySocketClient(socketPath: socketPath, token: token.rawValue)
+        let response = client.send(.showDiff(path: "a.swift"))
+        #expect(response == .ok(PanelID(rawValue: "p1")))
+    }
+
+    @Test("a handler failure comes back as an error response, not a thrown error")
+    func handlerFailureBecomesErrorResponse() throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let socketPath = directory + "/d.sock"
+        let token = DisplayToken()
+
+        let server = try DisplaySocketServer.bind(path: socketPath, token: token) { _ in
+            .failure(.failed("no such file"))
+        }
+        defer { server.stop() }
+
+        let client = DisplaySocketClient(socketPath: socketPath, token: token.rawValue)
+        #expect(client.send(.showDiff(path: nil)) == .error("no such file"))
+    }
+
+    @Test("the socket file ends up mode 0600")
+    func socketFileIsMode0600() throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let socketPath = directory + "/d.sock"
+        let server = try DisplaySocketServer.bind(path: socketPath, token: DisplayToken()) { _ in
+            .failure(.failed("unused"))
+        }
+        defer { server.stop() }
+
+        var info = stat()
+        #expect(stat(socketPath, &info) == 0)
+        #expect(info.st_mode & 0o777 == 0o600)
+    }
+
+    @Test("a request with the wrong token is refused, and the handler is never called", .tags(.security))
+    func wrongTokenIsRefusedBeforeTheHandlerRuns() throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let socketPath = directory + "/d.sock"
+        let handlerCalled = LockedBox(false)
+
+        let server = try DisplaySocketServer.bind(path: socketPath, token: DisplayToken()) { _ in
+            handlerCalled.set(true)
+            return .success(PanelID(rawValue: "should-not-happen"))
+        }
+        defer { server.stop() }
+
+        let client = DisplaySocketClient(socketPath: socketPath, token: "wrong-token-entirely")
+        #expect(client.send(.showDiff(path: nil)) == .error("unauthorized"))
+        // Give the (never-spawned) handler Task a moment it does not need,
+        // so a bug that spawned it anyway would have had time to run.
+        Thread.sleep(forTimeInterval: 0.2)
+        #expect(!handlerCalled.get())
+    }
+
+    @Test("a path 104 bytes or longer is refused before touching the filesystem", .tags(.security))
+    func pathTooLongIsRefused() throws {
+        let longPath = "/private/tmp/" + String(repeating: "x", count: 100) + ".sock"
+        #expect(longPath.utf8.count >= 104)
+        #expect(throws: DisplaySocketError.pathTooLong(longPath)) {
+            _ = try DisplaySocketServer.bind(path: longPath, token: DisplayToken()) { _ in
+                .failure(.failed("unused"))
+            }
+        }
+    }
+
+    @Test("binding refuses to remove a regular file at the socket path")
+    func refusesToUnlinkARegularFile() throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = directory + "/not-a-socket"
+        FileManager.default.createFile(atPath: path, contents: Data("hello".utf8))
+
+        #expect(throws: DisplaySocketError.self) {
+            _ = try DisplaySocketServer.bind(path: path, token: DisplayToken()) { _ in
+                .failure(.failed("unused"))
+            }
+        }
+        // The file must still be there — refused, not removed.
+        #expect(FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test("a stale socket (nothing listening) is removed and the path can be reused")
+    func staleSocketIsRemoved() throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = directory + "/d.sock"
+
+        // Leave a socket file behind with nothing listening on it: bind and
+        // listen directly, then close without unlinking — exactly what a
+        // crashed previous session would leave.
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        #expect(fd >= 0)
+        var address = unixSocketAddress(for: path)
+        let addressLength = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let bound = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, addressLength) }
+        }
+        #expect(bound == 0)
+        close(fd)   // nothing is listening any more; the file is now stale
+
+        let server = try DisplaySocketServer.bind(path: path, token: DisplayToken()) { _ in
+            .failure(.failed("unused"))
+        }
+        defer { server.stop() }
+        var info = stat()
+        #expect(stat(path, &info) == 0)
+        #expect(info.st_mode & 0o777 == 0o600)
+    }
+}

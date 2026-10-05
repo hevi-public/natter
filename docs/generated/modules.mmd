@@ -20,6 +20,8 @@ graph LR
     NatterConversationTests["NatterConversationTests"]
     NatterCues["NatterCues"]
     NatterCuesTests["NatterCuesTests"]
+    NatterDisplay["NatterDisplay"]
+    NatterDisplayTests["NatterDisplayTests"]
     NatterPersistence["NatterPersistence"]
     NatterPersistenceTests["NatterPersistenceTests"]
     NatterProtocol["NatterProtocol"]
@@ -40,6 +42,7 @@ graph LR
     NatterVoiceGateTests["NatterVoiceGateTests"]
     TranscriptViewKit["TranscriptViewKit"]
     natter["natter"]
+    natter-display-mcp["natter-display-mcp"]
 
     DiffViewKitTests -.-> DiffViewKit
     LayoutLoopProbe --> TranscriptViewKit
@@ -98,6 +101,7 @@ graph LR
     NatterComposition --> NatterAudio
     NatterComposition --> NatterUtterance
     NatterComposition --> NatterVoiceGate
+    NatterComposition --> NatterDisplay
     NatterCompositionTests -.-> NatterComposition
     NatterCompositionTests -.-> NatterApp
     NatterCompositionTests -.-> NatterTestSupport
@@ -111,6 +115,7 @@ graph LR
     NatterCompositionTests -.-> NatterSupport
     NatterCompositionTests -.-> NatterPersistence
     NatterCompositionTests -.-> DiffViewKit
+    NatterCompositionTests -.-> NatterDisplay
     NatterConversation --> NatterSupport
     NatterConversation --> NatterProtocol
     NatterConversation --> NatterTrace
@@ -127,6 +132,11 @@ graph LR
     NatterCuesTests -.-> NatterCues
     NatterCuesTests -.-> NatterTestSupport
     NatterCuesTests -.-> NatterSupport
+    NatterDisplay --> NatterSupport
+    NatterDisplay --> NatterProtocol
+    NatterDisplayTests -.-> NatterDisplay
+    NatterDisplayTests -.-> NatterSupport
+    NatterDisplayTests -.-> NatterProtocol
     NatterPersistence --> NatterSupport
     NatterPersistence --> NatterProtocol
     NatterPersistence --> NatterTrace
@@ -197,6 +207,9 @@ graph LR
     natter --> NatterSupport
     natter --> NatterSpeech
     natter --> NatterTrace
+    natter-display-mcp --> NatterDisplay
+    natter-display-mcp --> NatterSupport
+    natter-display-mcp --> NatterProtocol
 
     classDef v6 fill:#cdeccd,stroke:#2f6b2f,color:#1a3d1a;
     classDef v5 fill:#dcdcdc,stroke:#5a5a5a,color:#2a2a2a;
@@ -210,6 +223,7 @@ graph LR
     class NatterComposition v6
     class NatterConversation v6
     class NatterCues v6
+    class NatterDisplay v6
     class NatterPersistence v6
     class NatterProtocol v6
     class NatterServer v6
@@ -221,6 +235,7 @@ graph LR
     class NatterVoiceGate v6
     class TranscriptViewKit v6
     class natter v5
+    class natter-display-mcp v6
     style DiffViewKitTests stroke-dasharray: 5 5
     style NatterAgentTests stroke-dasharray: 5 5
     style NatterApprovalsTests stroke-dasharray: 5 5
@@ -229,6 +244,7 @@ graph LR
     style NatterCompositionTests stroke-dasharray: 5 5
     style NatterConversationTests stroke-dasharray: 5 5
     style NatterCuesTests stroke-dasharray: 5 5
+    style NatterDisplayTests stroke-dasharray: 5 5
     style NatterPersistenceTests stroke-dasharray: 5 5
     style NatterProtocolTests stroke-dasharray: 5 5
     style NatterReplayTests stroke-dasharray: 5 5

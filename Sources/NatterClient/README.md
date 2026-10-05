@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191)
 
 ## Purpose
 
@@ -30,6 +30,13 @@ gets there first (the op is never abandoned). A repeated Stop while
 `.stopping`, with no Start in between, is ignored.
 
 *As implemented 2026-09-27 (ADR 0017):* `ClientProjection.fileEdits` exposes the fold's edit list, and `fileEditRevision` is bumped only when an edit is added. `ClientViewState` carries both. `ConversationViewModel.fileEdits` is `@Published` and assigned only when the revision moves, following H7's rule for the transcript. The assignment sits after `pendingApprovals`, outside the order H4 constrains.
+
+*As implemented 2026-09-28 (natter#202 phase B, ADR 0018):* `displayRequest`/
+`displayRequestRevision` follow the identical shape, end to end
+(`ClientProjection` → `VoiceClient` → `ClientViewState` →
+`ConversationViewModel`) — one bit for "a new display request arrived",
+never a log of every one. `AppModel` observes `ConversationViewModel
+.$displayRequest` to open the Changes window.
 
 ## Public surface
 

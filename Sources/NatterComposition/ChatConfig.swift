@@ -59,17 +59,41 @@ public struct ChatConfig: Sendable, Equatable {
     /// with the conversation, so a stale record cannot resurrect a rule the user
     /// has since revoked.
     public var alwaysAllowedTools: Set<String>
+    /// Where to bind this session's agent-driven display socket, and the
+    /// built `natter-display-mcp` helper's path (ADR 0018, natter#202 phase
+    /// B). Seed only, like `resumeSessionID`/`alwaysAllowedTools` above:
+    /// never persisted, never sent on the wire — it names a filesystem
+    /// location and a binary on THIS machine, which means nothing on
+    /// another one or in a stored conversation record. nil (the `natter`
+    /// CLI's choice) means no display channel for the session; `AppModel`
+    /// is the only caller that sets it today. See `VoiceSession.startPipeline`.
+    public var displayOptions: DisplayOptions?
+    /// The `--mcp-config` file path `VoiceSession.startPipeline` resolves from
+    /// `displayOptions` once its `DisplayChannel` exists, or nil if
+    /// `displayOptions` was nil or setup failed. Also seed-adjacent, but in
+    /// the OTHER direction from every other field here: nothing constructs
+    /// a `ChatConfig` with this already set — `VoiceSession` fills it in on
+    /// its own copy before handing that copy to `PipelineBackends.harness`,
+    /// which is the one reader (`HarnessLaunchSpec.displayMCPConfigPath`).
+    /// Kept on `ChatConfig` rather than as a separate parameter because
+    /// `PipelineBackends.harness` takes exactly one argument, the whole
+    /// config, the same reason `resumeSessionID` is overwritten in place
+    /// rather than passed alongside it.
+    public var displayMCPConfigPath: String?
 
     public init(
         conversation: ConversationConfig = ConversationConfig(),
         audio: ClientAudioConfig = ClientAudioConfig(),
         resumeSessionID: String? = nil,
-        alwaysAllowedTools: Set<String> = []
+        alwaysAllowedTools: Set<String> = [],
+        displayOptions: DisplayOptions? = nil
     ) {
         self.conversation = conversation
         self.audio = audio
         self.resumeSessionID = resumeSessionID
         self.alwaysAllowedTools = alwaysAllowedTools
+        self.displayOptions = displayOptions
+        self.displayMCPConfigPath = nil
     }
 
     // MARK: - the flat surface the call sites use
@@ -160,5 +184,27 @@ public struct ChatConfig: Sendable, Equatable {
     /// the live config is not a settings change and must not restart a session.
     public func sameSettings(as other: ChatConfig) -> Bool {
         conversation == other.conversation && audio == other.audio
+    }
+}
+
+/// What a caller hands `ChatConfig` so `VoiceSession` can offer the agent a
+/// display channel (ADR 0018, natter#202 phase B). Two plain strings, not
+/// `NatterDisplay` types: this module (`NatterComposition`) is the one place
+/// that imports `NatterDisplay` to actually build a `DisplayChannel`, but
+/// `ChatConfig` itself is read by callers (`AppModel`, the `natter` CLI)
+/// that should not need that import just to name a directory and a path.
+public struct DisplayOptions: Sendable, Equatable {
+    /// A short, per-app directory the socket is bound inside — `sun_path` is
+    /// 104 bytes on Darwin, so this must not be a long path (see
+    /// `DisplaySocketServer`'s doc comment and ADR 0018's corrected note).
+    /// `VoiceSession` creates a session-scoped socket file inside it, not
+    /// this directory itself.
+    public var socketDirectory: String
+    /// The built `natter-display-mcp` binary's path.
+    public var helperExecutablePath: String
+
+    public init(socketDirectory: String, helperExecutablePath: String) {
+        self.socketDirectory = socketDirectory
+        self.helperExecutablePath = helperExecutablePath
     }
 }

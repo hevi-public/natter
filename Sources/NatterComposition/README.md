@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
 
 ## Purpose
 
@@ -36,19 +36,37 @@ answer goes out as `send(.approvalDecision)` and in through `receive`, like
 every client's. `ApprovalEffect.respond` is applied by passing the
 `ApprovalResponse` itself to `harnessRespond(_:)`, not its `allow`.
 
+*As implemented 2026-09-28 (natter#202 phase B, ADR 0018):* `VoiceSession`
+owns the agent-driven display channel — one `DisplayChannel`/
+`DisplaySocketServer` per session, built in `startPipeline` (not `init`: an
+actor's synchronous `init` cannot safely capture `self` in the socket's
+escaping handler closure while other stored properties still need
+assigning) and torn down in `stopInternal` alongside `shutdownHarness()`. The
+harness factory closure built in `init` reads the resolved `--mcp-config`
+path from a `LockedBox<String?>` rather than capturing it directly, because
+the closure exists before the channel does. The socket handler races
+`SessionServer.showDisplay` against a 3 s timeout so a stuck event loop can
+never wedge the socket connection; setup or bind failure is traced and
+swallowed, never fatal (ADR 0018: "a display failure must never become a
+voice failure"). `ChatConfig` gained `DisplayOptions` (seed-only, like
+`resumeSessionID`) and `displayMCPConfigPath` (resolved internally, read by
+`PipelineBackends.harness`).
+
 ## Public surface
 
-`VoiceSession`, `ChatConfig`, `PipelineBackends`, `InProcessComposition`,
-`EngineFinalState`.
+`VoiceSession`, `ChatConfig`, `DisplayOptions`, `PipelineBackends`,
+`InProcessComposition`, `EngineFinalState`.
 
 ## What it must never depend on
 
 The three shared leaves plus `NatterAgent`, `NatterApprovals`,
 `NatterConversation`, `NatterServer`, `NatterClient`, `NatterCues`,
-`NatterSpeech`, and since 2026-09-24 `NatterAudio`, `NatterUtterance` and
-`NatterVoiceGate` (`architecture/modules.json`). Those three were always
-imported here but reached only through `NatterClient` until every import had
-to be a direct edge (`scripts/check-architecture.py` rule 7) — effectively everything below
+`NatterSpeech`, `NatterDisplay` (added 2026-09-28, ADR 0018 — `VoiceSession`
+is the one place the two sides of the display channel meet), and since
+2026-09-24 `NatterAudio`, `NatterUtterance` and `NatterVoiceGate`
+(`architecture/modules.json`). Those three were always imported here but
+reached only through `NatterClient` until every import had to be a direct
+edge (`scripts/check-architecture.py` rule 7) — effectively everything below
 it, since composing all three effect vocabularies together is the module's
 entire reason to exist. Only the executables (`natter`, `NatterApp`) and
 their test targets may depend on it; nothing else may, or the "one place

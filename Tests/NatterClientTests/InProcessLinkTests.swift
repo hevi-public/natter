@@ -70,6 +70,8 @@ struct InProcessLinkTests {
             expiresAt: t0.addingTimeInterval(15), renewEvery: 5)),
         .leaseRevoked(role: .audio, reason: .takenOver(by: holder)),
         .leaseHolderChanged(role: .audio, holder: nil),
+        // natter#202 phase A: no producer builds this yet.
+        .display(PanelID(rawValue: "p1"), .showDiff(path: nil)),
     ]
 
     /// One sample per `ClientMessage` case actually sent — `subscribe`,

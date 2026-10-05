@@ -143,18 +143,31 @@ public struct HarnessLaunchSpec: Sendable, Equatable {
     /// files once #52/#53 land.
     public var systemPrompt: String
 
+    /// The `--mcp-config` file for this session's agent-driven display
+    /// channel (ADR 0018, natter#202) — `DisplayChannel.configFilePath`, a
+    /// file `NatterAgent` never opens or interprets, only hands to `claude`.
+    /// nil is safe to default: it adds NO launch flag at all
+    /// (`ClaudeCLIHarness.restrictionArguments`), so every existing launch
+    /// spec is unaffected until a caller opts in — unlike `capability` and
+    /// `privateFolders` below, a nil here cannot widen what the agent may
+    /// DO, only whether one additional, auto-approved, non-approval-path
+    /// tool exists at all.
+    public var displayMCPConfigPath: String?
+
     /// `capability`, `privateFolders` and `systemPrompt` carry no defaults
     /// deliberately: defaulting the first two is how a launch site silently
     /// ends up with a wider capability or an empty deny list (security
-    /// checklist question 9). Only the three genuinely optional fields — the
-    /// model, the session to resume, the workspace — may be omitted.
+    /// checklist question 9). Only the genuinely optional fields — the
+    /// model, the session to resume, the workspace, and the display config
+    /// path (see its own doc comment above) — may be omitted.
     public init(
         model: String? = nil,
         resumeSessionID: String? = nil,
         workspaceDirectory: String? = nil,
         capability: CapabilityLevel,
         privateFolders: [String],
-        systemPrompt: String
+        systemPrompt: String,
+        displayMCPConfigPath: String? = nil
     ) {
         self.model = model
         self.resumeSessionID = resumeSessionID
@@ -162,6 +175,7 @@ public struct HarnessLaunchSpec: Sendable, Equatable {
         self.capability = capability
         self.privateFolders = privateFolders
         self.systemPrompt = systemPrompt
+        self.displayMCPConfigPath = displayMCPConfigPath
     }
 }
 

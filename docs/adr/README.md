@@ -63,3 +63,4 @@ A superseded ADR is never edited or deleted; its `status` changes to `superseded
 | [0014](0014-one-assistant-row-per-content-block.md) | One assistant row per content block, sealed at every block end | proposed | 2026-09-22 |
 | [0015](0015-stop-is-acknowledged-at-gesture-time.md) | Stop is acknowledged at gesture time by a `StopPhase` the lifecycle coordinator owns; a repeated Stop is ignored; a stop unconfirmed after 3s is shown as stopped | accepted | 2026-09-24 |
 | [0017](0017-file-edits-shown-as-diffs-in-a-changes-window.md) | The agent's file edits are shown as diffs in a separate Changes window; the workspace's `git diff` is the primary view, the tool calls' own input the second (amended 2026-09-28) | proposed | 2026-09-27 |
+| [0018](0018-agent-driven-display-on-its-own-channel.md) | The agent drives the display through its own MCP channel, never the approval channel; narration and display are timed by playback | proposed | 2026-09-28 |

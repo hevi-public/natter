@@ -65,6 +65,26 @@ struct ClaudeCLIHarnessParseTests {
         #expect(fileEdit == nil)
     }
 
+    /// `assistant-mcp-display-tool-use.json` is a real line from CLI 2.1.274,
+    /// captured 2026-09-28 while building the display channel (natter#202
+    /// phase A/B; `Tests/NatterDisplayTests/Fixtures/README.md` describes the
+    /// capture). The display tool is an ordinary `mcp__<server>__<tool>` call
+    /// on this side of the wire — nothing display-specific about its shape —
+    /// so it decodes exactly like any other tool_use, and `fileEdit` is nil
+    /// because `ClaudeFileEdit.fileEdit` only recognizes Edit/MultiEdit/Write.
+    /// The display tool shows up in the transcript as tool activity, never as
+    /// a file edit.
+    @Test("an mcp__natter-display__show_diff tool_use parses as ordinary tool activity, not a file edit")
+    func mcpToolUseParsesAsOrdinaryToolActivity() throws {
+        guard case .toolUse(let name, let raw, let structured, let fileEdit)?
+            = try parse("assistant-mcp-display-tool-use")
+        else { Issue.record("expected .toolUse"); return }
+        #expect(name == "mcp__natter-display__show_diff")
+        #expect(raw == "")   // an empty {} input: no recognized key, empty compact JSON falls back to ""
+        #expect(!structured)
+        #expect(fileEdit == nil)
+    }
+
     /// The transcript line and the approval must describe one call from the
     /// same fields, or they can say different things about it. Both lines are
     /// from the same captured call.

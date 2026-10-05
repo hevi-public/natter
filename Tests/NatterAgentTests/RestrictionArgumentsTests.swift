@@ -19,10 +19,12 @@ struct RestrictionArgumentsTests {
     private func arguments(
         _ capability: CapabilityLevel,
         privateFolders: [String] = privateFolders,
-        workspace: String? = nil
+        workspace: String? = nil,
+        displayMCPConfigPath: String? = nil
     ) -> [String] {
         ClaudeCLIHarness.restrictionArguments(
-            capability: capability, privateFolders: privateFolders, workspaceDirectory: workspace)
+            capability: capability, privateFolders: privateFolders, workspaceDirectory: workspace,
+            displayMCPConfigPath: displayMCPConfigPath)
     }
 
     /// The value following `flag`, if present.
@@ -162,6 +164,48 @@ struct RestrictionArgumentsTests {
             ]
         }
         #expect(try sortingSettingsKeys(arguments(level)) == golden)
+    }
+
+    // MARK: the display channel (ADR 0018, natter#202)
+
+    @Test(
+        "with a display config path, every level keeps --permission-prompt-tool stdio, the private-folder deny rules, and adds --mcp-config plus mcp__natter-display in --allowedTools",
+        arguments: CapabilityLevel.allCases
+    )
+    func displayChannelAddsMCPConfigAndAllowedTool(level: CapabilityLevel) throws {
+        let args = arguments(level, displayMCPConfigPath: "/private/tmp/nd-1/mcp-config.json")
+        #expect(args.prefix(2) == ["--permission-prompt-tool", "stdio"])
+        #expect(value(of: "--mcp-config", in: args) == "/private/tmp/nd-1/mcp-config.json")
+        #expect(!args.contains("--strict-mcp-config"))
+        let allowedTools = try #require(value(of: "--allowedTools", in: args))
+        #expect(allowedTools.split(separator: ",").contains("mcp__\(DisplayMCP.serverName)"))
+        let permissions = try #require(try settings(in: args)["permissions"] as? [String: [String]])
+        #expect(permissions["deny"]?.count == Self.privateFolders.count * 2)
+    }
+
+    @Test("read-only + a display path adds ONLY mcp__natter-display to --allowedTools")
+    func readOnlyDisplayAllowedToolsIsExactlyTheDisplayServer() throws {
+        let args = arguments(.readOnly, displayMCPConfigPath: "/private/tmp/nd-1/mcp-config.json")
+        #expect(value(of: "--allowedTools", in: args) == "mcp__\(DisplayMCP.serverName)")
+        #expect(!args.contains("--permission-mode"))
+    }
+
+    @Test("full-agent + a display path appends mcp__natter-display to the existing tool set, keeping the rm deny")
+    func fullAgentDisplayAllowedToolsAppends() throws {
+        let args = arguments(.fullAgent, displayMCPConfigPath: "/private/tmp/nd-1/mcp-config.json")
+        #expect(value(of: "--allowedTools", in: args) == "Bash,Read,Edit,Write,Glob,Grep,mcp__natter-display")
+        #expect(value(of: "--disallowedTools", in: args) == "Bash(rm -rf *)")
+    }
+
+    @Test("nil (the default) adds no flag at all — the golden argv is unaffected", arguments: CapabilityLevel.allCases)
+    func nilDisplayPathAddsNothing(level: CapabilityLevel) throws {
+        // `--settings`'s JSON key order is `JSONSerialization`'s own choice,
+        // not this function's (see `sortingSettingsKeys`'s doc comment in
+        // `LaunchArgumentsTests`) — elided the same way before comparing.
+        #expect(
+            try sortingSettingsKeys(arguments(level, displayMCPConfigPath: nil))
+                == sortingSettingsKeys(arguments(level)))
+        #expect(!arguments(level).contains("--mcp-config"))
     }
 
     /// The argument list with the `--settings` value re-serialised with sorted
