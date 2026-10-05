@@ -60,7 +60,7 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
     public let events: AsyncStream<HarnessEvent>
     private let eventsBuilder: AsyncStream<HarnessEvent>.Continuation
     private let process = Process()
-    private let stdinPipe = Pipe()
+    private let childStdin = ChildStdin()
     private let stdoutPipe = Pipe()
     private let stderrPipe = Pipe()
 
@@ -131,7 +131,7 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
     /// Pipes, the stdout line reader, the stderr tail and the termination
     /// handler — everything after the decision of what to spawn.
     private func launch() throws {
-        process.standardInput = stdinPipe
+        process.standardInput = childStdin.pipe
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
         let stderrTail = TailBuffer()
@@ -480,10 +480,14 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
         ])
     }
 
+    /// A line the child can no longer read is dropped: it exited (EPIPE), or
+    /// `shutdown()` closed its stdin. Writes are fire-and-forget by the
+    /// `AgentHarness` contract, and the exit reaches the engine as `.died`
+    /// from the termination handler in `launch()` (ADR 0020).
     private func write(_ object: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
-        stdinPipe.fileHandleForWriting.write(data)
-        stdinPipe.fileHandleForWriting.write(Data([0x0A]))
+        try? childStdin.write(data)
+        try? childStdin.write(Data([0x0A]))
     }
 
     /// Synchronous, because the engine calls it from `stopInternal()`, which
@@ -492,7 +496,7 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
     public func shutdown() {
         stdoutPipe.fileHandleForReading.readabilityHandler = nil
         stderrPipe.fileHandleForReading.readabilityHandler = nil
-        try? stdinPipe.fileHandleForWriting.close()
+        childStdin.close()
         process.terminate()
     }
 }

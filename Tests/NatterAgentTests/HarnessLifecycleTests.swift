@@ -15,8 +15,9 @@ import Testing
 /// latent bugs").
 struct HarnessLifecycleTests {
     /// Drains `events` on a detached task and reports what arrived once the
-    /// stream finishes, or nil if it never does within `seconds`.
-    private func drain(
+    /// stream finishes, or nil if it never does within `seconds`. Static, so
+    /// an exit test's body, which cannot capture `self`, can call it.
+    private static func drain(
         _ harness: ClaudeCLIHarness, within seconds: Double
     ) async -> [HarnessEvent]? {
         let collected = Mutex<[HarnessEvent]>([])
@@ -36,7 +37,7 @@ struct HarnessLifecycleTests {
     }
 
     /// The reason string of the one `.died` in `events`, or nil.
-    private func diedReason(_ events: [HarnessEvent]) -> String? {
+    private static func diedReason(_ events: [HarnessEvent]) -> String? {
         for event in events {
             if case .died(let reason) = event { return reason }
         }
@@ -50,9 +51,9 @@ struct HarnessLifecycleTests {
         let harness = try ClaudeCLIHarness(standIn: URL(fileURLWithPath: "/bin/cat"))
         harness.shutdown()
         let events = try #require(
-            await drain(harness, within: 5), "events never finished after shutdown()")
+            await Self.drain(harness, within: 5), "events never finished after shutdown()")
         #expect(events.count == 1)
-        #expect(diedReason(events)?.hasPrefix("exit status ") == true)
+        #expect(Self.diedReason(events)?.hasPrefix("exit status ") == true)
     }
 
     @Test("a subprocess that exits on its own finishes the stream too")
@@ -60,8 +61,8 @@ struct HarnessLifecycleTests {
         let harness = try ClaudeCLIHarness(
             standIn: URL(fileURLWithPath: "/bin/echo"), arguments: ["ignored"])
         let events = try #require(
-            await drain(harness, within: 5), "events never finished after the process exited")
-        #expect(diedReason(events) == "exit status 0")
+            await Self.drain(harness, within: 5), "events never finished after the process exited")
+        #expect(Self.diedReason(events) == "exit status 0")
     }
 
     /// Order against `.died` is deliberately not asserted: the stdout handler
@@ -73,7 +74,7 @@ struct HarnessLifecycleTests {
         let line = #"{"type":"result","is_error":false,"result":"Hello there."}"#
         let harness = try ClaudeCLIHarness(
             standIn: URL(fileURLWithPath: "/bin/echo"), arguments: [line])
-        let events = try #require(await drain(harness, within: 5), "events never finished")
+        let events = try #require(await Self.drain(harness, within: 5), "events never finished")
         #expect(events.count == 2)          // the parsed line and .died
         let turnDone = events.compactMap { event -> (Bool, String?)? in
             if case .turnDone(let isError, let message) = event { return (isError, message) }
@@ -82,5 +83,38 @@ struct HarnessLifecycleTests {
         #expect(turnDone.count == 1)
         #expect(turnDone.first?.0 == false)
         #expect(turnDone.first?.1 == "Hello there.")
+    }
+
+    /// A dead `claude` must cost the conversation, not the app. Before ADR
+    /// 0020, a line written after the child exited killed the whole process
+    /// with SIGPIPE (Foundation's `Pipe` leaves it armed, measured 2026-09-28),
+    /// and a line written after `shutdown()` raised from `write(_:)`. The
+    /// harness drops such a line, because the engine already hears of the
+    /// exit as `.died`. These are exit tests, so a regression fails the named
+    /// test instead of the run.
+    @Test("a line written to a claude that has already exited is dropped instead of taking the app down")
+    func writeAfterExitIsDropped() async {
+        await #expect(processExitsWith: .success) {
+            let harness = try ClaudeCLIHarness(standIn: URL(fileURLWithPath: "/usr/bin/true"))
+            // The stream finishes after `.died`, so by the time this returns the
+            // child has exited and nothing can read its stdin.
+            let events = try #require(
+                await Self.drain(harness, within: 5), "events never finished after the process exited")
+            #expect(Self.diedReason(events) == "exit status 0")
+            harness.send("hello")
+            harness.respond(permission: "request-1", allow: false, message: nil)
+            harness.interrupt()
+        }
+    }
+
+    @Test("a line written after shutdown() is dropped instead of taking the app down")
+    func writeAfterShutdownIsDropped() async {
+        await #expect(processExitsWith: .success) {
+            let harness = try ClaudeCLIHarness(standIn: URL(fileURLWithPath: "/bin/cat"))
+            harness.shutdown()
+            harness.send("hello")
+            harness.respond(permission: "request-1", allow: false, message: nil)
+            harness.interrupt()
+        }
     }
 }

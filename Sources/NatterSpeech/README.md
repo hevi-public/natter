@@ -1,6 +1,6 @@
 # NatterSpeech
 
-> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191); pipeline-signal notes added 2026-09-28 over cf07dcc by Claude (natter#204 phase A); `SpeechPipeline` sections re-verified 2026-10-03 at the merge of main (0719562) into natter#204's branch by Claude
+> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191); pipeline-signal notes added 2026-09-28 over cf07dcc by Claude (natter#204 phase A); `SpeechPipeline` sections re-verified 2026-10-03 at the merge of main (0719562) into natter#204's branch by Claude; child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes)
 
 ## Purpose
 
@@ -22,12 +22,23 @@ module has no `AudioBackend` — `NatterAudio` is a sibling client leaf, not a
 dependency — so playback and wav→buffer conversion reach `SpeechPipeline`
 as caller-supplied closures.
 
+*As implemented 2026-09-28 (ADR 0020):* `TTSWorker` writes requests through
+`NatterSupport.ChildStdin`. A request the worker can no longer read, because
+it exited or `shutdown()` ran, fails every pending waiter. Before, the write
+killed the process with SIGPIPE, or raised after `shutdown()`. It is not
+silently dropped. If the worker died before the call, its termination handler
+has already drained the queue, so a dropped request's waiter would never be
+resumed, and `SpeechPipeline`'s serial synthesis stage would wait on it for
+good. The pipeline skips a sentence whose synthesis throws.
+
 ## Public surface
 
 `SpeechPipeline`, `SpeechTiming`, `Synthesizer`, `LocalTTS`, `AppleSynthesizer`,
-`NullSynthesizer`, `SpeechSource`, `SpeechAnalyzerSource`,
+`NullSynthesizer`, `SpeechSource`, `SpeechResult`, `SpeechAnalyzerSource`,
 `NullSpeechSource`, `TTSEngine`, `TTSWorker`, `SpeechRequest`,
-`SentenceChunker`, `LocalVoiceProvisioner`, `VenvSetup`.
+`SentenceChunker`, `LocalVoiceProvisioner`, `VenvSetup`, `NatterSpeechModule`,
+and the free functions `bestVoice`, `bestFemaleVoice`, `renderToFile`
+(Apple TTS) and `ensureMicrophoneAuthorization`, `makeTranscriber` (STT).
 
 ## What it must never depend on
 
@@ -61,7 +72,9 @@ it waiting.
 
 `Tests/NatterSpeechTests`: `NullSynthesizerOutputTests` (writes a decodable
 silent WAV), `SentenceChunkerTests`, `TTSWorkerConcurrencyTests` (a dead
-worker fails every pending waiter, not just the newest), and since natter#191
+worker fails every pending waiter, not just the newest), `TTSWorkerDeadWorkerTests`
+(exit tests: a request to a worker that has exited, or after `shutdown()`,
+throws promptly instead of crashing or hanging), and since natter#191
 `SpeechPipelineTests.swift`, which runs both stages over a stub synthesizer
 and a stub `play` on a `ManualClock`: `SpeechPipelineTimingTests` (the
 reported durations, lengths, outcomes and resolved voices, and their order

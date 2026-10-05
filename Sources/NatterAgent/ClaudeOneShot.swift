@@ -52,6 +52,9 @@ public struct ClaudeOneShot: OneShotModel {
     /// nothing is left reachable to act on.
     public let disallowedTools: String
 
+    /// Runs in place of the resolved `claude` when set; nil in production.
+    private let standIn: URL?
+
     public init(
         model: String,
         timeoutSeconds: TimeInterval = 20,
@@ -61,6 +64,19 @@ public struct ClaudeOneShot: OneShotModel {
         self.model = model
         self.timeoutSeconds = timeoutSeconds
         self.disallowedTools = disallowedTools
+        standIn = nil
+    }
+
+    /// Runs `executable` in place of `claude`, with the same pipes and
+    /// watchdog; it is handed the usual flags and may ignore them. Internal:
+    /// exists so a test can drive the pipe plumbing against a script,
+    /// mirroring `ClaudeCLIHarness.init(standIn:arguments:)`. No product code
+    /// path can reach it.
+    init(standIn executable: URL, timeoutSeconds: TimeInterval = 20) {
+        model = "stand-in"
+        self.timeoutSeconds = timeoutSeconds
+        disallowedTools = ""
+        standIn = executable
     }
 
     public func complete(system: String, user: String) async throws -> String {
@@ -84,7 +100,7 @@ public struct ClaudeOneShot: OneShotModel {
     /// Runs the one-shot and returns its raw stdout. Blocking; call it off the
     /// main thread.
     private func run(system: String, user: String) throws -> String {
-        guard let executable = ClaudeCLIHarness.resolveClaudeExecutable() else {
+        guard let executable = standIn?.path ?? ClaudeCLIHarness.resolveClaudeExecutable() else {
             throw Failure.claudeNotFound
         }
         let process = Process()
@@ -112,9 +128,9 @@ public struct ClaudeOneShot: OneShotModel {
         // The temp directory, not any conversation's workspace: a one-shot must
         // not pick up a project's CLAUDE.md, hooks, or settings.
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
-        let stdinPipe = Pipe()
+        let stdin = ChildStdin()
         let stdoutPipe = Pipe()
-        process.standardInput = stdinPipe
+        process.standardInput = stdin.pipe
         process.standardOutput = stdoutPipe
         // Discarded rather than piped: nothing reads it, and an unread pipe
         // that fills would wedge the child.
@@ -126,9 +142,11 @@ public struct ClaudeOneShot: OneShotModel {
         }
 
         // The prompt goes in on stdin, not argv — it is arbitrary text and
-        // quoting it into arguments buys nothing.
-        stdinPipe.fileHandleForWriting.write(Data(user.utf8))
-        try? stdinPipe.fileHandleForWriting.close()
+        // quoting it into arguments buys nothing. A prompt the child cannot
+        // read is dropped: the child has exited, and the checks below report
+        // how it ended, which the write error cannot (ADR 0020).
+        try? stdin.write(Data(user.utf8))
+        stdin.close()
 
         let handle = TerminableProcess(process)
         let watchdog = DispatchWorkItem { handle.terminate() }

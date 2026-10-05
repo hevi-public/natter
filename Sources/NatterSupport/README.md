@@ -1,6 +1,6 @@
 # NatterSupport
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); trace paths re-verified 2026-09-26 against da55fa4 by Claude (natter#191, and the fixes from its review)
+> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); trace paths re-verified 2026-09-26 against da55fa4 by Claude (natter#191, and the fixes from its review); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes)
 
 ## Purpose
 
@@ -23,12 +23,21 @@ also holds the speech-timing history (`speechTimingFile`,
 the probes do (`scripts/lib/trace.sh`). Whether a session writes to it is the
 composition's decision, not this module's.
 
+*As implemented 2026-09-28 (ADR 0020):* it also owns `ChildStdin`, the stdin
+pipe of a child process. `ChildStdin` turns SIGPIPE off on its own write
+descriptor (`F_SETNOSIGPIPE`) and writes with the throwing
+`write(contentsOf:)`, so a write to a child that has exited is an error the
+caller handles, not the end of the app. It lives here because `NatterAgent`
+(`claude`) and `NatterSpeech` (the TTS worker) both spawn children, and
+neither may import the other.
+
 ## Public surface
 
-`AppSupportLocator`, `AnnouncementEcho`, `ApprovalVoiceAnswer`, `CLIError`,
-`EngineClock`/`SystemClock`/`ManualClock`, `Epoch`, `GateFlag`, `LockedBox`,
-`ProcessEnvironment`, `SpokenText`, `TickSource`/`ThreadTickSource`/
-`ManualTickSource`, `TickHandle`, `TraceConfig`.
+`AppSupportLocator`, `AnnouncementEcho`, `ApprovalVoiceAnswer`, `ChildStdin`,
+`CLIError`, `EngineClock`/`SystemClock`/`ManualClock`, `Epoch`, `GateFlag`,
+`LockedBox`, `NatterSupportModule`, `ProcessEnvironment`, `SpokenText`,
+`TickSource`/`ThreadTickSource`/`ManualTickSource`, `TickHandle`,
+`TraceConfig`.
 
 ## What it must never depend on
 
@@ -47,7 +56,9 @@ records an event itself — that stays with whoever holds the recorder
 
 `Tests/NatterSupportTests`: `AppSupportLocatorTests`, `AppSupportMigrationTests`
 (the `SpeechChat` → `Natter` one-time move, 12 rows), `ApprovalVoiceAnswerTests`,
-`ManualClockTests`, `ManualTickSourceTests`, `ProcessEnvironmentTests`,
+`ChildStdinDeadReaderTests` (exit tests: a write to a child that has exited,
+or after `close()`, throws and does not kill the process),
+`ChildStdinDeliveryTests` (a live child still gets every byte), `ManualClockTests`, `ManualTickSourceTests`, `ProcessEnvironmentTests`,
 `SystemClockTests`, `ThreadTickSourceTests`, `TraceConfigTests`.
 
 ## Open hazards

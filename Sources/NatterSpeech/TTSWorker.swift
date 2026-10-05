@@ -20,7 +20,7 @@ import NatterSupport
 /// `shutdown` (the caller's thread).
 public final class TTSWorker: @unchecked Sendable {
     private let process = Process()
-    private let stdinPipe = Pipe()
+    private let childStdin = ChildStdin()
     private let stdoutPipe = Pipe()
     private let lock = NSLock()
     /// FIFO of pending `generate` calls, oldest first. PR 4.3's fix (plan §3
@@ -77,7 +77,7 @@ public final class TTSWorker: @unchecked Sendable {
         self.defaultVoice = defaultVoice
         process.executableURL = executableURL
         process.arguments = arguments
-        process.standardInput = stdinPipe
+        process.standardInput = childStdin.pipe
         process.standardOutput = stdoutPipe
         process.standardError = FileHandle.nullDevice
 
@@ -126,7 +126,18 @@ public final class TTSWorker: @unchecked Sendable {
             lock.lock()
             waiters.append(continuation)
             lock.unlock()
-            stdinPipe.fileHandleForWriting.write(line)
+            // A request the worker cannot read fails every waiter, this one
+            // included, rather than being dropped. If the worker died before
+            // this call, the termination handler has already drained the
+            // queue, and nothing would ever resume this waiter; the
+            // pipeline's serial synthesis stage would wait on it for good
+            // (ADR 0020). EPIPE means the worker cannot read the ones
+            // queued ahead of it either.
+            do {
+                try childStdin.write(line)
+            } catch {
+                fail(CLIError("TTS worker is not reading requests: \(error)"))
+            }
         }
     }
 
@@ -158,7 +169,7 @@ public final class TTSWorker: @unchecked Sendable {
 
     public func shutdown() {
         stdoutPipe.fileHandleForReading.readabilityHandler = nil
-        try? stdinPipe.fileHandleForWriting.close()
+        childStdin.close()
         process.terminate()
     }
 }
