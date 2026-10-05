@@ -23,16 +23,25 @@ extension CanvasPanel: CanvasPanelHosting {
     var view: NSView { webView }
 }
 
-/// One canvas tab as the Display window shows it. Its title is the agent's
+/// One canvas panel as the Display window lists it. Its title is the agent's
 /// plain text; nothing here is ever the page's own words.
 struct CanvasPanelState: Identifiable, Equatable {
     let id: PanelID
+    /// The template the panel's data renders with: the list row's icon, and
+    /// what unarchiving renders the panel's last data with (natter#228).
+    var template: CanvasTemplateName
     var title: String
     var phase: CanvasPanelPhase
     /// The replay ring dropped this panel's data (`DisplayCommand.showElided`).
     var isElided: Bool
-    /// A web view exists for this panel.
+    /// A web view exists for this panel. False for an elided panel and for an
+    /// archived one, which gave its web view up (natter#228).
     var hasView: Bool
+    /// When the agent last showed this panel. The list shows it, so a panel
+    /// shown ten minutes ago reads as older than the one just shown; the
+    /// list's ORDER comes from `recency`, not from this (two shows can land
+    /// in one clock tick and still have an order).
+    var shownAt: Date
 }
 
 /// The session's canvas panels (ADR 0019 items 5 and 6, natter#206 phase B,
@@ -42,20 +51,35 @@ struct CanvasPanelState: Identifiable, Equatable {
 /// same for edits); `AppModel` closes them all when it binds a new engine
 /// and at quit. Closing a panel kills its WebContent process
 /// (`CanvasPanel.close`). Each panel's heartbeat runs while it exists.
+///
+/// *natter#228, 2026-10-04:* a panel can also be **archived** for the rest of
+/// the session. An archived panel keeps only its last data, not a live web
+/// view: archiving closes its host, which kills its WebContent process, and
+/// unarchiving makes a fresh one and renders that data again. So an archived
+/// panel costs no process and does NOT count toward
+/// `DisplayLimits.maxCanvasPanels`; the cap is about live web views. Both
+/// decisions are recorded in ADR 0019 item 5. Archiving is not persisted
+/// either — ADR 0019's "panels live for the session" would have to change
+/// first.
 @MainActor
 final class CanvasPanels: ObservableObject {
     typealias Factory = @MainActor () async throws -> any CanvasPanelHosting
     typealias Theme = @MainActor () -> [String: String]
+    typealias Clock = @MainActor () -> Date
 
     /// What an elided panel says instead of its content.
     static let unavailableText = "This panel's content is no longer available."
     private static let log = Logger(subsystem: "local.natter.app", category: "canvas")
 
-    /// In tab order: the order panels were first shown.
+    /// The live panels, in the order they were first shown.
     @Published private(set) var panels: [CanvasPanelState] = []
+    /// The archived panels, most recently archived first (natter#228). Each
+    /// one's data is still here; its web view is not.
+    @Published private(set) var archived: [CanvasPanelState] = []
 
     private let factory: Factory
     private let theme: Theme
+    private let now: Clock
     private var hosts: [PanelID: any CanvasPanelHosting] = [:]
     private var loadedTemplates: [PanelID: CanvasTemplateName] = [:]
     /// The last data each panel was shown, to render again after a recovery.
@@ -68,12 +92,24 @@ final class CanvasPanels: ObservableObject {
     /// Each panel's queue: one render or theme change at a time, in order.
     private var work: [PanelID: Task<Void, Never>] = [:]
 
-    init(factory: @escaping Factory = { try await CanvasPanel.make() }, theme: @escaping Theme = CanvasTheme.current) {
+    init(
+        factory: @escaping Factory = { try await CanvasPanel.make() },
+        theme: @escaping Theme = CanvasTheme.current,
+        now: @escaping Clock = { Date() }
+    ) {
         self.factory = factory
         self.theme = theme
+        self.now = now
     }
 
     func view(for id: PanelID) -> NSView? { hosts[id]?.view }
+
+    /// The live panels as the Display window lists them: most recently shown
+    /// first (natter#228). Derived from `recency`, which has an order even
+    /// when two shows share a `shownAt`.
+    var newestFirst: [CanvasPanelState] {
+        recency.reversed().compactMap { id in panels.first { $0.id == id } }
+    }
 
     /// Renders `data` with `template` in panel `id`, opening it if needed.
     func show(_ id: PanelID, template: CanvasTemplateName, data: JSONValue, title: String?) {
@@ -81,19 +117,25 @@ final class CanvasPanels: ObservableObject {
     }
 
     /// The same, for data natter must fetch first (natter#205: `show_file`'s
-    /// read, run off the main actor). The tab appears at once; `data` runs
+    /// read, run off the main actor). The row appears at once; `data` runs
     /// on the panel's own queue, so the panel's renders stay in call order.
+    /// A `show` to an archived panel brings it back (natter#228): the agent is
+    /// replacing that panel's content, which is not something to do to a panel
+    /// the user put away without showing it again.
     func show(
         _ id: PanelID, template: CanvasTemplateName, title: String?,
         data: @escaping @Sendable () async -> JSONValue
     ) {
-        upsert(id, title: title ?? template.defaultTitle, isElided: false)
+        upsert(id, template: template, title: title ?? template.defaultTitle, isElided: false, shownAt: now())
         lastData[id] = nil
         lastStep[id] = nil
         enqueue(id) { panels in
             let value = await data()
-            guard panels.panels.contains(where: { $0.id == id }) else { return }
+            // Kept for an archived panel too, so unarchiving has it to render;
+            // rendered only into a live one.
+            guard panels.contains(id) || panels.archived.contains(where: { $0.id == id }) else { return }
             panels.lastData[id] = value
+            guard panels.contains(id) else { return }
             await panels.render(id, template: template, data: value)
         }
     }
@@ -115,9 +157,9 @@ final class CanvasPanels: ObservableObject {
         }
     }
 
-    /// A `show` whose data the replay ring dropped: the tab says so.
+    /// A `show` whose data the replay ring dropped: the panel says so.
     func showElided(_ id: PanelID, template: CanvasTemplateName, title: String?) {
-        upsert(id, title: title ?? template.defaultTitle, isElided: true)
+        upsert(id, template: template, title: title ?? template.defaultTitle, isElided: true, shownAt: now())
         lastData[id] = nil
         lastStep[id] = nil
     }
@@ -129,10 +171,13 @@ final class CanvasPanels: ObservableObject {
         }
     }
 
+    /// Closes a panel for good, live or archived: its WebContent process dies
+    /// with it (`CanvasPanel.close`) and its data goes.
     func close(_ id: PanelID) {
         work.removeValue(forKey: id)?.cancel()
         hosts.removeValue(forKey: id)?.close()
         panels.removeAll { $0.id == id }
+        archived.removeAll { $0.id == id }
         recency.removeAll { $0 == id }
         lastData[id] = nil
         lastStep[id] = nil
@@ -140,7 +185,59 @@ final class CanvasPanels: ObservableObject {
     }
 
     func closeAll() {
-        for id in panels.map(\.id) { close(id) }
+        for id in (panels + archived).map(\.id) { close(id) }
+    }
+
+    /// Puts a live panel away for the rest of the session (natter#228): its
+    /// web view and WebContent process go, its last data and last step stay,
+    /// and it stops counting toward the live cap. The phase it had is left
+    /// alone — nothing shows an archived panel's phase, and `unarchive` sets
+    /// it afresh.
+    ///
+    /// Its queue is left to run, not cancelled as `close` does: a `show`
+    /// whose data is still being read, or is waiting behind another render,
+    /// must still deliver that data, or unarchiving would have nothing to
+    /// render and the panel would stay `loading`. The show keeps the data
+    /// without rendering it, and every other queued job does nothing to a
+    /// panel with no host. Since only `close` cancels a queue, and it removes
+    /// the panel, an archived panel that is not elided always gets its data.
+    func archive(_ id: PanelID) {
+        guard let index = panels.firstIndex(where: { $0.id == id }) else { return }
+        hosts.removeValue(forKey: id)?.close()
+        loadedTemplates[id] = nil
+        recency.removeAll { $0 == id }
+        var state = panels.remove(at: index)
+        state.hasView = false
+        archived.insert(state, at: 0)
+    }
+
+    /// Brings an archived panel back and renders its last data again, then its
+    /// last step — the same restoring `restore(_:)` does after a recovery. An
+    /// elided panel has no data to render, so it comes back elided.
+    ///
+    /// Its `shownAt` is kept: the row says when the AGENT last showed the
+    /// panel, and unarchiving is the user's doing, not a `show`. It does
+    /// become the most recently shown for ordering and for the cap, because
+    /// that is about which live web view to give up next.
+    func unarchive(_ id: PanelID) {
+        guard let index = archived.firstIndex(where: { $0.id == id }) else { return }
+        let state = archived[index]
+        upsert(
+            id, template: state.template, title: state.title,
+            isElided: state.isElided, shownAt: state.shownAt)
+        // Not `restore(_:)`: that one needs a live host, and archiving took
+        // this panel's away. `render` makes a fresh one (themed and
+        // monitored), then the last step goes on top, as a recovery does.
+        // The data is read when the job runs, behind any `show` still queued
+        // from before the archive; if that show already rendered into a
+        // fresh host, there is nothing left to do.
+        guard !state.isElided else { return }
+        enqueue(id) { panels in
+            guard panels.contains(id), panels.hosts[id] == nil, let data = panels.lastData[id] else { return }
+            await panels.render(id, template: state.template, data: data)
+            guard let host = panels.hosts[id], let focus = panels.lastStep[id] else { return }
+            _ = try? await host.step(focus, timeout: .seconds(5))
+        }
     }
 
     /// Waits for every queued render and theme change, so a test awaits
@@ -151,16 +248,26 @@ final class CanvasPanels: ObservableObject {
 
     // MARK: - private
 
-    private func upsert(_ id: PanelID, title: String, isElided: Bool) {
+    /// Makes `id` the most recently shown live panel, bringing it back from
+    /// the archive if it was there. The cap counts `panels` only, so archived
+    /// panels do not evict a live one (natter#228, ADR 0019 item 5).
+    private func upsert(
+        _ id: PanelID, template: CanvasTemplateName, title: String, isElided: Bool, shownAt: Date
+    ) {
+        archived.removeAll { $0.id == id }
         recency.removeAll { $0 == id }
         recency.append(id)
         if let index = panels.firstIndex(where: { $0.id == id }) {
+            panels[index].template = template
             panels[index].title = title
             panels[index].isElided = isElided
             panels[index].phase = .loading
+            panels[index].shownAt = shownAt
             return
         }
-        panels.append(CanvasPanelState(id: id, title: title, phase: .loading, isElided: isElided, hasView: false))
+        panels.append(CanvasPanelState(
+            id: id, template: template, title: title, phase: .loading,
+            isElided: isElided, hasView: false, shownAt: shownAt))
         while panels.count > DisplayLimits.maxCanvasPanels, let oldest = recency.first { close(oldest) }
     }
 
@@ -243,6 +350,16 @@ final class CanvasPanels: ObservableObject {
 /// canvas page matches the native chrome around it (natter#206 phase B).
 @MainActor
 enum CanvasTheme {
+    /// Every token key this sends. It is also the contract with the kit:
+    /// `DisplayKit/theme.js` reads exactly these colour keys plus
+    /// `appearance`, and `DisplayKit/theme.css` declares a `--natter-*`
+    /// variable for each with a light default and a dark override. Adding a
+    /// token means editing all three; `CanvasThemeTokenTests` fails until
+    /// this list and the kit agree (natter#228).
+    static let tokenKeys: Set<String> = [
+        "appearance", "text", "secondaryText", "background", "separator", "accent", "link", "codeBackground",
+    ]
+
     static func current() -> [String: String] {
         let appearance = NSApp?.effectiveAppearance ?? NSAppearance(named: .aqua) ?? NSAppearance.currentDrawing()
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -254,6 +371,11 @@ enum CanvasTheme {
         }
         return tokens
     }
+
+    /// The colour token keys `current()` actually sends, read off the one
+    /// list, so a token added there and nowhere else is a test failure rather
+    /// than a page that quietly keeps the kit's default colour.
+    static var colorTokenKeys: [String] { colors().map(\.0) }
 
     private static func colors() -> [(String, NSColor)] {
         [

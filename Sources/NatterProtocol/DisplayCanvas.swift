@@ -13,7 +13,8 @@ import Foundation
 /// one case here, and one entry in NatterCanvas's
 /// `CanvasTemplateRegistry.builtIn` (a test there fails until every case has
 /// one). natter#214, #205 and #215 add `diff`, `code`, `graph`, `chart` and
-/// `timeline`.
+/// `timeline`; natter#215's three each have a shape check in NatterDisplay's
+/// `ShowDataShape` and their counts in `CanvasDataLimits`.
 ///
 /// *natter#214, 2026-10-03:* not every name is the agent's to choose.
 /// `diff` renders natter's own `git diff` in the Workspace tab, fed by
@@ -24,13 +25,16 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
     case diff
     /// A workspace file natter read itself (natter#205), opened by `show_file`.
     case code
+    case graph
+    case chart
+    case timeline
 
     /// Whether the agent may name this template in `show`. A template natter
     /// feeds itself is not: an agent drawing into it could pass its own
     /// data off as natter's reading of the workspace.
     public var isAgentSelectable: Bool {
         switch self {
-        case .markdown: return true
+        case .markdown, .graph, .chart, .timeline: return true
         case .diff, .code: return false
         }
     }
@@ -44,6 +48,9 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
         case .markdown: return "Markdown"
         case .diff: return "Diff"
         case .code: return "File"
+        case .graph: return "Graph"
+        case .chart: return "Chart"
+        case .timeline: return "Timeline"
         }
     }
 
@@ -57,6 +64,24 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
             return "natter's own workspace diff; not available to show (use show_diff or present)"
         case .code:
             return "a workspace file natter reads itself; not available to show (use show_file)"
+        case .graph:
+            return #"{"nodes": [{"id": string, "label"?: string, "group"?: string}], "#
+                + #""edges"?: [{"from": id, "to": id, "label"?: string}]} — a directed graph (modules, calls) "#
+                + "drawn top to bottom: an edge points down from `from` to `to`, so the dependent or caller is "
+                + "`from`; nodes sharing a group share a colour; at most \(CanvasDataLimits.graphNodes) nodes and "
+                + "\(CanvasDataLimits.graphEdges) edges"
+        case .chart:
+            return #"{"kind"?: "line" | "bar", "x"?: {"label": string}, "y"?: {"label": string}, "#
+                + #""series": [{"name": string, "points": [[x, y], ...]}]} — timings, counts or any numbers by x; "#
+                + "x is a number or a string category (one kind throughout; bars treat every x as a category) "
+                + "and y a number; at most \(CanvasDataLimits.chartSeries) series of "
+                + "\(CanvasDataLimits.chartPointsPerSeries) points each"
+        case .timeline:
+            return #"{"events": [{"label": string, "start": t, "end"?: t, "lane"?: string}], "unit"?: string} — "#
+                + "a trace or a schedule over time; t is a number (in the unit `unit` names, such as ms) or an "
+                + #"ISO-8601 time string like "2026-10-03T09:30:00Z" (UTC when it has no offset), one kind "#
+                + "throughout; an event without `end` is an instant; events with the same lane share a group "
+                + "of rows; at most \(CanvasDataLimits.timelineEvents) events"
         }
     }
 
@@ -68,6 +93,7 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
         case .markdown: return ["markdown"]
         case .diff: return ["json"]
         case .code: return ["path"]
+        case .graph, .chart, .timeline: return []
         }
     }
 }

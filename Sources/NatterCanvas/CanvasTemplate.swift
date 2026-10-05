@@ -52,7 +52,8 @@ public struct CanvasTemplateRegistry: Sendable {
     /// `graph`/`chart`/`timeline`); `CanvasTemplateRegistryTests` fails
     /// until every name has its line. Empty in natter#206 phase A; phase B
     /// (2026-10-03) adds `markdown`, whose limit is the `show` tool's own, so
-    /// a call the tool accepts is never refused again by `render`.
+    /// a call the tool accepts is never refused again by `render`. natter#215
+    /// adds the d3 templates with the same limit.
     public static let builtIn = CanvasTemplateRegistry([
         CanvasTemplate(
             id: CanvasTemplateName.markdown.rawValue, entryDocument: "templates/markdown/index.html",
@@ -69,6 +70,15 @@ public struct CanvasTemplateRegistry: Sendable {
         CanvasTemplate(
             id: CanvasTemplateName.code.rawValue, entryDocument: "templates/code/index.html",
             maxDataBytes: codeMaxDataBytes),
+        CanvasTemplate(
+            id: CanvasTemplateName.graph.rawValue, entryDocument: "templates/graph/index.html",
+            maxDataBytes: DisplayLimits.maxShowDataBytes),
+        CanvasTemplate(
+            id: CanvasTemplateName.chart.rawValue, entryDocument: "templates/chart/index.html",
+            maxDataBytes: DisplayLimits.maxShowDataBytes),
+        CanvasTemplate(
+            id: CanvasTemplateName.timeline.rawValue, entryDocument: "templates/timeline/index.html",
+            maxDataBytes: DisplayLimits.maxShowDataBytes),
     ])
 
     /// The diff template's data limit (natter#214, 2026-10-03): 32 MiB of

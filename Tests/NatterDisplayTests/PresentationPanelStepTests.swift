@@ -97,10 +97,40 @@ struct PresentationPanelStepTests {
                        "names no `file` or `lines`", "no longer open is ignored"] {
             #expect(description.contains(phrase), "description lacks \"\(phrase)\"")
         }
+        // natter#215: each d3 template's own `step` payload, so a graph can be narrated.
+        let focusShapes = [#"{"node": id}"#, #"{"series": name}"#, #"{"start": t, "end"?: t}"#]
+        for shape in focusShapes {
+            #expect(description.contains(shape), "description lacks the focus \(shape)")
+        }
         let steps = try #require((present["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
         let item = try #require((steps["steps"] as? [String: Any])?["items"] as? [String: Any])
         let properties = try #require(item["properties"] as? [String: Any])
         #expect((properties["focus"] as? [String: Any])?["type"] as? String == "object")
+        let focusDescription = try #require((properties["focus"] as? [String: Any])?["description"] as? String)
+        for shape in [#"{"lines": "12-18"}"#] + focusShapes {
+            #expect(focusDescription.contains(shape), "the focus property lacks \(shape)")
+        }
         #expect((properties["panel"] as? [String: Any])?["pattern"] as? String == "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$")
+    }
+
+    /// The owner's live check of 2026-10-03 (natter#215): a model that read
+    /// `present` as lines-only declined to narrate a graph. Every phrase pinned
+    /// above sits in a later sentence, so a description that still opened with
+    /// "its lines are highlighted" passed all of them.
+    @Test("present's description opens by naming panels, not only the workspace diff's lines")
+    func descriptionOpensOnPanels() async throws {
+        let server = DisplayMCPServer { _ in .error("unused") }
+        let line = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": "tools/list"])
+        let response = try #require(try await server.handle(line: line))
+        let object = try #require(try JSONSerialization.jsonObject(with: response) as? [String: Any])
+        let tools = try #require((object["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        let present = try #require(tools.first { $0["name"] as? String == "present" })
+        let description = try #require(present["description"] as? String)
+        let stop = try #require(description.range(of: ". "), "the description has more than one sentence")
+        let opening = String(description[..<stop.lowerBound])
+        #expect(opening.contains("or through a panel you showed"))
+        #expect(opening.contains("the panel's node, series or range"))
+        #expect(opening.contains("highlighted in the Display window"), "natter#214's wording is kept")
+        #expect(!opening.contains("its lines are highlighted"), "the lines-only opening is gone")
     }
 }

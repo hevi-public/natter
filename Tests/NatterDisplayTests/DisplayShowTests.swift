@@ -97,10 +97,30 @@ struct DisplayShowToolTests {
                        "At most 8 panels", "240 KiB", "at most 80 characters"] {
             #expect(description.contains(phrase), "description lacks \"\(phrase)\"")
         }
+        // natter#215: every template the agent may choose, with its shape, comes from CanvasTemplateName, so a
+        // new one needs no edit here. The ones natter feeds itself (`diff`, `code`) are not offered at all.
+        for template in CanvasTemplateName.agentSelectable {
+            #expect(description.contains("\(template.rawValue): \(template.dataDescription)"), "\(template)")
+        }
+        for phrase in [#"graph: {"nodes": [{"id": string, "label"?: string, "group"?: string}]"#,
+                       "an edge points down from `from` to `to`", "at most 200 nodes and 800 edges",
+                       #"chart: {"kind"?: "line" | "bar", "x"?: {"label": string}"#, #""series": [{"name": string, "points": [[x, y], ...]}]"#,
+                       "bars treat every x as a category", "at most 8 series of 1000 points each",
+                       #"timeline: {"events": [{"label": string, "start": t, "end"?: t, "lane"?: string}], "unit"?: string}"#,
+                       #"an ISO-8601 time string like "2026-10-03T09:30:00Z" (UTC when it has no offset)"#,
+                       "an event without `end` is an instant", "at most 1000 events"] {
+            #expect(description.contains(phrase), "description lacks \"\(phrase)\"")
+        }
         let schema = try #require(show["inputSchema"] as? [String: Any])
         #expect(schema["required"] as? [String] == ["template", "data"])
         let properties = try #require(schema["properties"] as? [String: Any])
-        #expect((properties["template"] as? [String: Any])?["enum"] as? [String] == ["markdown"])
+        // The enum is the list of templates the agent may choose, in the enum's order (the description is built from
+        // it, and `diff` and `code` are natter's own and never offered); these four are pinned by name.
+        let templateEnum = (properties["template"] as? [String: Any])?["enum"] as? [String]
+        #expect(templateEnum == CanvasTemplateName.agentSelectable.map(\.rawValue))
+        for name in ["markdown", "graph", "chart", "timeline"] {
+            #expect(templateEnum?.contains(name) == true, "\(name)")
+        }
         #expect((properties["title"] as? [String: Any])?["maxLength"] as? Int == 80)
         #expect((properties["panel"] as? [String: Any])?["pattern"] as? String == "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$")
     }
@@ -239,5 +259,111 @@ struct DisplayLineCapTests {
     @Test("a line over 256 KiB is refused")
     func overCapIsRefused() {
         #expect(roundTrip(256 * 1024 + 1) == nil)
+    }
+}
+
+// MARK: - the d3 templates (natter#215, 2026-10-03)
+
+/// A `show` for a d3 template is held to the template's shape before the
+/// socket: a page that refused its data later could only say "couldn't be
+/// rendered", and the agent would never learn why.
+extension DisplayShowToolTests {
+    private func reaching(_ reached: LockedBox<Bool>) -> DisplayMCPServer {
+        DisplayMCPServer(sender: { _ in .error("unused") }, shower: { _, _ in
+            reached.set(true)
+            return .ok(PanelID(rawValue: "panel-0123abcd"))
+        })
+    }
+
+    @Test("data of the wrong shape is an isError that names the rule and restates the shape, and nothing reaches the socket",
+          .tags(.security), arguments: ShowSamples.malformed)
+    func malformedShapeIsRefusedBeforeTheSocket(_ sample: ShowCase) async throws {
+        let reached = LockedBox(false)
+        let result = try await result(reaching(reached).handle(line: call(
+            ["template": sample.template.rawValue, "data": sample.arguments()])))
+        #expect(result["isError"] as? Bool == true)
+        let message = text(result) ?? ""
+        #expect(message.hasPrefix(sample.message + ";"), "\(message)")
+        #expect(message.hasSuffix("for \(sample.template.rawValue): \(sample.template.dataDescription)"))
+        #expect(!reached.get())
+    }
+
+    @Test("a payload over the 240 KiB cap is an isError naming the limit for every template, and nothing reaches the socket",
+          .tags(.security), arguments: ShowSamples.oversized)
+    func oversizedIsRefusedBeforeTheSocket(_ sample: ShowCase) async throws {
+        let reached = LockedBox(false)
+        let result = try await result(reaching(reached).handle(line: call(
+            ["template": sample.template.rawValue, "data": sample.arguments()])))
+        #expect(result["isError"] as? Bool == true)
+        #expect(text(result)?.contains(sample.message) == true, "\(text(result) ?? "nil")")
+        #expect(!reached.get())
+    }
+
+    @Test("data of the right shape reaches the socket, with its template and data unchanged", arguments: ShowSamples.valid)
+    func validShapeReachesTheSocket(_ sample: ShowCase) async throws {
+        let received = LockedBox<DisplayCommand?>(nil)
+        let server = DisplayMCPServer(sender: { _ in .error("unused") }, shower: { command, _ in
+            received.set(command)
+            return .ok(PanelID(rawValue: "panel-0123abcd"))
+        })
+        let result = try await result(server.handle(line: call(
+            ["template": sample.template.rawValue, "data": sample.arguments()])))
+        #expect(result["isError"] == nil, "\(text(result) ?? "")")
+        #expect(received.get() == .show(template: sample.template, data: try sample.value(), title: nil))
+    }
+
+    @Test("every template has a malformed case, an oversized case and a valid case in the tables above")
+    func everyTemplateIsCovered() {
+        for template in CanvasTemplateName.agentSelectable where template != .markdown {
+            #expect(ShowSamples.malformed.contains { $0.template == template }, "malformed: \(template)")
+            #expect(ShowSamples.oversized.contains { $0.template == template }, "oversized: \(template)")
+            #expect(ShowSamples.valid.contains { $0.template == template }, "valid: \(template)")
+        }
+    }
+}
+
+/// The socket server holds the d3 templates to the same shapes, so a token
+/// holder that skips `natter-display-mcp` gains nothing.
+extension DisplaySocketShowTests {
+    @Test("malformed or oversized d3 data is refused by the socket server before the handler runs",
+          .tags(.security), arguments: ShowSamples.malformed + ShowSamples.oversized)
+    func d3DataRefusedBeforeTheHandler(_ sample: ShowCase) async throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let token = DisplayToken()
+        let handlerCalled = LockedBox(false)
+        let server = try DisplaySocketServer.bind(path: directory + "/d.sock", token: token) { _, _ in
+            handlerCalled.set(true)
+            return .success(PanelID(rawValue: "should-not-happen"))
+        }
+        defer { server.stop() }
+        let client = DisplaySocketClient(socketPath: directory + "/d.sock", token: token.rawValue)
+        let command = DisplayCommand.show(template: sample.template, data: try sample.value())
+        let response = await offPool { client.send(command, panel: nil) }
+        guard case .error(let message) = response else {
+            Issue.record("expected a refusal, got \(response)")
+            return
+        }
+        #expect(message.contains(sample.message), "\(message)")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!handlerCalled.get())
+    }
+
+    @Test("valid d3 data reaches the handler", arguments: ShowSamples.valid)
+    func d3DataReachesTheHandler(_ sample: ShowCase) async throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let token = DisplayToken()
+        let server = try DisplaySocketServer.bind(path: directory + "/d.sock", token: token) { _, panel in
+            .success(panel ?? PanelID(rawValue: "none"))
+        }
+        defer { server.stop() }
+        let client = DisplaySocketClient(socketPath: directory + "/d.sock", token: token.rawValue)
+        let command = DisplayCommand.show(template: sample.template, data: try sample.value())
+        guard case .ok(let panel) = await offPool({ client.send(command, panel: nil) }) else {
+            Issue.record("expected a panel")
+            return
+        }
+        #expect(panel.isCanvasPanel)
     }
 }

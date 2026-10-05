@@ -127,24 +127,32 @@ public struct PipelineBackends: Sendable {
 
     /// Sentences telling the agent the display tools exist and when to use
     /// them (natter#204, 2026-09-28; natter#206 phase B added the third, for
-    /// `show`, on 2026-10-03; natter#205 one clause to it, for `show_file` and
-    /// present's panel steps, the same day). The second came from Hevi's live test the
+    /// `show`, on 2026-10-03; natter#205 added one clause to it, for `show_file`
+    /// and present's panel steps, and natter#215 another, for the d3 templates,
+    /// the same day). The second came from Hevi's live test the
     /// same day: asked "what did you say in step two?" after a presentation, the
     /// agent answered in words and re-showed the lines only when asked to. By their full `mcp__natter-display__…` names, because the
     /// CLI defers MCP tools behind ToolSearch, and a model that does not know a
     /// tool's name does not go looking for it (the probe's model searched
-    /// before its first call). Appended, never woven into the voice rules: it
-    /// adds tools, it does not change how replies are written. Only when
-    /// `displayMCPConfigPath` is set — without a channel the tools do not exist.
+    /// before its first call). The first sentence names panels since Hevi's live
+    /// check of 2026-10-03 (natter#215, ADR 0019 item 6): the agent had read
+    /// `present` as lines-only and declined to narrate a graph. Appended, never
+    /// woven into the voice rules: it adds tools, it does not change how
+    /// replies are written. Only when `displayMCPConfigPath` is set — without a
+    /// channel the tools do not exist.
     static let displayToolsAddendum = """
          You can show the user the workspace diff with \
         \(DisplayMCP.qualifiedName(DisplayMCP.showDiffToolName)), and walk them through \
-        changes with \(DisplayMCP.qualifiedName(DisplayMCP.presentToolName)), which speaks \
-        each short step aloud while its lines are highlighted; prefer present when \
+        changes, or a panel you showed, with \
+        \(DisplayMCP.qualifiedName(DisplayMCP.presentToolName)), which speaks each short \
+        step aloud while highlighting lines of the diff or what the panel shows (a file's \
+        lines, a graph's node, a chart's series, a timeline's range); a panel step names \
+        its panel and a focus. Prefer present when \
         explaining changes you made. When the user asks about something you already \
         showed, show it again with present instead of only answering in words. Use \
         \(DisplayMCP.qualifiedName(DisplayMCP.showToolName)) with the markdown template \
-        for a document, notes or a summary the user should read, and \
+        for a document, notes or a summary the user should read, with the graph, chart \
+        or timeline template for a diagram, numbers or a trace they should see, and \
         \(DisplayMCP.qualifiedName(DisplayMCP.showFileToolName)) for a workspace file, whose \
         panel present's steps can then highlight.
         """

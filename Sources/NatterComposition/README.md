@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged)
 
 ## Purpose
 
@@ -100,6 +100,41 @@ display command the scheduler hands it through `showDisplay`. Its
 clause naming `mcp__natter-display__show_file` and that `present` can drive
 its panel.
 
+*As implemented 2026-10-03 (natter#215):* the display addendum's `show`
+sentence gained one clause, "and with the graph, chart or timeline template for a
+diagram, numbers or a trace they should see". The voice rules are unchanged, and
+the tool's own description (built from `CanvasTemplateName`) carries each
+template's data shape, so the prompt names the choice and the tool lists the how.
+It shares that sentence with natter#205's `show_file` clause: the markdown
+template for reading matter, the graph, chart or timeline template for something
+to see, and `show_file` for a workspace file. `SystemPromptCompositionTests` pins
+both clauses and checks the addendum names every other template the agent may
+choose (`agentSelectable`: `diff` and `code` are natter's own). This module's
+test target is also where `CanvasShapeAgreementTests` lives, because
+`NatterCompositionTests` is the one test target that imports both `NatterDisplay`
+(the tool's shape check) and `NatterCanvas` (the page's); see those READMEs.
+
+*As implemented 2026-10-03 (natter#215, owner's live check):* asked to draw an
+OAuth flow graph and narrate it with highlights, the agent replied that
+`present` only highlights lines in files, so it could not highlight graph
+nodes. That was false since natter#205 and #215: a step may name a `panel` and
+a `focus`. The addendum's first sentence described `present` as speaking "each
+short step aloud while its lines are highlighted" and named panels only in a
+later clause (verified in `PipelineBackends.swift` at 5e4f089, 2026-10-03), so
+the model most likely read "lines" and stopped; that is the likely cause, not a
+reproduced one. The first sentence now says `present` highlights "lines of the
+diff or what the panel shows (a file's lines, a graph's node, a chart's series,
+a timeline's range)", that "a panel step names its panel and a focus", and its
+lead-in walks the user through "changes, or a panel you showed". The addendum
+went from 691 to 857 characters (measured 2026-10-03 from the rendered string).
+The "show it again with present" sentence, the `show` and `show_file` clauses
+(including `show_file`'s trailing "whose panel present's steps can then
+highlight", which the first sentence now also says in general) and the voice
+rules are unchanged. `present`'s own tool description, in NatterDisplay, opens
+the same way. A second possible cause is not addressed here and is unchecked: a
+session resumed across a rebuild may still hold the `present` schema it loaded
+through ToolSearch before natter#205.
+
 ## Public surface
 
 `VoiceSession`, `ChatConfig`, `DisplayOptions`, `PipelineBackends`,
@@ -169,6 +204,38 @@ the SAME `VoiceSession` through `TraceReplayer` for the golden-pinned
 scenario suite (`ReplayScenarioTests`, `LegacyTraceReplayTests`) and is
 where the G2/G3/epoch invariants get their integration-level proof.
 
+*Added 2026-10-03 (natter#215):* `CanvasShapeAgreementTests` (the tool's shape
+check and the page's `normalise` accept and refuse the same data and say the same
+thing, over a 92-case table, 2,000 seeded random mutations of valid data, 3,000
+random edits of ISO-8601 strings and every ordered pair of 18 times, with a
+check that the page's counts are `CanvasDataLimits`'s; mutation-checked 2026-10-03:
+Swift treating "e" plus U+0301 and U+00E9 as one id, a dropped JavaScript rule, a
+reworded message and a changed limit are each caught; and the table's whitespace cases were added after JavaScript's `\s` and Swift's `isWhitespace` were found to disagree at U+FEFF and U+0085, so `ShowDataShape` now quotes with JavaScript's exact set).
+
+*Added 2026-10-03 (natter#215, `present`):* `AppModelPresentStepTests` over
+`StubCanvasHost`: a `present` step's focus, parsed by `PresentationScript.parse`
+as the helper parses it, reaches a graph panel's `step` unchanged while a
+markdown panel beside it gets nothing; each d3 template's focus shape (a graph's
+node, a chart's series, a timeline's numeric range starting at 0 and its ISO
+range) arrives unchanged; a three-step narration arrives in order and a step
+with no focus arrives as `{}`; and a focus the template cannot read is forwarded
+unjudged. Mutation-checked 2026-10-03: `CanvasPanels.step` forwarding `{}`, the
+step command dropping the focus, a step reaching every panel, and a `0` bridged
+as `false` are each caught. The real page and the scheduler's legs are
+`GraphTemplateTests.stepHighlightsTheNeighbourhood` (NatterCanvasTests) and
+`VoiceSessionPresentationPanelTests`; the app was not launched with a spoken
+`present` over a graph.
+
+*Added 2026-10-03 (natter#215, owner's live check):*
+`SystemPromptCompositionTests.presentIsIntroducedAsDrivingPanels` pins the
+addendum's first sentence, not the addendum as a whole, because every older pin
+matches a later clause and passed on the lines-only wording. Mutation-checked
+2026-10-03: the previous wording restored makes this test fail (8 expectations)
+and nothing else in the suite; the same check on `present`'s tool description
+fails only `PresentationPanelStepTests.descriptionOpensOnPanels` (NatterDisplay,
+3 expectations) and leaves the other 19 tests across that suite and
+`DisplayMCPServerTests` passing.
+
 *Added 2026-09-28 (natter#204):* `VoiceSessionPresentationTests` (a
 presentation completing with its displays in step order, each only after its
 step started; barge-in and continuation answering the call before the
@@ -217,6 +284,25 @@ name with natter's read; the app's refusal shows the fixed notice; panel
 steps reach the panel's `step` in order and select its tab; an unknown
 panel is ignored; recovery re-applies the last step).
 `VoiceSessionPresentationTests` is unchanged.
+
+*Added 2026-10-04 (natter#228):* `CanvasPanelArchiveTests.swift`, over the same
+`StubCanvasHost` — `CanvasPanelArchiveTests` (closing kills the process;
+archiving gives up the web view and keeps the data; unarchiving renders that
+data in a fresh view; archived panels do not count toward the eight; eviction
+still takes the least recently shown live panel; a `show` to an archived panel
+brings it back; an archived elided panel stays elided; `closeAll` takes the
+archive too), `CanvasPanelArchiveWhileLoadingTests` (a panel archived before or
+while its `show`'s data arrives keeps that data, and renders it once when
+unarchived; archiving again before the unarchive renders makes no web view),
+`CanvasPanelListOrderTests` (the list's newest-first order and
+`shownAt`), `AppModelCanvasArchiveSelectionTests` (a `show` to an archived
+panel selects it without re-fronting a visible window; a new engine closes the
+archive as well) and `CanvasThemeTokenTests` (the theme tokens `CanvasTheme`
+sends are the ones the kit's `theme.js`/`theme.css` declare). `StubCanvasHost
+.store` takes a clock, standing still by default so a `CanvasPanelState`
+compares against a literal. They ran and passed on macOS on 2026-10-04
+(`scripts/swift-test-checked.sh`), and each was mutation-checked the same day;
+natter#228's PR body (#229) has the table.
 
 ## Open hazards
 

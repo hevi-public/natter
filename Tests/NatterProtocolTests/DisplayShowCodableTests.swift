@@ -45,6 +45,22 @@ struct DisplayShowCodableTests {
          ##"{"show":{"data":{"markdown":"# Hi"},"template":"markdown","title":"Notes"}}"##),
         (.show(template: .markdown, data: .object(["markdown": .string("x")])),
          #"{"show":{"data":{"markdown":"x"},"template":"markdown"}}"#),
+        // natter#215: a d3 template's name is its wire form, and its data is the agent's JSON, key for key.
+        (.show(template: .graph, data: .object([
+            "nodes": .array([.object(["id": .string("a")]), .object(["id": .string("b"), "group": .string("g")])]),
+            "edges": .array([.object(["from": .string("a"), "to": .string("b")])]),
+        ]), title: "Modules"),
+         ##"{"show":{"data":{"edges":[{"from":"a","to":"b"}],"nodes":[{"id":"a"},{"group":"g","id":"b"}]},"template":"graph","title":"Modules"}}"##),
+        (.show(template: .chart, data: .object([
+            "kind": .string("bar"),
+            "series": .array([.object(["name": .string("n"), "points": .array([.array([.string("a"), .number(1)])])])]),
+        ])),
+         ##"{"show":{"data":{"kind":"bar","series":[{"name":"n","points":[["a",1]]}]},"template":"chart"}}"##),
+        (.show(template: .timeline, data: .object([
+            "events": .array([.object(["label": .string("listen"), "start": .number(0), "end": .number(1800)])]),
+        ]), title: "Trace"),
+         ##"{"show":{"data":{"events":[{"end":1800,"label":"listen","start":0}]},"template":"timeline","title":"Trace"}}"##),
+        (.showElided(template: .graph), #"{"showElided":{"template":"graph"}}"#),
         (.showElided(template: .markdown, title: "Notes"),
          #"{"showElided":{"template":"markdown","title":"Notes"}}"#),
         (.showElided(template: .markdown),

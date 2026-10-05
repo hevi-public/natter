@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed
 
 ## Purpose
 
@@ -212,6 +212,54 @@ gone (the notes above describing them are history).
   exist. A known one selects its tab, and `displayRequestEffects` opens the
   window on the same rule as `show`.
 
+*As implemented 2026-10-04 (natter#228, ADR 0019 item 5):* the Display
+window's tabs are a **sidebar list**, and a panel can be closed or archived
+from it.
+
+- **The list.** `ChangesWindow.swift`'s `DisplayWindowContent` is an
+  `HSplitView`: `DisplaySidebar` (a `.sidebar` `List`) on the left, a
+  `DisplayDetailBar` strip and the selected view on the right.
+  `ChangesWindowRoot.Tab` is now `Row`, since it is not a tab. The sidebar
+  pins **Workspace** and **Agent edits** at the top, then lists the live
+  panels (`CanvasPanels.newestFirst`, most recently shown first), then a
+  **Archived** section that starts collapsed. A row is
+  `CanvasPanelRow`: the template's SF Symbol (`CanvasTemplateName
+  .symbolName`, a dictionary with a fallback so natter#215's new template
+  cases cannot stop this module compiling), the agent's title as
+  `Text(verbatim:)`, and `shownAt` as a relative time. A `show` still selects
+  its row and opens the window only when it is not visible — the
+  natter#204 QA rule, unchanged, and `AppModelCanvasTests
+  .visibleWindowIsNotReopened` still pins it. *Why a list:* a segmented
+  control divides one fixed width between its segments, so eight panels were
+  eight slivers.
+- **Close** is `CanvasPanels.close`, which already killed the panel's
+  WebContent process; natter#228 adds the user's way to ask for it (the row's
+  context menu, and the selected panel's strip).
+- **Archive** (`CanvasPanels.archive`/`unarchive`, `@Published archived`) is
+  new. An archived panel keeps only its last data: archiving closes its host,
+  killing its WebContent process, and unarchiving makes a fresh one, themes it
+  and renders that data again. It does **not** count toward
+  `DisplayLimits.maxCanvasPanels` — the eviction loop counts `panels`, the
+  live array. A `show` to an archived panel brings it back. `shownAt` is when
+  the agent last showed the panel, so unarchiving does not move it. Nothing is
+  persisted, archiving included (ADR 0019's "panels live for the session").
+  Archiving does not cancel the panel's queue (only `close` does): a `show`
+  whose data is still being read, or is queued behind another render, still
+  delivers it, `CanvasPanels` keeps it without rendering, and unarchiving
+  renders it. `unarchive`'s own job reads `lastData` when it runs, and does
+  nothing if that `show` already rendered into a fresh host or the panel was
+  archived again.
+- **`CanvasPanelState`** gained `template` (for the row's icon, and so an
+  unarchived panel can be rendered again) and `shownAt`. `CanvasPanels.init`
+  takes a clock, so a test's panel state compares against a literal.
+- **The window chrome.** `NatterApp.swift`'s `Window` scene drops the title
+  toolbar item, hides the toolbar background and asks for
+  `.unifiedCompact`, to remove the empty band above the content and the
+  small control at its trailing end that the issue reports. The reasoning:
+  the scene declares no toolbar content, so the band can only be SwiftUI's
+  own titlebar. It builds, but as of 2026-10-04 nobody has looked at the
+  window to confirm the band and the control are gone.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -304,6 +352,28 @@ list. The `code` template was exercised only through `CodeTemplateTests`
 (an offscreen web view under `swift test`). The app was not launched with
 it, and the Display window was not looked at.
 
+*Added 2026-10-03 (natter#215):* `AppModelPresentStepTests`, in NatterComposition's
+README's list: a `present` step's focus for a graph, chart or timeline panel
+reaches that panel's `step` unchanged and no other panel's. The app was not
+launched with it, and a spoken `present` step was not seen lighting a node in
+the Display window.
+
+*Added 2026-10-04 (natter#228):* `CanvasPanelArchiveTests.swift`, also over
+`StubCanvasHost` — `CanvasPanelArchiveTests` (close, archive, unarchive, the
+cap with archived panels, a `show` to an archived panel, an archived elided
+panel, `closeAll`), `CanvasPanelArchiveWhileLoadingTests` (a panel archived
+before or while its `show`'s data arrives keeps that data and renders it once
+when unarchived; archiving it again before that render makes no web view),
+`CanvasPanelListOrderTests` (the list's order and
+`shownAt`), `AppModelCanvasArchiveSelectionTests` (the selection rules with
+the archive in the picture, over a real `AppModel`) and
+`CanvasThemeTokenTests` (the tokens `CanvasTheme` sends are the ones
+`DisplayKit/theme.js` and `theme.css` declare). The new sidebar, rows and
+strip are view code and are untested, as the segmented control was; nothing
+was rendered or launched. The tests ran and passed on macOS on 2026-10-04
+(`scripts/swift-test-checked.sh`), and each was mutation-checked the same
+day; natter#228's PR body (#229) has the table.
+
 ## Open hazards
 
 *Added 2026-10-03 (natter#206 phase B):* carded,
@@ -325,7 +395,17 @@ Also not carded: a panel's heartbeat keeps running while its tab is hidden
 or the window is closed. If the OS suspends a hidden WebContent process and a
 heartbeat goes unanswered, natter kills, reloads and re-renders it. That is
 harmless but wasted work, and it is unmeasured (2026-10-03); the 5 s / 2 s
-timing is itself still a guess.
+timing is itself still a guess. *natter#228 (2026-10-04)* gives the user a way
+out of it — archiving a panel closes its web view, so there is no heartbeat
+left to run — but it does not change the default, and the waste is still
+unmeasured.
+
+*Added 2026-10-04 (natter#228):* the list, the rows, the archive placeholder
+and the window-chrome change compile and their store is tested, but none of
+them has been looked at on screen yet. That covers how the list reads in light
+and dark, and whether the chrome change removed the empty band and the square
+control. Claims in the natter#228 notes above about how the window looks are
+read against the source, not observed.
 
 None carded yet against this module specifically before natter#206; several ledger rows
 tagged `(app)` in `docs/invariants/INDEX.md`'s "to be carded" table

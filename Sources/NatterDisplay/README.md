@@ -1,6 +1,6 @@
 # NatterDisplay
 
-> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `ShowFileCall`, `present` panel steps)
+> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `ShowFileCall`, `present` panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (`ShowDataShape`, `ISOTime`; the `present` description's focus shapes); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the `present` description's first sentence names panels)
 
 ## Purpose
 
@@ -135,6 +135,62 @@ no `readOnlyHint`.
 - `show` refuses the new `code` template, pointing at `show_file`
   (`Problem.reservedTemplate`).
 
+*As implemented 2026-10-03 (natter#215, ADR 0019 items 3 and 6):* `show` now
+holds the three d3 templates' data to their shapes. The agent is never told
+when a page refuses its data (it only shows "This panel couldn't be
+rendered."), so `ShowDataShape` refuses, before the socket and again before
+the handler, everything the template's own `normalise` would. It is a
+per-template function over the top level and one function per kind of object
+(`graphNode`, `graphEdge`, `chartSeries`, `chartPoint`, `timelineEvent`), and
+the messages are the page's own words, which `CanvasShapeAgreementTests`
+(NatterCompositionTests) compares: the same table, seeded random mutations of
+valid data, random edits of ISO-8601 strings and every ordered pair of times go
+through both implementations. Ids, series names and categories are compared by
+their UTF-8 bytes, as the page compares them; Swift `String` equality treats
+"e" plus U+0301 and U+00E9 as one string and would have accepted an edge to a
+node the page cannot find. A quoted id is one line in the message, collapsed by
+JavaScript's own whitespace set (Swift's `isWhitespace` has U+0085 and lacks
+U+FEFF, and a test case found the two wording a message differently). `ISOTime` is the byte-level reader for the
+timeline's times (the page's `parseTime`, not a regular expression or
+`ISO8601DateFormatter`, which accept more): `YYYY-MM-DD` or
+`YYYY-MM-DDTHH:MM[:SS[.f to fffffffff]]` with an optional `Z` or `±HH:MM`, UTC
+when there is no offset, ASCII digits only, a date that does not exist refused.
+`ShowCall.Problem` gained `badShape(template:detail:)`, worded `<rule>; for
+<template>: <its data shape>`, so the agent reads the rule and the shape it
+broke. `ShowCall.dataProblem` now checks size first, then the template's string
+keys, then its shape, so an oversized call is always told so. The counts are
+`CanvasDataLimits` (NatterProtocol). Adding a template here is one case in
+`ShowDataShape.problem(in:template:)` and its functions; `diff` and `code` answer
+nil there, because `ShowCall.validate` refuses those names (`isAgentSelectable`)
+before it asks for a shape.
+
+*As implemented 2026-10-03 (natter#215, `present`):* the description's panel
+sentence names each d3 template's `focus` beside show_file's `{"lines": ...}`:
+`{"node": id}` for a graph, `{"series": name}` for a chart, `{"start": t,
+"end"?: t}` for a timeline. The `focus` property's description says the same, so
+a graph can be narrated, and `PresentationPanelStepTests.describesPanelSteps`
+pins the three shapes in both. natter#214's `lines` sentence and the "Display
+window" wording are unchanged. A step's focus is still checked only for what the
+server can see (a JSON object, at most 4 KiB, only beside a `panel`). Its shape
+is not, because the server never learns which template a panel has (panels live
+in the app), so a wrong-shaped focus reaches the page, which clears on a payload
+that names nothing and never reports `error`. That costs the step its
+highlight, not the panel, and `AppModelPresentStepTests
+.unreadableFocusIsThePagesToJudge` pins that the app forwards it unjudged.
+
+*As implemented 2026-10-03 (natter#215, owner's live check):* the description's
+first sentence said "Walk the user through changes in the workspace diff: each
+step is spoken aloud while its lines are highlighted in the Display window"
+(verified in `DisplayMCPServer.swift` at 5e4f089, 2026-10-03), so a model that
+read only that took `present` for lines-only; asked to narrate a graph, the
+agent said it could not highlight nodes. It now opens "Walk the user through
+changes in the workspace diff, or through a panel you showed: each step is
+spoken aloud while its lines, or the panel's node, series or range, are
+highlighted in the Display window". The panel sentence further down is
+unchanged, and so are natter#214's `lines` sentence and the pinned phrase
+"highlighted in the Display window". The prompt addendum's first sentence was
+reworded the same day (NatterComposition README).
+
 ## Public surface
 
 `DisplayToken`, `DisplaySocketRequest`, `DisplayResponse`, `DisplayLineCodec`,
@@ -160,7 +216,9 @@ resolution keeps them apart.
 *Added 2026-10-03 (natter#206 phase B):* `ShowCall` (`parse(arguments:)`,
 `validate(_:panel:)`, `Problem`), `DisplayMCPServer.Shower`; the socket
 server's `Handler` now takes `(DisplayCommand, PanelID?)` and
-`DisplaySocketClient.send` takes an optional panel.
+`DisplaySocketClient.send` takes an optional panel. *Added 2026-10-03
+(natter#215):* `ShowCall.Problem.badShape`; `ShowDataShape` and `ISOTime` are
+internal.
 
 *Added 2026-10-03 (natter#205):* `ShowFileCall` (`parse(arguments:)`,
 `validate(_:panel:)`, `Problem`); `PresentationStep.panel`/`.focus`.
@@ -242,9 +300,37 @@ refusal passed through verbatim; the listing; the `.security`
 `.security` `refusedBeforeTheHandler` for a malformed `show_file` and any
 `step`; a minted panel). `PresentationPanelStepTests` covers parsing and
 display actions, Codable with the old form unchanged, the `.security`
-refusals, the scheduler's re-validation and the description.
+refusals, the scheduler's re-validation and the description (natter#215 added
+the d3 templates' focus shapes to it).
 `DisplayMCPServerTests` now expects four tools, and its pinned phrase reads
 "highlighted in the Display window".
+
+*Added 2026-10-03 (natter#215, owner's live check):*
+`PresentationPanelStepTests.descriptionOpensOnPanels` pins the description's
+first sentence (panel, node, series or range; the Display window wording kept;
+the lines-only opening gone), because every phrase pinned before sits in a later
+sentence and passed on the old opening. Mutation-checked 2026-10-03: the old
+first sentence restored fails only this test.
+
+*Added 2026-10-03 (natter#215):* `ShowSamples.swift` is one table of right and
+wrong data per template as JSON text (`ShowCase`), used by both
+`DisplayShowToolTests` and `DisplaySocketShowTests`. Their new `.security` tests:
+`malformedShapeIsRefusedBeforeTheSocket` (every case an `isError` that names the
+rule and restates the shape, nothing reaches the socket),
+`oversizedIsRefusedBeforeTheSocket` (a call over 240 KiB, for every template,
+whose shape is otherwise valid so only the size refuses it),
+`d3DataRefusedBeforeTheHandler` (both kinds, at the socket). Also:
+`validShapeReachesTheSocket`, `d3DataReachesTheHandler`, `everyTemplateIsCovered`
+(a template without a malformed, an oversized and a valid case fails),
+`toolsListDescribesShow` (each agent-selectable template's description, from
+the enum) and `ISOTimeTests` (independent values, 38 refusals).
+Mutation-checked 2026-10-03: dropping the nodes check, the unknown-endpoint check, the whole graph check, the
+mixed-x-kind check, the duplicate-x check, the point limit, the series limit,
+the y-is-a-number check, the kinds-mixed time check, the end-before-start check,
+the does-it-parse check, the size check, and breaking the ISO reader (31 days in
+every month, the offset added instead of subtracted, any byte above `0` a digit)
+is each caught by a named case, and each run was told apart from a mere compile
+failure.
 
 ## Open hazards
 
@@ -271,3 +357,8 @@ while writing `DisplaySocketShowTests`; the older `presentUsesItsOwnTimeout`
 failed in the same run). The new tests make their calls on GCD; the older
 ones still block their task, and are a candidate to move the same way if the
 suite grows.
+
+*Added 2026-10-03 (natter#215):* a `present` panel step's focus is not checked
+against its panel's template (see above), so a focus the template cannot read
+clears the highlight silently, and the agent is not told that its step lit
+nothing. Not carded.

@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222)
 
 ## Purpose
 
@@ -140,6 +140,64 @@ was not measured. The list is virtualised as the issue asked, so a
 generated file with tens of thousands of lines draws only about a screenful
 plus 40 rows either side.
 
+*As implemented 2026-10-03 (natter#215):* three templates on the vendored
+d3 7.9.0, which is unchanged (same checksums, no csv or dsv parser called, no
+timer used). Each is `DisplayKit/templates/<name>/` with `index.html`,
+`<name>.css`, `<name>-logic.js` and `<name>.js`. The logic file has no DOM and
+no d3, so `NatterCanvasTests` loads it into a bare `JSContext` (`KitLogic`);
+the page file draws what it returns. Two kit files are shared:
+`canvas-logic.js` (type checks, one-line text, truncation by code point, a
+deterministic text-width estimate, number formatting) and `canvas-page.js`
+(`natterPage.install({parse, draw, clear, step})`: the page contract, so bad
+data behaves the same in all three). `theme.css` gained the eight series
+colours of the dataviz palette (`--natter-series-1` to `-8`, `.s1` to `.s8`
+giving an element its colour as `--s`, `.s0` neutral), light and dark; they
+follow natter's declared `data-appearance`, then the system's, because natter
+does not inject them. `CanvasTemplateRegistry.builtIn` gained three entries,
+each with the `show` tool's own data limit (`diff` and `code` have limits of
+their own). The data shapes, which `CanvasTemplateName.dataDescription` states
+to the model:
+
+- **`graph`** `{"nodes": [{id, label?, group?}], "edges"?: [{from, to, label?}]}`,
+  at most 200 nodes and 800 edges. A layered layout, deterministic by
+  construction (no random jiggle, no ticks, no animation frames): longest-path
+  layers, a cycle broken by one edge drawn upward, one dummy item per layer an
+  edge crosses, barycentre sweeps keeping the ordering with the fewest
+  crossings, x by an exact least-squares placement per layer, edges spread
+  along the side of a node they share. The first eight groups take the
+  categorical slots, later ones are neutral. A step `{node: id}` marks that
+  node (`is-highlighted`), its edges, its neighbours (`is-near`) and dims the
+  rest (`is-dimmed`), and scrolls the node into view.
+- **`chart`** `{"kind"?: "line" | "bar", "x"?: {label}, "y"?: {label},
+  "series": [{name, points: [[x, y], ...]}]}`, at most 8 series of 1,000
+  points; x a number or a text category, one kind throughout, a bar chart's
+  x always a category. Lines are 2 px with 8 px markers (up to 40 points per
+  series; each marker has a 24 px hit area and a tooltip), bars at most 24 px
+  with a rounded data end, a legend always, and a table view of the same
+  numbers behind a button (three of the light palette's slots are under 3:1).
+  A step `{series: name}` marks that series in the plot, the legend and the
+  table.
+- **`timeline`** `{"events": [{label, start, end?, lane?}], "unit"?: string}`,
+  at most 1,000 events; times are numbers or strict ISO-8601 strings (UTC
+  when there is no offset; never `Date.parse`), one kind throughout. Events
+  are packed into rows per lane in pixels, with their labels, so nothing in a
+  row overlaps. A step `{start, end?}` (the same kind of time as the data)
+  washes that closed range over the lanes and marks the events overlapping it.
+
+Every `step` returns `{matched: n}`; a payload that names nothing, or
+something absent, clears the highlight and returns `{matched: 0}`. A step never
+reports `error`: `CanvasPanelPhase` shows an errored panel as failed. Only
+`render` does, and it empties the page first. `present` drives these steps since
+natter#205: a step names the panel and a `focus` in the shape above (ADR 0019
+item 6). *Verified 2026-10-03 (natter#215):* `AppModelPresentStepTests`
+(NatterCompositionTests, over stub panels) follows each shape from a `present`
+call's arguments to the panel's `step`, unchanged, and the step tests above light
+what the same payloads name in the real page. The two meet at `step(payload)`;
+no single test drives both at once. The same shape rules also exist in Swift
+(`NatterDisplay`'s `ShowDataShape`, so the agent reads what is wrong from `show`
+itself), with the same words, and `CanvasShapeAgreementTests`
+(NatterCompositionTests) compares the two.
+
 ### The kit and how it reaches the app
 
 `Resources/DisplayKit/` is a SwiftPM `.copy` resource, so `swift build`,
@@ -202,7 +260,9 @@ it, and `lines` in the data lights on render.
 `CanvasPanelPhase`, `CanvasPanelEvent.traceName`; `JSONValue` is now
 NatterProtocol's. *Added 2026-10-03 (natter#214):*
 `CanvasTemplateRegistry.diffMaxDataBytes`. *Added 2026-10-03 (natter#205):*
-`CanvasTemplateRegistry.codeMaxDataBytes`.
+`CanvasTemplateRegistry.codeMaxDataBytes`. *Added 2026-10-03 (natter#215):*
+nothing in Swift but three `CanvasTemplateRegistry.builtIn` entries; the three
+templates are kit files.
 
 ## What it must never depend on
 
@@ -291,6 +351,34 @@ and a non-colour token ignored, `step` a no-op; `CanvasPanelPhaseTests` (the
 `.security` `errorMessageIsNeverKept`, and the transitions);
 `CanvasTemplateRegistryTests` now checks every `CanvasTemplateName` has
 exactly one entry and the limits agree.
+
+*Added 2026-10-03 (natter#215):* `KitLogic` (a `JSContext` over kit files, JSON
+in and out), `CanvasLogicTests`; per template a logic suite and a page suite:
+`GraphLogicTests` (checks, layers, cycles, ports, ordering, 30 seeded random
+graphs with cycles, self-loops and repeats, byte-identical output, the
+dummy-item budget, steps), `GraphTemplateTests`, `ChartLogicTests` (checks,
+rows, ranges, bar geometry, steps), `ChartTemplateTests`, `TimelineLogicTests`
+(time parsing against independent values, checks, row packing over 20 seeded
+random traces, steps) and `TimelineTemplateTests`. The `.security` ones are the
+three `markupIsInert` (markup in every place the agent's text goes, in text and
+in an attribute value, compared with a plain-text twin so that no element at
+all can have come out of it; the chart's and the timeline's cover both a bar
+and a line, and numbers) and `D3TemplateHygieneTests.sourceUsesNothingForbidden`
+(a scan of every script the three templates own for `.html()`, `innerHTML`,
+`eval`, timers, animation frames, transitions, the network, storage,
+navigation and d3's parsers and loaders). Each page suite also checks that a
+step highlights what it names, clears on anything else and never reports an
+error, that bad data is an `error` status and an empty page and the next call
+draws, and that rendering twice gives the same markup.
+Mutation-checked 2026-10-03: `.text` to `.html` on every sink that carries
+agent text (node, edge and lane labels, legend names, axis titles, tooltips,
+the unit, table headers) and an `onmouseover` built from agent text are caught
+by `markupIsInert`, after the first run showed the graph's edge-label swap
+surviving because the hostile label was cut at 28 characters mid-tag (sinks
+that truncate are now probed with markup short enough to arrive whole); the
+chart's table cells survive `.html` and cannot do otherwise, since they hold
+only formatted numbers. A `requestAnimationFrame`, an `.html()`, an `eval`, a
+`fetch` and a `d3.csvParse` injected into the kit are caught by the scan.
 
 `natter canvas-check` (`scripts/verify-canvas.sh`) runs the two checks ADR
 0019 item 9 puts in a verify script: one plain `fetch` and one plain `<img>`
@@ -389,6 +477,28 @@ unless marked otherwise:
 - **Opening a link** (ADR 0019 item 2(e)'s "only after native UI shows its
   URL") is not built: a click in a template is prevented and nothing else
   happens (phase B, 2026-10-03). Follow-up work.
+- **natter#215, 2026-10-03, what is and is not verified.** The templates were
+  looked at in a browser pane (served from localhost, so without the canvas
+  CSP) in light and dark, and the page suites run them under the real CSP in a
+  `WKWebView` with DOM assertions. There is no screenshot test, so a layout
+  that is wrong but well-formed would pass. Native `<title>` tooltips
+  (every node, edge, point, bar and event has one) are present in the DOM; that
+  macOS shows them in the Display window is not verified. A step's
+  `scrollIntoView` is tested in a headless web view, not in the real window.
+  A spoken `present` step lighting a node in the real Display window was not run
+  live.
+- **Wide graphs scroll.** The drawing is never larger than its layout and never
+  smaller than 65% of it; a graph wider than that scrolls sideways rather than
+  shrinking its labels. Measured: 200 isolated nodes labelled "node number 150"
+  and the like are one row of 29,658 px.
+- **A chart has no crosshair.** A point's value is its tooltip (up to 40 points
+  per series) or the table view; a denser line is the line alone.
+- **The timeline has no zoom or pan**; 1,000 events in one lane are a tall page.
+- **The `.security` scan reads source text.** A construct it does not know is
+  not caught by it, only by `markupIsInert` if it makes markup.
+- **The limits (200 nodes, 800 edges, 8 series, 1,000 points, 1,000 events) are
+  measured, not tuned.** The layout figure, about 0.15 s for 200 nodes and 800
+  random cyclic edges, is from the `jsc` shell on a loaded machine.
 - **The markdown allowlist is JavaScript**, not tested apart from markdown-it:
   `markupIsInert` exercises it only through what markdown-it can emit with
   `html: false`. It is the second line under that setting and the CSP the

@@ -135,8 +135,18 @@ struct NatterApp: App {
         Window(ChangesWindow.title, id: ChangesWindow.id) {
             ChangesWindowRoot()
                 .environmentObject(model)
+                // natter#228 item 4: these and `.unifiedCompact` below are
+                // meant to remove the empty band above the content and the
+                // small square control at its trailing end. This scene has no
+                // toolbar content, so both can only be SwiftUI's own unified
+                // titlebar: the scene title as a toolbar item, and what AppKit
+                // draws for an empty toolbar. Not yet confirmed by looking at
+                // the window; if the band survives, it is not the toolbar.
+                .toolbar(removing: .title)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
         .defaultSize(width: 860, height: 560)
+        .windowToolbarStyle(.unifiedCompact)
     }
 }
 

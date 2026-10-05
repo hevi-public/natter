@@ -25,6 +25,9 @@ public struct ShowCall: Sendable, Equatable {
         case titleTooLong
         case dataNotAnObject(CanvasTemplateName)
         case missingString(key: String, template: CanvasTemplateName)
+        /// A shape rule a template states beyond its string keys (natter#215,
+        /// `ShowDataShape`); `detail` is the rule, worded as the page words it.
+        case badShape(template: CanvasTemplateName, detail: String)
         case dataTooLarge(bytes: Int)
         case dataNotJSON
         case notAShow
@@ -51,6 +54,8 @@ public struct ShowCall: Sendable, Equatable {
                 return "data must be a JSON object; for \(template.rawValue): \(template.dataDescription)"
             case .missingString(let key, let template):
                 return "data.\(key) must be a string for the \(template.rawValue) template"
+            case .badShape(let template, let detail):
+                return "\(detail); for \(template.rawValue): \(template.dataDescription)"
             case .dataTooLarge(let bytes):
                 return "data is \(bytes) bytes encoded; the limit is \(DisplayLimits.maxShowDataBytes) bytes (240 KiB)"
             case .dataNotJSON:
@@ -97,13 +102,20 @@ public struct ShowCall: Sendable, Equatable {
         return dataProblem(data, template: template)
     }
 
+    /// Size first, so an oversized call is always told it is oversized (and
+    /// never walked for a shape it could not have), then the template's string
+    /// keys, then its shape.
     private static func dataProblem(_ data: JSONValue, template: CanvasTemplateName) -> Problem? {
         guard case .object(let fields) = data else { return .dataNotAnObject(template) }
+        guard let bytes = try? data.encodedByteCount() else { return .dataNotJSON }
+        if bytes > DisplayLimits.maxShowDataBytes { return .dataTooLarge(bytes: bytes) }
         for key in template.requiredStringKeys {
             guard case .string? = fields[key] else { return .missingString(key: key, template: template) }
         }
-        guard let bytes = try? data.encodedByteCount() else { return .dataNotJSON }
-        return bytes > DisplayLimits.maxShowDataBytes ? .dataTooLarge(bytes: bytes) : nil
+        if let detail = ShowDataShape.problem(in: fields, template: template) {
+            return .badShape(template: template, detail: detail)
+        }
+        return nil
     }
 }
 

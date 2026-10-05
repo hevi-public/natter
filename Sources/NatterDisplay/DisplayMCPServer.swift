@@ -85,15 +85,19 @@ public struct DisplayMCPServer: Sendable {
 
     /// `present` (ADR 0018 decision 6, natter#204). The description is what
     /// the model reads when it decides to call it, so it states the rules the
-    /// validator enforces rather than leaving them to a refusal.
+    /// validator enforces rather than leaving them to a refusal. Its first
+    /// sentence names panels, not only the diff's lines: in the owner's live
+    /// check of 2026-10-03 (natter#215, ADR 0019 item 6) a model read `present`
+    /// as lines-only and declined to narrate a graph.
     private static func presentTool() -> [String: Any] {
         let maxSteps = PresentationLimits.maxSteps
         let maxSay = PresentationLimits.maxSayCharacters
         return [
             "name": DisplayMCP.presentToolName,
             "description": """
-            Walk the user through changes in the workspace diff: each step is \
-            spoken aloud while its lines are highlighted in the Display window \
+            Walk the user through changes in the workspace diff, or through a \
+            panel you showed: each step is spoken aloud while its lines, or the \
+            panel's node, series or range, are highlighted in the Display window \
             beside the voice conversation. Keep each `say` to one or two short \
             plain sentences, and never read code aloud — say what the lines do. \
             `lines` are new-file line numbers in the diff, "12" or "12-18"; \
@@ -106,9 +110,10 @@ public struct DisplayMCPServer: Sendable {
             characters each. The call returns when the narration ends, and \
             says whether every step was spoken. A step may instead name a \
             `panel` you got back from show or show_file, with a `focus` for \
-            that panel's template (for show_file, {"lines": "12-18"}); such a \
-            step names no `file` or `lines`, and a panel no longer open is \
-            ignored.
+            that panel's template (for show_file, {"lines": "12-18"}; for a \
+            graph, {"node": id}; a chart, {"series": name}; a timeline, \
+            {"start": t, "end"?: t}); such a step names no `file` or `lines`, \
+            and a panel no longer open is ignored.
             """,
             "inputSchema": [
                 "type": "object",
@@ -158,7 +163,8 @@ public struct DisplayMCPServer: Sendable {
                                 ],
                                 "focus": [
                                     "type": "object",
-                                    "description": #"what the panel highlights, e.g. {"lines": "12-18"} for show_file"#,
+                                    // natter#215: the shapes the templates' own `step` reads.
+                                    "description": #"what the panel highlights, in its template's own shape: {"lines": "12-18"} for show_file, {"node": id} for a graph, {"series": name} for a chart, {"start": t, "end"?: t} for a timeline (t as in its data)"#,
                                 ],
                             ],
                             "required": ["say"],

@@ -42,7 +42,8 @@ struct AppModelCanvasTests {
             #expect(model.canvasSelectionRequest?.panel == PanelID(rawValue: "notes"))
             #expect(model.workspaceDiffSelectionRequest == nil, "a show does not move the Workspace tab")
             #expect(model.canvasPanels.panels == [CanvasPanelState(
-                id: PanelID(rawValue: "notes"), title: "Meeting notes", phase: .rendered, isElided: false, hasView: true)])
+                id: PanelID(rawValue: "notes"), template: .markdown, title: "Meeting notes", phase: .rendered,
+                isElided: false, hasView: true, shownAt: StubCanvasHost.shownAt)])
             #expect(made.hosts.count == 1)
             #expect(made.hosts.first?.loaded == ["markdown"])
             #expect(made.hosts.first?.rendered == [.object(["markdown": .string("# Notes")])])
@@ -102,7 +103,8 @@ struct AppModelCanvasTests {
                 panel: PanelID(rawValue: "notes"), command: .showElided(template: .markdown, title: "Notes"))
             await send(model, elided, seq: 1)
             #expect(model.canvasPanels.panels == [CanvasPanelState(
-                id: PanelID(rawValue: "notes"), title: "Notes", phase: .loading, isElided: true, hasView: false)])
+                id: PanelID(rawValue: "notes"), template: .markdown, title: "Notes", phase: .loading,
+                isElided: true, hasView: false, shownAt: StubCanvasHost.shownAt)])
             #expect(CanvasPanels.unavailableText == "This panel's content is no longer available.")
             #expect(made.hosts.isEmpty)
             #expect(model.canvasSelectionRequest?.panel == PanelID(rawValue: "notes"))
