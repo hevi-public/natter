@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222); natter#228 page-styling notes added and restamped 2026-10-05 over 2b3b484 by Claude (derived surfaces and the type scale, the chart and timeline at their own width, the chart's hover readout and end labels, graph cards; three statements this made untrue corrected in place, dated)
 
 ## Purpose
 
@@ -172,7 +172,8 @@ to the model:
   "series": [{name, points: [[x, y], ...]}]}`, at most 8 series of 1,000
   points; x a number or a text category, one kind throughout, a bar chart's
   x always a category. Lines are 2 px with 8 px markers (up to 40 points per
-  series; each marker has a 24 px hit area and a tooltip), bars at most 24 px
+  series; until natter#228 each marker had a 24 px hit area and a tooltip,
+  replaced on 2026-10-05 by the hover readout below), bars at most 24 px
   with a rounded data end, a legend always, and a table view of the same
   numbers behind a button (three of the light palette's slots are under 3:1).
   A step `{series: name}` marks that series in the plot, the legend and the
@@ -197,6 +198,50 @@ no single test drives both at once. The same shape rules also exist in Swift
 (`NatterDisplay`'s `ShowDataShape`, so the agent reads what is wrong from `show`
 itself), with the same words, and `CanvasShapeAgreementTests`
 (NatterCompositionTests) compares the two.
+
+*As implemented 2026-10-05 (natter#228, the page-side styling pass):*
+- **Text at its own size.** `chart` and `timeline` used to draw into a fixed
+  viewBox (720 and 960 wide) scaled to the window, so their 11–12 px text
+  came out at about 9 px in a 760 px panel and smaller still in a narrow one.
+  Both now lay out at the stage's measured width in CSS pixels
+  (`natterChartLogic.frame`, `natterTimelineLogic.layout(model, width)`), with
+  a minimum (360 and 480 px) under which the page scrolls, and draw again
+  from a `ResizeObserver` when the width changes, keeping the step and the
+  chart's table state. A redraw is not a render: no second `rendered` status.
+  An unmeasured page (width 0) gets the old fixed width. The graph's floor
+  went from 65% of its layout to 85%, so a 12 px label shows no smaller than
+  about 10 px before the graph scrolls.
+- **The chart's hover readout**, by the dataviz method: a crosshair snapped
+  to the nearest x (`natterChartLogic.nearest`; a wash over the category for
+  bars), a ring where each line crosses it, and a card listing every series'
+  value there, value first, filled with `textContent`. The arrow keys, Home
+  and End move it when the plot is focused; Escape hides it. Two to four
+  lines that end at least 14 px apart are also named at their ends
+  (`endLabels`, all or none). The per-point `<title>` tooltips and 24 px hit
+  circles are gone; the table view is still the way to read every number
+  without a pointer.
+- **Graph cards** (the owner's reference on 2026-10-05: a workflow canvas of
+  tinted cards on a dotted board). In a graph with groups each node is a
+  54 px card tinted with its group's colour, the group named in that colour
+  above an inner panel holding the label; a graph without groups keeps its
+  30 px nodes, so its layout is unchanged. Edges take the colour of the node
+  they leave, from a port dot, with an arrowhead per colour
+  (`natter-arrow-s0` to `-s8`); edge labels sit in pills; the stage is a
+  dotted canvas.
+- **Theme.** `theme.css` gained derived tokens, mixed in CSS from what natter
+  injects so they need no new token: `--natter-surface` (5% text over the
+  background), `--natter-surface-strong` (10%) and `--natter-grid`, plus a
+  type scale (`--natter-size-body` 14 px, `-small` 12, `-caption` 11,
+  `-code` 12). The templates use `--natter-surface` where they used
+  `--natter-code-background`, AppKit's unemphasised selection colour, too
+  heavy a grey to fill a block with; that token is still sent and declared.
+  The eight series colours are unchanged, so the validator run recorded
+  above still holds.
+- **Markdown** reads at a 760 px measure, line height 1.6, with a heading
+  scale, left-aligned table heads on a surface fill, quiet underlined links
+  and code blocks on the surface with a hairline border. `code` and `diff`
+  headers sit on the surface; diff file rows have a hover state. Row heights,
+  which `code.js` and `diff.js` virtualise by, are unchanged.
 
 ### The kit and how it reaches the app
 
@@ -419,6 +464,26 @@ its own limit. Mutation-checked the same day: rows or the header written as
 `innerHTML`, and highlight.js's output inserted as is, each failed
 `markupIsInert`; the class filter removed failed `CodeModelTests`.
 
+*Added 2026-10-05 (natter#228):* `ChartLogicTests` covers `frame` (the
+stage's width, its minimum, the bounded height, the default for an
+unmeasured page), `nearest` (ties to the earlier, none for none) and
+`endLabels` (two to four lines at least the gap apart, else none).
+`ChartTemplateTests` adds the drawing at the page's own width and again at a
+new one, with the step and the table state kept and no second `rendered`;
+the `.security` `hoverReadout` (hostile series names in the card as text,
+value first, the arrow keys and leaving); and the end labels. Its
+`markupIsInert` now finds a hostile name whole in the readout's name cell
+instead of a `<title>`, and `categoriesAreThinned` computes a tick's room
+from the drawn plot's width instead of pinning 9 characters.
+`TimelineLogicTests` adds `layoutTakesTheWidth`, and `layoutInvariants` now
+lays its seeded traces out at 480, 960 and 1,400 px and checks every label
+that is not drawn over its event stays 8 px inside the width.
+`GraphLogicTests.cardsAreTaller` and `GraphTemplateTests.cards` cover the
+cards, and `groupsAndLegend` expects their class. Mutation-checked the same
+day: the step not re-applied after a redraw, the readout filled from the
+wrong x, the timeline ignoring its width, edges not coloured by their source
+and cards no taller each failed their tests.
+
 ## Open hazards
 
 None carded yet. Worth knowing, all measured 2026-10-03 on macOS 27.0
@@ -482,17 +547,30 @@ unless marked otherwise:
   CSP) in light and dark, and the page suites run them under the real CSP in a
   `WKWebView` with DOM assertions. There is no screenshot test, so a layout
   that is wrong but well-formed would pass. Native `<title>` tooltips
-  (every node, edge, point, bar and event has one) are present in the DOM; that
+  (every node, edge and event has one; points and bars had them until
+  natter#228 replaced them with the hover readout) are present in the DOM; that
   macOS shows them in the Display window is not verified. A step's
   `scrollIntoView` is tested in a headless web view, not in the real window.
   A spoken `present` step lighting a node in the real Display window was not run
   live.
 - **Wide graphs scroll.** The drawing is never larger than its layout and never
-  smaller than 65% of it; a graph wider than that scrolls sideways rather than
+  smaller than 65% of it (85% since natter#228, 2026-10-05); a graph wider than that scrolls sideways rather than
   shrinking its labels. Measured: 200 isolated nodes labelled "node number 150"
   and the like are one row of 29,658 px.
 - **A chart has no crosshair.** A point's value is its tooltip (up to 40 points
   per series) or the table view; a denser line is the line alone.
+  *Superseded 2026-10-05 (natter#228):* the hover readout is a crosshair at
+  any density; the readout card is placed beside it, at the top of the plot,
+  and can cover a line there while the pointer is on it.
+- *Added 2026-10-05 (natter#228):* **The styling was judged in a browser
+  preview, not in the app.** A scratch gallery served the kit to the in-app
+  browser with sample data in light and dark at 520–1200 px, using
+  approximate AppKit colour values for the injected tokens. The real
+  Display window injects the real ones, and the owner's live check is what
+  #228 waits for. The redraw on resize relies on `ResizeObserver` firing in
+  a `WKWebView`; it is tested in a headless one, where it does, not in a
+  hidden panel of the real window, which may redraw only when shown.
+
 - **The timeline has no zoom or pan**; 1,000 events in one lane are a tall page.
 - **The `.security` scan reads source text.** A construct it does not know is
   not caught by it, only by `markupIsInert` if it makes markup.
