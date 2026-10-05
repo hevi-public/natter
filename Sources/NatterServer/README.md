@@ -1,6 +1,6 @@
 # NatterServer
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
 
 ## Purpose
 
@@ -67,6 +67,11 @@ resolves to `PanelID.changes`, the one display surface this phase renders)
 and broadcasts `ServerMessage.display`. No new architecture edge:
 `PanelID`/`DisplayCommand`/`ServerMessage.display` all live in
 `NatterProtocol`.
+
+*As implemented 2026-09-28 (natter#204):* `showDisplay` is also how a
+presentation step reaches the display: one `showDiff` carrying its `lines`,
+sent at the step's own playback start, to the same `PanelID.changes`. No
+code here changed beyond that doc comment.
 
 ## Public surface
 

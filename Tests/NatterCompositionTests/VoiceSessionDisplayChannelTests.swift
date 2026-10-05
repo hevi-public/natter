@@ -80,6 +80,49 @@ struct VoiceSessionDisplayChannelTests {
         #expect(request == DisplayRequest(panel: .changes, command: .showDiff(path: "a.swift")))
     }
 
+    /// natter#204: the presenter half of the socket, end to end — the call is
+    /// answered when the narration ends (NullAudioBackend really waits out
+    /// each short silent line), and the steps' displays reach the client:
+    /// step 1 with its lines, then step 2, which names no file, showing the
+    /// script's file plain.
+    @Test("an authorized present over the real socket plays through and answers with the result")
+    func presentOverTheSocket() async throws {
+        let directory = shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let harness = ScriptedHarness { _, _ in [] }
+        let backends = PipelineBackends(
+            microphoneAuthorization: {},
+            provisionsLocalVoices: false,
+            speechSource: { _ in NullSpeechSource() },
+            audio: { NullAudioBackend() },
+            harness: { _ in harness },
+            synthesizer: { _ in NullSynthesizer(secondsPerWord: 0, silentDuration: 0.05) }
+        )
+        var config = ChatConfig()
+        config.auditoryCues = false
+        config.displayOptions = DisplayOptions(
+            socketDirectory: directory, helperExecutablePath: "/bin/true")
+        let engine = VoiceSession(config: config, backends: backends)
+
+        await engine.start()
+        defer { Task { await engine.stop() } }
+        engine.sendText("walk me through it")
+        await waitUntil(5) { harness.sent.count == 1 }
+
+        let configPath = directory + "/mcp-config.json"
+        await waitUntil(5) { FileManager.default.fileExists(atPath: configPath) }
+        let credentials = try readSocketCredentials(configPath: configPath)
+        let client = DisplaySocketClient(socketPath: credentials.socket, token: credentials.token)
+        let script = PresentationScript(file: "a.swift", steps: [
+            PresentationStep(say: "Here.", lines: LineRange(start: 3, end: 4)),
+            PresentationStep(say: "Done."),
+        ])
+        let response = await Task.detached { client.present(script, timeout: 10) }.value
+        #expect(response == .presented("completed: spoke all 2 steps"))
+        #expect(engine.latestSnapshot.get()?.displayRequest
+            == DisplayRequest(panel: .changes, command: .showDiff(path: "a.swift", lines: nil)))
+    }
+
     @Test("a wrong token over the real socket is refused, and reaches nothing")
     func wrongTokenReachesNothing() async throws {
         let directory = shortTempDirectory()

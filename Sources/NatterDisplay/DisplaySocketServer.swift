@@ -32,6 +32,11 @@ public enum DisplaySocketError: Error, Sendable, Equatable {
 /// is the handler closure the caller supplies — this type never looks
 /// inside one.
 ///
+/// A `present` call (natter#204) goes to a second closure, `presenter`, after
+/// the same token check: the token is checked once, before either closure
+/// could run. A caller that serves no presentations leaves `presenter` at its
+/// default, which answers every one with an error.
+///
 /// `@unchecked Sendable`: `listenFD` and `readSource` are set once in `bind`
 /// before the instance is handed to anyone, and touched afterwards only from
 /// the read source's own serial `queue` (the accept loop and every
@@ -62,10 +67,19 @@ public final class DisplaySocketServer: @unchecked Sendable {
     /// `DispatchSourceRead`: closing a blocking listener's fd from another
     /// thread does not reliably wake a thread parked in `accept()` on
     /// Darwin, so `stop()` cancelling the source is the only teardown path.
+    public typealias Handler = @Sendable (DisplayCommand) async -> Result<PanelID, DisplayError>
+    /// Answers a presentation with its result sentence when the narration ends.
+    public typealias Presenter = @Sendable (PresentationScript) async -> Result<String, DisplayError>
+
+    public static let noPresenter: Presenter = { _ in
+        .failure(.failed("display unavailable: presentations are not served here"))
+    }
+
     public static func bind(
         path: String,
         token: DisplayToken,
-        handler: @escaping @Sendable (DisplayCommand) async -> Result<PanelID, DisplayError>
+        handler: @escaping Handler,
+        presenter: @escaping Presenter = noPresenter
     ) throws -> DisplaySocketServer {
         guard path.utf8.count < 104 else {
             throw DisplaySocketError.pathTooLong(path)
@@ -120,7 +134,7 @@ public final class DisplaySocketServer: @unchecked Sendable {
         let server = DisplaySocketServer(socketPath: path, listenFD: fd, queue: queue)
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak server] in
-            server?.acceptPendingConnections(token: token, handler: handler)
+            server?.acceptPendingConnections(token: token, handler: handler, presenter: presenter)
         }
         source.setCancelHandler {
             close(fd)
@@ -142,13 +156,12 @@ public final class DisplaySocketServer: @unchecked Sendable {
     /// event can mean several pending connections; drain until `accept`
     /// reports nothing left (`EAGAIN`) or the listener is gone.
     private func acceptPendingConnections(
-        token: DisplayToken,
-        handler: @escaping @Sendable (DisplayCommand) async -> Result<PanelID, DisplayError>
+        token: DisplayToken, handler: @escaping Handler, presenter: @escaping Presenter
     ) {
         while true {
             let clientFD = accept(listenFD, nil, nil)
             guard clientFD >= 0 else { return }
-            handleConnection(clientFD, token: token, handler: handler)
+            handleConnection(clientFD, token: token, handler: handler, presenter: presenter)
         }
     }
 
@@ -158,9 +171,7 @@ public final class DisplaySocketServer: @unchecked Sendable {
     /// once a request is parsed and the token checked, the handler and the
     /// write happen inside a `Task`, off this queue.
     private func handleConnection(
-        _ fd: Int32,
-        token: DisplayToken,
-        handler: @escaping @Sendable (DisplayCommand) async -> Result<PanelID, DisplayError>
+        _ fd: Int32, token: DisplayToken, handler: @escaping Handler, presenter: @escaping Presenter
     ) {
         // `accept()` on a non-blocking listener hands back a non-blocking
         // client fd on Darwin (verified empirically, 2026-09-28: a
@@ -195,12 +206,23 @@ public final class DisplaySocketServer: @unchecked Sendable {
             return
         }
         Task {
-            let result = await handler(request.command)
-            switch result {
-            case .success(let panel):
-                respond(.ok(panel), to: fd)
-            case .failure(.failed(let message)):
-                respond(.error(message), to: fd)
+            switch request.call {
+            case .show(let command):
+                switch await handler(command) {
+                case .success(let panel):
+                    respond(.ok(panel), to: fd)
+                case .failure(.failed(let message)):
+                    respond(.error(message), to: fd)
+                }
+            case .present(let script):
+                // Answered when the narration ends — up to the app's cap, not
+                // the 5 s send timeout below, which bounds only the write.
+                switch await presenter(script) {
+                case .success(let result):
+                    respond(.presented(result), to: fd)
+                case .failure(.failed(let message)):
+                    respond(.error(message), to: fd)
+                }
             }
         }
     }

@@ -139,8 +139,11 @@ public struct HarnessLaunchSpec: Sendable, Equatable {
     public var privateFolders: [String]
     /// Composed by the caller and passed through verbatim — today that is
     /// `voiceSystemPrompt` plus, for `.fullAgent`, `voiceCodingAddendum`
-    /// (see `ClaudeCLIHarness`). A `PromptLibrary` composes it from editable
-    /// files once #52/#53 land.
+    /// (see `ClaudeCLIHarness`), plus, when `displayMCPConfigPath` is set, one
+    /// sentence naming the display tools by their full MCP names
+    /// (`PipelineBackends.systemPrompt(for:)` in NatterComposition, natter#204,
+    /// 2026-09-28). A `PromptLibrary` composes it from editable files once
+    /// #52/#53 land.
     public var systemPrompt: String
 
     /// The `--mcp-config` file for this session's agent-driven display

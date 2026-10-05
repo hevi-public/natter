@@ -1,0 +1,2 @@
+{"method":"tools/call","params":{"name":"present","arguments":{"steps":["draft","review","ship"]},"_meta":{"claudecode/toolUseId":"toolu_01W4RzcZ3x3TA7exwWJ84Neo","progressToken":2}},"jsonrpc":"2.0","id":2}
+{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2,"reason":"AbortError: remote-cancel"}}

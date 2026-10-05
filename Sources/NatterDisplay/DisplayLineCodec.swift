@@ -2,16 +2,59 @@ import Foundation
 import NatterProtocol
 import Darwin
 
-/// One request over the display socket: the one-time token plus the command.
+/// What one socket request asks the app to do (natter#204): show something
+/// (`show_diff` — one `DisplayCommand`, answered at once) or run a
+/// presentation (`present` — answered when the narration ends).
+public enum DisplaySocketCall: Sendable, Equatable {
+    case show(DisplayCommand)
+    case present(PresentationScript)
+}
+
+/// One request over the display socket: the one-time token plus the call.
 /// One request per connection (ADR 0018 decision 2's transport): the client
 /// connects, sends exactly one line, reads exactly one line, and closes.
+///
+/// A `show` call encodes exactly as the request did before natter#204 —
+/// `{"token":…,"command":…}` — and a `present` call puts its script under
+/// `"present"` instead of `"command"`. The helper and the app ship together,
+/// so this is not a compatibility promise to anyone else; it keeps the
+/// phase-A request fixture (`DisplayLineCodecTests`) meaning what it did.
 public struct DisplaySocketRequest: Codable, Sendable, Equatable {
     public let token: String
-    public let command: DisplayCommand
+    public let call: DisplaySocketCall
+
+    public init(token: String, call: DisplaySocketCall) {
+        self.token = token
+        self.call = call
+    }
 
     public init(token: String, command: DisplayCommand) {
-        self.token = token
-        self.command = command
+        self.init(token: token, call: .show(command))
+    }
+
+    private enum CodingKeys: String, CodingKey { case token, command, present }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        token = try container.decode(String.self, forKey: .token)
+        if let command = try container.decodeIfPresent(DisplayCommand.self, forKey: .command) {
+            call = .show(command)
+        } else if let script = try container.decodeIfPresent(PresentationScript.self, forKey: .present) {
+            call = .present(script)
+        } else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: container.codingPath,
+                debugDescription: "a display request needs `command` or `present`"))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(token, forKey: .token)
+        switch call {
+        case .show(let command): try container.encode(command, forKey: .command)
+        case .present(let script): try container.encode(script, forKey: .present)
+        }
     }
 }
 
@@ -23,8 +66,13 @@ public struct DisplaySocketRequest: Codable, Sendable, Equatable {
 /// wire's own type for both would make a future "let the wire carry more
 /// than the socket does" question look like a breaking change to this one
 /// instead.
+///
+/// `presented` (natter#204) is a finished presentation's result sentence —
+/// "completed: spoke all 3 steps" or "stopped during step 2 of 3 (…)". A
+/// stopped presentation is not an error: the agent is told how far it got.
 public enum DisplayResponse: Codable, Sendable, Equatable {
     case ok(PanelID)
+    case presented(String)
     case error(String)
 }
 

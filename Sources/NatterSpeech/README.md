@@ -1,6 +1,6 @@
 # NatterSpeech
 
-> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191)
+> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191); pipeline-signal notes added 2026-09-28 over cf07dcc by Claude (natter#204 phase A); `SpeechPipeline` sections re-verified 2026-10-03 at the merge of main (0719562) into natter#204's branch by Claude
 
 ## Purpose
 
@@ -44,6 +44,19 @@ as `tts.synth`/`tts.play` (natter#191). A sentence's synthesis report fires
 before its `onSpokenStart`, and its playback report before its `onSpokenEnd`
 (pinned by `SpeechPipelineTimingTests`).
 
+*Added 2026-09-28 (natter#204):* every `SpeechRequest` carries a `SpeechID`
+(defined in NatterProtocol, generated when the caller names none), and the
+three callbacks carry it back: `onSpokenStart(id)`, `onSpokenEnd(id,
+cancelled, type)`, and a new `onSpeechDropped(id)`, which fires at each of
+the six places the pipeline used to `continue` silently — a stale epoch
+before synthesis, after synthesis and at both playback checks, a synthesis
+failure, and a conversion failure. A request that enters a stage ends in
+exactly one of `onSpokenEnd` or `onSpeechDropped`, except at teardown, when
+the caller cancels the stage tasks itself. The presentation scheduler
+(`NatterDisplay`) is the consumer that needed this: it waits for one
+particular step's start and end, and a step that never plays must not leave
+it waiting.
+
 ## Tests that cover it
 
 `Tests/NatterSpeechTests`: `NullSynthesizerOutputTests` (writes a decodable
@@ -57,6 +70,14 @@ among the hooks) and
 inside the conversion window). `NatterReplayTests/ReplayScenarioTests/
 speechBargeIn` covers the same pipeline end to end, including the timing
 reaching the recorder.
+
+*Added 2026-09-28 (natter#204):* `SpeechPipelineSignalTests` drives the
+real pipeline over stand-in synthesis, conversion and playback closures and
+reaches each dropped path in turn, including the double-check itself (an
+epoch bump inside the conversion, which it sees as a drop at the re-check).
+natter#191 and natter#204 each added a direct test of the double-check
+independently; since the two met (2026-10-03) both stand, and the card's
+`verified_by` names `SpeechPipelineEpochTests`.
 
 ## Open hazards
 

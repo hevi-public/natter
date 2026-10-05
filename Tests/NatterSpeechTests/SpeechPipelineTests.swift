@@ -75,8 +75,11 @@ private enum PipelineHarness {
             playbackFormat: Self.format,
             convert: { _, _ in convert() },
             play: play,
-            onSpokenStart: { record.yield(.spokenStart) },
-            onSpokenEnd: { cancelled, _ in record.yield(.spokenEnd(cancelled: cancelled)) },
+            onSpokenStart: { _ in record.yield(.spokenStart) },
+            onSpokenEnd: { _, cancelled, _ in record.yield(.spokenEnd(cancelled: cancelled)) },
+            // Drops are `SpeechPipelineSignalTests`' subject (natter#204); these
+            // tests pin timing and its order among start and end only.
+            onSpeechDropped: { _ in },
             onTiming: { record.yield(.timing($0)) })
         for request in requests { pipeline.enqueue(request) }
         pipeline.finish()

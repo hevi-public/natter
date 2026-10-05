@@ -67,6 +67,9 @@ final class AppModel: ObservableObject {
     /// `workspaceDiffSelectionRequest` (ADR 0018, natter#202 phase B).
     private var displayRequestSink: AnyCancellable?
     private var displayRequestToken = 0
+    /// The previous display request this engine binding handled, for
+    /// `displayRequestEffects`; reset by `bindEngine`.
+    private var lastDisplayCommand: DisplayCommand?
 
     /// The selected conversation's working tree as `git diff` sees it — the
     /// Changes window's Workspace tab (ADR 0017, amended 2026-09-28). Follows
@@ -782,24 +785,70 @@ final class AppModel: ObservableObject {
             .sink { [weak self] _ in self?.workspaceChanges.refreshSoon() }
 
         // The agent's own display requests (ADR 0018, natter#202 phase B).
-        // Always opens/refreshes/selects, REGARDLESS of "Open
-        // automatically": that preference gates a passive signal (the
-        // working tree changed); this is the agent explicitly asking to
-        // show something, which the user's "don't pop this open on every
-        // Bash-made change" preference was never about.
+        // Every one selects, REGARDLESS of "Open automatically": that
+        // preference gates a passive signal (the working tree changed); this
+        // is the agent explicitly asking to show something, which the user's
+        // "don't pop this open on every Bash-made change" preference was
+        // never about. Opening and re-reading the diff are rarer since
+        // natter#204's QA (2026-09-28), because a presentation sends one
+        // request per step — see `displayRequestEffects`.
+        lastDisplayCommand = nil
         displayRequestSink = viewModel.$displayRequest
             .compactMap { $0 }
-            .sink { [weak self] request in
-                guard let self else { return }
-                switch request.command {
-                case .showDiff(let path):
-                    self.displayRequestToken += 1
-                    self.workspaceDiffSelectionRequest = WorkspaceDiffSelectionRequest(
-                        path: path, token: self.displayRequestToken)
-                    self.workspaceChanges.refreshNow()
-                    self.changesOpenRequest += 1
-                }
-            }
+            .sink { [weak self] request in self?.show(request) }
+    }
+
+    /// One agent display request: select (and highlight) always; refresh and
+    /// open as `displayRequestEffects` decides.
+    private func show(_ request: DisplayRequest) {
+        switch request.command {
+        case .showDiff(let path, let lines):
+            displayRequestToken += 1
+            // natter#204: a presentation step's range travels with its path,
+            // as one request, to the diff that highlights it.
+            workspaceDiffSelectionRequest = WorkspaceDiffSelectionRequest(
+                path: path, lines: lines.map { $0.start...$0.end }, token: displayRequestToken)
+        }
+        let effects = Self.displayRequestEffects(
+            for: request.command, previous: lastDisplayCommand,
+            diffLoaded: workspaceChanges.hasLoadedDiff, windowVisible: changesWindowVisible)
+        lastDisplayCommand = request.command
+        if effects.refresh { workspaceChanges.refreshNow() }
+        if effects.open { changesOpenRequest += 1 }
+    }
+
+    /// What an agent display request does besides selecting (natter#204 QA,
+    /// 2026-09-28). A presentation sends one request per step, and until then
+    /// each one re-ran `git diff` and re-fronted the Changes window.
+    struct DisplayRequestEffects: Equatable {
+        /// Re-read the workspace diff now.
+        let refresh: Bool
+        /// Ask for the Changes window (`changesOpenRequest`).
+        let open: Bool
+    }
+
+    /// Refresh only when the request names a different path from the
+    /// previous one, or no diff has been read yet. Otherwise the diff is
+    /// already current, because the transcript sink in `bindEngine` refreshes
+    /// it on the agent's activity: every tool call, the display call itself
+    /// included, appends a transcript row (`Projection.apply`'s
+    /// `.toolActivity` case, NatterProtocol; the MCP call parses as ordinary
+    /// tool activity, `ClaudeCLIHarnessParseTests
+    /// .mcpToolUseParsesAsOrdinaryToolActivity`), and every row moves
+    /// `viewModel.$transcript`, which calls `refreshSoon()`. Open only when the
+    /// window is not already showing, so a presentation does not pull it
+    /// forward on every step — the same rule the auto-open sink follows.
+    nonisolated static func displayRequestEffects(
+        for command: DisplayCommand, previous: DisplayCommand?, diffLoaded: Bool, windowVisible: Bool
+    ) -> DisplayRequestEffects {
+        let pathChanged: Bool
+        switch (command, previous) {
+        case (_, nil):
+            pathChanged = true
+        case (.showDiff(let path, _), .showDiff(let previousPath, _)?):
+            pathChanged = path != previousPath
+        }
+        return DisplayRequestEffects(refresh: pathChanged || !diffLoaded, open: !windowVisible)
     }
 
     private func updateConversation(_ id: UUID, mutate: (inout Conversation) -> Void) {

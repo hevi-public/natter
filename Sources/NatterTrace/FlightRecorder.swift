@@ -58,6 +58,20 @@ public final class FlightRecorder: Sendable {
         case .ttsPlay(let sentence, let type, let audioSeconds, let playedSeconds, let cancelled):
             "tts  play #\(sentence) \(type) audio=\(secondsText(audioSeconds)) played=\(secondsText(playedSeconds))"
                 + (cancelled ? " (cancelled)" : "")
+        // natter#204: a `present` family of its own, deliberately outside the
+        // golden decision vocabulary (`DecisionTrace` reads `.raw` lines only).
+        case .presentStart(let steps):
+            "present start steps=\(steps)"
+        case .presentStep(let step, let of, let file, let lines):
+            "present step \(step)/\(of)"
+                + (file.map { " file=\($0)" } ?? "")
+                + (lines.map { " lines=\($0)" } ?? "")
+        case .presentPause(let beforeStep, let of):
+            "present pause before step \(beforeStep)/\(of) (approval pending)"
+        case .presentResume(let step, let of):
+            "present resume step \(step)/\(of)"
+        case .presentFinish(_, let result):
+            "present finish \(result)"
         }
     }
 

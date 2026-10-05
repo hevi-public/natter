@@ -79,3 +79,70 @@ struct DiffRowIdentityTests {
         #expect(rows.map(\.content) == [.empty])
     }
 }
+
+/// `DiffRow.highlighted(_:newLines:)` (natter#204): which rows a presentation
+/// step's new-file range tints, and so where the view scrolls (the first of
+/// them, in display order).
+struct DiffRowHighlightTests {
+    /// " a / -b / -c / +B / +C / d / +e", new numbers 1, –, –, 2, 3, 4, 5.
+    private let rows = DiffRow.rows(for: [
+        DiffHunk(id: 0, title: nil, lines: LineDiff.lines(old: "a\nb\nc\nd", new: "a\nB\nC\nd\ne")),
+    ])
+
+    private func texts(_ ids: Set<Int>) -> [String] {
+        rows.filter { ids.contains($0.id) }.compactMap {
+            if case .line(let line) = $0.content { line.text } else { nil }
+        }
+    }
+
+    @Test("context and added rows are highlighted by their new-file number")
+    func byNewNumber() {
+        #expect(texts(DiffRow.highlighted(rows, newLines: 4...5)) == ["d", "e"])
+        #expect(texts(DiffRow.highlighted(rows, newLines: 1...1)) == ["a"])
+    }
+
+    @Test("a replaced block highlights whole: the removals just before the highlighted additions go with them")
+    func replacedBlockIsOneChange() {
+        #expect(texts(DiffRow.highlighted(rows, newLines: 2...3)) == ["b", "c", "B", "C"])
+    }
+
+    @Test("removed rows between two highlighted rows are highlighted")
+    func removedBetweenIsHighlighted() {
+        #expect(texts(DiffRow.highlighted(rows, newLines: 1...3)) == ["a", "b", "c", "B", "C"])
+    }
+
+    @Test("a range outside every changed hunk highlights nothing")
+    func outsideHighlightsNothing() {
+        #expect(DiffRow.highlighted(rows, newLines: 40...50).isEmpty)
+    }
+
+    @Test("removed rows at the end of a hunk take no highlight from the next hunk")
+    func noHighlightAcrossHunks() {
+        let twoHunks = DiffRow.rows(for: [
+            DiffHunk(id: 0, title: "@@ one", lines: [
+                DiffLine(kind: .context, text: "x", oldNumber: 1, newNumber: 1),
+                DiffLine(kind: .removed, text: "gone", oldNumber: 2, newNumber: nil),
+            ]),
+            DiffHunk(id: 1, title: "@@ two", lines: [
+                DiffLine(kind: .added, text: "new", oldNumber: nil, newNumber: 9),
+            ]),
+        ])
+        let lit = DiffRow.highlighted(twoHunks, newLines: 9...9)
+        let litTexts = twoHunks.filter { lit.contains($0.id) }.compactMap {
+            if case .line(let line) = $0.content { line.text } else { nil }
+        }
+        #expect(litTexts == ["new"])
+    }
+
+    @Test("the first highlighted row in display order is the one scrolled to, and none when nothing is lit")
+    func firstRowIsTheScrollTarget() {
+        let first = DiffRow.firstHighlighted(rows, newLines: 2...3)
+        guard case .line(let line)? = rows.first(where: { $0.id == first })?.content else {
+            Issue.record("expected a line row"); return
+        }
+        #expect(line.text == "b", "the replaced block's first removal, above its additions")
+        #expect(DiffRow.firstHighlighted(rows, newLines: 5...9).map { rows[$0].content }
+            == .line(DiffLine(kind: .added, text: "e", oldNumber: nil, newNumber: 5)))
+        #expect(DiffRow.firstHighlighted(rows, newLines: 40...50) == nil)
+    }
+}

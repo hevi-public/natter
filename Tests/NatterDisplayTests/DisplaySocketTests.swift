@@ -92,6 +92,85 @@ struct DisplaySocketTests {
         #expect(!handlerCalled.get())
     }
 
+    /// natter#204: a presentation is answered when its narration ends, by the
+    /// second closure, with its result sentence.
+    @Test("a presentation round-trips to the presenter and its result sentence comes back")
+    func presentRoundTrip() throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let socketPath = directory + "/d.sock"
+        let token = DisplayToken()
+        let script = PresentationScript(file: "a.swift", steps: [
+            PresentationStep(say: "Here.", lines: LineRange(start: 2, end: 4)),
+        ])
+
+        let server = try DisplaySocketServer.bind(
+            path: socketPath, token: token,
+            handler: { _ in .failure(.failed("not a show call")) },
+            presenter: { received in
+                #expect(received == script)
+                return .success("completed: spoke all 1 steps")
+            })
+        defer { server.stop() }
+
+        let client = DisplaySocketClient(socketPath: socketPath, token: token.rawValue)
+        #expect(client.present(script, timeout: 5) == .presented("completed: spoke all 1 steps"))
+    }
+
+    /// A presentation is answered when its narration ends, so its call waits
+    /// with its own timeout rather than the client's show_diff default: here
+    /// the default is 0.5 s and the presenter takes 1 s.
+    @Test("a presentation's own timeout outlasts the client's default, so a slow narration still answers")
+    func presentUsesItsOwnTimeout() throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let socketPath = directory + "/d.sock"
+        let token = DisplayToken()
+        let server = try DisplaySocketServer.bind(
+            path: socketPath, token: token,
+            handler: { _ in
+                try? await Task.sleep(for: .seconds(1))
+                return .success(PanelID(rawValue: "late"))
+            },
+            presenter: { _ in
+                try? await Task.sleep(for: .seconds(1))
+                return .success("completed: spoke all 1 steps")
+            })
+        defer { server.stop() }
+
+        let client = DisplaySocketClient(socketPath: socketPath, token: token.rawValue, timeout: 0.5)
+        let script = PresentationScript(steps: [PresentationStep(say: "Slow.")])
+        #expect(client.present(script, timeout: 3) == .presented("completed: spoke all 1 steps"))
+        // The control arm: the same wait on the default timeout gives up.
+        #expect(client.send(.showDiff(path: nil)) == .error("display unavailable: no response"))
+    }
+
+    /// The token check comes before EITHER closure: a presentation with the
+    /// wrong token never reaches the presenter, exactly as a show call never
+    /// reaches the handler (`wrongTokenIsRefusedBeforeTheHandlerRuns`).
+    @Test("a presentation with the wrong token is refused, and the presenter is never called", .tags(.security))
+    func wrongTokenIsRefusedBeforeThePresenterRuns() throws {
+        let directory = try shortTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let socketPath = directory + "/d.sock"
+        let presenterCalled = LockedBox(false)
+
+        let server = try DisplaySocketServer.bind(
+            path: socketPath, token: DisplayToken(),
+            handler: { _ in .failure(.failed("unused")) },
+            presenter: { _ in
+                presenterCalled.set(true)
+                return .success("should-not-happen")
+            })
+        defer { server.stop() }
+
+        let client = DisplaySocketClient(socketPath: socketPath, token: "wrong-token-entirely")
+        let script = PresentationScript(steps: [PresentationStep(say: "Hi.")])
+        #expect(client.present(script, timeout: 5) == .error("unauthorized"))
+        Thread.sleep(forTimeInterval: 0.2)
+        #expect(!presenterCalled.get())
+    }
+
     @Test("a path 104 bytes or longer is refused before touching the filesystem", .tags(.security))
     func pathTooLongIsRefused() throws {
         let longPath = "/private/tmp/" + String(repeating: "x", count: 100) + ".sock"

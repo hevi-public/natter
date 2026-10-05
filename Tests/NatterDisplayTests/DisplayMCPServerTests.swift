@@ -47,6 +47,8 @@ struct DisplayMCPServerTests {
         #expect(await server.handle(line: lines[1]) == nil)
     }
 
+    /// natter#204 added `present` as the second tool, so this finds
+    /// `show_diff` by name instead of asserting it is the only one.
     @Test("tools/list describes show_diff for real, not the probe stub's placeholder")
     func toolsListDescribesShowDiff() async throws {
         let lines = try Self.loadFixtureLines()
@@ -55,14 +57,117 @@ struct DisplayMCPServerTests {
         #expect(response["id"] as? Int == 1)
         let result = try #require(response["result"] as? [String: Any])
         let tools = try #require(result["tools"] as? [[String: Any]])
-        #expect(tools.count == 1)
-        #expect(tools[0]["name"] as? String == "show_diff")
-        let description = try #require(tools[0]["description"] as? String)
+        #expect(tools.map { $0["name"] as? String } == ["show_diff", "present"])
+        let showDiff = tools[0]
+        let description = try #require(showDiff["description"] as? String)
         #expect(description.contains("diff"))
-        let schema = try #require(tools[0]["inputSchema"] as? [String: Any])
+        let schema = try #require(showDiff["inputSchema"] as? [String: Any])
         let properties = try #require(schema["properties"] as? [String: Any])
         let path = try #require(properties["path"] as? [String: Any])
         #expect(path["type"] as? String == "string")
+    }
+
+    @Test("tools/list describes present: steps with a required say, and the rules the validator enforces")
+    func toolsListDescribesPresent() async throws {
+        let lines = try Self.loadFixtureLines()
+        let server = DisplayMCPServer { _ in .error("unused") }
+        let result = try #require(try await object(server.handle(line: lines[2]))["result"] as? [String: Any])
+        let tools = try #require(result["tools"] as? [[String: Any]])
+        let present = try #require(tools.first { $0["name"] as? String == "present" })
+        let description = try #require(present["description"] as? String)
+        for phrase in ["highlighted in the Changes window", "never read code aloud", "new-file line numbers",
+                       "not an error", "top-level `file` when it names none", "changes nothing",
+                       "returns when the narration ends", "At most 8 steps"] {
+            #expect(description.contains(phrase), "description lacks \"\(phrase)\"")
+        }
+        let schema = try #require(present["inputSchema"] as? [String: Any])
+        #expect(schema["required"] as? [String] == ["steps"])
+        let steps = try #require((schema["properties"] as? [String: Any])?["steps"] as? [String: Any])
+        #expect(steps["maxItems"] as? Int == 8)
+        let item = try #require(steps["items"] as? [String: Any])
+        #expect(item["required"] as? [String] == ["say"])
+        let say = try #require((item["properties"] as? [String: Any])?["say"] as? [String: Any])
+        #expect(say["maxLength"] as? Int == 240)
+    }
+
+    /// Without `readOnlyHint` the CLI runs the other tool calls of the same
+    /// assistant message only after a display call returns (verified
+    /// 2026-09-28, CLI 2.1.274): an approval from that message cannot land in
+    /// the middle of a presentation. Adding the hint would let it.
+    @Test("neither tool carries annotations.readOnlyHint, so the CLI serializes other calls behind a presentation")
+    func noReadOnlyHint() async throws {
+        let lines = try Self.loadFixtureLines()
+        let server = DisplayMCPServer { _ in .error("unused") }
+        let result = try #require(try await object(server.handle(line: lines[2]))["result"] as? [String: Any])
+        let tools = try #require(result["tools"] as? [[String: Any]])
+        #expect(tools.count == 2)
+        for tool in tools {
+            let annotations = tool["annotations"] as? [String: Any]
+            #expect(annotations?["readOnlyHint"] == nil, "\(tool["name"] ?? "?") must not be read-only")
+        }
+    }
+
+    // MARK: present (natter#204)
+
+    static func loadPresentFixtureLines() throws -> [Data] {
+        let url = try #require(
+            Bundle.module.url(forResource: "cli-present-interrupt", withExtension: "jsonl", subdirectory: "Fixtures"))
+        return try String(contentsOf: url, encoding: .utf8)
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { Data($0.utf8) }
+    }
+
+    /// The first line is a real `tools/call` from CLI 2.1.274, made against
+    /// the probe's permissive stub schema, whose steps are bare strings.
+    @Test("a real present call with bare-string steps gets an isError result and never reaches the app")
+    func realBareStringCallIsRefused() async throws {
+        let lines = try Self.loadPresentFixtureLines()
+        let reached = LockedBox(false)
+        let server = DisplayMCPServer(sender: { _ in .error("unused") }, presenter: { _ in
+            reached.set(true)
+            return .presented("should not happen")
+        })
+        let response = try await object(server.handle(line: lines[0]))
+        #expect(response["id"] as? Int == 2)
+        #expect(response["error"] == nil, "a refusal is a tool result, not a protocol error")
+        let result = try #require(response["result"] as? [String: Any])
+        #expect(result["isError"] as? Bool == true)
+        let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
+        #expect(text.contains("not a bare string"))
+        #expect(!reached.get())
+    }
+
+    @Test("the CLI's notifications/cancelled after an interrupt gets no response")
+    func cancelledNotificationIsIgnored() async throws {
+        let lines = try Self.loadPresentFixtureLines()
+        let server = DisplayMCPServer { _ in .error("unused") }
+        #expect(await server.handle(line: lines[1]) == nil)
+    }
+
+    @Test("a valid present call forwards the parsed script and returns the result sentence as ordinary content")
+    func validPresentForwards() async throws {
+        let request = #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"present","arguments":{"file":"a.swift","steps":[{"say":"Look here.","lines":"3-5"}]}}}"#
+        let forwarded = LockedBox<PresentationScript?>(nil)
+        let server = DisplayMCPServer(sender: { _ in .error("unused") }, presenter: { script in
+            forwarded.set(script)
+            return .presented("stopped during step 1 of 1 (barge-in)")
+        })
+        let response = try await object(server.handle(line: Data(request.utf8)))
+        #expect(forwarded.get() == PresentationScript(
+            file: "a.swift", steps: [PresentationStep(say: "Look here.", lines: LineRange(start: 3, end: 5))]))
+        let result = try #require(response["result"] as? [String: Any])
+        #expect(result["isError"] == nil, "a stopped presentation is news, not a failure")
+        let text = (result["content"] as? [[String: Any]])?.first?["text"] as? String
+        #expect(text == "stopped during step 1 of 1 (barge-in)")
+    }
+
+    @Test("a present call the app refuses comes back as isError with the app's own message")
+    func appRefusalIsToolLevelError() async throws {
+        let request = #"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"present","arguments":{"steps":[{"say":"Hi."}]}}}"#
+        let server = DisplayMCPServer(sender: { _ in .error("unused") }, presenter: { _ in .error("already presenting") })
+        let result = try #require(try await object(server.handle(line: Data(request.utf8)))["result"] as? [String: Any])
+        #expect(result["isError"] as? Bool == true)
+        #expect((result["content"] as? [[String: Any]])?.first?["text"] as? String == "already presenting")
     }
 
     @Test("tools/call for show_diff with no path forwards path: nil and wraps a success")

@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
 
 ## Purpose
 
@@ -52,6 +52,24 @@ voice failure"). `ChatConfig` gained `DisplayOptions` (seed-only, like
 `resumeSessionID`) and `displayMCPConfigPath` (resolved internally, read by
 `PipelineBackends.harness`).
 
+*As implemented 2026-09-28 (natter#204):* `VoiceSession` hosts the
+presentation scheduler (`NatterDisplay.PresentationScheduler`) the way the
+server hosts `ApprovalQueue`. `present(_:)` stores a `CheckedContinuation`
+and starts it; the display socket's presenter awaits that with no 3 s race
+(show_diff keeps its race). The pipeline's three signals, now carrying a
+`SpeechID`, feed it; a step is spoken as one whole `.reply` utterance under
+the turn epoch, and its `showDiff` goes through `SessionServer.showDisplay`
+at the step's own `spokenStart`. It ends on barge-in and continuation
+(before the interrupt goes out), `.turnEnded`, the 120 s cap (the tick,
+through the recheck in `handle`'s defer), a dropped or cancelled step, and
+`stopInternal`, which answers a call still waiting. The waiter is resumed
+only through `resumePresentationWaiter`, which takes it first.
+`PipelineBackends.systemPrompt(for:)` composes the launch prompt and appends
+two sentences when the launch has a display channel: one names both display
+tools, and one (added after the owner's live test on 2026-09-28) says to show
+a thing again with `present` when the user asks about something already
+shown. The prompt constants in NatterAgent are unchanged.
+
 ## Public surface
 
 `VoiceSession`, `ChatConfig`, `DisplayOptions`, `PipelineBackends`,
@@ -78,7 +96,8 @@ both halves meet" property stops being true by construction.
 `.engineStop` (`VoiceSession.swift:453` and `:1011`); `.ttsSynth`/`.ttsPlay`
 (`:532`, natter#191), which `logEvent` records from the `.speechTiming` event
 that `SpeechPipeline`'s timing hook yields, and which `handle` otherwise
-ignores. Those four are the only typed `EventKind` cases today. Plus every
+ignores. Those four, and natter#204's `present.*` family below, are the only
+typed `EventKind` cases today. Plus every
 `.raw` prose line relayed from
 `ClientEffect.log`/`ApprovalEffect.log`/`ConversationEffect.log` across the
 whole engine.
@@ -87,6 +106,12 @@ Where they go is `VoiceSession.resolvedSinks` (`:463`): the prose log, JSONL
 when asked for, and, for backends with `recordsSpeechTiming` (`.live`, never
 `.headless`), the speech-timing history (natter#191). A test that injects its
 own sinks never reaches it.
+
+*Added 2026-09-28 (natter#204):* the typed `present.*` family
+(`presentStart`, `presentStep`, `presentPause`, `presentResume`,
+`presentFinish`) from `VoiceSession`'s presentation applier. A TTS request
+the pipeline drops is deliberately not traced (every barge-in drops the
+queued sentences); `play start`/`play end` are byte-identical.
 
 ## Tests that cover it
 
@@ -113,6 +138,18 @@ speech-timing history (`SpeechTimingHistoryGateTests`, natter#191); also `InProc
 the SAME `VoiceSession` through `TraceReplayer` for the golden-pinned
 scenario suite (`ReplayScenarioTests`, `LegacyTraceReplayTests`) and is
 where the G2/G3/epoch invariants get their integration-level proof.
+
+*Added 2026-09-28 (natter#204):* `VoiceSessionPresentationTests` (a
+presentation completing with its displays in step order, each only after its
+step started; barge-in and continuation answering the call before the
+interrupt; the `.security` approval hold through the real queue; a dropped
+step; stop; a second call refused; the 120 s cap under `ManualClock`; the
+turn ending), `VoiceSessionDisplayChannelTests.presentOverTheSocket` (the
+presenter end to end), `SystemPromptCompositionTests`, and
+`AppModelDisplayRequestTests.linesReachTheSelection`. After natter#204's QA
+(2026-09-28) the same suite also pins the display sink's per-step side
+effects: `effectsRule` (pure), `visibleWindowIsNotReopened`, and
+`samePathDoesNotRefresh` (against a temp git repository).
 
 ## Open hazards
 

@@ -101,6 +101,11 @@ struct EventKindNamesTests {
             .ttsSynth(sentence: 1, type: "reply", voice: nil, characters: 1, words: 1,
                       seconds: 0, outcome: "rendered"),
             .ttsPlay(sentence: 1, type: "reply", audioSeconds: 0, playedSeconds: 0, cancelled: false),
+            .presentStart(steps: 3),
+            .presentStep(step: 1, of: 3, file: "a.swift", lines: "4-9"),
+            .presentPause(beforeStep: 2, of: 3),
+            .presentResume(step: 2, of: 3),
+            .presentFinish(completed: true, result: "completed: spoke all 3 steps"),
         ]
         #expect(Set(samples.map(\.name)) == Set(EventKind.allKindNames))
     }

@@ -1,6 +1,6 @@
 # NatterAgent
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
 
 ## Purpose
 
@@ -81,6 +81,16 @@ same argument), `RestrictionArgumentsTests` (the security goldens),
 `LaunchArgumentsTests` (launch-spec → argv), `LineSplitterTests`,
 `HarnessLifecycleTests` (process lifecycle against a stand-in subprocess),
 `ChatTitlerTests`.
+
+*Added 2026-09-28 (natter#204):* two real CLI 2.1.274 captures from the
+`present` probe, pinned in `ClaudeCLIHarnessParseTests`: the `tool_progress`
+heartbeat the CLI writes every 30 s during a long MCP call
+(`tool-progress-heartbeat.json`, parsed as nothing), and the four lines an
+interrupt mid-MCP-call produces (`interrupted-mcp-call-*.json`: the ack, the
+synthesized error tool_result and the interrupted text parse as nothing; the
+`result` with `terminal_reason: aborted_tools` and no `result` string is
+`.turnDone(isError: true, message: nil)`). `HarnessLaunchSpec.systemPrompt`'s
+doc now names the display sentence NatterComposition appends.
 
 ## Open hazards
 

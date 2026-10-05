@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
 
 ## Purpose
 
@@ -71,6 +71,19 @@ rather than kept as an unused public type (the socket's own
 success/failure shape, `NatterDisplay.DisplayResponse`, was already a
 better fit and existed since phase A).
 
+*As implemented 2026-09-28 (natter#204):* `DisplayCommand.showDiff` gains an
+optional `lines: LineRange?` — a presentation step's new-file range, with
+its file, as one command, because the client keeps only the latest
+display request. An absent range encodes exactly as before and an old
+message decodes with nil. `LineRange` is 1-based and valid by construction
+(`init?(parsing:)` accepts only `"12"` or `"12-18"`, and decoding refuses
+what the parser would). `DisplayMCP` gains `presentToolName` and
+`qualifiedName(_:)` (`mcp__natter-display__<tool>`, the form the system
+prompt names the tools by). `SpeechType.swift` gains `SpeechID`, the
+identity of one TTS request: here rather than in NatterSpeech because the
+presentation scheduler in NatterDisplay matches on it. It is not on the
+wire.
+
 ## Public surface
 
 Wire envelopes/transport: `ClientEnvelope`, `ServerEnvelope`, `Ack`,
@@ -120,6 +133,11 @@ mid-reply and failed snapshots, and a withdrawal after `.done` removing
 nothing), plus the wire-golden
 tests in `NatterServerTests`/`NatterClientTests` that round-trip every
 envelope through `SynchronousInProcessLink`.
+
+*Added 2026-09-28 (natter#204):* `DisplayCommandLinesTests.swift` —
+`LineRangeParseTests` (the strict forms) and
+`DisplayCommandLinesCodableTests` (the `lines` fixture, the unchanged form
+without it, invalid ranges refused by the decoder).
 
 ## Open hazards
 

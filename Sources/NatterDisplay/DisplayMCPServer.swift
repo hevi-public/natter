@@ -2,10 +2,10 @@ import Foundation
 import NatterProtocol
 
 /// Newline-delimited JSON-RPC 2.0 MCP server logic — `initialize`,
-/// `tools/list`, `tools/call` for the one tool this phase serves
-/// (`show_diff`) — as a pure function from one line in to one line out, so it
-/// is testable without a real stdio pipe. `natter-display-mcp`'s `main` is
-/// the only place this is driven by real stdin/stdout.
+/// `tools/list`, `tools/call` for the tools it serves (`show_diff`, and since
+/// natter#204 `present`) — as a pure function from one line in to one line
+/// out, so it is testable without a real stdio pipe. `natter-display-mcp`'s
+/// `main` is the only place this is driven by real stdin/stdout.
 ///
 /// Verified against a real capture of CLI 2.1.274, 2026-09-28
 /// (`Tests/NatterDisplayTests/Fixtures/`, see its README): the CLI sends
@@ -18,11 +18,35 @@ public struct DisplayMCPServer: Sendable {
     /// back. The production value is `DisplaySocketClient.send`; tests
     /// inject a stand-in that never touches a real socket.
     public typealias Sender = @Sendable (DisplayCommand) async -> DisplayResponse
+    /// Forwards one validated presentation and waits for its result — the
+    /// production value is `DisplaySocketClient.present`, with the long
+    /// helper timeout (`PresentationLimits.helperSocketTimeout`).
+    public typealias Presenter = @Sendable (PresentationScript) async -> DisplayResponse
 
     private let sender: Sender
+    private let presenter: Presenter
 
-    public init(sender: @escaping Sender) {
+    public init(
+        sender: @escaping Sender,
+        presenter: @escaping Presenter = { _ in .error("display unavailable: not configured") }
+    ) {
         self.sender = sender
+        self.presenter = presenter
+    }
+
+    /// Every tool this server lists, in order.
+    ///
+    /// Neither carries `annotations.readOnlyHint`, and that is load-bearing
+    /// (natter#204, decided 2026-09-28): without the hint the CLI runs other
+    /// tool calls from the same assistant message only AFTER the display call
+    /// returns — a Bash approval from that message waits until a presentation
+    /// has finished — while with it they run concurrently (both verified
+    /// against CLI 2.1.274 with a stub server). Serialized is what the
+    /// presentation's approval rule wants: an ask from the same message cannot
+    /// land in the middle of the narration. `DisplayMCPServerTests` pins the
+    /// hint's absence.
+    static func tools() -> [[String: Any]] {
+        [showDiffTool(), presentTool()]
     }
 
     /// A function, not a stored `static let`: `[String: Any]` is not
@@ -51,6 +75,70 @@ public struct DisplayMCPServer: Sendable {
         ]
     }
 
+    /// `present` (ADR 0018 decision 6, natter#204). The description is what
+    /// the model reads when it decides to call it, so it states the rules the
+    /// validator enforces rather than leaving them to a refusal.
+    private static func presentTool() -> [String: Any] {
+        let maxSteps = PresentationLimits.maxSteps
+        let maxSay = PresentationLimits.maxSayCharacters
+        return [
+            "name": DisplayMCP.presentToolName,
+            "description": """
+            Walk the user through changes in the workspace diff: each step is \
+            spoken aloud while its lines are highlighted in the Changes window \
+            beside the voice conversation. Keep each `say` to one or two short \
+            plain sentences, and never read code aloud — say what the lines do. \
+            `lines` are new-file line numbers in the diff, "12" or "12-18"; \
+            lines outside a changed hunk show the file without a highlight, \
+            which is not an error. Each step shows its own `file`, or the \
+            top-level `file` when it names none, with its `lines` \
+            highlighted if it gives any; a step that would show the same \
+            file and lines as the step before it changes nothing. Every step \
+            must have a `say`. At most \(maxSteps) steps of at most \(maxSay) \
+            characters each. The call returns when the narration ends, and \
+            says whether every step was spoken.
+            """,
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "file": [
+                        "type": "string",
+                        "description":
+                            "file path relative to the workspace, shown by every step that names no file of its own",
+                    ],
+                    "steps": [
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": maxSteps,
+                        "items": [
+                            "type": "object",
+                            "properties": [
+                                "say": [
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": maxSay,
+                                    "description": "one or two short plain sentences, spoken aloud",
+                                ],
+                                "file": [
+                                    "type": "string",
+                                    "description": "file path relative to the workspace",
+                                ],
+                                "lines": [
+                                    "type": "string",
+                                    "pattern": "^[0-9]+(-[0-9]+)?$",
+                                    "description":
+                                        "new-file line numbers to highlight while this step is spoken: \"12\" or \"12-18\"",
+                                ],
+                            ],
+                            "required": ["say"],
+                        ] as [String: Any],
+                    ] as [String: Any],
+                ],
+                "required": ["steps"],
+            ] as [String: Any],
+        ]
+    }
+
     /// One JSON-RPC line in, one line out — or nil for a notification (no
     /// `id`, so JSON-RPC has no response to send) or a line this server
     /// could not even parse as an object with a `method`.
@@ -71,7 +159,7 @@ public struct DisplayMCPServer: Sendable {
             ]))
 
         case "tools/list":
-            return encode(response(id: id, result: ["tools": [Self.showDiffTool()]]))
+            return encode(response(id: id, result: ["tools": Self.tools()]))
 
         case "tools/call":
             let params = json["params"] as? [String: Any] ?? [:]
@@ -84,16 +172,45 @@ public struct DisplayMCPServer: Sendable {
     }
 
     private func toolCallResult(params: [String: Any]) async -> [String: Any] {
-        guard let name = params["name"] as? String, name == DisplayMCP.showDiffToolName else {
-            let name = params["name"] as? String ?? "<missing>"
+        let name = params["name"] as? String ?? "<missing>"
+        let arguments = params["arguments"] as? [String: Any] ?? [:]
+        switch name {
+        case DisplayMCP.showDiffToolName:
+            switch await sender(.showDiff(path: arguments["path"] as? String)) {
+            case .ok(let panel):
+                return textContent("Showing the diff in panel \(panel.rawValue).")
+            case .error(let message):
+                return isErrorContent("display unavailable: \(message)")
+            case .presented:
+                return isErrorContent("display unavailable: unexpected response")
+            }
+        case DisplayMCP.presentToolName:
+            return await presentResult(arguments: arguments)
+        default:
             return isErrorContent("unknown tool: \(name)")
         }
-        let arguments = params["arguments"] as? [String: Any] ?? [:]
-        switch await sender(.showDiff(path: arguments["path"] as? String)) {
-        case .ok(let panel):
-            return textContent("Showing the diff in panel \(panel.rawValue).")
-        case .error(let message):
-            return isErrorContent("display unavailable: \(message)")
+    }
+
+    /// A malformed or over-limit call is refused here, before the socket, as
+    /// an `isError` result naming what was wrong — never a JSON-RPC protocol
+    /// error, which the CLI would treat as the server failing. A finished
+    /// presentation, completed or stopped, is an ordinary result: stopping is
+    /// news for the agent, not a fault.
+    private func presentResult(arguments: [String: Any]) async -> [String: Any] {
+        switch PresentationScript.parse(arguments: arguments) {
+        case .failure(let problem):
+            return isErrorContent(problem.message)
+        case .success(let script):
+            switch await presenter(script) {
+            case .presented(let result):
+                return textContent(result)
+            case .error(let message):
+                // Already worded for the agent: "already presenting", or a
+                // transport failure the client prefixed "display unavailable".
+                return isErrorContent(message)
+            case .ok:
+                return isErrorContent("display unavailable: unexpected response")
+            }
         }
     }
 

@@ -57,11 +57,13 @@ public struct DisplayChannel: Sendable {
     }
 
     /// Starts the socket server, wired with this channel's own token and
-    /// path.
+    /// path. `presenter` answers `present` calls (natter#204).
     public func startServer(
-        handler: @escaping @Sendable (DisplayCommand) async -> Result<PanelID, DisplayError>
+        handler: @escaping DisplaySocketServer.Handler,
+        presenter: @escaping DisplaySocketServer.Presenter = DisplaySocketServer.noPresenter
     ) throws -> DisplaySocketServer {
-        try DisplaySocketServer.bind(path: socketPath, token: token, handler: handler)
+        try DisplaySocketServer.bind(
+            path: socketPath, token: token, handler: handler, presenter: presenter)
     }
 
     /// Removes the config file. The socket file is removed by

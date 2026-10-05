@@ -73,7 +73,7 @@
     "_comment_NatterPersistenceTests": "PR 7.4: NatterProtocol for ChatTurn and ConversationConfig \u2014 the persisted conversation record is built from them, and NatterPersistence imports NatterProtocol itself.",
     "NatterPersistenceTests": ["NatterProtocol"],
     "NatterTraceTests": ["NatterSupport"],
-    "_comment_NatterSpeechTests": "2026-09-26 (natter#191): NatterSupport for ManualClock and Epoch, NatterProtocol for SpeechType \u2014 SpeechPipelineTimingTests drives the pipeline on a hand-turned clock so every measured duration is exact. NatterSpeech imports both itself, so nothing reaches anywhere new.",
+    "_comment_NatterSpeechTests": "2026-09-26 (natter#191): NatterSupport for ManualClock and Epoch, NatterProtocol for SpeechType \u2014 SpeechPipelineTimingTests drives the pipeline on a hand-turned clock so every measured duration is exact. NatterSpeech imports both itself, so nothing reaches anywhere new. 2026-09-28 (natter#204): NatterProtocol for SpeechID/SpeechType and NatterSupport for Epoch \u2014 SpeechPipelineSignalTests builds a real SpeechPipeline and checks the id each of its three signals carries. NatterSpeech imports both itself, so nothing here reaches anywhere new. (Both PRs declared this entry independently; merged into one key when the display stack was synced with main, 2026-10-03.)",
     "NatterSpeechTests": ["NatterSupport", "NatterProtocol"],
     "NatterCuesTests": ["NatterSupport"],
     "NatterReplayTests": ["NatterComposition", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterApprovals", "NatterCues", "NatterAudio", "NatterSpeech"]

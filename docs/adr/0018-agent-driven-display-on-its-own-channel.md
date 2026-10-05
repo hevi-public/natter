@@ -37,8 +37,54 @@ The first proposal, in conversation on 2026-09-28, put the display tools on that
 6. **One `present` tool carries narration and display together, and playback drives the timing.** A presentation is a panel plus a list of steps, each with a `say` and an optional display action (highlight lines, scroll to, switch file). natter speaks each `say` through the ordinary TTS pipeline and applies that step's action **when that step's audio starts playing** (the `spokenStart` event), not when it is queued. Simple tools stand beside it for display without narration: `show_diff`, `show_file`, `show_markdown`, `highlight`, `close`. Each returns a panel id.
 7. **The voice outranks the display.**
    - A barge-in stops a presentation, and the tool result says how far playback got ("stopped during step 2 of 4"). The agent then knows what was actually heard (natter#17's idea, for this one case).
-   - An approval announcement preempts a presentation: it is stopped, never paused under or interleaved with the announcement. No narrated step can play while an approval is pending, so presentation speech can never sit next to a question the voice-answer parser is listening for.
-   - **Undecided (Hevi, 2026-09-28):** stop is what natter#204 builds for now, but whether an approval should instead *pause* a presentation and resume it after the answer is left open. The invariant that no narrated step plays while an approval is pending holds either way; only what happens after the answer would change.
+   - An approval announcement preempts a presentation. The presentation **pauses**: it is never talked over or interleaved with the announcement. No narrated step can play while an approval is pending, so presentation speech can never sit next to a question the voice-answer parser is listening for.
+   - **Decided (Hevi, 2026-09-28, amending the first draft's "stop"):** pause, then resume once the approval is answered, because "an approval is an interruption, not new focus normally". The interrupted step starts again from its beginning, since resuming mid-sentence is awkward to hear, and its display action is reapplied. Whatever the answer (allow or deny), the presentation resumes. A barge-in still stops it, as above. The tool result reports that a pause happened. Note that `present` is a blocking tool call, so an approval can arrive during one only from a tool call issued alongside it or from a background subagent.
+   *As implemented 2026-09-28 (natter#204):* three things differ from the
+   decision as written above, all settled for natter#204 on 2026-09-28.
+   - **The pause is a hold at the step boundary, and nothing restarts.** "The
+     interrupted step starts again from its beginning, … and its display
+     action is reapplied" is replaced by: *no step is enqueued while an
+     approval is pending* (`INV-PRESENT-no-step-enqueued-during-approval`). A
+     step already enqueued plays to its end, the announcement queues behind
+     it as it does behind reply audio, and the next step is enqueued once
+     nothing is pending. The reason is mechanical: the speech epoch is the TTS
+     pipeline's only cancel mechanism, and bumping it drops everything queued
+     in the turn, so a step cannot be cut mid-sentence or pulled back out of
+     the queue without muting the rest of the reply. Since step k+1 is
+     enqueued when step k's audio starts, at most one step — the one already
+     queued — plays after an ask lands, and it plays before the announcement.
+     Neither display tool carries `readOnlyHint`, so the CLI runs the other
+     tool calls of the same assistant message only after a presentation
+     returns (verified against CLI 2.1.274 with a stub server, 2026-09-28):
+     an approval from that message cannot land mid-narration at all, and the
+     hold covers the remaining case, a background subagent's ask.
+   - **The barge-in progress result cannot reach the agent.** natter answers
+     the `present` call with "stopped during step k of N (barge-in)" before it
+     interrupts the agent, but on the interrupt control_request the CLI sends
+     `notifications/cancelled` to the MCP server within about 12 ms,
+     synthesizes its own error tool_result ("The user doesn't want to proceed
+     with this tool use…") and ends the turn with `terminal_reason:
+     aborted_tools`; the server's late answer is discarded and never reaches
+     the model (verified 2026-09-28, CLI 2.1.274). So the "what was actually
+     heard" half of the first bullet of this item holds for the trace
+     (`present.finish`) but not for the agent. Getting it to the agent needs
+     another route — a follow-up issue, to be filed by the orchestrator of
+     natter#204.
+   - **No say-less steps in v1.** Every step has a non-empty `say` of at most
+     240 characters, and a call has at most 8 steps; a step that only shows
+     something is a `show_diff` call. The step's display action is one
+     `showDiff` carrying an optional new-file `lines` range, not a separate
+     `highlight` tool, because the client keeps only the latest display
+     request and a step's file and range must arrive together. It shows in
+     the same Changes panel `show_diff` uses, so no second panel id was
+     needed. A step shows its effective file — its own `file`, else the
+     call's — with its `lines` if it gives any, and a step that would show
+     the same file and lines as the last one fired shows nothing new; the
+     app re-reads the diff only when the path changes (or nothing has been
+     read yet) and brings the Changes window up only when it is not already
+     open (natter#204 QA, 2026-09-28), so a presentation does not re-run
+     `git diff` or pull the window forward on every step.
+
 8. **natter's reads obey the agent's read rules.** When a display tool reads a file (`show_file`, `show_diff` for a path), natter applies the conversation's `privateFolders` deny list and confines the read to the workspace, the same limits the agent's own Read tool has. Without this, `show_file("~/.ssh/id_ed25519")` would read through natter a file the agent itself is denied.
 
 ## Alternatives rejected
@@ -56,6 +102,17 @@ The first proposal, in conversation on 2026-09-28, put the display tools on that
 - The socket, the token and the subcommand are new attack surface on the local machine. The token is per session and never persisted, the socket is 0600, and the subcommand accepts only the display vocabulary.
 - **The display tools see untrusted text.** Tool arguments are agent-written. Rendered markdown must not execute anything or load remote content, and links open only on an explicit click. Where a renderer comes from (vendor, fork or depend) is still the deliberate decision #190 asked for, and it is taken in the `show_markdown` issue, not here.
 - `present` makes narrated speech arrive through a tool result as well as through reply text. The TTS pipeline gains a second source. Its ordering against reply text in the same turn needs its own rule: a presentation plays in full before reply text that follows it, unless a barge-in stops it.
+
+  *As implemented 2026-09-28 (natter#204):* the rule needed no code of its
+  own. The steps are `.reply` utterances in the same FIFO pipeline, under the
+  turn's epoch. Text the agent writes BEFORE the call in the same message is
+  fully streamed before `tools/call` reaches the MCP server (verified
+  2026-09-28), so its sentences are queued ahead of step 1 and play first; text
+  AFTER the call can only be written once the call has returned, which is
+  when the last step's audio has ended. The call itself is capped at 120 s
+  (natter's own `PresentationLimits.wallClockCap`), under the 150 s that was
+  verified to complete normally against CLI 2.1.274, whose own tool timeouts'
+  defaults are unknown but above that.
 - Approval-path code is not touched by this design, but items 7 and 8 are security properties. Each gets a `.security`-tagged test and an invariant card when it is enforced.
 - Stable panel ids and display messages on the wire make displays replayable from a trace. Deciding whether display messages belong in `ConversationSnapshot` (so a reconnecting client sees open panels) comes with the second client, as for ADR 0017's edits.
 
@@ -107,3 +164,13 @@ pulled out into its own function so it has a name to point at and a
 self-test — `scripts/test-quality-checks.py`'s `ForbiddenPairTests` — can
 drive directly, including the transitive case a direct-edge check alone
 would miss).
+
+*As implemented 2026-09-28 (natter#204):* item 3, `present`, landed on its
+own branch stacked on natter#210. The TTS pipeline's requests gained an id
+and a dropped signal, so the display action fires at its own step's
+`spokenStart` and a step that never plays ends the presentation instead of
+leaving the call waiting. `NatterDisplay.PresentationScheduler` is the pure
+rule-holder, hosted by `VoiceSession`, and approval state reaches it as one
+Bool so the forbidden pair holds. The Changes window highlights the step's
+lines and scrolls to them. Item 7's note above records what differs from the
+decision as written.

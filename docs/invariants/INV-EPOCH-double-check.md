@@ -5,7 +5,7 @@ status: enforced
 incident: audited race — a barge-in landing during the file-read-plus-resample window between a synthesis result and playback previously let a cancelled sentence start playing anyway
 enforced_in: NatterSpeech/SpeechPipeline.swift#playBack(_:)
 verified_by: NatterSpeechTests/SpeechPipelineEpochTests/bargeInDuringConversion
-last_verified: 2026-09-26 by test run (local), after natter#191 moved the playback loop into `Stages.playBack`
+last_verified: 2026-10-03 by test run (local), at the merge of main (natter#191) into natter#204's branch; both direct tests mutation-checked against the merged `Stages.playBack`
 ---
 ## Why
 
@@ -49,3 +49,18 @@ not the double-check the card is named for. Until then the card had been
 `convert` itself and expects no `onSpokenStart`. Deleting the middle check
 fails it, which is what makes it the test this card names. `speechBargeIn`
 still covers the end-to-end half and stays as it is.
+
+*Added 2026-09-28 (natter#204), reconciled 2026-10-03:* natter#204 made a
+request the pipeline lets go reported (`onSpeechDropped`) instead of
+vanishing, and every one of the four epoch checks now reports its drop —
+including this one, at its `continue`. natter#204 added its own direct test
+of the re-check independently of natter#191:
+`NatterSpeechTests/SpeechPipelineSignalTests/staleAfterConversionIsDropped`
+bumps the epoch inside the conversion closure and expects the line reported
+dropped and never started. When the two PRs met (the merge of main into
+natter#204's branch, 2026-10-03) both tests were kept; `verified_by` names
+natter#191's, and natter#204's additionally pins the drop signal. (natter#204
+had kept `speechBargeIn` as `verified_by` on the grounds that it proves a
+real barge-in trips the check; natter#191's mutation check above shows it
+does not reach the conversion window, so that reason does not hold.) The
+re-check itself did not change — only what happens at its `continue`.
