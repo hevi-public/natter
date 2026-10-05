@@ -1,6 +1,6 @@
 # NatterAgent
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); natter#211 notes added and restamped 2026-10-03 over 2975b6a by Claude (`send(_:notes:)`, the note block's newline)
 
 ## Purpose
 
@@ -72,6 +72,21 @@ drops an undeliverable prompt and reports the child's exit status
 (`Failure.exited`). `ClaudeOneShot` also has an internal `init(standIn:)` for
 tests, like the harness.
 
+*As implemented 2026-10-03 (natter#211):* `AgentHarness.send` is now
+`send(_:notes:)`: the user's words plus natter's own notes to the agent.
+`send(_:)` remains as a protocol-extension forwarder with no notes, so no
+caller changed. `ClaudeCLIHarness` writes each note as its own text block
+ahead of the user's words, which stay the last block, unchanged. Each note
+block ends in a newline. The model reads consecutive text blocks joined with
+nothing between: blocks "alpha" and "beta" came back as "alphabeta" from
+haiku and sonnet, probed through CLI 2.1.277 on 2026-10-03. The line is built by
+`userMessageLine(_:notes:)` with sorted keys, so a note-less line has the
+same content as before in a different key order. The two-block shape was
+probed against CLI 2.1.277 on 2026-10-03: the CLI accepted it over
+`--input-format stream-json`, the session's jsonl stored the two blocks
+unmerged, and the model quoted the note and the user's words back apart.
+`restrictionArguments` and `launchArguments` are untouched.
+
 ## Public surface
 
 `AgentHarness`/`AgentHarnessFactory`, `ClaudeCLIHarness`/
@@ -105,6 +120,9 @@ same argument), `RestrictionArgumentsTests` (the security goldens),
 2026-09-28 also exit tests showing that a line written after the child exits, or
 after `shutdown()`, is dropped), `ClaudeOneShotDeadChildTests` (an exit test: a
 prompt the child never reads ends in `.exited(status)`), `ChatTitlerTests`.
+
+*Added 2026-10-03 (natter#211):* `UserMessageEncodingTests` (golden lines
+for a turn with a note and a turn without one).
 
 *Added 2026-10-03 (natter#205):* `ReadScopeAgreementTests` (`.security`):
 for the same private folders and workspace, `restrictionArguments` denies

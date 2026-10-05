@@ -1,6 +1,6 @@
 # NatterDisplay
 
-> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `ShowFileCall`, `present` panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (`ShowDataShape`, `ISOTime`; the `present` description's focus shapes); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the `present` description's first sentence names panels)
+> Verified against source: 2026-09-28, by Claude (natter#202 phase A, ADR 0018); phase B note added 2026-09-28 over bac1aae by Claude (natter#202/#203 landed as one PR); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`, ADR 0019 items 6 and 8); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (`show` refuses the `diff` template; `present`'s `lines` description); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `ShowFileCall`, `present` panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (`ShowDataShape`, `ISOTime`; the `present` description's focus shapes); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the `present` description's first sentence names panels); natter#211 note added and restamped 2026-10-03 over 99ca1f0 by Claude (`PresentationResult.reached`)
 
 ## Purpose
 
@@ -191,6 +191,13 @@ unchanged, and so are natter#214's `lines` sentence and the pinned phrase
 "highlighted in the Display window". The prompt addendum's first sentence was
 reworded the same day (NatterComposition README).
 
+*As implemented 2026-10-03 (natter#211):* `PresentationResult` gained
+`reached`, set for a stopped presentation: the step it stopped in, whether
+that step's audio had started, and the step's `say`. The scheduler fills
+it at its one finish. `Outcome` and `text` are unchanged, so the tool
+result and `present.finish` are byte-identical. NatterComposition builds
+its note to the agent from it; this module knows nothing of the harness.
+
 ## Public surface
 
 `DisplayToken`, `DisplaySocketRequest`, `DisplayResponse`, `DisplayLineCodec`,
@@ -331,6 +338,9 @@ the does-it-parse check, the size check, and breaking the ISO reader (31 days in
 every month, the offset added instead of subtracted, any byte above `0` a digit)
 is each caught by a named case, and each run was told apart from a mere compile
 failure.
+
+*Added 2026-10-03 (natter#211):* `PresentationSchedulerTests.reachedStep`
+(stopped while a step plays, stopped between steps, completed).
 
 ## Open hazards
 

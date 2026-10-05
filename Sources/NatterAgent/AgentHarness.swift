@@ -57,8 +57,12 @@ public protocol AgentHarness: AnyObject, Sendable {
     /// Everything the agent says, in order; finishes when the session ends.
     var events: AsyncStream<HarnessEvent> { get }
 
-    /// One user turn.
-    func send(_ text: String)
+    /// One user turn: the user's words, and natter's own `notes` to the agent
+    /// ahead of them (natter#211). Each note is the harness's to keep apart
+    /// from the user's words on the wire — `ClaudeCLIHarness` sends each as its
+    /// own text block before the user's — and none of them is ever part of
+    /// what natter shows as the user's turn.
+    func send(_ text: String, notes: [String])
 
     /// Answers a parked tool-permission request. `message` is the denial text
     /// the model sees; ignored when `allow` is true.
@@ -76,6 +80,13 @@ public protocol AgentHarness: AnyObject, Sendable {
 
     /// Ends the session; `events` finishes some time after.
     func shutdown()
+}
+
+extension AgentHarness {
+    /// One user turn with no note from natter.
+    public func send(_ text: String) {
+        send(text, notes: [])
+    }
 }
 
 /// Which agent a harness drives. `copilotCLI` (design doc §D.1) arrives with

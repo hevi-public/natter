@@ -23,6 +23,7 @@ public final class ReplayHarness: AgentHarness {
 
     private struct State {
         var sent: [String] = []
+        var sentNotes: [[String]] = []
         var responses: [Response] = []
         var interrupts = 0
         var shutdowns = 0
@@ -48,12 +49,17 @@ public final class ReplayHarness: AgentHarness {
     }
 
     public var sent: [String] { state.withLock { $0.sent } }
+    /// natter's notes on each `send`, parallel to `sent` (natter#211).
+    public var sentNotes: [[String]] { state.withLock { $0.sentNotes } }
     public var responses: [Response] { state.withLock { $0.responses } }
     public var interruptCount: Int { state.withLock { $0.interrupts } }
     public var shutdownCount: Int { state.withLock { $0.shutdowns } }
 
-    public func send(_ text: String) {
-        state.withLock { $0.sent.append(text) }
+    public func send(_ text: String, notes: [String]) {
+        state.withLock {
+            $0.sent.append(text)
+            $0.sentNotes.append(notes)
+        }
     }
 
     public func respond(permission requestID: String, allow: Bool, message: String?) {

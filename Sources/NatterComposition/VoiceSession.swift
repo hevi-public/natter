@@ -148,6 +148,12 @@ public actor VoiceSession {
     /// before resuming: by the scheduler's `.finish` or `.refused`, or by
     /// `stopInternal`. The wall-clock cap is a `.finish` too.
     private var presentationWaiter: CheckedContinuation<Result<String, DisplayError>, Never>?
+    /// natter's note for the agent about a presentation the user cut off,
+    /// waiting for the next user turn to carry it (natter#211, `AgentNote`).
+    /// Set by a barge-in or continuation `.finish`; taken, once, only by
+    /// `takeAgentNotes` on the next `.harnessSend`; dropped in `stopInternal`
+    /// with the harness it was meant for.
+    private var pendingAgentNote: AgentNote?
     /// What the harness factory closure (built in `init`) reads for
     /// `HarnessLaunchSpec.displayMCPConfigPath` — see that closure's doc
     /// comment for why a box, not a captured value. Never re-assigned;
@@ -1219,6 +1225,7 @@ public actor VoiceSession {
             note: nil
         )
         server.shutdownHarness()
+        pendingAgentNote = nil
         // Display channel teardown (ADR 0018, natter#202 phase B): stop
         // accepting new socket connections (unlinks the socket file, see
         // `DisplaySocketServer.stop`'s cancel handler) and delete the
@@ -1761,7 +1768,10 @@ public actor VoiceSession {
         for effect in effects {
             switch effect {
             case .harnessSend(let utterance):
-                server.harnessSend(utterance)
+                // The note goes on the harness wire only: the reducer has
+                // already made the transcript row, `exchangeAccepted` and the
+                // SEND line from `utterance` alone.
+                server.harnessSend(utterance, notes: takeAgentNotes())
 
             case .harnessInterrupt:
                 // The ack this will come back as is counted by the reducer
@@ -2097,11 +2107,25 @@ public actor VoiceSession {
                 record(.presentResume(step: step, of: count))
             case .finish(let result):
                 record(.presentFinish(completed: result.completed, result: result.text))
+                // natter#211: the CLI discards the result after a barge-in, so
+                // a cut-off presentation is told on the user's next turn.
+                if let note = AgentNote(after: result) { pendingAgentNote = note }
                 resumePresentationWaiter(.success(result.text))
             case .refused(let message):
                 resumePresentationWaiter(.failure(.failed(message)))
             }
         }
+    }
+
+    /// The pending note, as the next user turn's notes, and gone once taken.
+    /// Only `.harnessSend` calls this, so an approval answer or an interrupt
+    /// never consumes it.
+    private func takeAgentNotes() -> [String] {
+        guard let note = pendingAgentNote else { return [] }
+        pendingAgentNote = nil
+        let position = note.traceEvent
+        record(.presentNote(step: position.step, of: position.of, stepStarted: position.stepStarted))
+        return [note.text]
     }
 
     /// The only place `presentationWaiter` is resumed, and it takes the waiter

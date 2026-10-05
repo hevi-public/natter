@@ -20,6 +20,7 @@ public final class ScriptedHarness: AgentHarness {
 
     private struct State {
         var sent: [String] = []
+        var sentNotes: [[String]] = []
         var responses: [Response] = []
         var interrupts = 0
         var shutdowns = 0
@@ -49,13 +50,17 @@ public final class ScriptedHarness: AgentHarness {
 
     /// Everything `send` has been given, in order.
     public var sent: [String] { state.withLock { $0.sent } }
+    /// natter's notes on each `send`, parallel to `sent`: `sentNotes[i]` went
+    /// ahead of `sent[i]` (natter#211). `sent` stays the user's words alone.
+    public var sentNotes: [[String]] { state.withLock { $0.sentNotes } }
     public var responses: [Response] { state.withLock { $0.responses } }
     public var interruptCount: Int { state.withLock { $0.interrupts } }
     public var shutdownCount: Int { state.withLock { $0.shutdowns } }
 
-    public func send(_ text: String) {
+    public func send(_ text: String, notes: [String]) {
         let index = state.withLock { state -> Int in
             state.sent.append(text)
+            state.sentNotes.append(notes)
             return state.sent.count - 1
         }
         for event in reply(text, index) { builder.yield(event) }

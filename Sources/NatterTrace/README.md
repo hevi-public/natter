@@ -1,6 +1,6 @@
 # NatterTrace
 
-> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
+> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#211 note added and restamped 2026-10-03 over 99ca1f0 by Claude (`present.note`)
 
 ## Purpose
 
@@ -35,6 +35,12 @@ dependency budget).
 outside the golden decision vocabulary. `LegacyConverter` inverts only the
 engine-lifecycle pair (and, since natter#191, the `tts` lines), so a prose log's `present …` lines convert to `.raw`
 (losslessly, as `.raw` carries the line verbatim).
+
+*Added 2026-10-03 (natter#211):* `presentNote(step:of:stepStarted:)`,
+`present.note`, rendered as `present note sent with the next turn: step
+2/4 (playing)` or `(not started)`. It records the position of a cut-off
+presentation when natter's note about it goes out with a user turn, not
+the note's text.
 
 ## Public surface
 
@@ -77,7 +83,8 @@ byte-identically through `natter trace timeline`), `TraceValidationTests`,
 
 *Added 2026-09-28 (natter#204):* `PresentationKindTests` (each kind's prose,
 none starting like a decision, the JSONL round trip) and the new kinds in
-`EventKindNamesTests`' samples.
+`EventKindNamesTests`' samples. *Extended 2026-10-03 (natter#211)* with
+`present.note` in each.
 
 ## Open hazards
 

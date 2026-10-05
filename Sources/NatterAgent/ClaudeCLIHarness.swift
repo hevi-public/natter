@@ -439,11 +439,28 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
                 id: block["id"] as? String, toolName: name, input: input))
     }
 
-    public func send(_ text: String) {
-        write([
+    public func send(_ text: String, notes: [String]) {
+        guard let line = Self.userMessageLine(text, notes: notes) else { return }
+        write(line: line)
+    }
+
+    /// One stream-json `user` line, without its newline: each of natter's
+    /// `notes` as its own text block ending in a newline, then the user's
+    /// words, unchanged, as the last block (natter#211). Keys sorted, so the
+    /// bytes are stable for a golden.
+    ///
+    /// The CLI keeps the blocks apart in its transcript, but the model reads
+    /// them joined with nothing between: verified against CLI 2.1.277 on
+    /// 2026-10-03. Blocks "alpha" and "beta…" came back as "alphabeta" from
+    /// both haiku and sonnet; with "alpha\n" they came back on two lines. Hence
+    /// the newline.
+    static func userMessageLine(_ text: String, notes: [String]) -> Data? {
+        let blocks = (notes.map { $0 + "\n" } + [text]).map { ["type": "text", "text": $0] }
+        let object: [String: Any] = [
             "type": "user",
-            "message": ["role": "user", "content": [["type": "text", "text": text]]],
-        ])
+            "message": ["role": "user", "content": blocks],
+        ]
+        return try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
     /// Answers a parked `can_use_tool` request. `allow` lets the tool run in
@@ -480,12 +497,16 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
         ])
     }
 
+    private func write(_ object: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        write(line: data)
+    }
+
     /// A line the child can no longer read is dropped: it exited (EPIPE), or
     /// `shutdown()` closed its stdin. Writes are fire-and-forget by the
     /// `AgentHarness` contract, and the exit reaches the engine as `.died`
     /// from the termination handler in `launch()` (ADR 0020).
-    private func write(_ object: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+    private func write(line data: Data) {
         try? childStdin.write(data)
         try? childStdin.write(Data([0x0A]))
     }

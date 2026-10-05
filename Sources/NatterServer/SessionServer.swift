@@ -615,8 +615,12 @@ public final class SessionServer {
         return harness.events
     }
 
-    public func harnessSend(_ utterance: String) {
-        conversations[primaryConversationID]?.harness?.send(utterance)
+    /// One user turn to the agent. `notes` are natter's own words ahead of the
+    /// user's (natter#211), passed through to the harness and nowhere else: the
+    /// transcript row, `exchangeAccepted` and the `SEND` line were all made from
+    /// `utterance` alone by the reducer before this runs.
+    public func harnessSend(_ utterance: String, notes: [String] = []) {
+        conversations[primaryConversationID]?.harness?.send(utterance, notes: notes)
     }
 
     /// Answers the agent's parked ask with the queue's own response. It takes the

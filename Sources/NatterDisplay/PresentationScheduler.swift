@@ -111,15 +111,36 @@ public struct PresentationResult: Sendable, Equatable {
         case stopped(duringStep: Int, reason: PresentationStopReason)
     }
 
+    /// The step a stopped presentation stopped in, as the user met it
+    /// (natter#211). The CLI discards the tool result after a barge-in, so
+    /// the host tells the agent this with the user's next turn instead.
+    public struct Reached: Sendable, Equatable {
+        /// 1-based: `Outcome.stopped(duringStep:)`'s step.
+        public let step: Int
+        /// The step's audio had started playing when it stopped.
+        public let started: Bool
+        /// The step's `say`: what it said, or would have said.
+        public let say: String
+
+        public init(step: Int, started: Bool, say: String) {
+            self.step = step
+            self.started = started
+            self.say = say
+        }
+    }
+
     public let outcome: Outcome
     public let stepCount: Int
     /// How many times a step was held back for a pending approval.
     public let pauses: Int
+    /// Where a stopped presentation stopped; nil for a completed one.
+    public let reached: Reached?
 
-    public init(outcome: Outcome, stepCount: Int, pauses: Int) {
+    public init(outcome: Outcome, stepCount: Int, pauses: Int, reached: Reached? = nil) {
         self.outcome = outcome
         self.stepCount = stepCount
         self.pauses = pauses
+        self.reached = reached
     }
 
     public var completed: Bool { outcome == .completed }
@@ -131,8 +152,9 @@ public struct PresentationResult: Sendable, Equatable {
     /// After a barge-in the CLI discards whatever the tool returns (verified
     /// 2026-09-28, CLI 2.1.274: the interrupt makes it synthesize its own
     /// error result and end the turn), so the barge-in and continuation
-    /// strings reach the trace but not the agent. They are kept for the trace
-    /// and for a follow-up that finds another way to tell the agent.
+    /// strings reach the trace but not the agent. Since natter#211 the agent
+    /// learns how far it got from a note on the user's next turn, built from
+    /// `reached` (NatterComposition's `AgentNote`).
     public var text: String {
         var text: String
         switch outcome {
@@ -284,7 +306,12 @@ public struct PresentationScheduler: Sendable {
     private mutating func finish(_ outcome: PresentationResult.Outcome) -> [PresentationEffect] {
         guard let current = active else { return [] }
         active = nil
+        var reached: PresentationResult.Reached?
+        if case .stopped(let step, _) = outcome, current.script.steps.indices.contains(step - 1) {
+            reached = .init(
+                step: step, started: current.started >= step, say: current.script.steps[step - 1].say)
+        }
         return [.finish(PresentationResult(
-            outcome: outcome, stepCount: current.stepCount, pauses: current.pauses))]
+            outcome: outcome, stepCount: current.stepCount, pauses: current.pauses, reached: reached))]
     }
 }

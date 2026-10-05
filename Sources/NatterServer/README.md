@@ -1,6 +1,6 @@
 # NatterServer
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (canvas `show`, the replay ring's display budget); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`showDisplay` routes `showFile` and `step`)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (canvas `show`, the replay ring's display budget); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`showDisplay` routes `showFile` and `step`); natter#211 note added and restamped 2026-10-03 over 99ca1f0 by Claude (`harnessSend(_:notes:)`)
 
 ## Purpose
 
@@ -95,6 +95,12 @@ commands. `showFile` draws into the requested or a minted canvas panel, like
 it names. Neither is counted in the ring's `show` budget. `showFile` is a
 path, and a step's `focus` is at most 4 KiB, so the ring's worst case grows
 by at most 16 MiB (4 KiB × 4,000 envelopes; ADR 0019 item 8's note).
+
+*As implemented 2026-10-03 (natter#211):* `harnessSend` takes `notes:`
+(default none) and passes them to `AgentHarness.send(_:notes:)` and
+nowhere else. The host fills them from its pending cut-off presentation
+note. The reducer has already built the transcript row, `exchangeAccepted`
+and the `SEND` line from the utterance alone, so no client sees a note.
 
 ## Public surface
 

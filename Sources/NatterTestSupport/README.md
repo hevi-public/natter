@@ -1,6 +1,6 @@
 # NatterTestSupport
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#182)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#182); natter#211 note added 2026-10-03 over 99ca1f0 by Claude (`sentNotes`)
 
 ## Purpose
 
@@ -25,6 +25,10 @@ had cited before it existed: every `perm ASK` closed exactly once, by an
 auto-allow, a person's answer, a withdrawal or a deny-all with the right count.
 Its tests are in `ReplayMachineryTests` (the violations one is `.security`).
 `StopRefusesParkedAskTests` runs it over a real stopped session.
+
+*Added 2026-10-03 (natter#211):* `ScriptedHarness` and `ReplayHarness`
+implement `send(_:notes:)` and record natter's notes in `sentNotes`,
+parallel to `sent`, which stays the user's words alone.
 
 ## Public surface
 

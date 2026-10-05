@@ -20,6 +20,9 @@ struct PresentationKindTests {
         (.presentResume(step: 3, of: 3), "present resume step 3/3"),
         (.presentFinish(completed: false, result: "stopped during step 2 of 3 (barge-in)"),
          "present finish stopped during step 2 of 3 (barge-in)"),
+        (.presentNote(step: 2, of: 4, stepStarted: true), "present note sent with the next turn: step 2/4 (playing)"),
+        (.presentNote(step: 3, of: 4, stepStarted: false),
+         "present note sent with the next turn: step 3/4 (not started)"),
     ])
     func rendersProse(_ sample: (EventKind, String)) {
         #expect(line(sample.0) == "   12.50 \(sample.1)\n")
@@ -37,6 +40,7 @@ struct PresentationKindTests {
             .presentStart(steps: 1), .presentStep(step: 1, of: 1, file: nil, lines: nil),
             .presentPause(beforeStep: 1, of: 1), .presentResume(step: 1, of: 1),
             .presentFinish(completed: true, result: "completed: spoke all 1 steps"),
+            .presentNote(step: 1, of: 1, stepStarted: true),
         ] {
             let text = String(line(kind).dropFirst(9))
             #expect(!prefixes.contains { text.hasPrefix($0) }, "\(text)")
@@ -53,6 +57,7 @@ struct PresentationKindTests {
             .presentPause(beforeStep: 3, of: 3),
             .presentResume(step: 3, of: 3),
             .presentFinish(completed: true, result: "completed: spoke all 3 steps, paused once for an approval"),
+            .presentNote(step: 2, of: 3, stepStarted: false),
         ]
         let encoder = JSONLSink.makeEncoder()
         let decoder = JSONLSink.makeDecoder()
