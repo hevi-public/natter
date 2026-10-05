@@ -47,7 +47,7 @@ struct GitWorkspaceTests {
         try "train first line\ntrain second line\n".write(
             to: directory.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
 
-        guard case .diff(let files, _) = GitWorkspace.read(directory: directory.path) else {
+        guard case .diff(let files, _) = GitWorkspace.read(directory: directory.path, privateFolders: []) else {
             Issue.record("expected a diff"); return
         }
         let readme = try #require(files.first)
@@ -66,7 +66,7 @@ struct GitWorkspaceTests {
         try "hello\n".write(
             to: directory.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
 
-        guard case .diff(let files, _) = GitWorkspace.read(directory: directory.path) else {
+        guard case .diff(let files, _) = GitWorkspace.read(directory: directory.path, privateFolders: []) else {
             Issue.record("expected a diff"); return
         }
         let notes = try #require(files.first { $0.path == "notes.txt" })
@@ -79,7 +79,7 @@ struct GitWorkspaceTests {
     func cleanAndNotARepository() throws {
         let directory = try repository()
         defer { try? FileManager.default.removeItem(at: directory) }
-        guard case .diff(let files, _) = GitWorkspace.read(directory: directory.path) else {
+        guard case .diff(let files, _) = GitWorkspace.read(directory: directory.path, privateFolders: []) else {
             Issue.record("expected a diff"); return
         }
         #expect(files.isEmpty)
@@ -88,7 +88,7 @@ struct GitWorkspaceTests {
             .appendingPathComponent("natter-plain-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: plain) }
-        guard case .notARepository = GitWorkspace.read(directory: plain.path) else {
+        guard case .notARepository = GitWorkspace.read(directory: plain.path, privateFolders: []) else {
             Issue.record("expected notARepository"); return
         }
     }
@@ -104,7 +104,7 @@ struct GitWorkspaceTests {
         try "dirty before\n".write(
             to: directory.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
         let changes = WorkspaceChanges()
-        changes.setDirectory(directory.path)
+        changes.setDirectory(directory.path, privateFolders: [])
         try await waitUntil { if case .loaded = changes.state { true } else { false } }
         #expect(changes.changeCount == 0, "a tree already dirty is the baseline")
 

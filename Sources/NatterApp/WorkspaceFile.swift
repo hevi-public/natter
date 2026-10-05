@@ -4,7 +4,9 @@ import NatterProtocol
 
 /// natter's own read of one workspace file for the Display window
 /// (`show_file`, natter#205): through the conversation's read rules, with a
-/// size cap and binary detection like `GitWorkspace`'s untracked files.
+/// size cap and binary detection. `GitWorkspace` reads an untracked file
+/// through it too (natter#223), so the Workspace tab and `show_file` apply one
+/// rule and one cap.
 ///
 /// The display socket's handler (`VoiceSession`) already ran
 /// `ReadScope.resolve` before the request reached the app. This runs it

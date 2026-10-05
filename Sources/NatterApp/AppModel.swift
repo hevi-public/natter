@@ -75,8 +75,9 @@ final class AppModel: ObservableObject {
     /// `displayRequestEffects`; reset by `bindEngine`.
     private var lastDisplayCommand: DisplayCommand?
     /// The bound engine's workspace and private folders, for natter's own
-    /// reads for the display (`show_file`, natter#205); set by `bindEngine`
-    /// from the config the engine runs with.
+    /// reads for the display (`show_file`, natter#205; the Workspace tab's
+    /// diff takes the same pair, natter#223); set by `bindEngine` from the
+    /// config the engine runs with.
     private var displayReadWorkspace: String?
     private var displayReadPrivateFolders: [String] = []
 
@@ -821,10 +822,14 @@ final class AppModel: ObservableObject {
 
         // The Changes window's Workspace tab. Every tool call and reply moves the
         // transcript, so its updates are the refresh signal; `refreshSoon`
-        // coalesces a streaming reply's burst into one git run.
-        workspaceChanges.setDirectory(Self.withDefaultWorkspace(effectiveConfig).workspaceDirectory)
-        displayReadWorkspace = Self.withDefaultWorkspace(effectiveConfig).workspaceDirectory
-        displayReadPrivateFolders = effectiveConfig.privateFolders
+        // coalesces a streaming reply's burst into one git run. It reads under
+        // the same private folders `show_file` does (natter#223), from the same
+        // config at the same moment: a change of them rebuilds the engine,
+        // which comes through here.
+        let readScope = Self.withDefaultWorkspace(effectiveConfig)
+        workspaceChanges.setDirectory(readScope.workspaceDirectory, privateFolders: readScope.privateFolders)
+        displayReadWorkspace = readScope.workspaceDirectory
+        displayReadPrivateFolders = readScope.privateFolders
         workspaceRefreshSink = viewModel.$transcript
             .dropFirst()
             .sink { [weak self] _ in self?.workspaceChanges.refreshSoon() }

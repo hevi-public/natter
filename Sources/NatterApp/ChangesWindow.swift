@@ -417,9 +417,13 @@ private struct WorkspaceCanvasView: View {
                 "Couldn't Read the Workspace", systemImage: "exclamationmark.triangle",
                 description: Text(message))
         case .loaded(let files) where files.isEmpty:
+            // With a private folder inside the workspace, its changes are left
+            // out (natter#223), so "matches its last commit" would be untrue.
             ContentUnavailableView(
                 "No Uncommitted Changes", systemImage: "checkmark.circle",
-                description: Text("The workspace matches its last commit."))
+                description: Text(workspace.hidesPrivateFolders
+                    ? "Nothing outside its private folders differs from the last commit."
+                    : "The workspace matches its last commit."))
         case .loaded:
             DiffCanvasView(panel: panel)
         }

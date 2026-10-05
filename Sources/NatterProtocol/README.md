@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`); natter#214 note added and restamped 2026-10-03 over 3a7f0e3 by Claude (`CanvasTemplateName.diff`, `isAgentSelectable`); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`ReadScope`, `showFile`, `step`, `code`); natter#215 notes added and restamped 2026-10-03 over 208e9d8 by Claude (`CanvasTemplateName` gains `graph`, `chart`, `timeline`; `CanvasDataLimits`)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`); natter#214 note added and restamped 2026-10-03 over 3a7f0e3 by Claude (`CanvasTemplateName.diff`, `isAgentSelectable`); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`ReadScope`, `showFile`, `step`, `code`); natter#215 notes added and restamped 2026-10-03 over 208e9d8 by Claude (`CanvasTemplateName` gains `graph`, `chart`, `timeline`; `CanvasDataLimits`); natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (`ReadScope.DenyList`)
 
 ## Purpose
 
@@ -178,6 +178,21 @@ where it was `CanvasJSON`), `CanvasTemplateName`, `DisplayLimits`,
 `DisplayLimits.maxStepFocusBytes`/`.maxFilePathBytes`,
 `DisplayMCP.showFileToolName`.
 
+*Added 2026-10-03 (natter#223):* `ReadScope.DenyList`, the same deny rule
+asked about a NAME, for a path with no file to open (a file `git diff` reports
+as deleted, an untracked name, a rename's old side), where `resolve` has
+nothing to resolve. `covers(_:)` says whether a path, relative to the
+workspace or absolute, equals or lies under a deny path in any spelling of
+either; `insideWorkspace` lists the deny paths inside the workspace, relative
+to it, for a tool that can leave folders out by name (the Workspace tab's git
+pathspecs, NatterApp). It is built once, because the resolved spellings cost
+file-system calls, and has a short route for a plain relative name (every path
+git lists): measured 2026-10-03 in a debug build, 100,000 paths took 7.3 s
+before it and 0.4 to 0.8 s after. `resolve`'s own deny check (`permits`) goes
+through it, so the two cannot drift. A name check follows no link in the path
+it is given: it decides what to leave out, never what is safe to open.
+`denyPaths` and `ClaudeCLIHarness.restrictionArguments` are untouched.
+
 ## What it must never depend on
 
 Only `NatterSupport` (`architecture/modules.json`). In particular it may not
@@ -224,6 +239,16 @@ target's first, with its own `Tags.swift`): the read rule's corpus in
 directory. `DisplayShowFileCodableTests`: the pinned `showFile` and `step`
 forms, a `showFile` inside `ServerMessage.display`, and an invalid range
 refused.
+
+*Added 2026-10-03 (natter#223):* eight more `ReadScopeTests` for `DenyList`
+(`.security`): names without files, agreement with `resolve` over its own
+corpus (and a plain relative name answered the same as its absolute spelling),
+the `/private` spellings on both sides, a private folder written with a
+trailing slash, `.` or `..`, a workspace written as a link to its folder and a
+private folder written as the folder itself (both ways round, names written
+either way), a workspace inside a private folder winning, the folders inside
+the workspace (a private folder that is a link to the workspace gives `.`), and
+no workspace. The thirteen existing tests pass unchanged.
 
 ## Open hazards
 

@@ -111,16 +111,140 @@ public enum ReadScope {
     }
 
     /// No deny path covers `resolved` or any of `others`. The deny paths are
-    /// `denyPaths`' own, each also in its resolved spelling when it exists:
-    /// `standardizedFileURL` writes `/private/tmp/x` as `/tmp/x`, while
-    /// `realpath` writes it `/private/tmp/x`.
+    /// `DenyList`'s: `denyPaths`' own, each also in its resolved spelling when
+    /// it exists.
     private static func permits(
         _ resolved: String, alsoChecking others: [String],
         workspaceDirectory: String, privateFolders: [String], home: String
     ) -> Bool {
-        let deny = denyPaths(privateFolders: privateFolders, workspaceDirectory: workspaceDirectory, home: home)
-        let every = deny + deny.compactMap(realPath)
-        return !([resolved] + others).contains { path in every.contains { isAtOrUnder(path, $0) } }
+        let denied = DenyList(workspaceDirectory: workspaceDirectory, privateFolders: privateFolders, home: home)
+        return !([resolved] + others).contains(where: denied.coversAbsolute)
+    }
+
+    // MARK: names, not files (natter#223)
+
+    /// The deny paths of one conversation, asked about a NAME rather than a
+    /// file: for a path with no file to open, which is where `resolve` has
+    /// nothing to resolve — one `git diff` reports as deleted, an untracked
+    /// file about to be read, the old side of a rename (natter#223).
+    ///
+    /// The same deny computation as `resolve`'s, not a copy of it: `resolve`'s
+    /// own check goes through this type (`permits`). The deny paths are
+    /// `denyPaths`' output, each also in its resolved spelling when it exists
+    /// (`standardizedFileURL` writes `/private/tmp/x` as `/tmp/x`, while
+    /// `realpath` writes it `/private/tmp/x`), compared by whole path
+    /// component, so a workspace inside a private folder still wins. It is
+    /// built once and asked many times: the spellings cost file-system calls,
+    /// and a workspace can hold tens of thousands of untracked paths.
+    ///
+    /// A name check follows no link in the path it is given. It decides what
+    /// to leave out, never what is safe to open: for a file about to be
+    /// opened that is `resolve`, which follows every link on the way.
+    public struct DenyList: Sendable {
+        /// The workspace as written (standardised) and as resolved, when that
+        /// differs. Empty when there is no workspace.
+        private let workspaces: [String]
+        /// `denyPaths`, each also resolved when it exists.
+        private let denied: [String]
+        /// The deny paths that lie inside the workspace, relative to it: what
+        /// a tool that can leave folders out by name needs (`git`'s pathspec,
+        /// natter#223). In `denyPaths`' order, each once, in either spelling.
+        /// `"."` when the workspace itself is covered (a private folder that
+        /// is a link to it), which `resolve` already refuses wholesale.
+        public let insideWorkspace: [String]
+
+        public init(
+            workspaceDirectory: String?, privateFolders: [String],
+            home: String = FileManager.default.homeDirectoryForCurrentUser.path
+        ) {
+            var workspaces: [String] = []
+            if let workspaceDirectory {
+                let written = ReadScope.standardized(workspaceDirectory)
+                workspaces.append(written)
+                if let resolved = ReadScope.realPath(written), resolved != written { workspaces.append(resolved) }
+            }
+            let deny = ReadScope.denyPaths(
+                privateFolders: privateFolders, workspaceDirectory: workspaceDirectory, home: home)
+            let denied = deny + deny.compactMap(ReadScope.realPath)
+            var inside: [String] = []
+            for folder in denied {
+                for workspace in workspaces {
+                    let relative: String
+                    if ReadScope.isAtOrUnder(workspace, folder) {
+                        relative = "."
+                    } else if ReadScope.isAtOrUnder(folder, workspace) {
+                        relative = String(folder.dropFirst(workspace == "/" ? 1 : workspace.count + 1))
+                    } else {
+                        continue
+                    }
+                    if !inside.contains(relative) { inside.append(relative) }
+                }
+            }
+            self.workspaces = workspaces
+            self.denied = denied
+            insideWorkspace = inside
+        }
+
+        /// INV-DISPLAY-read-never-wider-than-agent: see docs/invariants/INV-DISPLAY-read-never-wider-than-agent.md.
+        /// `path` — relative to the workspace, or absolute, and not required to
+        /// exist — equals or lies under a deny path, in any spelling of
+        /// either. With no workspace a relative path means nothing, so it is
+        /// covered.
+        public func covers(_ path: String) -> Bool {
+            // A plain relative name is every path git lists, and lies inside
+            // the workspace: it is covered exactly when a deny path inside
+            // the workspace holds it, or the workspace is itself covered. No
+            // file-system call and no string building, because this runs once
+            // per untracked file, and a forgotten build folder has tens of
+            // thousands (measured 2026-10-03: the general route below took
+            // 73 µs a path in a debug build).
+            if !workspaces.isEmpty, ReadScope.isPlainRelative(path) {
+                return insideWorkspace.contains { $0 == "." || ReadScope.isAtOrUnder(path, $0) }
+            }
+            guard let candidates = candidates(for: path) else { return true }
+            return candidates.contains(where: coversAbsolute)
+        }
+
+        fileprivate func coversAbsolute(_ path: String) -> Bool {
+            denied.contains { ReadScope.isAtOrUnder(path, $0) }
+        }
+
+        /// The path made absolute and standardised, and again under each other
+        /// spelling of the workspace when it lies inside it. The resolved
+        /// spelling is put back by hand, since standardising writes
+        /// `/private/tmp/x` as `/tmp/x`. nil: a relative path and no workspace
+        /// to make it absolute against.
+        private func candidates(for path: String) -> [String]? {
+            let absolute: String
+            if path.hasPrefix("/") {
+                absolute = ReadScope.standardized(path)
+            } else if let workspace = workspaces.first {
+                absolute = ReadScope.standardized(workspace + "/" + path)
+            } else {
+                return nil
+            }
+            guard let own = workspaces.first(where: { ReadScope.isAtOrUnder(absolute, $0) }) else { return [absolute] }
+            let rest = absolute.dropFirst(own.count)
+            return [absolute] + workspaces.map { $0 + rest }
+        }
+    }
+
+    /// A relative path of plain components, none empty, `.` or `..`: it needs
+    /// no standardising and cannot leave whatever it is relative to.
+    private static func isPlainRelative(_ path: String) -> Bool {
+        var length = 0
+        var onlyDots = true
+        for byte in path.utf8 {
+            if byte == UInt8(ascii: "/") {
+                if length == 0 || (onlyDots && length <= 2) { return false }
+                length = 0
+                onlyDots = true
+            } else {
+                length += 1
+                if byte != UInt8(ascii: ".") { onlyDots = false }
+            }
+        }
+        return length > 0 && !(onlyDots && length <= 2)
     }
 
     private static func standardized(_ path: String) -> String {

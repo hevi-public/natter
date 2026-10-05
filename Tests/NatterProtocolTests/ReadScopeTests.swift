@@ -231,4 +231,152 @@ struct ReadScopeTests {
         #expect(!permits(resolvedHome + "/notes.txt", workspace: tree.workspace))
         #expect(!permits(inside.replacingOccurrences(of: "/ws/", with: "/ws-other/"), workspace: tree.workspace))
     }
+
+    // MARK: the deny list, asked about names (natter#223)
+
+    private func denyList(
+        _ tree: ReadScopeTree, workspace: String? = nil, privateFolders: [String] = ReadScopeTree.privateFolders
+    ) -> ReadScope.DenyList {
+        ReadScope.DenyList(
+            workspaceDirectory: workspace ?? tree.workspace, privateFolders: privateFolders, home: tree.home)
+    }
+
+    @Test("a name under a private folder is covered whether or not a file is there; a prefix sibling and a plain name are not")
+    func denyListCoversNamesWithoutFiles() throws {
+        let tree = try ReadScopeTree()
+        defer { tree.remove() }
+        let list = denyList(tree, workspace: tree.home)
+        let plainCovered = [".ssh/id_ed25519", ".ssh/gone.txt", ".ssh", "Documents/never/existed/x"]
+        let plainNot = [".sshx/key", ".sshx/missing", "notes.txt", "Documents-old/x", ".../x", "...", "a.b/.c"]
+        for path in plainCovered + ["./Documents/../.ssh/key", ".ssh/", ".ssh//id_ed25519", "./.ssh",
+                                    tree.home + "/.ssh/missing", tree.home + "/Documents"] {
+            #expect(list.covers(path), "\(path) is under a private folder")
+        }
+        for path in plainNot + ["Documents/../notes.txt", tree.home + "/.sshx/key", tree.home + "/notes.txt"] {
+            #expect(!list.covers(path), "\(path) is not")
+        }
+        // A plain relative name takes a shorter route than an absolute one; they are one rule.
+        for path in plainCovered + plainNot {
+            #expect(list.covers(path) == list.covers(tree.home + "/" + path), "\(path), relative and absolute")
+        }
+    }
+
+    @Test("the deny list covers a path exactly when resolve refuses it for the deny rule, over resolve's own corpus")
+    func denyListAgreesWithResolve() throws {
+        let tree = try ReadScopeTree()
+        defer { tree.remove() }
+        // (path, workspace, covered): the corpus `resolve`'s tests use for the deny rule. A refusal for
+        // another reason (a `..` out of the workspace, a link out) is not this rule's, so it is not here.
+        let corpus: [(String, String, Bool)] = [
+            (".ssh/id_ed25519", tree.home, true), ("Documents/secret.txt", tree.home, true),
+            (tree.home + "/.ssh/id_ed25519", tree.home, true), ("./Documents/../.ssh/id_ed25519", tree.home, true),
+            ("notes.txt", tree.home, false), (".sshx/key", tree.home, false),
+            ("a.swift", tree.workspace, false), ("sub/b.swift", tree.workspace, false),
+            ("notes.md", tree.home + "/Documents/inside-ws", false),
+        ]
+        for (path, workspace, covered) in corpus {
+            #expect(denyList(tree, workspace: workspace).covers(path) == covered, "\(path) in \(workspace)")
+            #expect(tree.allows(path, workspace: workspace) == !covered, "resolve: \(path) in \(workspace)")
+        }
+    }
+
+    @Test("a private folder written with or without /private covers the same names, in a workspace written either way")
+    func denyListSpellingsAgree() throws {
+        let tree = try ReadScopeTree()
+        defer { tree.remove() }
+        let resolvedRoot = try #require(realpath(tree.root, nil).map { pointer in
+            defer { free(pointer) }
+            return String(cString: pointer)
+        })
+        #expect(resolvedRoot.hasPrefix("/private/"), "the scratch tree sits under /private")
+        let plain = String(resolvedRoot.dropFirst("/private".count))
+        for folder in [plain, resolvedRoot] {
+            for workspace in [plain + "/ws", resolvedRoot + "/ws"] {
+                let list = ReadScope.DenyList(
+                    workspaceDirectory: workspace, privateFolders: [folder + "/ws/sub"], home: tree.home)
+                #expect(list.covers("sub/gone.swift"), "folder \(folder), workspace \(workspace)")
+                #expect(list.covers(plain + "/ws/sub/b.swift") && list.covers(resolvedRoot + "/ws/sub/b.swift"))
+                #expect(!list.covers("a.swift") && !list.covers("subx/b.swift"), "only the subtree")
+            }
+        }
+    }
+
+    @Test("a private folder written with a trailing slash, a . or a .. covers the same names as the plain spelling")
+    func denyListFolderSpellings() throws {
+        let tree = try ReadScopeTree()
+        defer { tree.remove() }
+        let spellings = [
+            [tree.home + "/.ssh/"], [tree.home + "/./.ssh"], [tree.home + "/Documents/../.ssh"], ["~/.ssh/"], ["~/./.ssh"],
+        ]
+        for folders in spellings {
+            let list = ReadScope.DenyList(workspaceDirectory: tree.home, privateFolders: folders, home: tree.home)
+            #expect(list.covers(".ssh/id_ed25519") && list.covers(".ssh") && list.covers("./.ssh/gone"), "\(folders)")
+            #expect(!list.covers(".sshx/key") && !list.covers("notes.txt"), "\(folders)")
+            #expect(list.insideWorkspace == [".ssh"], "\(folders)")
+        }
+    }
+
+    @Test("a workspace written as a link to its folder, and a private folder written as the folder itself, cover the same names, whichever way a name is written")
+    func denyListWorkspaceLink() throws {
+        let tree = try ReadScopeTree()
+        defer { tree.remove() }
+        try FileManager.default.createSymbolicLink(atPath: tree.root + "/ws-link", withDestinationPath: tree.workspace)
+        // Each side written one way, then the other.
+        for (workspace, folder) in [(tree.root + "/ws-link", tree.workspace + "/sub"), (tree.workspace, tree.root + "/ws-link/sub")] {
+            let list = ReadScope.DenyList(workspaceDirectory: workspace, privateFolders: [folder], home: tree.home)
+            #expect(list.insideWorkspace == ["sub"], "workspace \(workspace), folder \(folder)")
+            for name in ["sub/b.swift", "sub/gone.swift"] {
+                #expect(list.covers(name), "\(name), relative, in \(workspace)")
+                #expect(list.covers(tree.root + "/ws-link/" + name), "\(name), written through the link, in \(workspace)")
+                #expect(list.covers(tree.workspace + "/" + name), "\(name), written as the folder itself, in \(workspace)")
+            }
+            #expect(!list.covers("a.swift") && !list.covers(tree.root + "/ws-link/a.swift") && !list.covers(tree.workspace + "/a.swift"))
+        }
+    }
+
+    @Test("a workspace inside a private folder wins by name too: its names are not covered, the other private folders' are")
+    func denyListWorkspaceWins() throws {
+        let tree = try ReadScopeTree()
+        defer { tree.remove() }
+        let list = denyList(tree, workspace: tree.home + "/Documents/inside-ws")
+        #expect(!list.covers("notes.md") && !list.covers("anything/at/all"))
+        #expect(list.covers(tree.home + "/.ssh/id_ed25519"), "the other private folder still applies")
+        #expect(list.insideWorkspace.isEmpty)
+    }
+
+    @Test("the private folders inside the workspace come back relative to it, once each, however they are spelled")
+    func denyListInsideWorkspace() throws {
+        let tree = try ReadScopeTree()
+        defer { tree.remove() }
+        #expect(denyList(tree, workspace: tree.home).insideWorkspace == [".ssh", "Documents"])
+        #expect(denyList(tree).insideWorkspace.isEmpty, "none of them lies in ws")
+        // The same folder written plainly and as resolved is one entry; one under a subfolder keeps its path.
+        let resolvedHome = try #require(realpath(tree.home, nil).map { pointer in
+            defer { free(pointer) }
+            return String(cString: pointer)
+        })
+        let list = ReadScope.DenyList(
+            workspaceDirectory: tree.home, privateFolders: [tree.home + "/.ssh", resolvedHome + "/.ssh", "~/Documents/inside-ws"],
+            home: tree.home)
+        #expect(list.insideWorkspace == [".ssh", "Documents/inside-ws"])
+        // A private folder that is a link to the workspace covers all of it, which resolve already refuses wholesale.
+        try FileManager.default.createSymbolicLink(
+            atPath: tree.root + "/ws-link", withDestinationPath: tree.workspace)
+        let wholesale = denyList(tree, privateFolders: [tree.root + "/ws-link"])
+        #expect(wholesale.insideWorkspace == ["."])
+        #expect(wholesale.covers("a.swift"))
+        #expect(!tree.allows("a.swift", privateFolders: [tree.root + "/ws-link"]))
+    }
+
+    @Test("with no workspace a relative name means nothing and is covered; an absolute one is judged as usual")
+    func denyListWithoutWorkspace() throws {
+        let tree = try ReadScopeTree()
+        defer { tree.remove() }
+        let list = ReadScope.DenyList(
+            workspaceDirectory: nil, privateFolders: ReadScopeTree.privateFolders, home: tree.home)
+        #expect(list.covers("a.swift"))
+        #expect(list.covers(tree.home + "/.ssh/id_ed25519"))
+        #expect(!list.covers(tree.home + "/notes.txt"))
+        #expect(list.insideWorkspace.isEmpty)
+    }
 }

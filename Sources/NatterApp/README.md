@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders)
 
 ## Purpose
 
@@ -260,6 +260,42 @@ from it.
   own titlebar. It builds, but as of 2026-10-04 nobody has looked at the
   window to confirm the band and the control are gone.
 
+*As implemented 2026-10-03 (natter#223):* the Workspace tab reads under the
+conversation's private folders, which closes the finding natter#205 left in
+ADR 0018 item 8: a file the agent's own Read tool is denied appeared in the
+tab. The card, `INV-DISPLAY-read-never-wider-than-agent` ("Where it runs",
+item 4), has the reasoning, the evidence and the mutation list.
+- **The folders travel with the directory.** `bindEngine` hands
+  `WorkspaceChanges.setDirectory(_:privateFolders:)` the pair it keeps for
+  `show_file`, from the same config, when the engine is bound. The running
+  agent keeps its launch flags until the engine is rebuilt, so the tab follows
+  what that agent can read. A change of either starts over: state `.idle` and a
+  new generation, so what was read under the old folders is dropped at once and
+  a read still in flight is discarded.
+- **`GitWorkspace.read(directory:privateFolders:home:)`**, one rule
+  (`ReadScope.DenyList`) applied three ways. Tracked changes, deletions and
+  renames: git leaves the private folders inside the workspace out of every
+  diff (`pathspecs`, `:(exclude,literal,icase)`, both halves of the no-HEAD
+  fallback included), so their hunks are never produced, and `shown` then drops
+  any parsed entry under one or renamed from one. Untracked files: a name under
+  one is dropped before anything opens it and does not count toward the 50-file
+  read limit; the rest are opened through `WorkspaceFile.read`, which follows
+  links, so a link to a private file is listed as binary with no lines instead
+  of read (`Data(contentsOf:)`, used until then, followed it).
+- **Omitted, not listed by name.** The tab cannot say that a private file
+  changed. With a private folder inside the workspace
+  (`WorkspaceChanges.hidesPrivateFolders`) an empty tab reads "Nothing outside
+  its private folders differs from the last commit." in place of "The workspace
+  matches its last commit." That sentence is view code, and was not rendered or
+  launched.
+- **A rename across a private folder's edge is not paired.** Its public side
+  shows as an ordinary new file (rename out) or deleted file (rename in).
+- **`UnifiedDiff` can misname a file whose path git quotes** (verified
+  2026-10-03): a deleted, binary or pure-rename entry falls back to the
+  `diff --git` line, so a file deleted under `Données/` arrived under a path no
+  private folder matches. That is why git does the matching and `shown` is only
+  a second line. Not fixed here (DiffViewKit).
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -373,6 +409,23 @@ strip are view code and are untested, as the segmented control was; nothing
 was rendered or launched. The tests ran and passed on macOS on 2026-10-04
 (`scripts/swift-test-checked.sh`), and each was mutation-checked the same
 day; natter#228's PR body (#229) has the table.
+
+*Added 2026-10-03 (natter#223):* `WorkspacePrivateFoldersTests` (`.security`, 21
+tests, against a real repository in a temp folder, asserting on everything the
+tab would show and not only on paths): tracked, staged and deleted files, a
+folder deleted outright, untracked files and the refresh fingerprint, links in
+and out of the workspace, the read limit, a prefix sibling, a workspace inside
+a private folder, both rename directions, a glob-character and an accented
+folder (with the files a glob would wrongly hide), a `~` against a given home
+(and a link into it), a private path that is one file, a private folder that is
+itself a repository, a subfolder workspace, no HEAD (each half of the fallback
+has an entry only its own pathspec keeps out), case drift (only on a
+case-insensitive volume), an agreement test (the tab shows exactly the changed
+paths `DenyList` does not cover), `shown` on hand-built entries,
+`WorkspaceChanges` re-reading on a folders-only change, and `AppModel` binding
+and rebinding the folders with the page's own payload checked.
+`GitWorkspaceTests` pass `privateFolders: []`. The Display window itself was not
+looked at.
 
 ## Open hazards
 
