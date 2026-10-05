@@ -1,0 +1,37 @@
+/* The kit's theme (ADR 0019, natter#206 phase B, 2026-10-03). Light
+   defaults, dark overrides from the system appearance, and natter's own
+   token values on top: the host calls window.natterTheme.apply(tokens)
+   (theme.js) on load and on every appearance change, which sets these same
+   variables inline on <html>, so a page matches the native chrome around it.
+   Templates use only these variables for colour. */
+:root {
+  color-scheme: light dark;
+  --natter-text: #1d1d1f;
+  --natter-secondary-text: #6e6e73;
+  --natter-background: #ffffff;
+  --natter-separator: #d2d2d7;
+  --natter-accent: #007aff;
+  --natter-link: #0068da;
+  --natter-code-background: #f5f5f7;
+  --natter-font: -apple-system, system-ui, sans-serif;
+  --natter-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --natter-text: #f5f5f7;
+    --natter-secondary-text: #a1a1a6;
+    --natter-background: #1e1e1e;
+    --natter-separator: #424245;
+    --natter-accent: #0a84ff;
+    --natter-link: #419cff;
+    --natter-code-background: #2a2a2c;
+  }
+}
+
+html, body {
+  margin: 0;
+  background: var(--natter-background);
+  color: var(--natter-text);
+  font-family: var(--natter-font);
+}

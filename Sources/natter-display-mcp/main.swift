@@ -40,6 +40,7 @@ func logWireLine(_ prefix: String, _ data: Data) {
 
 let sender: DisplayMCPServer.Sender
 let presenter: DisplayMCPServer.Presenter
+let shower: DisplayMCPServer.Shower
 if let socketPath, let token {
     let client = DisplaySocketClient(socketPath: socketPath, token: token)
     sender = { command in client.send(command) }
@@ -48,12 +49,15 @@ if let socketPath, let token {
     presenter = { script in
         client.present(script, timeout: PresentationLimits.helperSocketTimeout)
     }
+    // A canvas show (natter#206 phase B) is answered at once, like show_diff.
+    shower = { command, panel in client.send(command, panel: panel) }
 } else {
     sender = { _ in .error("display unavailable: not configured") }
     presenter = { _ in .error("display unavailable: not configured") }
+    shower = { _, _ in .error("display unavailable: not configured") }
 }
 
-let server = DisplayMCPServer(sender: sender, presenter: presenter)
+let server = DisplayMCPServer(sender: sender, presenter: presenter, shower: shower)
 
 // A blocking read loop over stdin, one line at a time — the same shape as
 // every other line-oriented stdio protocol in this codebase

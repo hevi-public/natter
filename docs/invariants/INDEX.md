@@ -21,8 +21,9 @@ Cards are created one module at a time as the enforcing code moves into its `Nat
 | DENYALL-before-interrupt | A barge-in/continuation denies every parked approval before it interrupts the agent | enforced | [INV-DENYALL-before-interrupt.md](INV-DENYALL-before-interrupt.md) |
 | INTERCEPT-order | One recognizer result is intercepted in a fixed order before the length gates | enforced | [INV-INTERCEPT-order.md](INV-INTERCEPT-order.md) |
 | TRANSCRIPT-one-producer-per-row | Every transcript row has exactly one producer, emitting where it appends | enforced | [INV-TRANSCRIPT-one-producer-per-row.md](INV-TRANSCRIPT-one-producer-per-row.md) |
-| DISPLAY-no-approval-reach | `NatterDisplay` and `NatterApprovals` never depend on each other, directly or transitively | enforced | [INV-DISPLAY-no-approval-reach.md](INV-DISPLAY-no-approval-reach.md) |
+| DISPLAY-no-approval-reach | `NatterDisplay` and `NatterCanvas` never depend on `NatterApprovals`, nor it on them, directly or transitively (canvas added 2026-10-03) | enforced | [INV-DISPLAY-no-approval-reach.md](INV-DISPLAY-no-approval-reach.md) |
 | PRESENT-no-step-enqueued-during-approval | No presentation step is enqueued for speech while an approval is pending | enforced | [INV-PRESENT-no-step-enqueued-during-approval.md](INV-PRESENT-no-step-enqueued-during-approval.md) |
+| CANVAS-status-never-speaks-or-approves | A canvas page's bridge messages never reach the approval path, native speech, or verbatim native UI (added 2026-10-03, natter#206 phase B) | enforced | [INV-CANVAS-status-never-speaks-or-approves.md](INV-CANVAS-status-never-speaks-or-approves.md) |
 
 The ledger rows for H4, H7, G2 and G3 below are superseded by the cards above; they are left in the ledger table rather than deleted, per CONVENTIONS.md's "never drop sections" rule and because the table's row numbering and the surrounding commentary (the G4/H6, G6/H10 merges, the G5 note) are easier to keep correct as one unedited unit than to renumber piecemeal. The same goes for S46-anchor-unconditional, S46-clause-undisarmable and S81-no-decision-without-input in the second table.
 

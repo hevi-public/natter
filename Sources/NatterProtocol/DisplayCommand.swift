@@ -37,6 +37,12 @@ public enum DisplayMCP {
     /// narration ends.
     public static let presentToolName = "present"
 
+    /// One generic tool for the canvas (ADR 0019 item 6, natter#206 phase B,
+    /// decided 2026-10-03): `show(template, data, panel?, title?)`. The model
+    /// calls it as `mcp__natter-display__show`; each `CanvasTemplateName` is a
+    /// template it may name.
+    public static let showToolName = "show"
+
     /// The name the model sees a tool of this server as — `mcp__<server>__<tool>`,
     /// the form the CLI's own stream-json reports it in (verified 2026-09-28,
     /// CLI 2.1.274; `ClaudeCLIHarnessParseTests.mcpToolUseParsesAsOrdinaryToolActivity`).
@@ -125,11 +131,18 @@ public struct PanelID: Codable, Sendable, Hashable, RawRepresentable {
     /// `showDiff` calls in a row update the same panel, not two different
     /// ones. A second panel (natter#204's `present`, natter#205's
     /// `show_file`) is a later issue's problem — see ADR 0018 decision 4.
+    ///
+    /// Since natter#206 phase B (2026-10-03) `show` draws into canvas
+    /// panels of their own (`isCanvasPanel`, `mintCanvas()`); `changes` is
+    /// not one of them and stays the Workspace tab.
     public static let changes = PanelID(rawValue: "changes")
 }
 
-/// What the agent asked to have shown (ADR 0018 decision 6). One case this
-/// phase (natter#202): `showDiff`, mirroring the `show_diff` MCP tool
+/// What the agent asked to have shown (ADR 0018 decision 6). natter#206
+/// phase B (2026-10-03) adds `show` and its replay form `showElided`; the
+/// paragraph below is natter#202's and describes `showDiff`.
+///
+/// One case this phase (natter#202): `showDiff`, mirroring the `show_diff` MCP tool
 /// `NatterDisplay` serves end to end. `present`, `showFile`, `showMarkdown`,
 /// `highlight` and `close` arrive with their own issues (natter#204/#205/#206)
 /// — an unused case here would be a claim about a tool that does not exist
@@ -150,6 +163,20 @@ public enum DisplayCommand: Codable, Sendable, Equatable {
     /// scrolls to it; lines outside any changed hunk show the file without a
     /// highlight, which is not an error.
     case showDiff(path: String?, lines: LineRange? = nil)
+
+    /// Render `data` with a bundled canvas template in a panel of its own
+    /// (ADR 0019 items 3 and 6, natter#206 phase B). `title` is plain text,
+    /// at most `DisplayLimits.maxTitleCharacters`; nil shows the template's
+    /// `defaultTitle`. The panel travels beside the command, in
+    /// `ServerMessage.display`, like `showDiff`'s.
+    case show(template: CanvasTemplateName, data: JSONValue, title: String? = nil)
+
+    /// A `show` whose `data` the replay ring dropped to stay within its byte
+    /// budget (ADR 0019 item 8): same panel, template and title, no data. A
+    /// client that receives one says the content is no longer available.
+    /// Produced only by `NatterServer`'s `ReplayBuffer`; the display socket
+    /// refuses it, so the agent cannot send one.
+    case showElided(template: CanvasTemplateName, title: String? = nil)
 }
 
 /// `Projection.displayRequest`'s payload: which panel, showing what — the

@@ -2,8 +2,8 @@ import Foundation
 import NatterProtocol
 
 /// Newline-delimited JSON-RPC 2.0 MCP server logic — `initialize`,
-/// `tools/list`, `tools/call` for the tools it serves (`show_diff`, and since
-/// natter#204 `present`) — as a pure function from one line in to one line
+/// `tools/list`, `tools/call` for the tools it serves (`show_diff`, since
+/// natter#204 `present`, since natter#206 phase B `show`) — as a pure function from one line in to one line
 /// out, so it is testable without a real stdio pipe. `natter-display-mcp`'s
 /// `main` is the only place this is driven by real stdin/stdout.
 ///
@@ -22,21 +22,28 @@ public struct DisplayMCPServer: Sendable {
     /// production value is `DisplaySocketClient.present`, with the long
     /// helper timeout (`PresentationLimits.helperSocketTimeout`).
     public typealias Presenter = @Sendable (PresentationScript) async -> DisplayResponse
+    /// Forwards one validated canvas `show` and the panel it named, if any
+    /// (natter#206 phase B) — the production value is `DisplaySocketClient
+    /// .send(_:panel:)`.
+    public typealias Shower = @Sendable (DisplayCommand, PanelID?) async -> DisplayResponse
 
     private let sender: Sender
     private let presenter: Presenter
+    private let shower: Shower
 
     public init(
         sender: @escaping Sender,
-        presenter: @escaping Presenter = { _ in .error("display unavailable: not configured") }
+        presenter: @escaping Presenter = { _ in .error("display unavailable: not configured") },
+        shower: @escaping Shower = { _, _ in .error("display unavailable: not configured") }
     ) {
         self.sender = sender
         self.presenter = presenter
+        self.shower = shower
     }
 
     /// Every tool this server lists, in order.
     ///
-    /// Neither carries `annotations.readOnlyHint`, and that is load-bearing
+    /// None carries `annotations.readOnlyHint`, and that is load-bearing
     /// (natter#204, decided 2026-09-28): without the hint the CLI runs other
     /// tool calls from the same assistant message only AFTER the display call
     /// returns — a Bash approval from that message waits until a presentation
@@ -46,7 +53,7 @@ public struct DisplayMCPServer: Sendable {
     /// land in the middle of the narration. `DisplayMCPServerTests` pins the
     /// hint's absence.
     static func tools() -> [[String: Any]] {
-        [showDiffTool(), presentTool()]
+        [showDiffTool(), presentTool(), showTool()]
     }
 
     /// A function, not a stored `static let`: `[String: Any]` is not
@@ -139,6 +146,45 @@ public struct DisplayMCPServer: Sendable {
         ]
     }
 
+    /// `show` (ADR 0019 item 6, natter#206 phase B, decided 2026-10-03): one
+    /// generic tool, a template and its data. The description lists every
+    /// template with its data shape, from `CanvasTemplateName`, so a new
+    /// template describes itself here without editing this function.
+    private static func showTool() -> [String: Any] {
+        let templates = CanvasTemplateName.allCases
+        let shapes = templates.map { "\($0.rawValue): \($0.dataDescription)" }.joined(separator: "; ")
+        return [
+            "name": DisplayMCP.showToolName,
+            "description": """
+            Show the user something to read in a panel of its own in the Display \
+            window beside the voice conversation, rendered by a bundled template. \
+            Templates and their data: \(shapes). The result names the panel; pass \
+            it as `panel` to replace that panel's content later, or omit `panel` \
+            for a new one. At most \(DisplayLimits.maxCanvasPanels) panels stay \
+            open; showing another closes the one shown least recently. `data` is \
+            at most 240 KiB as JSON. `title` is plain text, at most \
+            \(DisplayLimits.maxTitleCharacters) characters.
+            """,
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "template": ["type": "string", "enum": templates.map(\.rawValue)],
+                    "data": ["type": "object", "description": "the template's data, as listed above"],
+                    "panel": [
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$",
+                        "description": "a panel this conversation showed before, to replace; omit for a new panel",
+                    ],
+                    "title": [
+                        "type": "string", "maxLength": DisplayLimits.maxTitleCharacters,
+                        "description": "the panel's tab title; defaults to the template's name",
+                    ] as [String: Any],
+                ] as [String: Any],
+                "required": ["template", "data"],
+            ] as [String: Any],
+        ]
+    }
+
     /// One JSON-RPC line in, one line out — or nil for a notification (no
     /// `id`, so JSON-RPC has no response to send) or a line this server
     /// could not even parse as an object with a `method`.
@@ -186,6 +232,8 @@ public struct DisplayMCPServer: Sendable {
             }
         case DisplayMCP.presentToolName:
             return await presentResult(arguments: arguments)
+        case DisplayMCP.showToolName:
+            return await showResult(arguments: arguments)
         default:
             return isErrorContent("unknown tool: \(name)")
         }
@@ -209,6 +257,26 @@ public struct DisplayMCPServer: Sendable {
                 // transport failure the client prefixed "display unavailable".
                 return isErrorContent(message)
             case .ok:
+                return isErrorContent("display unavailable: unexpected response")
+            }
+        }
+    }
+
+    /// A call that breaks a rule (unknown template, bad panel, `changes`, a
+    /// long title, data of the wrong shape or over 240 KiB) is refused here,
+    /// before the socket, as an `isError` result naming the rule.
+    private func showResult(arguments: [String: Any]) async -> [String: Any] {
+        switch ShowCall.parse(arguments: arguments) {
+        case .failure(let problem):
+            return isErrorContent(problem.message)
+        case .success(let call):
+            switch await shower(call.command, call.panel) {
+            case .ok(let panel):
+                return textContent(
+                    "Showing it in panel \"\(panel.rawValue)\". To replace it later, call show with panel \"\(panel.rawValue)\".")
+            case .error(let message):
+                return isErrorContent(message.hasPrefix("display unavailable") ? message : "display unavailable: \(message)")
+            case .presented:
                 return isErrorContent("display unavailable: unexpected response")
             }
         }

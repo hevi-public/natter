@@ -12,6 +12,8 @@ graph LR
     NatterApprovalsTests["NatterApprovalsTests"]
     NatterAudio["NatterAudio"]
     NatterAudioTests["NatterAudioTests"]
+    NatterCanvas["NatterCanvas"]
+    NatterCanvasTests["NatterCanvasTests"]
     NatterClient["NatterClient"]
     NatterClientTests["NatterClientTests"]
     NatterComposition["NatterComposition"]
@@ -62,6 +64,7 @@ graph LR
     NatterApp --> TranscriptViewKit
     NatterApp --> NatterSupport
     NatterApp --> DiffViewKit
+    NatterApp --> NatterCanvas
     NatterApprovals --> NatterSupport
     NatterApprovals --> NatterProtocol
     NatterApprovals --> NatterTrace
@@ -75,6 +78,10 @@ graph LR
     NatterAudio --> NatterTrace
     NatterAudioTests -.-> NatterAudio
     NatterAudioTests -.-> NatterTestSupport
+    NatterCanvas --> NatterSupport
+    NatterCanvas --> NatterProtocol
+    NatterCanvasTests -.-> NatterCanvas
+    NatterCanvasTests -.-> NatterProtocol
     NatterClient --> NatterSupport
     NatterClient --> NatterProtocol
     NatterClient --> NatterTrace
@@ -116,6 +123,7 @@ graph LR
     NatterCompositionTests -.-> NatterPersistence
     NatterCompositionTests -.-> DiffViewKit
     NatterCompositionTests -.-> NatterDisplay
+    NatterCompositionTests -.-> NatterCanvas
     NatterConversation --> NatterSupport
     NatterConversation --> NatterProtocol
     NatterConversation --> NatterTrace
@@ -207,6 +215,7 @@ graph LR
     natter --> NatterSupport
     natter --> NatterSpeech
     natter --> NatterTrace
+    natter --> NatterCanvas
     natter-display-mcp --> NatterDisplay
     natter-display-mcp --> NatterSupport
     natter-display-mcp --> NatterProtocol
@@ -219,6 +228,7 @@ graph LR
     class NatterApp v6
     class NatterApprovals v6
     class NatterAudio v6
+    class NatterCanvas v6
     class NatterClient v6
     class NatterComposition v6
     class NatterConversation v6
@@ -240,6 +250,7 @@ graph LR
     style NatterAgentTests stroke-dasharray: 5 5
     style NatterApprovalsTests stroke-dasharray: 5 5
     style NatterAudioTests stroke-dasharray: 5 5
+    style NatterCanvasTests stroke-dasharray: 5 5
     style NatterClientTests stroke-dasharray: 5 5
     style NatterCompositionTests stroke-dasharray: 5 5
     style NatterConversationTests stroke-dasharray: 5 5

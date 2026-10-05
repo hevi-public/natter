@@ -1,44 +1,99 @@
 import AppKit
 import DiffViewKit
+import NatterCanvas
 import NatterClient
 import NatterProtocol
 import SwiftUI
 
-/// The Changes window: the selected conversation's file changes as diffs —
-/// the working tree's, and each edit call's (natter#190's display channel,
-/// first slice; ADR 0017).
+/// The Display window (the Changes window until natter#206 phase B,
+/// 2026-10-03; ADR 0017's amendment by ADR 0019): the selected conversation's
+/// file changes as diffs — the working tree's, and each edit call's
+/// (natter#190's display channel, first slice; ADR 0017) — and one tab per
+/// canvas panel the agent showed (ADR 0019 item 5).
 ///
 /// Its own window rather than a pane, as #190 decided: it can sit on another
 /// monitor, it does not cramp the chat, and nothing tall and variable-height
-/// goes into the transcript that `INV-LAYOUT-loop` watches.
+/// goes into the transcript that `INV-LAYOUT-loop` watches. The scene id
+/// stays `changes`, so every `openWindow` call site is unchanged; only the
+/// title the user sees is "Display".
 enum ChangesWindow {
     static let id = "changes"
+    static let title = "Display"
 }
 
 /// Follows the app's selected conversation: the window shows whichever
 /// conversation the main window has selected, the way the detail pane does.
 ///
-/// Two tabs (ADR 0017, amended 2026-09-28). **Workspace** is the working
+/// Tabs (ADR 0017, amended 2026-09-28). **Workspace** is the working
 /// tree's `git diff`, and the default, because it is the only view that
 /// catches a change made through Bash. **Agent edits** is the per-call list of
 /// Edit/MultiEdit/Write inputs, which can be looked at before an approval is
-/// answered, when the working tree does not have the change yet.
+/// answered, when the working tree does not have the change yet. Since
+/// natter#206 phase B, one more tab per canvas panel, titled with the
+/// agent's plain-text title.
 struct ChangesWindowRoot: View {
-    enum Tab: String, CaseIterable, Identifiable {
-        case workspace = "Workspace"
-        case agentEdits = "Agent edits"
-        var id: Self { self }
+    enum Tab: Hashable {
+        case workspace
+        case agentEdits
+        case canvas(PanelID)
     }
 
     @EnvironmentObject var model: AppModel
     @State private var tab: Tab = .workspace
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        DisplayWindowContent(tab: $tab, canvasPanels: model.canvasPanels)
+            .frame(minWidth: 640, minHeight: 360)
+            .onAppear {
+                model.changesWindowVisible = true
+                model.workspaceChanges.refreshNow()
+                // natter#206 phase B: an appearance change while the window
+                // was closed reaches the canvas panels when it reopens.
+                model.canvasPanels.applyTheme()
+            }
+            // Here rather than on a canvas tab, so a change while another
+            // tab is selected still re-themes every panel.
+            .onChange(of: colorScheme) { model.canvasPanels.applyTheme() }
+            .onDisappear { model.changesWindowVisible = false }
+            // An explicit agent `show_diff` always switches to Workspace — the
+            // only tab that request means anything on (ADR 0018, natter#202
+            // phase B).
+            .onChange(of: model.workspaceDiffSelectionRequest) { _, newValue in
+                guard newValue != nil else { return }
+                tab = .workspace
+            }
+            // A `show` selects its panel's tab (natter#206 phase B).
+            .onChange(of: model.canvasSelectionRequest) { _, newValue in
+                guard let newValue else { return }
+                tab = .canvas(newValue.panel)
+            }
+            .onAppear {
+                if let request = model.canvasSelectionRequest { tab = .canvas(request.panel) }
+            }
+    }
+}
+
+/// The toolbar and the selected tab. Observes the canvas store itself, so a
+/// panel opening, closing or changing title redraws the tabs.
+private struct DisplayWindowContent: View {
+    @Binding var tab: ChangesWindowRoot.Tab
+    @ObservedObject var canvasPanels: CanvasPanels
+    @EnvironmentObject var model: AppModel
+
+    /// The selected tab, or Workspace when its canvas panel has closed.
+    private var shownTab: ChangesWindowRoot.Tab {
+        if case .canvas(let id) = tab, !canvasPanels.panels.contains(where: { $0.id == id }) { return .workspace }
+        return tab
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            ChangesToolbar(tab: $tab, workspace: model.workspaceChanges)
+            ChangesToolbar(tab: Binding(get: { shownTab }, set: { tab = $0 }),
+                           canvasPanels: canvasPanels.panels, workspace: model.workspaceChanges)
             Divider()
             Group {
-                switch tab {
+                switch shownTab {
                 case .workspace:
                     WorkspaceDiffView(
                         workspace: model.workspaceChanges,
@@ -52,40 +107,37 @@ struct ChangesWindowRoot: View {
                             "No Conversation", systemImage: "doc.text.magnifyingglass",
                             description: Text("Select a conversation to see the changes its agent made."))
                     }
+                case .canvas(let id):
+                    if let panel = canvasPanels.panels.first(where: { $0.id == id }) {
+                        CanvasPanelView(panel: panel, canvasPanels: canvasPanels)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(minWidth: 640, minHeight: 360)
-        .onAppear {
-            model.changesWindowVisible = true
-            model.workspaceChanges.refreshNow()
-        }
-        .onDisappear { model.changesWindowVisible = false }
-        // An explicit agent `show_diff` always switches to Workspace — the
-        // only tab that request means anything on (ADR 0018, natter#202
-        // phase B).
-        .onChange(of: model.workspaceDiffSelectionRequest) { _, newValue in
-            guard newValue != nil else { return }
-            tab = .workspace
         }
     }
 }
 
 private struct ChangesToolbar: View {
     @Binding var tab: ChangesWindowRoot.Tab
+    let canvasPanels: [CanvasPanelState]
     @ObservedObject var workspace: WorkspaceChanges
     @EnvironmentObject var model: AppModel
 
     var body: some View {
         HStack(spacing: 10) {
             Picker("View", selection: $tab) {
-                ForEach(ChangesWindowRoot.Tab.allCases) { Text($0.rawValue).tag($0) }
+                Text("Workspace").tag(ChangesWindowRoot.Tab.workspace)
+                Text("Agent edits").tag(ChangesWindowRoot.Tab.agentEdits)
+                // The agent's title, as plain text: never markdown, never attributed.
+                ForEach(canvasPanels) { panel in
+                    Text(verbatim: panel.title).lineLimit(1).tag(ChangesWindowRoot.Tab.canvas(panel.id))
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-            if let directory = workspace.directory {
+            if tab == .workspace, let directory = workspace.directory {
                 Text((directory as NSString).abbreviatingWithTildeInPath)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -110,6 +162,49 @@ private struct ChangesToolbar: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
     }
+}
+
+/// One canvas tab: the panel's web view, with a fixed native message over it
+/// when the panel failed or its content was elided. The message is never the
+/// page's own (INV-CANVAS-status-never-speaks-or-approves).
+private struct CanvasPanelView: View {
+    let panel: CanvasPanelState
+    let canvasPanels: CanvasPanels
+
+    var body: some View {
+        ZStack {
+            if !panel.isElided, panel.hasView, let view = canvasPanels.view(for: panel.id) {
+                CanvasWebViewHost(view: view)
+            }
+            if panel.isElided {
+                ContentUnavailableView(
+                    "Not Available", systemImage: "clock.arrow.circlepath",
+                    description: Text(verbatim: CanvasPanels.unavailableText))
+            } else if let text = panel.phase.nativeText {
+                ContentUnavailableView(
+                    "Couldn't Render", systemImage: "exclamationmark.triangle", description: Text(verbatim: text))
+            } else if panel.phase == .loading {
+                ProgressView()
+            }
+        }
+    }
+}
+
+/// Hosts a panel's web view. The view is the panel's own and outlives this
+/// representable: it is created and closed by `CanvasPanels`.
+private struct CanvasWebViewHost: NSViewRepresentable {
+    let view: NSView
+
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+/// The canvas tab an agent `show` selects (natter#206 phase B):
+/// `AppModel.canvasSelectionRequest`. `token` makes a repeat `show` of the
+/// same panel a new event, the same reason as `WorkspaceDiffSelectionRequest`.
+struct CanvasSelectionRequest: Equatable {
+    let panel: PanelID
+    let token: Int
 }
 
 /// An explicit "show this in the workspace diff" request from the agent

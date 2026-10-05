@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191)
 
 ## Purpose
 
@@ -69,6 +69,18 @@ two sentences when the launch has a display channel: one names both display
 tools, and one (added after the owner's live test on 2026-09-28) says to show
 a thing again with `present` when the user asks about something already
 shown. The prompt constants in NatterAgent are unchanged.
+
+*As implemented 2026-10-03 (natter#206 phase B):* the display socket's
+handler also serves a canvas `show`: it now receives the panel the socket
+server resolved and passes it to `SessionServer.showDisplay(_:on:now:)`,
+inside the same 3 s race and still with no `await` in
+`handleDisplayCommand` (G2/G3 untouched). The display addendum gained a
+third sentence naming `mcp__natter-display__show` with the markdown template
+for a document, notes or a summary; the voice rules are unchanged. No
+launch flag changed: the server-level `mcp__natter-display` that
+`ClaudeCLIHarness.restrictionArguments` already appends to `--allowedTools`
+covers the new tool. `AppModel`'s half (the Display window's canvas tabs)
+is NatterApp's; its tests live in this module's test target.
 
 ## Public surface
 
@@ -150,6 +162,19 @@ presenter end to end), `SystemPromptCompositionTests`, and
 (2026-09-28) the same suite also pins the display sink's per-step side
 effects: `effectsRule` (pure), `visibleWindowIsNotReopened`, and
 `samePathDoesNotRefresh` (against a temp git repository).
+
+*Added 2026-10-03 (natter#206 phase B):*
+`VoiceSessionDisplayChannelTests.showOverTheSocket` (a show over the real
+socket reaches the client as `displayRequest` for its panel; a show naming no
+panel gets a minted one), the third sentence in
+`SystemPromptCompositionTests`, and `AppModelCanvasTests` over
+`StubCanvasHost` (a show opens, selects and renders; a repeat replaces in
+place; a visible window is not re-opened; a ninth panel closes the least
+recently shown; an elided show; re-render after a recovery; a new engine
+closes every panel; and the `.security` `errorStatusOnlyChangesTheFixedState`,
+INV-CANVAS-status-never-speaks-or-approves's `verified_by`).
+`TempAppSupport` builds every test `AppModel` over stub canvas panels, so no
+`AppModel` test starts a WebContent process.
 
 ## Open hazards
 

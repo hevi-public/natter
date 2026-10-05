@@ -67,7 +67,10 @@ public final class DisplaySocketServer: @unchecked Sendable {
     /// `DispatchSourceRead`: closing a blocking listener's fd from another
     /// thread does not reliably wake a thread parked in `accept()` on
     /// Darwin, so `stop()` cancelling the source is the only teardown path.
-    public typealias Handler = @Sendable (DisplayCommand) async -> Result<PanelID, DisplayError>
+    ///
+    /// The handler gets the panel a canvas `show` draws into, already
+    /// validated or minted here (natter#206 phase B); nil for `showDiff`.
+    public typealias Handler = @Sendable (DisplayCommand, PanelID?) async -> Result<PanelID, DisplayError>
     /// Answers a presentation with its result sentence when the narration ends.
     public typealias Presenter = @Sendable (PresentationScript) async -> Result<String, DisplayError>
 
@@ -207,13 +210,8 @@ public final class DisplaySocketServer: @unchecked Sendable {
         }
         Task {
             switch request.call {
-            case .show(let command):
-                switch await handler(command) {
-                case .success(let panel):
-                    respond(.ok(panel), to: fd)
-                case .failure(.failed(let message)):
-                    respond(.error(message), to: fd)
-                }
+            case .show(let command, let panel):
+                respond(await Self.show(command, panel: panel, handler: handler), to: fd)
             case .present(let script):
                 // Answered when the narration ends — up to the app's cap, not
                 // the 5 s send timeout below, which bounds only the write.
@@ -224,6 +222,39 @@ public final class DisplaySocketServer: @unchecked Sendable {
                     respond(.error(message), to: fd)
                 }
             }
+        }
+    }
+
+    /// One show call: checked, its panel resolved, then handed to the app.
+    private static func show(
+        _ command: DisplayCommand, panel: PanelID?, handler: @escaping Handler
+    ) async -> DisplayResponse {
+        switch resolvePanel(for: command, requested: panel) {
+        case .failure(.failed(let message)):
+            return .error(message)
+        case .success(let resolved):
+            switch await handler(command, resolved) {
+            case .success(let shown): return .ok(shown)
+            case .failure(.failed(let message)): return .error(message)
+            }
+        }
+    }
+
+    /// The panel a command draws into, or why it is refused before the
+    /// handler runs (natter#206 phase B, 2026-10-03). `showDiff` names none
+    /// (the server's Workspace tab). A `show` is held to `ShowCall`'s rules,
+    /// the same the MCP helper applies, and gets a fresh panel when it names
+    /// none. `showElided` is the replay ring's own marker and is never
+    /// accepted from outside.
+    static func resolvePanel(for command: DisplayCommand, requested: PanelID?) -> Result<PanelID?, DisplayError> {
+        switch command {
+        case .showDiff:
+            return .success(nil)
+        case .showElided:
+            return .failure(.failed("display unavailable: an elided show is not accepted"))
+        case .show:
+            if let problem = ShowCall.validate(command, panel: requested) { return .failure(.failed(problem.message)) }
+            return .success(requested ?? .mintCanvas())
         }
     }
 

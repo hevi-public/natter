@@ -83,9 +83,9 @@ struct ChatView: View {
                 Button {
                     openWindow(id: ChangesWindow.id)
                 } label: {
-                    Label("Changes", systemImage: "plusminus")
+                    Label("Display", systemImage: "plusminus")
                 }
-                .help("Show the workspace diff and the agent's edits (⇧⌘D)")
+                .help("Show the Display window: the workspace diff, the agent's edits and what it showed (⇧⌘D)")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {

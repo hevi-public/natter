@@ -29,14 +29,19 @@ struct TempAppSupport {
     }
 
     /// An `AppModel` whose three stores all live under `base`, plus the
-    /// permission store it holds so a test can read what was recorded.
-    func makeModel(config: ChatConfig = ChatConfig()) -> (AppModel, PermissionRuleStore) {
+    /// permission store it holds so a test can read what was recorded. Its
+    /// canvas panels are `StubCanvasHost`s unless a test passes a store
+    /// (natter#206 phase B): no `AppModel` test starts a WebContent process.
+    func makeModel(
+        config: ChatConfig = ChatConfig(), canvasPanels: CanvasPanels? = nil
+    ) -> (AppModel, PermissionRuleStore) {
         let permissions = PermissionRuleStore(fileURL: locator.permissionRulesFile)
         let model = AppModel(
             config: config,
             permissions: permissions,
             store: ChatStore(fileURL: locator.conversationsFile),
-            preferencesStore: PreferencesStore(fileURL: locator.preferencesFile))
+            preferencesStore: PreferencesStore(fileURL: locator.preferencesFile),
+            canvasPanels: canvasPanels ?? StubCanvasHost.store())
         return (model, permissions)
     }
 
@@ -45,9 +50,10 @@ struct TempAppSupport {
     /// without that, the write lands a second later and puts the folder back.
     func withModel(
         config: ChatConfig = ChatConfig(),
+        canvasPanels: CanvasPanels? = nil,
         _ body: @MainActor (AppModel, PermissionRuleStore) async throws -> Void
     ) async rethrows {
-        let (model, permissions) = makeModel(config: config)
+        let (model, permissions) = makeModel(config: config, canvasPanels: canvasPanels)
         defer {
             model.flushStoreNow()
             try? FileManager.default.removeItem(at: base)

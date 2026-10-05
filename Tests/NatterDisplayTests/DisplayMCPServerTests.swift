@@ -47,8 +47,9 @@ struct DisplayMCPServerTests {
         #expect(await server.handle(line: lines[1]) == nil)
     }
 
-    /// natter#204 added `present` as the second tool, so this finds
-    /// `show_diff` by name instead of asserting it is the only one.
+    /// natter#204 added `present` as the second tool and natter#206 phase B
+    /// `show` as the third, so this finds `show_diff` by name instead of
+    /// asserting it is the only one.
     @Test("tools/list describes show_diff for real, not the probe stub's placeholder")
     func toolsListDescribesShowDiff() async throws {
         let lines = try Self.loadFixtureLines()
@@ -57,7 +58,7 @@ struct DisplayMCPServerTests {
         #expect(response["id"] as? Int == 1)
         let result = try #require(response["result"] as? [String: Any])
         let tools = try #require(result["tools"] as? [[String: Any]])
-        #expect(tools.map { $0["name"] as? String } == ["show_diff", "present"])
+        #expect(tools.map { $0["name"] as? String } == ["show_diff", "present", "show"])
         let showDiff = tools[0]
         let description = try #require(showDiff["description"] as? String)
         #expect(description.contains("diff"))
@@ -94,13 +95,13 @@ struct DisplayMCPServerTests {
     /// assistant message only after a display call returns (verified
     /// 2026-09-28, CLI 2.1.274): an approval from that message cannot land in
     /// the middle of a presentation. Adding the hint would let it.
-    @Test("neither tool carries annotations.readOnlyHint, so the CLI serializes other calls behind a presentation")
+    @Test("no tool carries annotations.readOnlyHint, so the CLI serializes other calls behind a presentation")
     func noReadOnlyHint() async throws {
         let lines = try Self.loadFixtureLines()
         let server = DisplayMCPServer { _ in .error("unused") }
         let result = try #require(try await object(server.handle(line: lines[2]))["result"] as? [String: Any])
         let tools = try #require(result["tools"] as? [[String: Any]])
-        #expect(tools.count == 2)
+        #expect(tools.count == 3)
         for tool in tools {
             let annotations = tool["annotations"] as? [String: Any]
             #expect(annotations?["readOnlyHint"] == nil, "\(tool["name"] ?? "?") must not be read-only")

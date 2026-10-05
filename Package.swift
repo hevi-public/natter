@@ -96,11 +96,15 @@ let package = Package(
         // design §2.5): that subcommand's own code (TraceCommand.swift) touches
         // only NatterTrace + NatterSupport + NatterProtocol, deliberately not
         // NatterComposition, so a probe can read a trace without the engine.
+        // NatterCanvas added 2026-10-03 (ADR 0019, natter#206 phase A) for
+        // `natter canvas-check` (scripts/verify-canvas.sh): the two
+        // containment checks that need a real local listener or a runaway
+        // page. That subcommand touches only NatterCanvas.
         .executableTarget(
             name: "natter",
             dependencies: [
                 "NatterComposition", "NatterProtocol", "NatterApprovals", "NatterSupport",
-                "NatterSpeech", "NatterTrace",
+                "NatterSpeech", "NatterTrace", "NatterCanvas",
             ],
             // The one target still on `legacyV5` after PR 8.2, and the only one
             // whose rename did NOT come with the Swift 6 flip: under `.v6` this
@@ -216,6 +220,9 @@ let package = Package(
                 "NatterSupport",
                 // The Changes window (ADR 0017).
                 "DiffViewKit",
+                // The Display window's canvas tabs (ADR 0019, natter#206 phase B,
+                // 2026-10-03).
+                "NatterCanvas",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
@@ -289,6 +296,26 @@ let package = Package(
                 .swiftLanguageMode(.v6),
                 .treatAllWarnings(as: .error),
             ]
+        ),
+        // The page-facing half of the display canvas (ADR 0019 item 7,
+        // natter#206 phase A, 2026-10-03): the `natter-canvas:` scheme
+        // handler, the content rule list, the CSP, the bridges, the guarded
+        // private WebKit switches and the bundled kit. Edges NatterProtocol
+        // and NatterSupport only — not `shared`, for the same reason as
+        // NatterDisplay — and a forbidden pair with NatterApprovals
+        // (architecture/modules.json). The kit is copied verbatim
+        // (`.copy`), so its directory layout is what the scheme handler
+        // serves; `make-app.sh` copies the same directory into the app.
+        .target(
+            name: "NatterCanvas",
+            dependencies: ["NatterSupport", "NatterProtocol"],
+            exclude: ["README.md"],
+            resources: [.copy("Resources/DisplayKit")],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .treatAllWarnings(as: .error),
+            ],
+            linkerSettings: [.linkedFramework("WebKit")]
         ),
         // client
         natterTarget("NatterAudio", dependencies: shared),
@@ -385,6 +412,23 @@ let package = Package(
             name: "NatterDisplayTests",
             dependencies: ["NatterDisplay", "NatterSupport", "NatterProtocol"],
             resources: [.copy("Fixtures")],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterCanvas (ADR 0019, natter#206 phase A, 2026-10-03): kit path
+        // confinement, status validation, the vendored-file checksums, and
+        // WKWebView containment tests that run under `swift test` with no
+        // NSApplication and, except the media-capture test (an offscreen
+        // window, because WebKit never asks the delegate for a hidden page,
+        // measured 2026-10-03), no window (they wait with `await`, never by
+        // pumping RunLoop.main — docs/design/2026-09-29-canvas-spike-results.md
+        // check 6). Measured on a machine with Xcode only.
+        // NatterProtocol since natter#206 phase B (2026-10-03): JSONValue, the
+        // bridge's argument type, moved there from NatterCanvas (rule 7).
+        .testTarget(
+            name: "NatterCanvasTests",
+            dependencies: ["NatterCanvas", "NatterProtocol"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
@@ -594,13 +638,15 @@ let package = Package(
         // NatterDisplay since 2026-09-28 (ADR 0018, natter#202 phase B):
         // VoiceSessionDisplayChannelTests drives a real DisplayChannel
         // through VoiceSession with a DisplaySocketClient.
+        // NatterCanvas since 2026-10-03 (natter#206 phase B): StubCanvasHost
+        // stands in for a CanvasPanel in AppModelCanvasTests.
         .testTarget(
             name: "NatterCompositionTests",
             dependencies: [
                 "NatterComposition", "NatterApp", "NatterTestSupport",
                 "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals",
                 "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport",
-                "NatterPersistence", "DiffViewKit", "NatterDisplay",
+                "NatterPersistence", "DiffViewKit", "NatterDisplay", "NatterCanvas",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

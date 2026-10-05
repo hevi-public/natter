@@ -1,6 +1,6 @@
 # NatterServer
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (canvas `show`, the replay ring's display budget)
 
 ## Purpose
 
@@ -73,9 +73,26 @@ presentation step reaches the display: one `showDiff` carrying its `lines`,
 sent at the step's own playback start, to the same `PanelID.changes`. No
 code here changed beyond that doc comment.
 
+*As implemented 2026-10-03 (natter#206 phase B, ADR 0019 item 8):*
+`showDisplay(_:on:now:)` takes the panel the display socket resolved for a
+canvas `show` (the agent's own, already validated, or one the socket server
+minted) and broadcasts the show to it; with none it mints one
+(`PanelID.mintCanvas()`). `showDiff` ignores it and still always goes to
+`PanelID.changes`. `ReplayBuffer` gains a byte budget for retained `show`
+data, `defaultDisplayDataBudget` = 8 MiB (`JSONValue.encodedByteCount` of
+each show's data). An append that goes over it replaces the OLDEST retained
+shows with `DisplayCommand.showElided` — the same envelope, `Seq`, panel,
+template and title, no data — until it fits. Elided, not dropped, for the
+reason the ring never coalesces: a missing envelope would be a hole in
+`events(after:)`. Worst case is 8 MiB of show data plus 4,000 small
+envelopes. Envelopes that fall out by count release their bytes. Only the
+ring is affected: a live subscriber is sent every show whole.
+
 ## Public surface
 
-`SessionServer`, `LeaseTable`, `ReplayBuffer`.
+`SessionServer`, `LeaseTable`, `ReplayBuffer` (since natter#206 phase B with
+`displayDataBudget`, `defaultDisplayDataBudget` and
+`retainedDisplayDataBytes`).
 
 ## What it must never depend on
 
@@ -107,6 +124,13 @@ idempotent replay, and since natter#103 "…for a reply split by a tool call",
 reply, tool-first, auto-allow through `markReplyStarted`/`postNotice`,
 barge-in, continuation, error and stop — and "a subscriber that arrives by
 snapshot mid-reply ends up where a replaying one does").
+
+*Added 2026-10-03 (natter#206 phase B):* `ReplayBudgetTests` (the defaults;
+oldest shows elided first, in place; `Seq` continuity and the elided marker's
+fields; the marker through `WireCodec`; bytes released by count eviction; 35
+largest shows at the default budget keep the newest 34 whole) and two
+`SessionServerDisplayTests` (a show goes to the resolved panel and `showDiff`
+ignores it; a show with none gets a fresh panel each time).
 
 ## Open hazards
 

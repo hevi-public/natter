@@ -129,9 +129,10 @@ struct NatterApp: App {
         }
 
         // The file changes the agent asked for, as diffs, in a window of their
-        // own (ADR 0017). `Window`, not `WindowGroup`: one Changes window,
-        // following whichever conversation the main window has selected.
-        Window("Changes", id: ChangesWindow.id) {
+        // own (ADR 0017), and since natter#206 phase B what the agent shows on
+        // the canvas: the Display window. `Window`, not `WindowGroup`: one
+        // window, following whichever conversation the main window has selected.
+        Window(ChangesWindow.title, id: ChangesWindow.id) {
             ChangesWindowRoot()
                 .environmentObject(model)
         }
@@ -145,7 +146,7 @@ private struct ShowChangesButton: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button("Show Changes") { openWindow(id: ChangesWindow.id) }
+        Button("Show Display") { openWindow(id: ChangesWindow.id) }
             .keyboardShortcut("d", modifiers: [.command, .shift])
     }
 }

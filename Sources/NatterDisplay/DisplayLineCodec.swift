@@ -3,10 +3,14 @@ import NatterProtocol
 import Darwin
 
 /// What one socket request asks the app to do (natter#204): show something
-/// (`show_diff` — one `DisplayCommand`, answered at once) or run a
+/// (`show_diff` or `show` — one `DisplayCommand`, answered at once) or run a
 /// presentation (`present` — answered when the narration ends).
+///
+/// `panel` (natter#206 phase B, 2026-10-03) is the canvas panel a `show`
+/// names; nil for `show_diff`, and for a `show` that wants a fresh panel,
+/// which the socket server mints.
 public enum DisplaySocketCall: Sendable, Equatable {
-    case show(DisplayCommand)
+    case show(DisplayCommand, panel: PanelID? = nil)
     case present(PresentationScript)
 }
 
@@ -32,13 +36,13 @@ public struct DisplaySocketRequest: Codable, Sendable, Equatable {
         self.init(token: token, call: .show(command))
     }
 
-    private enum CodingKeys: String, CodingKey { case token, command, present }
+    private enum CodingKeys: String, CodingKey { case token, command, panel, present }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         token = try container.decode(String.self, forKey: .token)
         if let command = try container.decodeIfPresent(DisplayCommand.self, forKey: .command) {
-            call = .show(command)
+            call = .show(command, panel: try container.decodeIfPresent(PanelID.self, forKey: .panel))
         } else if let script = try container.decodeIfPresent(PresentationScript.self, forKey: .present) {
             call = .present(script)
         } else {
@@ -52,7 +56,9 @@ public struct DisplaySocketRequest: Codable, Sendable, Equatable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(token, forKey: .token)
         switch call {
-        case .show(let command): try container.encode(command, forKey: .command)
+        case .show(let command, let panel):
+            try container.encode(command, forKey: .command)
+            try container.encodeIfPresent(panel, forKey: .panel)
         case .present(let script): try container.encode(script, forKey: .present)
         }
     }
@@ -84,9 +90,12 @@ public enum DisplayResponse: Codable, Sendable, Equatable {
 public enum DisplayLineCodec {
     /// Caps how much a single request/response line may be before the read
     /// gives up (ADR 0018 consequences: "bounded request size … so a stuck
-    /// client can't wedge the listener"). Far more than any `DisplayCommand`
-    /// needs — it bounds a hostile or buggy write, not a real one.
-    public static let maxLineBytes = 64 * 1024
+    /// client can't wedge the listener"). 64 KiB until natter#206 phase B
+    /// (2026-10-03), which raised it to 256 KiB for a canvas `show`: its data
+    /// is capped at `DisplayLimits.maxShowDataBytes` (240 KiB), and the rest
+    /// of the line (token, template, panel, title) fits in what is left
+    /// (ADR 0019 item 8).
+    public static let maxLineBytes = 256 * 1024
 
     public static func encode<T: Encodable>(_ value: T) throws -> Data {
         try JSONEncoder().encode(value)

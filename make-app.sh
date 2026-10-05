@@ -138,6 +138,15 @@ if [[ "$PHASE" != "install" ]]; then
   # candidate plus the relative path "Resources/tts_worker.py" resolves to
   # exactly Contents/Resources/tts_worker.py.
   cp Resources/tts_worker.py "$STAGE/Contents/Resources/tts_worker.py"
+  # The display canvas's kit (ADR 0019 item 4, natter#206 phase A): templates
+  # and vendored libraries, served only through the `natter-canvas:` scheme
+  # handler. Copied from the source tree rather than from SwiftPM's
+  # `natter_NatterCanvas.bundle`, whose generated `Bundle.module` looks for it
+  # at the .app root, where a nested bundle breaks the signature.
+  # `DisplayKit.bundled()` (Sources/NatterCanvas/DisplayKit.swift) checks
+  # Contents/Resources/DisplayKit first for exactly this reason. Before the
+  # stamp and codesign below, so the seal covers the kit.
+  cp -R Sources/NatterCanvas/Resources/DisplayKit "$STAGE/Contents/Resources/DisplayKit"
 
   # Build stamp — see the header. Must be BEFORE codesign: the seal covers
   # Info.plist. Outside a checkout (a tarball, a copy on someone else's Mac)

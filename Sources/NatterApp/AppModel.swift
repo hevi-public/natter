@@ -4,6 +4,7 @@ import os
 import NatterPersistence
 import NatterAgent
 import NatterApprovals
+import NatterCanvas
 import NatterClient
 import NatterComposition
 import NatterProtocol
@@ -89,6 +90,12 @@ final class AppModel: ObservableObject {
     /// Kept by the Changes window's `onAppear`/`onDisappear`, so an auto-open
     /// never re-fronts a window that is already on screen.
     var changesWindowVisible = false
+    /// The agent's canvas panels (ADR 0019, natter#206 phase B): one tab each
+    /// in the Display window, closed when a new engine is bound and at quit.
+    let canvasPanels: CanvasPanels
+    /// The canvas tab the agent's latest `show` should select, or nil.
+    /// `token` makes a repeat `show` of the same panel a new event.
+    @Published private(set) var canvasSelectionRequest: CanvasSelectionRequest?
     /// AirPods stem / media-key routing for gated mic modes. Activated while
     /// the engine runs with a non-open mic mode, released otherwise.
     private let stemControl = StemControl()
@@ -199,9 +206,13 @@ final class AppModel: ObservableObject {
         config: ChatConfig = ChatConfig(),
         permissions: PermissionRuleStore? = nil,
         store: ChatStore? = nil,
-        preferencesStore: PreferencesStore? = nil
+        preferencesStore: PreferencesStore? = nil,
+        canvasPanels: CanvasPanels? = nil
     ) {
         self.config = config
+        // natter#206 phase B: a test passes a store over stand-in panels, so
+        // no WebContent process starts; nil is the real one.
+        self.canvasPanels = canvasPanels ?? CanvasPanels()
         // `permissions: PermissionRuleStore = PermissionRuleStore()` as the
         // parameter's own default cannot be written here: default-argument
         // expressions are evaluated outside this init's @MainActor isolation,
@@ -322,6 +333,7 @@ final class AppModel: ObservableObject {
     func stopAncillary() {
         waker.stop()
         stemControl.deactivate()
+        canvasPanels.closeAll()
     }
 
     /// Terminal engine shutdown: joins the FIFO chain (so an in-flight swap
@@ -793,6 +805,9 @@ final class AppModel: ObservableObject {
         // natter#204's QA (2026-09-28), because a presentation sends one
         // request per step — see `displayRequestEffects`.
         lastDisplayCommand = nil
+        // natter#206 phase B: panels belong to the engine that showed them.
+        canvasPanels.closeAll()
+        canvasSelectionRequest = nil
         displayRequestSink = viewModel.$displayRequest
             .compactMap { $0 }
             .sink { [weak self] request in self?.show(request) }
@@ -801,20 +816,36 @@ final class AppModel: ObservableObject {
     /// One agent display request: select (and highlight) always; refresh and
     /// open as `displayRequestEffects` decides.
     private func show(_ request: DisplayRequest) {
+        displayRequestToken += 1
         switch request.command {
         case .showDiff(let path, let lines):
-            displayRequestToken += 1
             // natter#204: a presentation step's range travels with its path,
             // as one request, to the diff that highlights it.
             workspaceDiffSelectionRequest = WorkspaceDiffSelectionRequest(
                 path: path, lines: lines.map { $0.start...$0.end }, token: displayRequestToken)
+        case .show, .showElided:
+            showOnCanvas(request)
         }
         let effects = Self.displayRequestEffects(
             for: request.command, previous: lastDisplayCommand,
             diffLoaded: workspaceChanges.hasLoadedDiff, windowVisible: changesWindowVisible)
-        lastDisplayCommand = request.command
+        if case .showDiff = request.command { lastDisplayCommand = request.command }
         if effects.refresh { workspaceChanges.refreshNow() }
         if effects.open { changesOpenRequest += 1 }
+    }
+
+    /// A canvas `show` (natter#206 phase B): render it in its panel and
+    /// select that panel's tab.
+    private func showOnCanvas(_ request: DisplayRequest) {
+        switch request.command {
+        case .show(let template, let data, let title):
+            canvasPanels.show(request.panel, template: template, data: data, title: title)
+        case .showElided(let template, let title):
+            canvasPanels.showElided(request.panel, template: template, title: title)
+        case .showDiff:
+            return
+        }
+        canvasSelectionRequest = CanvasSelectionRequest(panel: request.panel, token: displayRequestToken)
     }
 
     /// What an agent display request does besides selecting (natter#204 QA,
@@ -838,15 +869,23 @@ final class AppModel: ObservableObject {
     /// `viewModel.$transcript`, which calls `refreshSoon()`. Open only when the
     /// window is not already showing, so a presentation does not pull it
     /// forward on every step — the same rule the auto-open sink follows.
+    ///
+    /// A canvas `show` (natter#206 phase B) never re-reads the diff, and
+    /// opens on the same rule. `previous` is the previous `showDiff`: `show`
+    /// does not move it.
     nonisolated static func displayRequestEffects(
         for command: DisplayCommand, previous: DisplayCommand?, diffLoaded: Bool, windowVisible: Bool
     ) -> DisplayRequestEffects {
         let pathChanged: Bool
         switch (command, previous) {
+        case (.show, _), (.showElided, _):
+            return DisplayRequestEffects(refresh: false, open: !windowVisible)
         case (_, nil):
             pathChanged = true
         case (.showDiff(let path, _), .showDiff(let previousPath, _)?):
             pathChanged = path != previousPath
+        case (.showDiff, _?):
+            pathChanged = true
         }
         return DisplayRequestEffects(refresh: pathChanged || !diffLoaded, open: !windowVisible)
     }
