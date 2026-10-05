@@ -43,7 +43,7 @@ struct CanvasStatusValidationTests {
 /// The registry is the extension point later template issues add ONE entry to.
 struct CanvasTemplateRegistryTests {
     /// natter#206 phase B: "one enum case + one registry entry", made mechanical.
-    @Test("every template name the agent may choose has exactly one entry, and the self-test page is never one")
+    @Test("every template name has exactly one entry, and the self-test page is never one")
     func builtInMatchesTheNames() {
         let builtIn = CanvasTemplateRegistry.builtIn
         for name in CanvasTemplateName.allCases {
@@ -53,11 +53,15 @@ struct CanvasTemplateRegistryTests {
         #expect(builtIn["selftest"] == nil)
     }
 
-    @Test("a template accepts exactly what the show tool accepts")
-    func limitsAgree() {
-        for template in CanvasTemplateRegistry.builtIn.templates {
+    /// natter#214: only the templates the agent may choose are bound to the
+    /// show tool's cap; `diff` is natter's own and has its own.
+    @Test("a template the agent may choose accepts exactly what the show tool accepts")
+    func limitsAgree() throws {
+        for name in CanvasTemplateName.agentSelectable {
+            let template = try #require(CanvasTemplateRegistry.builtIn[name])
             #expect(template.maxDataBytes == DisplayLimits.maxShowDataBytes, "\(template.id)")
         }
+        #expect(CanvasTemplateRegistry.builtIn[.diff]?.maxDataBytes == CanvasTemplateRegistry.diffMaxDataBytes)
     }
 
     @Test("a registry finds its templates by id")

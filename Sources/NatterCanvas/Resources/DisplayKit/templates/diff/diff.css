@@ -1,0 +1,105 @@
+/* The diff template's layout (natter#214, 2026-10-03). Colour comes only
+   from theme.css's variables, the diff tints included, so natter's injected
+   tokens and appearance restyle it. */
+html, body { height: 100%; overflow: hidden; }
+body {
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) 1fr;
+  font-size: 13px;
+}
+
+#files {
+  overflow-y: auto;
+  border-right: 1px solid var(--natter-separator);
+  padding: 4px 0;
+  cursor: default;
+  user-select: none;
+}
+.file { padding: 4px 10px; border-radius: 5px; margin: 0 4px; }
+.file.selected { background: var(--natter-diff-selection); }
+.file-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-meta {
+  display: flex;
+  gap: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--natter-secondary-text);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.count-added { color: var(--natter-diff-added-sign); }
+.count-removed { color: var(--natter-diff-removed-sign); }
+.file-directory { opacity: 0.7; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+
+#detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px;
+  border-bottom: 1px solid var(--natter-separator);
+}
+#titles { flex: 1; min-width: 0; }
+#name { font-weight: 600; font-size: 14px; }
+#subtitle {
+  font-size: 11px;
+  color: var(--natter-secondary-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  user-select: text;
+}
+#message { padding: 24px; color: var(--natter-secondary-text); text-align: center; }
+
+#body { flex: 1; overflow: auto; position: relative; }
+#spacer {
+  position: relative;
+  min-width: calc(var(--natter-diff-cells, 0) * 1ch + 140px);
+  font-family: var(--natter-mono);
+  font-size: 12px;
+}
+#rows { position: absolute; top: 0; left: 0; right: 0; }
+
+/* Every row is exactly one line tall: diff.js virtualises by arithmetic on
+   this height (rowHeight there must match). */
+.row {
+  box-sizing: border-box;
+  height: 18px;
+  line-height: 18px;
+  white-space: pre;
+  tab-size: 4;
+  overflow: hidden;
+  position: relative;
+}
+.row-title { font-family: var(--natter-font); font-size: 11px; font-weight: 600; color: var(--natter-secondary-text); padding-left: 8px; }
+.row-empty { color: var(--natter-secondary-text); opacity: 0.7; padding-left: 8px; }
+.row.added { background: var(--natter-diff-added); }
+.row.removed { background: var(--natter-diff-removed); }
+.number {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 48px;
+  padding-right: 6px;
+  text-align: right;
+  color: var(--natter-secondary-text);
+  opacity: 0.7;
+  user-select: none;
+}
+.sign { display: inline-block; width: 18px; text-align: center; color: var(--natter-secondary-text); user-select: none; }
+.added .sign { color: var(--natter-diff-added-sign); }
+.removed .sign { color: var(--natter-diff-removed-sign); }
+.text { padding-right: 12px; }
+/* The presentation highlight sits over the added/removed tint, with a bar
+   at the leading edge so it still reads on a context row. */
+.row.lit { background-image: linear-gradient(var(--natter-diff-highlight), var(--natter-diff-highlight)); }
+.row.lit::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--natter-accent);
+}

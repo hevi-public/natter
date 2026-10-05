@@ -11,6 +11,9 @@ protocol CanvasPanelHosting: AnyObject {
     var onEvent: (CanvasPanelEvent) -> Void { get set }
     func load(template: CanvasTemplate, timeout: Duration) async -> CanvasLoadResult
     func render(_ data: JSONValue, timeout: Duration) async throws -> JSONValue
+    /// `window.natterCanvas.step(payload)`: a `present` step or a
+    /// `show_diff` in the diff template (natter#214).
+    func step(_ payload: JSONValue, timeout: Duration) async throws -> JSONValue
     func applyTheme(_ tokens: [String: String], timeout: Duration) async throws -> Bool
     func startMonitoring()
     func close()

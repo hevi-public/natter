@@ -66,6 +66,17 @@ tests above; copying the message into the panel title fails the
 `verified_by` test's "nothing verbatim" check; putting the message into
 `traceName` fails `errorMessageIsNeverKept`. Each was reverted.
 
+*Added 2026-10-03 (natter#214):* a second consumer has the same shape.
+`DiffCanvasPanel.receive` (NatterApp) consumes the events of the Display
+window's two diff panels, Workspace and Agent edits, which run the `diff`
+template. It folds them into the same `CanvasPanelPhase` and logs them by
+`traceName`, and holds no reference to the engine, the view model or the
+approval store. `AppModelDiffCanvasTests.errorStatusOnlyChangesTheFixedState`
+(`.security`) is the same test as `verified_by`, aimed at it; it was
+mutation-checked the same day (events ignored, and a status driving a call
+into the page, each failed it). `enforced_in` still names
+`CanvasPanels.receive`, the first consumer.
+
 ## Where this does not hold
 
 - **`CanvasPanel.statuses` keeps the message.** NatterCanvas still records
