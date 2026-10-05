@@ -1,6 +1,6 @@
 # NatterServer
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (canvas `show`, the replay ring's display budget)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (canvas `show`, the replay ring's display budget); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`showDisplay` routes `showFile` and `step`)
 
 ## Purpose
 
@@ -88,6 +88,14 @@ reason the ring never coalesces: a missing envelope would be a hole in
 envelopes. Envelopes that fall out by count release their bytes. Only the
 ring is affected: a live subscriber is sent every show whole.
 
+*As implemented 2026-10-03 (natter#205):* `showDisplay` routes two more
+commands. `showFile` draws into the requested or a minted canvas panel, like
+`show`; its path has already passed `ReadScope.resolve` in `VoiceSession`.
+`step(panel:focus:)`, a `present` step for a canvas panel, goes to the panel
+it names. Neither is counted in the ring's `show` budget. `showFile` is a
+path, and a step's `focus` is at most 4 KiB, so the ring's worst case grows
+by at most 16 MiB (4 KiB × 4,000 envelopes; ADR 0019 item 8's note).
+
 ## Public surface
 
 `SessionServer`, `LeaseTable`, `ReplayBuffer` (since natter#206 phase B with
@@ -131,6 +139,10 @@ fields; the marker through `WireCodec`; bytes released by count eviction; 35
 largest shows at the default budget keep the newest 34 whole) and two
 `SessionServerDisplayTests` (a show goes to the resolved panel and `showDiff`
 ignores it; a show with none gets a fresh panel each time).
+
+*Added 2026-10-03 (natter#205):* `SessionServerDisplayTests
+.showFileAndStepPanels` (a `showFile` goes to the requested or a minted
+canvas panel; a `step` to the panel it names).
 
 ## Open hazards
 

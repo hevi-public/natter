@@ -60,6 +60,9 @@ final class CanvasPanels: ObservableObject {
     private var loadedTemplates: [PanelID: CanvasTemplateName] = [:]
     /// The last data each panel was shown, to render again after a recovery.
     private var lastData: [PanelID: JSONValue] = [:]
+    /// The last `present` step each panel was given (natter#205), to apply
+    /// again after a recovery.
+    private var lastStep: [PanelID: JSONValue] = [:]
     /// Least recently shown first.
     private var recency: [PanelID] = []
     /// Each panel's queue: one render or theme change at a time, in order.
@@ -74,15 +77,49 @@ final class CanvasPanels: ObservableObject {
 
     /// Renders `data` with `template` in panel `id`, opening it if needed.
     func show(_ id: PanelID, template: CanvasTemplateName, data: JSONValue, title: String?) {
+        show(id, template: template, title: title) { data }
+    }
+
+    /// The same, for data natter must fetch first (natter#205: `show_file`'s
+    /// read, run off the main actor). The tab appears at once; `data` runs
+    /// on the panel's own queue, so the panel's renders stay in call order.
+    func show(
+        _ id: PanelID, template: CanvasTemplateName, title: String?,
+        data: @escaping @Sendable () async -> JSONValue
+    ) {
         upsert(id, title: title ?? template.defaultTitle, isElided: false)
-        lastData[id] = data
-        enqueue(id) { panels in await panels.render(id, template: template, data: data) }
+        lastData[id] = nil
+        lastStep[id] = nil
+        enqueue(id) { panels in
+            let value = await data()
+            guard panels.panels.contains(where: { $0.id == id }) else { return }
+            panels.lastData[id] = value
+            await panels.render(id, template: template, data: value)
+        }
+    }
+
+    /// Whether `id` is one of the open panels.
+    func contains(_ id: PanelID) -> Bool { panels.contains { $0.id == id } }
+
+    /// A `present` step for panel `id` (natter#205): its template's
+    /// `step(focus)`, queued behind the panel's renders. A panel that is not
+    /// open is ignored: the server cannot know which panels the app has.
+    func step(_ id: PanelID, focus: JSONValue) {
+        guard contains(id) else { return }
+        recency.removeAll { $0 == id }
+        recency.append(id)
+        lastStep[id] = focus
+        enqueue(id) { panels in
+            guard let host = panels.hosts[id], panels.loadedTemplates[id] != nil else { return }
+            _ = try? await host.step(focus, timeout: .seconds(5))
+        }
     }
 
     /// A `show` whose data the replay ring dropped: the tab says so.
     func showElided(_ id: PanelID, template: CanvasTemplateName, title: String?) {
         upsert(id, title: title ?? template.defaultTitle, isElided: true)
         lastData[id] = nil
+        lastStep[id] = nil
     }
 
     /// Re-applies natter's theme tokens to every panel (appearance change).
@@ -98,6 +135,7 @@ final class CanvasPanels: ObservableObject {
         panels.removeAll { $0.id == id }
         recency.removeAll { $0 == id }
         lastData[id] = nil
+        lastStep[id] = nil
         loadedTemplates[id] = nil
     }
 
@@ -183,15 +221,16 @@ final class CanvasPanels: ObservableObject {
     }
 
     /// After a recovery the template has loaded again, blank: theme it and
-    /// render its last data again.
+    /// render its last data again, then its last step (natter#205).
     private func restore(_ id: PanelID) async {
         guard let host = hosts[id], let data = lastData[id] else { return }
         _ = try? await host.applyTheme(theme(), timeout: .seconds(5))
         do {
             _ = try await host.render(data, timeout: .seconds(10))
         } catch {
-            setPhase(.failed, of: id)
+            return setPhase(.failed, of: id)
         }
+        if let focus = lastStep[id] { _ = try? await host.step(focus, timeout: .seconds(5)) }
     }
 
     private func setPhase(_ phase: CanvasPanelPhase, of id: PanelID) {

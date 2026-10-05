@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`); natter#214 note added and restamped 2026-10-03 over 3a7f0e3 by Claude (`CanvasTemplateName.diff`, `isAgentSelectable`)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`); natter#214 note added and restamped 2026-10-03 over 3a7f0e3 by Claude (`CanvasTemplateName.diff`, `isAgentSelectable`); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`ReadScope`, `showFile`, `step`, `code`)
 
 ## Purpose
 
@@ -106,6 +106,28 @@ it and the `show` tool lists only `agentSelectable`. Its `requiredStringKeys`
 is `["json"]` and its data description says it is not available to show.
 The "`markdown` only" above was true until this change.
 
+*As implemented 2026-10-03 (natter#205, ADR 0018 item 8):* `ReadScope.swift`
+holds what a conversation may read, for both sides that enforce it.
+`ReadScope.denyPaths` is the private-folder computation, moved unchanged
+from `ClaudeCLIHarness.restrictionArguments`, which calls it. `resolve` is
+natter's read for the display: `realpath`, strictly inside the resolved
+workspace, neither the requested nor the resolved path at or under a deny
+path (in its own spelling or resolved), and a regular file.
+`permitsResolved` is the same rule for an already-resolved path, used to
+re-check the opened file. Every refusal is one value with one message
+(`refusalMessage`), so a refusal never says whether a file exists. It lives
+here, beside `ConversationConfig.privateFolders`, because NatterAgent and
+every module that serves the display reach this module and may not import
+each other; NatterSupport, the other leaf, holds primitives with no notion
+of a conversation. Carded as `INV-DISPLAY-read-never-wider-than-agent`.
+`DisplayCommand` gains `showFile(path:lines:)` (the panel beside it, like
+`show`'s) and `step(panel:focus:)`, a `present` step for a canvas panel,
+with the panel inside the command so the scheduler's repeat rule compares
+it. `CanvasTemplateName` gains `code`, not agent-selectable.
+`DisplayLimits` gains `maxStepFocusBytes` (4 KiB) and `maxFilePathBytes`
+(1024), and `DisplayMCP` gains `showFileToolName`. Every older message
+encodes as before.
+
 ## Public surface
 
 Wire envelopes/transport: `ClientEnvelope`, `ServerEnvelope`, `Ack`,
@@ -134,6 +156,12 @@ where it was `CanvasJSON`), `CanvasTemplateName`, `DisplayLimits`,
 `PanelID.isValidCanvasName`/`isCanvasPanel`/`mintCanvas()`,
 `DisplayMCP.showToolName`, and the `DisplayCommand` cases `show` and
 `showElided`.
+
+*Added 2026-10-03 (natter#205):* `ReadScope` (`denyPaths`, `resolve`,
+`permitsResolved`, `refusalMessage`, `ResolvedFile`, `Refused`),
+`DisplayCommand.showFile`/`.step`, `CanvasTemplateName.code`,
+`DisplayLimits.maxStepFocusBytes`/`.maxFilePathBytes`,
+`DisplayMCP.showFileToolName`.
 
 ## What it must never depend on
 
@@ -172,6 +200,13 @@ without it, invalid ranges refused by the decoder).
 `DisplayShowCodableTests` (the pinned `show`/`showElided` forms, a show
 inside `ServerMessage.display`, an unknown template refused by the decoder)
 and `PanelIDCanvasNameTests`.
+
+*Added 2026-10-03 (natter#205):* `ReadScopeTests` (`.security`, this
+target's first, with its own `Tags.swift`): the read rule's corpus in
+`RestrictionArgumentsTests`' shape, on a scratch tree under the temp
+directory. `DisplayShowFileCodableTests`: the pinned `showFile` and `step`
+forms, a `showFile` inside `ServerMessage.display`, and an invalid range
+refused.
 
 ## Open hazards
 

@@ -40,11 +40,23 @@ public struct PresentationStep: Codable, Sendable, Equatable {
     public let file: String?
     /// New-file line numbers to highlight.
     public let lines: LineRange?
+    /// A canvas panel the agent got back from `show` or `show_file`
+    /// (natter#205): the step drives that panel's template instead of the
+    /// Workspace diff. A step with a panel names no `file` or `lines`.
+    public let panel: PanelID?
+    /// The panel template's own `step` payload — `{"lines": "12-18"}` for a
+    /// file, a node or a point for the d3 templates. A JSON object of at most
+    /// `DisplayLimits.maxStepFocusBytes` encoded; nil with a panel is `{}`.
+    public let focus: JSONValue?
 
-    public init(say: String, file: String? = nil, lines: LineRange? = nil) {
+    public init(
+        say: String, file: String? = nil, lines: LineRange? = nil, panel: PanelID? = nil, focus: JSONValue? = nil
+    ) {
         self.say = say
         self.file = file
         self.lines = lines
+        self.panel = panel
+        self.focus = focus
     }
 }
 
@@ -70,8 +82,14 @@ public struct PresentationScript: Codable, Sendable, Equatable {
     /// effective file shows nothing; validation has already refused `lines`
     /// with no file anywhere. Whether the command actually fires is the
     /// scheduler's call: it skips one that repeats the previous step's.
+    ///
+    /// natter#205: a step naming a canvas `panel` shows that panel's
+    /// template `step(focus)` instead — the display action changes, its timing
+    /// and the scheduler's rules do not.
     public func displayCommand(forStep index: Int) -> DisplayCommand? {
-        guard steps.indices.contains(index), let path = steps[index].file ?? file else { return nil }
+        guard steps.indices.contains(index) else { return nil }
+        if let panel = steps[index].panel { return .step(panel: panel, focus: steps[index].focus ?? .object([:])) }
+        guard let path = steps[index].file ?? file else { return nil }
         return .showDiff(path: path, lines: steps[index].lines)
     }
 
@@ -105,12 +123,44 @@ public struct PresentationScript: Codable, Sendable, Equatable {
             if let stepFile = step.file, stepFile.isEmpty {
                 return .init("step \(number)'s `file` must be a non-empty path.")
             }
+            if let problem = Self.panelProblem(step, number: number) { return problem }
             if step.lines != nil, step.file == nil, file == nil {
                 return .init("""
                     step \(number) gives `lines` but no `file`, and there is no top-level \
                     `file` to use.
                     """)
             }
+        }
+        return nil
+    }
+
+    /// natter#205's rules for a step's `panel` and `focus`: a panel from the
+    /// canvas alphabet that is not the Workspace diff, never beside a `file`
+    /// or `lines` of the step's own, and a focus that is a small object and
+    /// only with a panel.
+    private static func panelProblem(_ step: PresentationStep, number: Int) -> PresentationScriptError? {
+        if let focus = step.focus {
+            guard step.panel != nil else { return .init("step \(number) gives `focus` but no `panel`.") }
+            guard case .object = focus else { return .init("step \(number)'s `focus` must be a JSON object.") }
+            guard let bytes = try? focus.encodedByteCount(), bytes <= DisplayLimits.maxStepFocusBytes else {
+                return .init("""
+                    step \(number)'s `focus` is over \(DisplayLimits.maxStepFocusBytes) bytes encoded; it \
+                    names what to highlight, never content.
+                    """)
+            }
+        }
+        guard let panel = step.panel else { return nil }
+        if panel == .changes {
+            return .init("step \(number)'s `panel` cannot be \"changes\": show the workspace diff with `file` and `lines`.")
+        }
+        if !panel.isCanvasPanel {
+            return .init("step \(number)'s `panel` must be a panel name you got back from show or show_file.")
+        }
+        if step.file != nil || step.lines != nil {
+            return .init("""
+                step \(number) gives both `panel` and `file` or `lines`: a panel step highlights through \
+                its `focus`, a diff step through `file` and `lines`.
+                """)
         }
         return nil
     }
@@ -172,9 +222,24 @@ public struct PresentationScript: Codable, Sendable, Equatable {
             default:
                 return .failure(.init(linesMessage(step: number)))
             }
+            let panel: PanelID?
+            switch object["panel"] {
+            case nil, is NSNull: panel = nil
+            case let value as String: panel = PanelID(rawValue: value)
+            default: return .failure(.init("step \(number)'s `panel` must be a panel name string."))
+            }
+            let focus: JSONValue?
+            switch object["focus"] {
+            case nil, is NSNull: focus = nil
+            case let value:
+                guard let parsed = JSONValue(foundation: value) else {
+                    return .failure(.init("step \(number)'s `focus` must be a JSON object."))
+                }
+                focus = parsed
+            }
             steps.append(PresentationStep(
                 say: say.trimmingCharacters(in: .whitespacesAndNewlines),
-                file: stepFile, lines: lines))
+                file: stepFile, lines: lines, panel: panel, focus: focus))
         }
         let script = PresentationScript(file: file, steps: steps)
         if let problem = script.validationError { return .failure(problem) }

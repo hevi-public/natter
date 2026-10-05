@@ -63,6 +63,12 @@ public struct CanvasTemplateRegistry: Sendable {
         CanvasTemplate(
             id: CanvasTemplateName.diff.rawValue, entryDocument: "templates/diff/index.html",
             maxDataBytes: diffMaxDataBytes),
+        // natter#205: a workspace file natter read itself (`show_file`), never
+        // the agent's data (`isAgentSelectable`). Its data is `{path, text}`
+        // or `{path, notice}`.
+        CanvasTemplate(
+            id: CanvasTemplateName.code.rawValue, entryDocument: "templates/code/index.html",
+            maxDataBytes: codeMaxDataBytes),
     ])
 
     /// The diff template's data limit (natter#214, 2026-10-03): 32 MiB of
@@ -70,4 +76,9 @@ public struct CanvasTemplateRegistry: Sendable {
     /// (5.8 MB, NatterCanvas README). Past it natter leaves the largest
     /// files' lines out rather than failing the whole panel.
     public static let diffMaxDataBytes = 32 * 1024 * 1024
+
+    /// The code template's data limit (natter#205, 2026-10-03): 2 MiB, room
+    /// for the largest file natter reads for display (256 KiB, NatterApp's
+    /// `WorkspaceFile.maxBytes`) even if every byte were escaped as `\u00XX`.
+    public static let codeMaxDataBytes = 2 * 1024 * 1024
 }

@@ -32,6 +32,28 @@ struct SessionServerDisplayTests {
         #expect(first == .changes)
     }
 
+    // MARK: show_file and present's panel steps (natter#205)
+
+    @Test("a showFile draws into the requested or a minted canvas panel; a step goes to the panel it names")
+    func showFileAndStepPanels() {
+        let fixture = ServerFixture()
+        let (_, collector) = fixture.subscribeDirect(cursor: nil)
+        let src = PanelID(rawValue: "src")
+        let named = fixture.server.showDisplay(.showFile(path: "a.swift"), on: src, now: ServerFixture.t0)
+        let minted = fixture.server.showDisplay(.showFile(path: "b.swift"), now: ServerFixture.t0)
+        let step = fixture.server.showDisplay(
+            .step(panel: src, focus: .object(["lines": .string("2")])), on: PanelID(rawValue: "other"), now: ServerFixture.t0)
+
+        #expect(named == src)
+        #expect(minted.isCanvasPanel && minted != src)
+        #expect(step == src, "a step's panel is its own, whatever else is passed")
+        let panels = collector.collected.compactMap { envelope -> PanelID? in
+            guard case .display(let panel, _) = envelope.body else { return nil }
+            return panel
+        }
+        #expect(panels == [src, minted, src])
+    }
+
     // MARK: canvas show (natter#206 phase B)
 
     @Test("a show draws into the panel the socket resolved, and showDiff ignores one")

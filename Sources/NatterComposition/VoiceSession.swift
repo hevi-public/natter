@@ -936,7 +936,9 @@ public actor VoiceSession {
                 directory: options.socketDirectory,
                 helperExecutablePath: options.helperExecutablePath)
             let socketServer = try channel.startServer(
-                handler: Self.showHandler(for: self), presenter: Self.presenter(for: self))
+                handler: Self.showHandler(
+                    for: self, workspaceDirectory: config.workspaceDirectory, privateFolders: config.privateFolders),
+                presenter: Self.presenter(for: self))
             displayMCPConfigPathBox.set(channel.configFilePath)
             displayChannel = channel
             displaySocketServer = socketServer
@@ -953,10 +955,23 @@ public actor VoiceSession {
     /// a command already being applied: `handleDisplayCommand` is not
     /// cancellation-aware, so a late one may still open the window after the
     /// agent was told it timed out.
-    private nonisolated static func showHandler(for session: VoiceSession) -> DisplaySocketServer.Handler {
-        { [weak session] command, panel in
+    ///
+    /// natter#205: a `show_file` is checked against the conversation's read
+    /// rules first, here, off the actor (it touches the file system), so a
+    /// refused path is the agent's tool error and never reaches
+    /// `SessionServer` (`checkedForDisplay`).
+    private nonisolated static func showHandler(
+        for session: VoiceSession, workspaceDirectory: String?, privateFolders: [String]
+    ) -> DisplaySocketServer.Handler {
+        { [weak session] received, panel in
             guard let session else {
                 return .failure(.failed("display unavailable: session ended"))
+            }
+            let command: DisplayCommand
+            switch checkedForDisplay(command: received, workspaceDirectory: workspaceDirectory,
+                                     privateFolders: privateFolders) {
+            case .failure(let error): return .failure(error)
+            case .success(let checked): command = checked
             }
             return await withTaskGroup(of: Result<PanelID, DisplayError>.self) { group in
                 group.addTask { await session.handleDisplayCommand(command, panel: panel) }
@@ -968,6 +983,22 @@ public actor VoiceSession {
                 group.cancelAll()
                 return result
             }
+        }
+    }
+
+    /// INV-DISPLAY-read-never-wider-than-agent: see docs/invariants/INV-DISPLAY-read-never-wider-than-agent.md.
+    /// A `show_file` natter may read, with its path made relative to the
+    /// resolved workspace (what the wire carries, ADR 0019 item 8), or the
+    /// refusal the agent gets — `ReadScope.refusalMessage`, the same for a
+    /// missing file as for a forbidden one. Every other command passes
+    /// through unchanged.
+    nonisolated static func checkedForDisplay(
+        command: DisplayCommand, workspaceDirectory: String?, privateFolders: [String]
+    ) -> Result<DisplayCommand, DisplayError> {
+        guard case .showFile(let path, let lines) = command else { return .success(command) }
+        switch ReadScope.resolve(path, workspaceDirectory: workspaceDirectory, privateFolders: privateFolders) {
+        case .failure(let refused): return .failure(.failed(refused.message))
+        case .success(let file): return .success(.showFile(path: file.relativePath, lines: lines))
         }
     }
 

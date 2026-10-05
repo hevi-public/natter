@@ -717,13 +717,18 @@ public final class SessionServer {
     /// the panel the socket server resolved (the agent's own, already
     /// validated, or one it minted), or a fresh one when none is given.
     /// `requested` is ignored for `showDiff`, which is always the Workspace tab.
+    ///
+    /// natter#205 (2026-10-03): `showFile` draws into a canvas panel the same
+    /// way; a presentation's panel `step` goes to the panel it names.
     public func showDisplay(_ command: DisplayCommand, on requested: PanelID? = nil, now: Date) -> PanelID {
         let panel: PanelID
         switch command {
         case .showDiff:
             panel = .changes
-        case .show, .showElided:
+        case .show, .showElided, .showFile:
             panel = requested ?? .mintCanvas()
+        case .step(let stepPanel, _):
+            panel = stepPanel
         }
         broadcast(.display(panel, command), now: now)
         return panel

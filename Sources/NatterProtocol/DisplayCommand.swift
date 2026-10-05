@@ -43,6 +43,11 @@ public enum DisplayMCP {
     /// template it may name.
     public static let showToolName = "show"
 
+    /// A workspace file, read by natter under the conversation's read rules,
+    /// in a canvas panel through the `code` template (natter#205, ADR 0018
+    /// item 8). The model calls it as `mcp__natter-display__show_file`.
+    public static let showFileToolName = "show_file"
+
     /// The name the model sees a tool of this server as — `mcp__<server>__<tool>`,
     /// the form the CLI's own stream-json reports it in (verified 2026-09-28,
     /// CLI 2.1.274; `ClaudeCLIHarnessParseTests.mcpToolUseParsesAsOrdinaryToolActivity`).
@@ -177,6 +182,24 @@ public enum DisplayCommand: Codable, Sendable, Equatable {
     /// Produced only by `NatterServer`'s `ReplayBuffer`; the display socket
     /// refuses it, so the agent cannot send one.
     case showElided(template: CanvasTemplateName, title: String? = nil)
+
+    /// Show a workspace file, read by natter itself, in a canvas panel of its
+    /// own through the `code` template (natter#205, ADR 0018 item 8, ADR 0019
+    /// item 8): the panel travels beside the command, like `show`'s. `path` is
+    /// relative to the workspace and has passed `ReadScope.resolve` on the
+    /// server; the app reads it through the same rule again. `lines` is
+    /// highlighted and scrolled to.
+    case showFile(path: String, lines: LineRange? = nil)
+
+    /// One `present` step's display action for a canvas panel (natter#205):
+    /// call that panel's template `step(focus)`. `focus` is the template's own
+    /// step payload, a JSON object of at most `DisplayLimits.maxStepFocusBytes`
+    /// encoded. The panel is in the command, not only beside it, so the
+    /// presentation scheduler's "same as the previous step" rule compares it
+    /// too. Produced only by the presentation scheduler; the display socket
+    /// refuses it, so the agent cannot send one outside `present`. A panel
+    /// the app does not have is ignored there.
+    case step(panel: PanelID, focus: JSONValue)
 }
 
 /// `Projection.displayRequest`'s payload: which panel, showing what — the

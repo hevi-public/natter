@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222)
 
 ## Purpose
 
@@ -157,6 +157,34 @@ bundle plus the GitHub light and dark themes) and d3 7.9.0, each with its
 licence. `vendor/VENDOR.md` says where each came from and its registry
 integrity; `vendor/checksums.json` is what the checksum test reads.
 
+### The code template (natter#205)
+
+*As implemented 2026-10-03 (natter#205):* `templates/code/` renders one
+workspace file natter read itself, for `show_file`. Its data is
+`{path, text, lines?}`, or `{path, notice}` when natter will not show the
+content: over 256 KiB, not UTF-8 text, or refused. The notice is natter's
+fixed sentence. It shows line numbers and highlight.js colouring, with the
+language taken from the file's extension or name (`code-model.js`'s table,
+names from the vendored common bundle only). There is no auto-detection,
+which is slow and guesses. `step({"lines": "12-18"})` lights the range and
+scrolls its first line a quarter of the way down, #214's placement; any
+other object clears the highlight. A step before the first render waits for
+it, and `lines` in the data lights on render.
+- **Text, never markup.** highlight.js returns escaped HTML. `code.js` reads
+  it through an inert `DOMParser` document into `{text, classes}` tokens,
+  keeping only `<span>` class names that are plain words (`cleanClasses`),
+  and builds every row with `createElement` and `textContent`. The path in
+  the header is text too.
+- **Not virtualised.** At the 256 KiB cap a file is at most a few thousand
+  rows, which the page draws whole. Rows are a fixed 18 px, so the scroll
+  target is arithmetic, as in the diff template.
+- **Not the agent's.** `CanvasTemplateName.code` is not agent-selectable, and
+  `show` refuses it. Its registry limit is
+  `CanvasTemplateRegistry.codeMaxDataBytes`, 2 MiB.
+- **Bundling.** `make-app.sh` copies `Resources/DisplayKit` with `cp -R`
+  (line 149), so `templates/code/` reaches the app with no edit there
+  (verified by reading the script on 2026-10-03, not by running it).
+
 ## Public surface
 
 `CanvasPanel` (`make`, `webView`, `privateSwitches`, `template`, `statuses`,
@@ -173,7 +201,8 @@ integrity; `vendor/checksums.json` is what the checksum test reads.
 `CanvasPanel.applyTheme`, `CanvasTemplateRegistry[name:]`,
 `CanvasPanelPhase`, `CanvasPanelEvent.traceName`; `JSONValue` is now
 NatterProtocol's. *Added 2026-10-03 (natter#214):*
-`CanvasTemplateRegistry.diffMaxDataBytes`.
+`CanvasTemplateRegistry.diffMaxDataBytes`. *Added 2026-10-03 (natter#205):*
+`CanvasTemplateRegistry.codeMaxDataBytes`.
 
 ## What it must never depend on
 
@@ -287,6 +316,20 @@ the model's target on a 2,001-row file of which fewer than 200 rows are
 drawn; a step before its file applied on render; plain steps; malformed
 data reported. `CanvasTemplateRegistryTests.limitsAgree` now holds the
 agent-selectable templates to the show cap and `diff` to its own.
+
+*Added 2026-10-03 (natter#205):* `CodeModelTests.swift` runs `code-model.js`
+in a `JSContext`: strict line ranges, the lit rows clipped to the file, the
+scroll target, tokens split into lines with their classes, the class-name
+filter, and the language table. `CodeTemplateTests` runs the template in a
+panel. It has the `.security` `markupIsInert`: `<script>` and
+`<img onerror>` in the text and the path, as plain text, HTML and Swift, are
+visible as text, with no script run and no live element or handler. It also
+checks a 2,000-line Swift file coloured and stepped to lines 1200–1202 with
+`scrollTop` at the model's target, a step before render, `lines` in the
+data, a notice, and malformed data reported. `limitsAgree` pins `code` to
+its own limit. Mutation-checked the same day: rows or the header written as
+`innerHTML`, and highlight.js's output inserted as is, each failed
+`markupIsInert`; the class filter removed failed `CodeModelTests`.
 
 ## Open hazards
 

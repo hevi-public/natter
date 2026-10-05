@@ -3,7 +3,8 @@ import NatterProtocol
 
 /// Newline-delimited JSON-RPC 2.0 MCP server logic — `initialize`,
 /// `tools/list`, `tools/call` for the tools it serves (`show_diff`, since
-/// natter#204 `present`, since natter#206 phase B `show`) — as a pure function from one line in to one line
+/// natter#204 `present`, since natter#206 phase B `show`, since natter#205
+/// `show_file`) — as a pure function from one line in to one line
 /// out, so it is testable without a real stdio pipe. `natter-display-mcp`'s
 /// `main` is the only place this is driven by real stdin/stdout.
 ///
@@ -53,7 +54,7 @@ public struct DisplayMCPServer: Sendable {
     /// land in the middle of the narration. `DisplayMCPServerTests` pins the
     /// hint's absence.
     static func tools() -> [[String: Any]] {
-        [showDiffTool(), presentTool(), showTool()]
+        [showDiffTool(), presentTool(), showTool(), showFileTool()]
     }
 
     /// A function, not a stored `static let`: `[String: Any]` is not
@@ -92,7 +93,7 @@ public struct DisplayMCPServer: Sendable {
             "name": DisplayMCP.presentToolName,
             "description": """
             Walk the user through changes in the workspace diff: each step is \
-            spoken aloud while its lines are highlighted in the Changes window \
+            spoken aloud while its lines are highlighted in the Display window \
             beside the voice conversation. Keep each `say` to one or two short \
             plain sentences, and never read code aloud — say what the lines do. \
             `lines` are new-file line numbers in the diff, "12" or "12-18"; \
@@ -103,7 +104,11 @@ public struct DisplayMCPServer: Sendable {
             file and lines as the step before it changes nothing. Every step \
             must have a `say`. At most \(maxSteps) steps of at most \(maxSay) \
             characters each. The call returns when the narration ends, and \
-            says whether every step was spoken.
+            says whether every step was spoken. A step may instead name a \
+            `panel` you got back from show or show_file, with a `focus` for \
+            that panel's template (for show_file, {"lines": "12-18"}); such a \
+            step names no `file` or `lines`, and a panel no longer open is \
+            ignored.
             """,
             "inputSchema": [
                 "type": "object",
@@ -144,6 +149,16 @@ public struct DisplayMCPServer: Sendable {
                                         diff hunk's boundaries or a symbol's full extent, and read the \
                                         span when unsure.
                                         """,
+                                ],
+                                "panel": [
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$",
+                                    "description":
+                                        "a panel show or show_file returned; this step drives it instead of the diff",
+                                ],
+                                "focus": [
+                                    "type": "object",
+                                    "description": #"what the panel highlights, e.g. {"lines": "12-18"} for show_file"#,
                                 ],
                             ],
                             "required": ["say"],
@@ -191,6 +206,45 @@ public struct DisplayMCPServer: Sendable {
                     ] as [String: Any],
                 ] as [String: Any],
                 "required": ["template", "data"],
+            ] as [String: Any],
+        ]
+    }
+
+    /// `show_file` (natter#205): a path, never content — natter reads the file
+    /// itself, under the conversation's read rules (ADR 0018 item 8).
+    private static func showFileTool() -> [String: Any] {
+        [
+            "name": DisplayMCP.showFileToolName,
+            "description": """
+            Show the user a file from the workspace in a panel of its own in the \
+            Display window beside the voice conversation, with line numbers and \
+            syntax colouring. natter reads the file itself: a path outside the \
+            workspace, in one of this conversation's private folders, or that does \
+            not exist is refused, exactly as you would be refused reading it. A \
+            file over 256 KiB, or one that is not text, shows a note instead of its \
+            content. The result names the panel; pass it as `panel` to replace that \
+            panel later, or give it to present's steps to highlight lines while you \
+            narrate.
+            """,
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "path": [
+                        "type": "string", "minLength": 1,
+                        "description": "file path relative to the workspace",
+                    ] as [String: Any],
+                    "lines": [
+                        "type": "string",
+                        "pattern": "^[0-9]+(-[0-9]+)?$",
+                        "description": #"line numbers to highlight and scroll to: "12" or "12-18""#,
+                    ],
+                    "panel": [
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$",
+                        "description": "a panel this conversation showed before, to replace; omit for a new panel",
+                    ],
+                ] as [String: Any],
+                "required": ["path"],
             ] as [String: Any],
         ]
     }
@@ -244,6 +298,8 @@ public struct DisplayMCPServer: Sendable {
             return await presentResult(arguments: arguments)
         case DisplayMCP.showToolName:
             return await showResult(arguments: arguments)
+        case DisplayMCP.showFileToolName:
+            return await showFileResult(arguments: arguments)
         default:
             return isErrorContent("unknown tool: \(name)")
         }
@@ -286,6 +342,30 @@ public struct DisplayMCPServer: Sendable {
                     "Showing it in panel \"\(panel.rawValue)\". To replace it later, call show with panel \"\(panel.rawValue)\".")
             case .error(let message):
                 return isErrorContent(message.hasPrefix("display unavailable") ? message : "display unavailable: \(message)")
+            case .presented:
+                return isErrorContent("display unavailable: unexpected response")
+            }
+        }
+    }
+
+    /// A call of the wrong shape is refused here, before the socket. A path
+    /// natter may not read is refused by the app's handler; its message
+    /// (`ReadScope.refusalMessage`) reaches the agent verbatim, the same for
+    /// a missing file as for a forbidden one.
+    private func showFileResult(arguments: [String: Any]) async -> [String: Any] {
+        switch ShowFileCall.parse(arguments: arguments) {
+        case .failure(let problem):
+            return isErrorContent(problem.message)
+        case .success(let call):
+            switch await shower(call.command, call.panel) {
+            case .ok(let panel):
+                return textContent("""
+                    Showing the file in panel "\(panel.rawValue)". To replace it later, call show_file with \
+                    panel "\(panel.rawValue)"; to highlight lines while you narrate, give present steps \
+                    panel "\(panel.rawValue)" and focus {"lines": "12-18"}.
+                    """)
+            case .error(let message):
+                return isErrorContent(message)
             case .presented:
                 return isErrorContent("display unavailable: unexpected response")
             }

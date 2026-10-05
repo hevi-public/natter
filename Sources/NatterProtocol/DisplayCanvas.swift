@@ -22,6 +22,8 @@ import Foundation
 public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
     case markdown
     case diff
+    /// A workspace file natter read itself (natter#205), opened by `show_file`.
+    case code
 
     /// Whether the agent may name this template in `show`. A template natter
     /// feeds itself is not: an agent drawing into it could pass its own
@@ -29,7 +31,7 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
     public var isAgentSelectable: Bool {
         switch self {
         case .markdown: return true
-        case .diff: return false
+        case .diff, .code: return false
         }
     }
 
@@ -41,6 +43,7 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
         switch self {
         case .markdown: return "Markdown"
         case .diff: return "Diff"
+        case .code: return "File"
         }
     }
 
@@ -52,6 +55,8 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
                 + "raw HTML in it is shown as text, links are not followed, remote images do not load"
         case .diff:
             return "natter's own workspace diff; not available to show (use show_diff or present)"
+        case .code:
+            return "a workspace file natter reads itself; not available to show (use show_file)"
         }
     }
 
@@ -62,6 +67,7 @@ public enum CanvasTemplateName: String, Codable, Sendable, CaseIterable {
         switch self {
         case .markdown: return ["markdown"]
         case .diff: return ["json"]
+        case .code: return ["path"]
         }
     }
 }
@@ -78,6 +84,13 @@ public enum DisplayLimits {
     /// Canvas panels open at once per session; a ninth closes the least
     /// recently shown.
     public static let maxCanvasPanels = 8
+    /// Largest encoded `focus` one `present` step may carry for a canvas
+    /// panel (natter#205): a small object naming lines, a node or a point,
+    /// never content. Not counted in the replay ring's `show` budget, so its
+    /// worst case is this many bytes per retained envelope.
+    public static let maxStepFocusBytes = 4 * 1024
+    /// Longest `show_file` path, in UTF-8 bytes — `PATH_MAX` (natter#205).
+    public static let maxFilePathBytes = 1024
 }
 
 extension PanelID {
