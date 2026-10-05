@@ -58,6 +58,8 @@ public struct Projection: Sendable {
         public static let rows = Change(rawValue: 1 << 1)
         public static let approvals = Change(rawValue: 1 << 2)
         public static let stateCore = Change(rawValue: 1 << 3)
+        /// A file edit was added to `fileEdits`.
+        public static let fileEdits = Change(rawValue: 1 << 4)
     }
 
     public private(set) var state = State()
@@ -78,6 +80,15 @@ public struct Projection: Sendable {
     /// snapshot whose transcript is the one we already hold keeps the ids we gave
     /// it (which is the restore case — the snapshot is those very rows coming back).
     public private(set) var rowIDs: [UUID] = []
+    /// Every file change the agent asked for, oldest first, one per call id —
+    /// what the Changes window lists (ADR 0017).
+    ///
+    /// Outside `State` on purpose: `ConversationSnapshot` does not carry them,
+    /// so a client that caught up by snapshot has none of the edits made before
+    /// it subscribed, and putting them in `State` would make the
+    /// snapshot-fallback equivalence false. They are a display convenience
+    /// folded from `toolActivity`, not part of what two clients must agree on.
+    public private(set) var fileEdits: [FileEdit] = []
 
     /// The exchange in flight, as indices (the wire carries no row id — see
     /// `TranscriptEntry`): its user row, every assistant row its reply has opened
@@ -234,6 +245,10 @@ public struct Projection: Sendable {
             appendRow(
                 TranscriptEntry(role: .notice, text: activity.transcriptText, isComplete: true))
             change.formUnion([.transcript, .rows])
+            if let edit = activity.fileEdit, !fileEdits.contains(where: { $0.id == edit.id }) {
+                fileEdits.append(edit)
+                change.insert(.fileEdits)
+            }
             return change
 
         case .notice(let notice):

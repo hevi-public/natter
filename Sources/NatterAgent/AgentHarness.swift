@@ -24,8 +24,12 @@ public enum HarnessEvent: Sendable {
     /// The agent called a tool, with the argument read the way a
     /// `permissionAsk`'s is (`ClaudePermissionRequest.rawArgument`), so the
     /// transcript line and the approval describe the call from the same
-    /// fields (natter#167).
-    case toolUse(name: String, rawArgument: String, rawArgumentIsStructured: Bool)
+    /// fields (natter#167). `fileEdit` is the call's input as a file change
+    /// when it is one (Edit, MultiEdit, Write), for the Changes window; nil
+    /// otherwise (ADR 0017).
+    case toolUse(
+        name: String, rawArgument: String, rawArgumentIsStructured: Bool,
+        fileEdit: FileEdit? = nil)
     /// A tool needs the user's permission. The subprocess PARKS the turn
     /// until `respond(permission:...)` answers — verified: an ask held
     /// for 20s then allowed still ran the tool in the same turn.

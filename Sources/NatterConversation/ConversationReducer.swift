@@ -251,7 +251,7 @@ public enum ConversationReducer {
             state.markAssistantTurnComplete()
             return effects + [.replyFlush]
 
-        case .toolUse(let name, let rawArgument, let rawArgumentIsStructured):
+        case .toolUse(let name, let rawArgument, let rawArgumentIsStructured, let fileEdit):
             guard state.inTurn else { return [] }
             var effects = markReplyStarted(&state, now: now)
             // The transcript notice is the pre-wire rendering of `toolActivity`;
@@ -270,7 +270,7 @@ public enum ConversationReducer {
             if let exchangeID = state.currentExchangeID {
                 effects.append(.emit(.toolActivity(ToolActivity(
                     exchangeID: exchangeID, toolName: name, friendlyName: name,
-                    summary: summary, phase: .started))))
+                    summary: summary, phase: .started, fileEdit: fileEdit))))
             }
             return effects
 

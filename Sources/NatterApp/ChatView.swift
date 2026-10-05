@@ -34,6 +34,7 @@ struct ChatView: View {
     @State var titleDraft = ""
     @FocusState var draftFieldFocused: Bool
     @FocusState var titleFieldFocused: Bool
+    @Environment(\.openWindow) var openWindow
 
     var micMode: MicMode { model.effectiveConfig.micMode }
 
@@ -80,6 +81,14 @@ struct ChatView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
+                    openWindow(id: ChangesWindow.id)
+                } label: {
+                    Label("Changes", systemImage: "plusminus")
+                }
+                .help("Show the workspace diff and the agent's edits (⇧⌘D)")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
                     showingSettings = true
                 } label: {
                     Label("Settings", systemImage: "gearshape")
@@ -97,6 +106,9 @@ struct ChatView: View {
                 model.apply(config: newConfig, defaultModel: newDefaultModel)
             }
         }
+        // The Changes window's "open automatically" (ADR 0017, amended
+        // 2026-09-28): AppModel decides when; only a view can open a window.
+        .onChange(of: model.changesOpenRequest) { openWindow(id: ChangesWindow.id) }
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
     }

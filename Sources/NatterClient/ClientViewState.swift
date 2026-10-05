@@ -87,6 +87,13 @@ public struct ClientViewState: Sendable {
     /// returned by `stop()`, never this field.
     public let pendingSpeechText: String?
 
+    /// The file changes the agent asked for this session, oldest first — the
+    /// Changes window's list (ADR 0017). Wire-derived, like the transcript.
+    public let fileEdits: [FileEdit]
+    /// O(1) change token for `fileEdits`, bumped only when one is added; the
+    /// view model compares this, never the array (H7's rule).
+    public let fileEditRevision: UInt64
+
     /// Monotonic emission counter (per engine; seed = 0, first emission = 1).
     /// apply() drops frames older than the last applied one — the rescue path
     /// can overtake a pump job that was resumed with a frame and then starved
@@ -104,6 +111,7 @@ public struct ClientViewState: Sendable {
         claudeSessionID: String?, activeModel: String?,
         pendingApprovals: [PermissionAsk],
         pendingSpeechText: String?,
+        fileEdits: [FileEdit] = [], fileEditRevision: UInt64 = 0,
         seq: UInt64, emittedAt: Date
     ) {
         self.status = status
@@ -117,6 +125,8 @@ public struct ClientViewState: Sendable {
         self.activeModel = activeModel
         self.pendingApprovals = pendingApprovals
         self.pendingSpeechText = pendingSpeechText
+        self.fileEdits = fileEdits
+        self.fileEditRevision = fileEditRevision
         self.seq = seq
         self.emittedAt = emittedAt
     }

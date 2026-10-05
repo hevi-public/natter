@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude
 
 ## Purpose
 
@@ -57,6 +57,8 @@ copies the text and never derives it. `ToolActivity.transcriptText` is the one
 spelling of the row (`[<summary>…]`) for both sides. The field is a wire
 change: `ConversationMessagesCodableTests` pins the new JSON and
 `wire-transitions.golden` gained the one line.
+
+*As implemented 2026-09-27 (ADR 0017, natter#190):* `FileEdit` is the wire form of a file change the agent asked for: the tool_use id, the path, and one `old → new` replacement per edit, with a Write as a replacement from empty text. `ToolActivity.fileEdit` carries it, and it is nil for every other tool. When it is nil the message encodes exactly as before, because the optional key is omitted. `Projection.fileEdits` folds the edits, oldest first and once per id, and deliberately keeps them outside `State`. `ConversationSnapshot` does not carry them, so a client that caught up by snapshot has none of the earlier ones, and the snapshot-fallback equivalence is unaffected. `Projection.Change.fileEdits` reports an addition.
 
 ## Public surface
 

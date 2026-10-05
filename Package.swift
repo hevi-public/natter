@@ -144,6 +144,18 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        // The Changes window's diff (ADR 0017): a line diff over the standard
+        // library's `CollectionDifference`, and the SwiftUI view that renders it.
+        // A plain library for the same reasons as `TranscriptViewKit` — pure
+        // SwiftUI, no wire types (the app maps `FileEdit` onto `DiffHunk`) — and
+        // its own target so the diff walk can be tested, which it could not be
+        // inside the NatterApp executable.
+        .target(
+            name: "DiffViewKit",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         // Regression harness for issue #31 (runaway SwiftUI layout loop).
         // A target rather than a loose script so it cannot silently rot: since
         // PR 7.3 it composes `TranscriptViewKit.TranscriptView` for its `fixed`
@@ -199,6 +211,8 @@ let package = Package(
                 "NatterAgent", "NatterSpeech", "NatterPersistence", "TranscriptViewKit",
                 // Imported since before 2026-09-24, declared since then (rule 7).
                 "NatterSupport",
+                // The Changes window (ADR 0017).
+                "DiffViewKit",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
@@ -407,6 +421,16 @@ let package = Package(
         // layout decoding unchanged, and re-encoding byte-identically.
         // NatterProtocol for `ChatTurn`/`ConversationConfig`, which the record is
         // built from (modules.json testExtra).
+        // DiffViewKit (ADR 0017): the unified-diff walk over
+        // `CollectionDifference` — line numbering, removals before additions,
+        // and the trailing-newline rule.
+        .testTarget(
+            name: "DiffViewKitTests",
+            dependencies: ["DiffViewKit"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         .testTarget(
             name: "NatterPersistenceTests",
             dependencies: ["NatterPersistence", "NatterProtocol", "NatterTestSupport"],
@@ -519,13 +543,15 @@ let package = Package(
         // only fixture this target had, and it moved to NatterApprovalsTests with
         // NarrationTests.swift. NatterPersistence since 2026-09-24, for the
         // `ChatStore` a test hands `AppModel` so it never opens the real chat list.
+        // DiffViewKit since 2026-09-28, for the `FileDiff` values the Changes
+        // window's git reader (`GitWorkspace`, in NatterApp) returns.
         .testTarget(
             name: "NatterCompositionTests",
             dependencies: [
                 "NatterComposition", "NatterApp", "NatterTestSupport",
                 "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals",
                 "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport",
-                "NatterPersistence",
+                "NatterPersistence", "DiffViewKit",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

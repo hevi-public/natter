@@ -125,16 +125,22 @@ public struct ToolActivity: Codable, Sendable, Equatable {
     /// be a second producer of the row (natter#167, 2026-09-24).
     public let summary: String
     public let phase: Phase
+    /// The file change this call asked for, when it is one (Edit, MultiEdit,
+    /// Write); nil for every other tool. Read by the Changes window, never by
+    /// the transcript row, which stays the one-line `summary` (ADR 0017).
+    /// Optional, so every message without one encodes exactly as before.
+    public let fileEdit: FileEdit?
 
     public init(
         exchangeID: ExchangeID, toolName: String, friendlyName: String, summary: String,
-        phase: Phase
+        phase: Phase, fileEdit: FileEdit? = nil
     ) {
         self.exchangeID = exchangeID
         self.toolName = toolName
         self.friendlyName = friendlyName
         self.summary = summary
         self.phase = phase
+        self.fileEdit = fileEdit
     }
 
     /// The transcript row for this activity — `[run git status…]`. The server

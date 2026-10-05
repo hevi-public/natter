@@ -115,7 +115,9 @@ public enum ReplayHarnessEvent: Sendable, Codable, Equatable {
         case .ready(let session, let model): self = .ready(session: session, model: model)
         case .delta(let text): self = .delta(text: text)
         case .blockDone: self = .blockDone
-        case .toolUse(let name, let raw, let structured):
+        case .toolUse(let name, let raw, let structured, _):
+            // A script carries no file edits: nothing it replays renders the
+            // Changes window, and the fixture format stays as committed.
             self = .toolUse(name: name, rawArgument: raw, rawArgumentIsStructured: structured)
         case .permissionAsk(let ask): self = .permissionAsk(ReplayPermissionAsk(ask))
         case .permissionCancelled(let requestID): self = .permissionCancelled(requestID: requestID)

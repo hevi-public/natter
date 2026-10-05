@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude
 
 ## Purpose
 
@@ -53,10 +53,27 @@ modifier stack since PR 7.3 — `ApprovalCardView`, `ConversationSidebarView`,
 `SettingsSheet`, `ControlsBar`, `QuickConfigBar`, `StatusCapsule`,
 `StemControl`, `ChatTitleHeader`, `EmptyConversationView`).
 
+*Added 2026-09-27 (ADR 0017, natter#190):* `ChangesWindow.swift` adds the Changes
+window, a single `Window` scene with id `changes`. It lists the selected
+conversation's `viewModel.fileEdits` newest first and renders the selected one
+with `DiffViewKit.DiffView`. `ChangeHunks` maps a `FileEdit` onto `DiffHunk`s,
+one per replacement. The window follows the newest edit until a row is picked,
+and "Latest" resumes following. It opens from `ChatView`'s toolbar button,
+which badges the edit count, or from View ▸ Show Changes (⇧⌘D), and never
+opens by itself.
+
+*Amended 2026-09-28 (ADR 0017's amendment):*
+- **Tabs.** The window now has two tabs. **Workspace**, the default, shows the conversation workspace's `git diff`. **Agent edits** is the per-call list described above.
+- **Why.** The first build stayed empty when the agent edited a README through Bash.
+- **Reading the workspace.** `WorkspaceChanges.swift` holds `WorkspaceChanges`, owned by `AppModel` as `workspaceChanges`, and `GitWorkspace`, which runs `/usr/bin/git --no-optional-locks` off the main actor. `bindEngine` points it at each new engine's workspace, and every transcript update schedules a coalesced refresh.
+- **Opening by itself.** With `AppPreferences.openChangesAutomatically` on, a changed diff bumps `changesOpenRequest`, and `ChatView` opens the window. The setting is off by default and is set from the window's checkbox or from View ▸ Open Changes Automatically.
+- **Toolbar badge removed.** The button no longer badges the edit-call count, which undercounted.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
-`NatterAgent`, `NatterSpeech`, `NatterPersistence`, `TranscriptViewKit`, and
+`NatterAgent`, `NatterSpeech`, `NatterPersistence`, `TranscriptViewKit`,
+since 2026-09-27 `DiffViewKit` (the Changes window, ADR 0017), and
 since 2026-09-24 `NatterSupport` (`architecture/modules.json`), which
 `AppPreferences.swift` and `ChatStore.swift` always imported but reached only
 transitively until every import had to be a direct edge. It is one of only two targets allowed
@@ -88,6 +105,20 @@ through `ChatStore` and `ConversationConfigRecord.makeConfig` to the
 harness launch, and a relaunched `AppModel` shows the pinned model; the
 launch from `AppModel` itself is not captured, since it builds its engine
 with the live backends).
+
+The Changes window has no test here: it is view code in an executable. The
+diff walk and row identity under it are tested in `Tests/DiffViewKitTests`. The
+window itself was checked on 2026-09-27 by rendering `ChangesView`, copied
+verbatim with a stand-in view model, in a scratchpad harness (`NSHostingView`
+plus `cacheDisplay`, light and dark). The app itself was not launched.
+`GitWorkspaceTests` (2026-09-28, in `Tests/NatterCompositionTests`) runs
+`GitWorkspace` against a real repository in a temp folder:
+- a file rewritten outside any edit tool shows as modified;
+- an untracked file shows as new;
+- a clean tree and a non-repository are told apart;
+- the auto-open counter ignores the first reading and counts a later change.
+
+The same day, Hevi ran the first build and it showed the empty window.
 
 `AppModel.init` takes all three of its stores (`permissions`, `store`,
 `preferencesStore`) as optional parameters; the app passes none and gets the

@@ -391,7 +391,9 @@ public final class ClaudeCLIHarness: AgentHarness, @unchecked Sendable {
         let input = block["input"] as? [String: Any] ?? [:]
         let argument = ClaudePermissionRequest.rawArgument(input: input, toolName: name)
         return .toolUse(
-            name: name, rawArgument: argument.text, rawArgumentIsStructured: argument.isStructured)
+            name: name, rawArgument: argument.text, rawArgumentIsStructured: argument.isStructured,
+            fileEdit: ClaudeFileEdit.fileEdit(
+                id: block["id"] as? String, toolName: name, input: input))
     }
 
     public func send(_ text: String) {

@@ -1,5 +1,6 @@
 import Foundation
 import NatterAgent
+import NatterProtocol
 import NatterTestSupport
 import Testing
 
@@ -56,11 +57,12 @@ struct ClaudeCLIHarnessParseTests {
     /// 2026-09-24 (the call was denied; nothing ran).
     @Test("an assistant line's tool_use block becomes .toolUse with the finished input")
     func assistantToolUse() throws {
-        guard case .toolUse(let name, let raw, let structured)? = try parse("assistant-tool-use")
+        guard case .toolUse(let name, let raw, let structured, let fileEdit)? = try parse("assistant-tool-use")
         else { Issue.record("expected .toolUse"); return }
         #expect(name == "Bash")
         #expect(raw == "ls -la /tmp/natter-capture-nonexistent")
         #expect(!structured)
+        #expect(fileEdit == nil)
     }
 
     /// The transcript line and the approval must describe one call from the
@@ -68,12 +70,68 @@ struct ClaudeCLIHarnessParseTests {
     /// from the same captured call.
     @Test("the tool line reads the same argument as the approval for the same call")
     func toolUseAndAskAgree() throws {
-        guard case .toolUse(let name, let raw, let structured)? = try parse("assistant-tool-use"),
+        guard case .toolUse(let name, let raw, let structured, _)? = try parse("assistant-tool-use"),
               case .permissionAsk(let ask)? = try parse("can-use-tool-same-call")
         else { Issue.record("expected .toolUse and .permissionAsk"); return }
         #expect(name == ask.toolName)
         #expect(raw == ask.rawArgument)
         #expect(structured == ask.rawArgumentIsStructured)
+    }
+
+    private func fileEdit(_ fixture: String) throws -> FileEdit? {
+        guard case .toolUse(_, _, _, let edit)? = try parse(fixture) else {
+            Issue.record("expected .toolUse"); return nil
+        }
+        return edit
+    }
+
+    /// `assistant-edit.json` and `assistant-write.json` are real lines from CLI
+    /// 2.1.274, captured 2026-09-27 in a scratch folder (the edits ran there
+    /// under `--permission-mode acceptEdits`). `assistant-multiedit.json` is
+    /// hand-built from the tool's schema: that capture's model never chose
+    /// MultiEdit, so its key names are unverified (ADR 0017).
+    @Test("an Edit call carries its old and new strings as a file edit keyed by the tool_use id")
+    func editCall() throws {
+        let edit = try #require(try fileEdit("assistant-edit"))
+        #expect(edit.id == "toolu_01F6CGwLWuh8fUxC4eDen7Dh")
+        #expect(edit.kind == .edit)
+        #expect(edit.filePath == "/private/tmp/claude-501/-Users-hevi-Projects-claude-code-speech-test--claude-worktrees-cool-raman-ab1a54/b29133fb-5344-47b0-a1be-0995a02c0bfa/scratchpad/capture/x.txt")
+        #expect(edit.replacements == [
+            FileEdit.Replacement(oldText: "hello\nworld", newText: "hello\nthere")])
+    }
+
+    @Test("a MultiEdit call carries every replacement, in order, with replace_all")
+    func multiEditCall() throws {
+        let edit = try #require(try fileEdit("assistant-multiedit"))
+        #expect(edit.kind == .edit)
+        #expect(edit.replacements == [
+            FileEdit.Replacement(oldText: "let a = 1", newText: "let a = 2"),
+            FileEdit.Replacement(oldText: "foo", newText: "bar", replaceAll: true),
+        ])
+    }
+
+    @Test("a Write call is a whole-file edit from nothing to its content")
+    func writeCall() throws {
+        let edit = try #require(try fileEdit("assistant-write"))
+        #expect(edit.id == "toolu_0174d9R9fhL8tsrUPBS5YyUo")
+        #expect(edit.kind == .write)
+        #expect(edit.fileName == "y.txt")
+        #expect(edit.replacements == [FileEdit.Replacement(oldText: "", newText: "new file")])
+    }
+
+    @Test("a MultiEdit with a malformed replacement is not shown at all rather than in part")
+    func multiEditPartialRejected() {
+        let input: [String: Any] = [
+            "file_path": "/x", "edits": [["old_string": "a", "new_string": "b"], ["old_string": "c"]],
+        ]
+        #expect(ClaudeFileEdit.fileEdit(id: "t", toolName: "MultiEdit", input: input) == nil)
+    }
+
+    @Test("a file edit without an id is dropped: the window could not address it later")
+    func missingIDRejected() {
+        let input: [String: Any] = ["file_path": "/x", "old_string": "a", "new_string": "b"]
+        #expect(ClaudeFileEdit.fileEdit(id: nil, toolName: "Edit", input: input) == nil)
+        #expect(ClaudeFileEdit.fileEdit(id: "t", toolName: "Edit", input: input) != nil)
     }
 
     @Test("a subagent's own tool call yields nothing")

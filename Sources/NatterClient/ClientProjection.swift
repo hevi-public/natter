@@ -35,6 +35,9 @@ public final class ClientProjection {
     public private(set) var version: UInt64 = 0
     public private(set) var transcriptRevision: UInt64 = 0
     public private(set) var structureRevision: UInt64 = 0
+    /// Bumped only when a file edit is added, so the view model can guard the
+    /// Changes window's list without comparing it (the H7 rule, for edits).
+    public private(set) var fileEditRevision: UInt64 = 0
     /// How many envelopes have been folded in, so "nothing has arrived yet" is
     /// distinguishable from "nothing has changed".
     public private(set) var envelopeCount = 0
@@ -63,6 +66,7 @@ public final class ClientProjection {
         guard !change.isEmpty else { return }
         if change.contains(.transcript) { transcriptRevision &+= 1 }
         if change.contains(.rows) { structureRevision &+= 1 }
+        if change.contains(.fileEdits) { fileEditRevision &+= 1 }
         version &+= 1
     }
 
@@ -111,6 +115,8 @@ public final class ClientProjection {
     /// The server's half of the composed status, nil until the first `stateCore`
     /// (which is the subscribe snapshot's, so: nil only before subscribing).
     public var conversationPhase: ConversationPhase? { projection.state.stateCore?.phase }
+    /// The file changes the agent asked for this session, oldest first.
+    public var fileEdits: [FileEdit] { projection.fileEdits }
     public var claudeSessionID: String? { projection.state.stateCore?.harness?.sessionID }
     public var activeModel: String? { projection.state.stateCore?.harness?.resolvedModel }
     public var cursor: Seq? { projection.cursor }
@@ -119,6 +125,7 @@ public final class ClientProjection {
     /// Back to empty, for a restart: the next session's view is its own.
     public func reset() {
         projection = Projection(restored: [], rowIDs: [])
+        fileEditRevision &+= 1
         cachedTurns = []
         cachedTurnsVersion = version
         cachedApprovals = []
