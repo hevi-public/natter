@@ -1,5 +1,6 @@
 import AppKit
 import NatterCanvas
+import NatterPersistence
 import NatterProtocol
 import os
 
@@ -58,9 +59,18 @@ struct CanvasPanelState: Identifiable, Equatable {
 /// unarchiving makes a fresh one and renders that data again. So an archived
 /// panel costs no process and does NOT count toward
 /// `DisplayLimits.maxCanvasPanels`; the cap is about live web views. Both
-/// decisions are recorded in ADR 0019 item 5. Archiving is not persisted
-/// either — ADR 0019's "panels live for the session" would have to change
-/// first.
+/// decisions are recorded in ADR 0019 item 5.
+///
+/// *natter#233, 2026-10-06:* **archived panels, and only those, outlive the
+/// session.** With a `CanvasArchiveStore` and a conversation (`attach`), the
+/// archive is written to that conversation's own file at every change and read
+/// back when the conversation's engine is bound again; live panels still go
+/// away at quit (ADR 0019 item 5, "As decided 2026-10-06"). What is kept, what
+/// is never written (a `diff` panel, an elided one, a `show_file` read that
+/// failed, a file now under a private folder) and the caps are in
+/// `CanvasArchive.swift` and the ADR. `closeAll` closes what is in memory and
+/// leaves the files alone; `close` is the user's own act and removes the
+/// panel's record.
 @MainActor
 final class CanvasPanels: ObservableObject {
     typealias Factory = @MainActor () async throws -> any CanvasPanelHosting
@@ -80,6 +90,22 @@ final class CanvasPanels: ObservableObject {
     private let factory: Factory
     private let theme: Theme
     private let now: Clock
+    /// Where archived panels are kept across a relaunch (natter#233), or nil:
+    /// no persistence at all, which is every `CanvasPanels` a test builds
+    /// without one and nothing a user's app runs without.
+    private let archiveStore: CanvasArchiveStore?
+    /// The conversation the panels belong to and what it may read, set by
+    /// `attach`. Nil until then, and nil again after its conversation is
+    /// deleted, so nothing is written for a conversation that is gone.
+    private var conversation: UUID?
+    private var scope: CanvasArchiveScope?
+    /// What was last written for `conversation`, so a change that does not
+    /// touch the archive (a live panel closing, say) costs no write.
+    private var lastPersisted: CanvasArchiveRecord?
+    /// Encoded size of each ARCHIVED panel's data, for the byte cap. Measured
+    /// when a panel is archived or its data lands, not for live panels: an
+    /// encode of a megabyte is work a `show` need not pay.
+    private var dataBytes: [PanelID: Int] = [:]
     private var hosts: [PanelID: any CanvasPanelHosting] = [:]
     private var loadedTemplates: [PanelID: CanvasTemplateName] = [:]
     /// The last data each panel was shown, to render again after a recovery.
@@ -95,11 +121,13 @@ final class CanvasPanels: ObservableObject {
     init(
         factory: @escaping Factory = { try await CanvasPanel.make() },
         theme: @escaping Theme = CanvasTheme.current,
-        now: @escaping Clock = { Date() }
+        now: @escaping Clock = { Date() },
+        archiveStore: CanvasArchiveStore? = nil
     ) {
         self.factory = factory
         self.theme = theme
         self.now = now
+        self.archiveStore = archiveStore
     }
 
     func view(for id: PanelID) -> NSView? { hosts[id]?.view }
@@ -133,9 +161,17 @@ final class CanvasPanels: ObservableObject {
             let value = await data()
             // Kept for an archived panel too, so unarchiving has it to render;
             // rendered only into a live one.
-            guard panels.contains(id) || panels.archived.contains(where: { $0.id == id }) else { return }
+            let isArchived = panels.archived.contains(where: { $0.id == id })
+            guard panels.contains(id) || isArchived else { return }
             panels.lastData[id] = value
-            guard panels.contains(id) else { return }
+            if isArchived {
+                // The data of a panel archived while it loaded arrives only
+                // now, so this is the moment it can be kept (natter#233).
+                panels.measure(id)
+                panels.enforceArchiveLimits()
+                panels.persistArchive()
+                return
+            }
             await panels.render(id, template: template, data: value)
         }
     }
@@ -172,8 +208,70 @@ final class CanvasPanels: ObservableObject {
     }
 
     /// Closes a panel for good, live or archived: its WebContent process dies
-    /// with it (`CanvasPanel.close`) and its data goes.
+    /// with it (`CanvasPanel.close`) and its data goes. Closing an archived
+    /// panel removes it from the archive on disk too (natter#233): the user
+    /// asked for it gone, and a relaunch must not bring it back.
     func close(_ id: PanelID) {
+        let wasArchived = archived.contains { $0.id == id }
+        discard(id)
+        if wasArchived { persistArchive() }
+    }
+
+    /// Everything in memory goes, live and archived, and the archive's files
+    /// do not (natter#233): this is a new engine being bound or the app
+    /// quitting, not the user closing panels. The archived panels come back
+    /// from disk when their conversation is bound again (`attach`).
+    func closeAll() {
+        for id in (panels + archived).map(\.id) { discard(id) }
+    }
+
+    /// Binds the panels to `conversation`: closes whatever is in memory, then
+    /// brings back that conversation's archive from disk (natter#233). Called
+    /// whenever an engine is bound, so a switch to another conversation and
+    /// back, and a relaunch, both end with the archive in the list.
+    ///
+    /// `scope` is what the conversation may read NOW. A kept `show_file` panel
+    /// is brought back only if its path is still readable under it, and a
+    /// file that holds one that is not is rewritten without it, so the copy
+    /// does not stay on disk (INV-DISPLAY-read-never-wider-than-agent).
+    func attach(conversation id: UUID, scope: CanvasArchiveScope) {
+        closeAll()
+        conversation = id
+        self.scope = scope
+        lastPersisted = nil
+        guard let archiveStore else { return }
+        let loaded = archiveStore.load(for: id, scope: scope)
+        for entry in loaded.panels {
+            guard let template = CanvasTemplateName(rawValue: entry.template) else { continue }
+            let panelID = PanelID(rawValue: entry.id)
+            archived.append(CanvasPanelState(
+                id: panelID, template: template, title: entry.title, phase: .loading,
+                isElided: false, hasView: false, shownAt: entry.shownAt))
+            lastData[panelID] = entry.data
+            lastStep[panelID] = entry.step
+            measure(panelID)
+        }
+        if loaded.dropped == 0 {
+            lastPersisted = CanvasArchiveRecord(workspaceDirectory: scope.workspaceDirectory, panels: loaded.panels)
+        } else {
+            persistArchive()
+        }
+    }
+
+    /// The conversation was deleted: its archive goes with it, and nothing is
+    /// written for it again, even by a panel still in memory (natter#233). The
+    /// order matters: unbind first, or the last write would put it back.
+    func discardArchive(of id: UUID) {
+        if conversation == id {
+            closeAll()
+            conversation = nil
+            scope = nil
+            lastPersisted = nil
+        }
+        archiveStore?.delete(for: id)
+    }
+
+    private func discard(_ id: PanelID) {
         work.removeValue(forKey: id)?.cancel()
         hosts.removeValue(forKey: id)?.close()
         panels.removeAll { $0.id == id }
@@ -182,10 +280,7 @@ final class CanvasPanels: ObservableObject {
         lastData[id] = nil
         lastStep[id] = nil
         loadedTemplates[id] = nil
-    }
-
-    func closeAll() {
-        for id in (panels + archived).map(\.id) { close(id) }
+        dataBytes[id] = nil
     }
 
     /// Puts a live panel away for the rest of the session (natter#228): its
@@ -209,6 +304,9 @@ final class CanvasPanels: ObservableObject {
         var state = panels.remove(at: index)
         state.hasView = false
         archived.insert(state, at: 0)
+        measure(id)
+        enforceArchiveLimits()
+        persistArchive()
     }
 
     /// Brings an archived panel back and renders its last data again, then its
@@ -254,7 +352,11 @@ final class CanvasPanels: ObservableObject {
     private func upsert(
         _ id: PanelID, template: CanvasTemplateName, title: String, isElided: Bool, shownAt: Date
     ) {
+        let wasArchived = archived.contains { $0.id == id }
         archived.removeAll { $0.id == id }
+        // Out of the archive means out of its file too (natter#233): a panel
+        // unarchived, or shown to again, is live and does not persist.
+        defer { if wasArchived { persistArchive() } }
         recency.removeAll { $0 == id }
         recency.append(id)
         if let index = panels.firstIndex(where: { $0.id == id }) {
@@ -269,6 +371,54 @@ final class CanvasPanels: ObservableObject {
             id: id, template: template, title: title, phase: .loading,
             isElided: isElided, hasView: false, shownAt: shownAt))
         while panels.count > DisplayLimits.maxCanvasPanels, let oldest = recency.first { close(oldest) }
+    }
+
+    /// Records the size of an archived panel's data, for `enforceArchiveLimits`.
+    private func measure(_ id: PanelID) {
+        dataBytes[id] = lastData[id].flatMap { try? $0.encodedByteCount() } ?? 0
+    }
+
+    /// Past `CanvasArchiveLimits`, the panel archived LONGEST AGO goes (the end
+    /// of `archived`), until the archive fits again or one panel is left
+    /// (natter#233, ADR 0019 item 5). Dropping rather than refusing the
+    /// gesture: the user asked to put THIS panel away, and the oldest is the
+    /// one they have gone longest without opening. The memory and the disk
+    /// share the one cap, so a relaunch brings back what the list showed.
+    private func enforceArchiveLimits() {
+        var bytes = archived.reduce(0) { $0 + (dataBytes[$1.id] ?? 0) }
+        while archived.count > 1,
+              archived.count > CanvasArchiveLimits.maxPanels || bytes > CanvasArchiveLimits.maxDataBytes,
+              let oldest = archived.last {
+            bytes -= dataBytes[oldest.id] ?? 0
+            discard(oldest.id)
+        }
+    }
+
+    /// Writes `conversation`'s archive when it differs from what was last
+    /// written, or removes its file when nothing is left to keep. Called at
+    /// each point the archive changes, so quitting has nothing to flush, and
+    /// never from `closeAll` or `attach`'s teardown, which would write an
+    /// empty archive over the one on disk.
+    ///
+    /// Written: archived panels with data, that are not elided, that
+    /// `ArchivedCanvasPanel.isKept` allows. Live panels are never written.
+    private func persistArchive() {
+        guard let archiveStore, let conversation, let scope else { return }
+        let entries = archived.compactMap { state -> ArchivedCanvasPanel? in
+            guard !state.isElided, let data = lastData[state.id] else { return nil }
+            let entry = ArchivedCanvasPanel(
+                id: state.id, template: state.template, title: state.title,
+                shownAt: state.shownAt, data: data, step: lastStep[state.id])
+            return entry.isKept(under: scope) ? entry : nil
+        }
+        let record = CanvasArchiveRecord(workspaceDirectory: scope.workspaceDirectory, panels: entries)
+        guard record != lastPersisted else { return }
+        if entries.isEmpty {
+            archiveStore.delete(for: conversation)
+        } else {
+            archiveStore.save(record, for: conversation)
+        }
+        lastPersisted = record
     }
 
     private func enqueue(_ id: PanelID, _ job: @escaping @MainActor (CanvasPanels) async -> Void) {

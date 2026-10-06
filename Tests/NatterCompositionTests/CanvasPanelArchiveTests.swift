@@ -262,7 +262,7 @@ struct CanvasPanelArchiveTests {
 /// Holds a `show`'s data back (the closure overload, natter#205's `show_file`
 /// read) until the test lets it go, so a panel can be archived while its data
 /// is still being fetched.
-private final class HeldData: Sendable {
+final class HeldData: Sendable {
     let value: JSONValue
     private let entered: AsyncStream<Void>
     private let enteredSignal: AsyncStream<Void>.Continuation
@@ -468,7 +468,7 @@ struct AppModelCanvasArchiveSelectionTests {
         }
     }
 
-    @Test("binding a new conversation's engine closes the archived panels as well as the live ones")
+    @Test("binding a new conversation's engine closes the live panels and leaves the other conversation's archived ones out of the list")
     func newEngineClosesArchivedPanelsToo() async {
         let made = StubCanvasHosts()
         await TempAppSupport().withModel(canvasPanels: StubCanvasHost.store(recording: made)) { model, _ in
@@ -484,7 +484,7 @@ struct AppModelCanvasArchiveSelectionTests {
             }
 
             #expect(model.canvasPanels.panels.isEmpty)
-            #expect(model.canvasPanels.archived.isEmpty, "panels belong to the engine that showed them, archived or not")
+            #expect(model.canvasPanels.archived.isEmpty, "panels belong to the conversation that showed them (natter#233: archived ones come back when it is opened again)")
             #expect(made.hosts.allSatisfy { $0.isClosed })
             #expect(model.canvasSelectionRequest == nil)
         }

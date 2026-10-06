@@ -232,7 +232,7 @@ final class AppModel: ObservableObject {
         // natter#206 phase B: a test passes a store over stand-in panels, so
         // no WebContent process starts; nil is the real one. The same for
         // the two diff panels (natter#214).
-        self.canvasPanels = canvasPanels ?? CanvasPanels()
+        self.canvasPanels = canvasPanels ?? CanvasPanels(archiveStore: CanvasArchiveStore.atDefaultLocation())
         self.workspaceDiffPanel = workspaceDiffPanel ?? DiffCanvasPanel(name: "workspace")
         self.agentEditsPanel = agentEditsPanel ?? DiffCanvasPanel(name: "agent-edits")
         // `permissions: PermissionRuleStore = PermissionRuleStore()` as the
@@ -782,6 +782,9 @@ final class AppModel: ObservableObject {
             lifecycle.discard(oldEngine, conversationID: id)
         }
 
+        // natter#233: the conversation's archived panels go with it, and the
+        // panels are unbound first so nothing is written for it again.
+        canvasPanels.discardArchive(of: id)
         conversations.removeAll { $0.id == id }
         store.scheduleSave(conversations)
 
@@ -847,7 +850,12 @@ final class AppModel: ObservableObject {
         // request per step — see `displayRequestEffects`.
         lastDisplayCommand = nil
         // natter#206 phase B: panels belong to the engine that showed them.
-        canvasPanels.closeAll()
+        // natter#233: the live ones go; the conversation's archived ones come
+        // back from its file, read under the rules this engine was just given.
+        canvasPanels.attach(
+            conversation: conversationID,
+            scope: CanvasArchiveScope(
+                workspaceDirectory: readScope.workspaceDirectory, privateFolders: readScope.privateFolders))
         canvasSelectionRequest = nil
         displayRequestSink = viewModel.$displayRequest
             .compactMap { $0 }

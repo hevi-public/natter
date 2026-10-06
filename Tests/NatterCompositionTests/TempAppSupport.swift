@@ -28,6 +28,15 @@ struct TempAppSupport {
         locator = AppSupportLocator(base: base)
     }
 
+    /// The archive store a model built here keeps its archived Display panels
+    /// in (natter#233): production's layout, under `base`. A test that wants
+    /// panels to survive a "relaunch" builds its own `CanvasPanels` over it
+    /// (`StubCanvasHost.store(archiveStore:)`), and a second model over the
+    /// same `base` is the relaunch.
+    var archiveStore: CanvasArchiveStore {
+        CanvasArchiveStore(directory: locator.canvasArchiveDirectory)
+    }
+
     /// An `AppModel` whose three stores all live under `base`, plus the
     /// permission store it holds so a test can read what was recorded. Its
     /// canvas panels are `StubCanvasHost`s unless a test passes a store
@@ -43,7 +52,7 @@ struct TempAppSupport {
             permissions: permissions,
             store: ChatStore(fileURL: locator.conversationsFile),
             preferencesStore: PreferencesStore(fileURL: locator.preferencesFile),
-            canvasPanels: canvasPanels ?? StubCanvasHost.store(),
+            canvasPanels: canvasPanels ?? StubCanvasHost.store(archiveStore: archiveStore),
             workspaceDiffPanel: workspaceDiffPanel ?? StubCanvasHost.diffPanel("workspace"),
             agentEditsPanel: agentEditsPanel ?? StubCanvasHost.diffPanel("agent-edits"))
         return (model, permissions)

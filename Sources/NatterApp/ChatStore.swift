@@ -89,3 +89,11 @@ extension ChatStore {
         ChatStore(fileURL: AppSupportLocator.fromProcessEnvironment().conversationsFile)
     }
 }
+
+extension CanvasArchiveStore {
+    /// The production store: the folder `AppSupportLocator` names beside the
+    /// conversations file (natter#233), `NATTER_CONVERSATIONS_FILE` included.
+    static func atDefaultLocation() -> CanvasArchiveStore {
+        CanvasArchiveStore(directory: AppSupportLocator.fromProcessEnvironment().canvasArchiveDirectory)
+    }
+}

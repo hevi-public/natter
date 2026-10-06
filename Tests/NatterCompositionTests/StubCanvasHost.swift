@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 @testable import NatterApp
 import NatterCanvas
+import NatterPersistence
 import NatterProtocol
 
 /// A canvas panel with no web view behind it (natter#206 phase B): records
@@ -49,14 +50,15 @@ final class StubCanvasHost: CanvasPanelHosting {
     /// (natter#228).
     static func store(
         recording made: StubCanvasHosts = StubCanvasHosts(),
-        now: (@MainActor () -> Date)? = nil
+        now: (@MainActor () -> Date)? = nil,
+        archiveStore: CanvasArchiveStore? = nil
     ) -> CanvasPanels {
         let clock = now ?? { StubCanvasHost.shownAt }
         return CanvasPanels(factory: {
             let host = StubCanvasHost()
             made.hosts.append(host)
             return host
-        }, theme: { ["appearance": "light"] }, now: clock)
+        }, theme: { ["appearance": "light"] }, now: clock, archiveStore: archiveStore)
     }
 
     /// The one instant a stub store's clock reads.
