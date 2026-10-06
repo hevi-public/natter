@@ -1,6 +1,6 @@
 # NatterSupport
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); trace paths re-verified 2026-09-26 against da55fa4 by Claude (natter#191, and the fixes from its review); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); `canvasArchiveDirectory` added 2026-10-06 over ac778ee by Claude (natter#233; `AppSupportLocatorCanvasArchiveTests` pass)
+> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); trace paths re-verified 2026-09-26 against da55fa4 by Claude (natter#191, and the fixes from its review); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); `canvasArchiveDirectory` added 2026-10-06 over 3b4d506 by Claude (natter#233; `AppSupportLocatorCanvasArchiveTests` pass)
 
 ## Purpose
 

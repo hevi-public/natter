@@ -1,6 +1,6 @@
 # NatterPersistence
 
-> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103); natter#233 notes added and restamped 2026-10-06 over ac778ee by Claude (`CanvasArchive.swift`, and `swift test --filter NatterPersistenceTests` passing; the full `scripts/swift-test-checked.sh` run is in natter#233's PR body)
+> Verified against source: 2026-09-22, commit f0c491c, by Claude (natter#103); natter#233 notes added and restamped 2026-10-06 over 3b4d506 by Claude (`CanvasArchive.swift`, and `swift test --filter NatterPersistenceTests` passing; the full `scripts/swift-test-checked.sh` run is in natter#233's PR body)
 
 ## Purpose
 
