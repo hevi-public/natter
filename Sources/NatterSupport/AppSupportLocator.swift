@@ -112,6 +112,19 @@ public struct AppSupportLocator: Sendable, Equatable {
         resolve(Self.conversationsFileKey, defaultName: "conversations.json")
     }
 
+    /// The Display window's archived panels, one `<conversation id>.json` per
+    /// conversation (natter#233, ADR 0019 item 5). Always a sibling of
+    /// `conversationsFile`, so a probe that redirects the conversation list
+    /// with `NATTER_CONVERSATIONS_FILE` redirects its archives with it, rather
+    /// than reading or writing the real folder's; unredirected it is
+    /// `<directory>/display-archive`. No override of its own, like
+    /// `tracesDirectory`: it is a folder of per-conversation files, not a
+    /// file a probe would aim somewhere else.
+    public var canvasArchiveDirectory: URL {
+        conversationsFile.deletingLastPathComponent()
+            .appendingPathComponent("display-archive", isDirectory: true)
+    }
+
     /// App-level preferences (`PreferencesStore`).
     public var preferencesFile: URL {
         resolve(Self.preferencesFileKey, defaultName: "preferences.json")
