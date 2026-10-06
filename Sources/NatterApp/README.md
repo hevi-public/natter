@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#233 notes added and restamped 2026-10-06 over ac778ee by Claude (archived Display panels persist per conversation; built, and the full `scripts/swift-test-checked.sh` run is in the PR body; how the restored Archived section looks in the running app was not observed)
 
 ## Purpose
 
@@ -242,7 +242,7 @@ from it.
   `DisplayLimits.maxCanvasPanels` — the eviction loop counts `panels`, the
   live array. A `show` to an archived panel brings it back. `shownAt` is when
   the agent last showed the panel, so unarchiving does not move it. Nothing is
-  persisted, archiving included (ADR 0019's "panels live for the session").
+  persisted, archiving included (ADR 0019's "panels live for the session"). *(Amended 2026-10-06, natter#233: archived panels ARE persisted now, see the note below; live panels still are not.)*
   Archiving does not cancel the panel's queue (only `close` does): a `show`
   whose data is still being read, or is queued behind another render, still
   delivers it, `CanvasPanels` keeps it without rendering, and unarchiving
@@ -261,6 +261,53 @@ from it.
   window to confirm the band and the control are gone. *Confirmed
   2026-10-05:* Hevi looked at the window in light and dark; the band and the
   control are gone.
+
+*As implemented 2026-10-06 (natter#233, ADR 0019 item 5, "As decided 2026-10-06"):*
+**archived panels survive a relaunch of their conversation.** Live panels do
+not, as before.
+
+- **Where.** `CanvasArchiveStore` (NatterPersistence) keeps one file per
+  conversation, `Natter/display-archive/<conversation id>.json`
+  (`AppSupportLocator.canvasArchiveDirectory`, beside `conversationsFile`).
+  `AppModel` hands `CanvasPanels(archiveStore:)` the production store when no
+  test passes its own; `TempAppSupport` always does.
+- **The binding.** `AppModel.bindEngine` calls `CanvasPanels.attach(conversation:
+  scope:)` where it used to call `closeAll()`: it closes what is in memory,
+  then loads that conversation's archive into `archived`, with the workspace
+  and private folders the engine was just bound with. So a relaunch, and a
+  switch to another conversation and back, both end with the archive in the
+  Archived section. `AppModel.delete` calls `discardArchive(of:)` first, which
+  unbinds the panels if they were bound to it and deletes the file.
+- **`closeAll` and `close` now differ.** `closeAll` (new engine, quit via
+  `stopAncillary`) closes the panels in memory and touches no file; writing an
+  empty archive at that point is the bug this split exists to avoid
+  (`CanvasPanelArchivePersistenceTests.quitLeavesTheArchive`). `close(_:)` is
+  the user's act and removes an archived panel's record.
+- **When it writes.** `persistArchive()` runs at each change to the archive
+  (archive, unarchive and a `show` to an archived panel through `upsert`,
+  `close` of an archived panel, and the data of a panel archived while it
+  loaded landing), skips the write when the record equals the last one
+  written, deletes the file when nothing is left, and never debounces, so quit
+  has nothing to flush. It writes archived panels that have data, are not
+  elided and pass `ArchivedCanvasPanel.isKept(under:)`.
+- **The cap.** `CanvasArchiveLimits`: 32 panels and 8 MiB of data per
+  conversation. `archive` drops the panel archived longest ago (the end of
+  `archived`) until it fits, so the list and the file agree; the file is held
+  to the same limits when read. `dataBytes` caches each archived panel's
+  encoded size, measured when it is archived or its data lands.
+- **`show_file` panels.** The `code` panels keep natter's own read of the file.
+  On `attach` each is checked against the conversation's current workspace and
+  private folders (`ReadScope.DenyList`), and a file that held a failing one is
+  rewritten without it
+  (INV-DISPLAY-read-never-wider-than-agent, "Added 2026-10-06").
+- **Not changed.** Eviction (the ninth `show` still closes the least recently
+  shown live panel), the live cap, `unarchive` and the status rule
+  (INV-CANVAS-status-never-speaks-or-approves: a restored panel's events go
+  through the same `receive`).
+- **Not verified.** Nothing was looked at in the running app: whether the
+  restored Archived section appears after a real relaunch, and how long
+  reading or writing a full 8 MiB archive takes on the main actor, were not
+  observed or measured.
 
 *As implemented 2026-10-03 (natter#223):* the Workspace tab reads under the
 conversation's private folders, which closes the finding natter#205 left in
@@ -412,6 +459,27 @@ was rendered or launched. The tests ran and passed on macOS on 2026-10-04
 (`scripts/swift-test-checked.sh`), and each was mutation-checked the same
 day; natter#228's PR body (#229) has the table.
 
+*Added 2026-10-06 (natter#233):* `CanvasPanelArchivePersistenceTests` (over
+`StubCanvasHost` and a real `CanvasArchiveStore` in a temp folder: a
+"relaunch" is a second `CanvasPanels` attached to the same conversation;
+survival, live panels not kept, quit leaving the archive, switching
+conversations, unarchive and close removing the record, a `show` to an
+archived panel, an elided panel, a panel archived while loading, the count cap
+and the byte cap), `CanvasPanelArchiveFileReadTests` (`.security`: a
+`show_file` panel is brought back only while readable, a folder made private
+later scrubs it from the file, another workspace does not get it, a refused
+read is not kept, a hand-written `diff` panel is refused),
+`CanvasArchiveLimitsAgreeTests` (the archive's restated per-template limits
+equal NatterCanvas's), `AppModelCanvasArchiveTests` (a relaunch through
+`AppModel`, switching conversations, deleting one with and without being
+selected, and deleting while a panel's data is still being fetched) and
+`AppModelCanvasArchiveFileReadTests` (`.security`, a real file in a temp
+workspace through `show_file`, archived, then relaunched under the same and
+under stricter private folders). `TempAppSupport.archiveStore` and
+`StubCanvasHost.store(archiveStore:)` are the seams; `HeldData` in
+`CanvasPanelArchiveTests.swift` is no longer private so the new files can use
+it. Each was mutation-checked on 2026-10-06; the table is in the PR body.
+
 *Added 2026-10-03 (natter#223):* `WorkspacePrivateFoldersTests` (`.security`, 21
 tests, against a real repository in a temp folder, asserting on everything the
 tab would show and not only on paths): tracked, staged and deleted files, a
@@ -464,6 +532,16 @@ read against the source, not observed. *Resolved 2026-10-05:* Hevi checked the
 Display window in the installed app, light and dark, and confirmed it looks
 right ("Checked. looks good"): the panel list reads well, and the empty band
 and the square control are gone.
+
+*Added 2026-10-06 (natter#233):* an archived panel written for a conversation
+is a snapshot: a `show_file` panel keeps the file's text as it was, after the
+file is edited or deleted (its row shows how old it is, and nothing expires
+it). Not decided, and not carded: a global cap across conversations (the bound
+is conversations x 8 MiB), a sweep of archive files whose conversation is gone
+(rejected for now: `ChatStore` reads a corrupt file as empty, and a sweep would
+then delete every archive), and whether the ninth `show` should archive the
+panel it evicts. The restored Archived section was not looked at in the
+running app.
 
 None carded yet against this module specifically before natter#206; several ledger rows
 tagged `(app)` in `docs/invariants/INDEX.md`'s "to be carded" table

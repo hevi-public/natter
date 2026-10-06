@@ -5,7 +5,7 @@ status: enforced
 incident: none — design constraint from ADR 0018 item 8 (2026-09-28), carded when natter#205 gave natter its first read on the agent's behalf (`show_file`, 2026-10-03)
 enforced_in: NatterProtocol/ReadScope.swift#resolve(_:workspaceDirectory:privateFolders:home:)
 verified_by: NatterCompositionTests/VoiceSessionShowFileTests/forbiddenNeverReachesTheServer
-last_verified: 2026-10-03 by test run (local), natter#205; every refusal mutation-checked the same day; the Workspace tab's read (item 4, natter#223) re-verified and mutation-checked 2026-10-03
+last_verified: 2026-10-06 by test run (local), natter#233 (the archive, item added below); 2026-10-03 by test run (local), natter#205; every refusal mutation-checked the same day; the Workspace tab's read (item 4, natter#223) re-verified and mutation-checked 2026-10-03
 ---
 ## Why
 
@@ -280,3 +280,43 @@ workspace's ancestry, which `ReadScopeTests` now has). Tests are
   Whether the agent's own Bash can read a committed private file through
   `git show` was not verified (2026-10-03); if it can, a private folder is not a
   boundary for tracked files against the agent, whatever natter shows.
+
+## Added 2026-10-06 (natter#233): the archive is a fifth place natter holds what it read
+
+An archived `show_file` panel is persisted (ADR 0019 item 5, "As decided
+2026-10-06"): `CanvasArchiveStore` writes natter's own read of the file, as text,
+to `Natter/display-archive/<conversation id>.json`, and brings it back after a
+relaunch. A copy of a workspace file that outlives the file's readability is
+the widening this card exists to prevent, so the same deny list is asked again
+on the way back in:
+
+- **On the way back.** `ArchivedCanvasPanel.persistenceProblem`
+  (`NatterPersistence/CanvasArchive.swift`) asks `ReadScope.DenyList.covers`
+  about the panel's path against the conversation's workspace and private
+  folders AS THEY ARE NOW (`AppModel.bindEngine` passes the same pair
+  `show_file` and the Workspace tab use). A panel read under another workspace
+  is dropped too, since a relative path means nothing against another folder.
+  The rule is one function, used before a write and after a read, so the two
+  cannot drift.
+- **The copy leaves the disk.** `CanvasPanels.attach` rewrites a file that held
+  a failing panel without it, at once, so the text is not left behind.
+- **What is never written.** A refused, binary or too-large read is a fixed
+  notice naming a path; it carries no content and a refused one would write
+  down a name the user kept out of reach, so only `code` panels with file text
+  are kept. The `diff` template is never kept.
+- **Where it sits.** `~/Library` is a default private folder, so the agent's
+  Read is denied the archive unless the user removed that entry, and
+  `conversations.json` beside it already holds every transcript.
+- **Accepted:** the kept text is a snapshot that outlives edits to, and
+  deletion of, the file.
+
+Verified by `NatterPersistenceTests/CanvasArchiveFileReadsTests`,
+`NatterCompositionTests/CanvasPanelArchiveFileReadTests` and
+`AppModelCanvasArchiveFileReadTests` (all `.security`), 2026-10-06 by test run
+(local), natter#233. Mutation-checked the same day, each reverted: the deny
+list not asked, the workspace not compared, a notice-only panel kept, the diff
+template kept, `bindEngine` passing no private folders, and `attach` not
+rewriting the file; the PR body has the table. The card's `enforced_in` stays
+`ReadScope.resolve`; this item's enforcer is
+`CanvasArchive.swift#persistenceProblem`, which the checker's one-path field
+cannot also name.

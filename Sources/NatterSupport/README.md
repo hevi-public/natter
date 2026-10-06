@@ -1,6 +1,6 @@
 # NatterSupport
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); trace paths re-verified 2026-09-26 against da55fa4 by Claude (natter#191, and the fixes from its review); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes)
+> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4); trace paths re-verified 2026-09-26 against da55fa4 by Claude (natter#191, and the fixes from its review); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); `canvasArchiveDirectory` added 2026-10-06 over ac778ee by Claude (natter#233; `AppSupportLocatorCanvasArchiveTests` pass)
 
 ## Purpose
 
@@ -52,9 +52,17 @@ None. It defines the *paths* a recorder writes to (`TraceConfig`) but never
 records an event itself — that stays with whoever holds the recorder
 (`NatterTrace.FlightRecorder`, hosted by `NatterComposition`).
 
+*Added 2026-10-06 (natter#233):* `AppSupportLocator.canvasArchiveDirectory`,
+the folder of per-conversation archived Display panels
+(`NatterPersistence.CanvasArchiveStore`). It is always a sibling of
+`conversationsFile` (`<directory>/display-archive` unredirected), so a probe
+that sets `NATTER_CONVERSATIONS_FILE` redirects the archives with it; it has no
+override of its own and is not part of the `SpeechChat` migration, since the
+folder did not exist before.
+
 ## Tests that cover it
 
-`Tests/NatterSupportTests`: `AppSupportLocatorTests`, `AppSupportMigrationTests`
+`Tests/NatterSupportTests`: `AppSupportLocatorTests`, `AppSupportLocatorCanvasArchiveTests` (natter#233: the Display archive folder is `display-archive` beside the conversations file, and follows `NATTER_CONVERSATIONS_FILE`), `AppSupportMigrationTests`
 (the `SpeechChat` → `Natter` one-time move, 12 rows), `ApprovalVoiceAnswerTests`,
 `ChildStdinDeadReaderTests` (exit tests: a write to a child that has exited,
 or after `close()`, throws and does not kill the process),

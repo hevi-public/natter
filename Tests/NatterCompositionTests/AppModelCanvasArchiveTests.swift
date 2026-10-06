@@ -199,15 +199,13 @@ struct AppModelCanvasArchiveFileReadTests {
         let onDisk = try String(contentsOf: support.base.appendingPathComponent(try #require(archiveFiles.first)), encoding: .utf8)
         #expect(onDisk.contains("UNIQUE-FILE-TEXT"), "the premise: the file's text was written")
 
-        // Day two, same rules: it is back.
-        let made = StubCanvasHosts()
+        // Day two, same rules: it is back, and still on disk (it is only looked
+        // at, not unarchived, which would take it out of the archive).
         let same = support.makeModel(
             config: config(root, privateFolders: []),
-            canvasPanels: StubCanvasHost.store(recording: made, archiveStore: support.archiveStore)).0
+            canvasPanels: StubCanvasHost.store(archiveStore: support.archiveStore)).0
         #expect(same.canvasPanels.archived.map(\.id.rawValue) == ["src"])
-        same.canvasPanels.unarchive(PanelID(rawValue: "src"))
-        await same.canvasPanels.settled()
-        #expect("\(made.hosts.first?.rendered ?? [])".contains("UNIQUE-FILE-TEXT"))
+        #expect(support.filesWritten().filter { $0.contains("display-archive") }.count == 1)
         same.flushStoreNow()
         same.stopAncillary()
 
