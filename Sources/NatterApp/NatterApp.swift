@@ -140,8 +140,9 @@ struct NatterApp: App {
                 // small square control at its trailing end. This scene has no
                 // toolbar content, so both can only be SwiftUI's own unified
                 // titlebar: the scene title as a toolbar item, and what AppKit
-                // draws for an empty toolbar. Not yet confirmed by looking at
-                // the window; if the band survives, it is not the toolbar.
+                // draws for an empty toolbar. Confirmed by looking: Hevi
+                // checked the window on 2026-10-05, light and dark, and the
+                // band and the control are gone.
                 .toolbar(removing: .title)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
