@@ -150,9 +150,9 @@ struct ConversationMessagesCodableTests {
         // free is the default state and a decoder must read it from the gap.
         Case(message: .leaseHolderChanged(role: .audio, holder: nil),
              json: #"{"leaseHolderChanged":{"role":"audio"}}"#),
-        // natter#202 phase A: no producer builds this yet — see
-        // `ServerMessage.display`'s doc comment — but the codec has to be
-        // lossless for it regardless.
+        // natter#202 phase A pinned this before anything produced it; since
+        // phase B `SessionServer.showDisplay` is its one producer (see
+        // `ServerMessage.display`'s doc comment, checked 2026-10-06).
         // `PanelID` conforms to `RawRepresentable` with a `String` raw
         // value, so its SYNTHESIZED `Codable` encodes as the bare string,
         // not `{"rawValue":…}` — unlike every UUID-backed identity newtype
