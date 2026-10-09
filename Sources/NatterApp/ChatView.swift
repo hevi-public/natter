@@ -43,6 +43,9 @@ struct ChatView: View {
             chatTitleHeader
 
             transcriptScrollView
+                // An overlay beside the scroll view, never inside it: the
+                // transcript's scroll rules (#31) must not see the placeholder.
+                .overlay { emptyTranscriptOverlay }
 
             // Pinned, not inline in the transcript: the claude turn is PARKED
             // on this answer, so the prompt must not be scrollable away — and
