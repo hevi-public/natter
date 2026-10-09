@@ -376,6 +376,27 @@ window with the private, test-only `windowOcclusionDetectionEnabled = false`.
   the listener. The layer subsets are an internal `CanvasNetworkLayers`
   option reached through `@testable import`; production always uses all
   three and has no public way to drop one.
+- `CanvasEscapeCorpusTests` (probes in `CanvasEscapeProbes.swift`) — natter#220's
+  network half: every request family of ADR 0019 item 2(a) (requests,
+  subresources, frames and navigation, workers), each aimed at a 127.0.0.1
+  listener the test opens, as script through `evaluate` and, where it
+  applies, as agent markup through `setDocument`. Every probe runs twice:
+  with `layers: []` (the control, which must reach the listener) and with
+  `.all` (which must record zero connections). A probe whose control cannot
+  reach the listener (a navigation the delegate cancels first, a window the
+  UI delegate refuses, a media or prefetch request WebKit never issued
+  here) is not claimed closed: `observedFacts` asserts what was seen, so a
+  WebKit change shows up. The probe table lives in the test target, not the
+  kit, so `D3TemplateHygieneTests` has nothing new to scan. *Measured
+  2026-10-09 by dropping layers from `.all`:* the layers overlap, so
+  dropping the rule list alone fails nothing and dropping the CSP header
+  alone fails only the worker check (a blob or data worker then runs, but
+  its fetch is still blocked). `loadsFromNetwork = NO` alone leaves a
+  SharedWorker able to reach the listener. A clicked `<a target=_blank>`
+  opens a bare TCP connection to its target, with no request line, even
+  though the navigation delegate cancels the navigation; only
+  `loadsFromNetwork = NO` closes it (the rule list alone and the CSP header
+  alone do not), so that private switch is load-bearing for `show_html`.
 - `CanvasRunawayTests` — heartbeat, kill and reload of a `while(true){}`
   page; closing a spinning panel kills its process.
 - `VendorChecksumTests` — every vendored file against `checksums.json`, and
