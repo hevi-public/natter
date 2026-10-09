@@ -3,12 +3,13 @@ import NatterProtocol
 
 /// The placeholder over an empty transcript (natter#247): one line on what to
 /// do first, and a compact line naming the model, folder and mic mode the chat
-/// will use. `ChatView` shows it only while the transcript is empty, so it goes
-/// with the first turn.
+/// will use. `ChatView` shows it only while the transcript is empty and no
+/// partial text is showing, so it goes with the first turn or with live speech,
+/// whichever comes first.
 ///
 /// Plain values rather than `AppModel`, so the sentences below are testable
-/// without an app model. The pure static functions build the sentences; this
-/// view only lays them out.
+/// without an app model. The pure static functions build the sentences and
+/// decide whether it shows; this view only lays them out.
 struct EmptyTranscriptView: View {
     let micMode: MicMode
     /// `ChatView.isRunning`: the session is up, so the Start button reads Stop.
@@ -20,6 +21,8 @@ struct EmptyTranscriptView: View {
         VStack(spacing: 6) {
             Image(systemName: "waveform.and.mic")
                 .font(.title2)
+                // Decorative: without this, VoiceOver reads the symbol's name.
+                .accessibilityHidden(true)
             Text("Start talking, or type a message")
                 .font(.callout)
             Text(Self.howToTalk(micMode: micMode, isRunning: isRunning))
@@ -31,6 +34,9 @@ struct EmptyTranscriptView: View {
         .lineLimit(1)
     }
 
+    // The statics below are `nonisolated`. `View` is `@MainActor`, so without this
+    // they are inferred main-actor-isolated, and the tests, which call them
+    // synchronously from a non-isolated context, crash at run time.
     /// One sentence on how to talk in this mic mode.
     ///
     /// The gated wording is `StatusCapsule.statusLabel`'s ("hold Space to talk",
@@ -71,6 +77,14 @@ struct EmptyTranscriptView: View {
         guard let path = workspaceDirectory, !path.isEmpty else { return nil }
         return URL(fileURLWithPath: path).lastPathComponent
     }
+
+    /// Shown while the transcript is empty and nothing is being said yet. Partial
+    /// text (the joined finals and volatile tail of live speech) hides it, so the
+    /// placeholder never sits over speech that is already on screen. Pure, so the
+    /// rule is tested without a view.
+    nonisolated static func isShown(transcriptIsEmpty: Bool, partialText: String) -> Bool {
+        transcriptIsEmpty && partialText.isEmpty
+    }
 }
 
 // The overlay `ChatView` puts on its transcript. It lives here, beside the view
@@ -84,7 +98,10 @@ extension ChatView {
     /// reaches the scroll view.
     @ViewBuilder
     var emptyTranscriptOverlay: some View {
-        if viewModel.transcript.isEmpty {
+        if EmptyTranscriptView.isShown(
+            transcriptIsEmpty: viewModel.transcript.isEmpty,
+            partialText: viewModel.partialText
+        ) {
             EmptyTranscriptView(
                 micMode: micMode,
                 isRunning: isRunning,

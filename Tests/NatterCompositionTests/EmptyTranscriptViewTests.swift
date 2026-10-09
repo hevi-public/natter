@@ -2,9 +2,9 @@ import NatterProtocol
 import Testing
 @testable import NatterApp
 
-// The empty-chat placeholder's wording (natter#247). The view is not tested
-// here: its sentences are, because a person reads them and a phrase or a
-// separator is easy to change without noticing.
+// The empty-chat placeholder's wording and visibility (natter#247). The view is
+// not tested here: its sentences and its show/hide rule are, because a person
+// reads the sentences and a rule is easy to change without noticing.
 
 struct EmptyTranscriptHowToTalkTests {
     /// Press Start appears only where the session is not running, and open mic
@@ -65,5 +65,26 @@ struct EmptyTranscriptFolderNameTests {
     func noFolderIsNil() {
         #expect(EmptyTranscriptView.folderName(workspaceDirectory: nil) == nil)
         #expect(EmptyTranscriptView.folderName(workspaceDirectory: "") == nil)
+    }
+}
+
+/// The show/hide rule (natter#247, after review): the placeholder shows only
+/// while the transcript is empty and nothing is being said, so it never sits
+/// over live speech.
+struct EmptyTranscriptIsShownTests {
+    @Test("the placeholder shows when the transcript is empty and nothing is being said")
+    func shownWhenEmptyAndSilent() {
+        #expect(EmptyTranscriptView.isShown(transcriptIsEmpty: true, partialText: ""))
+    }
+
+    @Test("partial text hides the placeholder, even in an empty chat")
+    func hiddenWithPartialText() {
+        #expect(!EmptyTranscriptView.isShown(transcriptIsEmpty: true, partialText: "hello"))
+    }
+
+    @Test("a transcript with turns hides the placeholder, with or without partial text")
+    func hiddenWithTurns() {
+        #expect(!EmptyTranscriptView.isShown(transcriptIsEmpty: false, partialText: ""))
+        #expect(!EmptyTranscriptView.isShown(transcriptIsEmpty: false, partialText: "hello"))
     }
 }
