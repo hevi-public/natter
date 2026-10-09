@@ -1,7 +1,9 @@
+import NatterProtocol
 import SwiftUI
 
-/// The message field's two decisions (natter#147), pure so they can be tested
-/// without a key event: what a Return press does, and what text a draft sends.
+/// The message field's three decisions (natter#147, natter#240), pure so they
+/// can be tested without a key event: what a Return press does, what text a
+/// draft sends, and which of the chat's messages Up and Down recall.
 /// `ControlsBar.swift` performs the effects.
 enum MessageDraft {
     /// What a Return (or keypad Enter) press in the message field does.
@@ -46,5 +48,59 @@ enum MessageDraft {
             .replacingOccurrences(of: "\u{2028}", with: "\n")
             .replacingOccurrences(of: "\u{2029}", with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Up and Down recall this chat's own user messages, as a shell's history
+    /// does (natter#240). Once the field's text differs from the recalled
+    /// message, browsing ends and Up and Down move the caret again.
+    struct Recall: Equatable {
+        enum Direction: Equatable {
+            /// Up: from an empty field, the newest message; otherwise one older.
+            case older
+            /// Down: one newer. Past the newest message, the field is cleared.
+            case newer
+        }
+
+        /// The field's text after the key.
+        let draft: String
+        /// Which of the chat's user messages, oldest first, the field shows;
+        /// nil when it is not browsing.
+        let browsing: Int?
+    }
+
+    /// What an Up or Down press does: the new draft and browsing position, or
+    /// nil when the key passes to the text system. Only Shift, Option, Command
+    /// and Control pass a key by modifier. Arrow keys may also carry
+    /// `.numericPad` (believed from AppKit, not measured here, 2026-10-09), so
+    /// "no modifiers" could pass every arrow key through. Browsing is judged by
+    /// the text: a position the chat no longer has (a continuation can cancel a
+    /// send and remove its turn), or a draft that differs from its message, is
+    /// not browsing.
+    nonisolated static func recall(
+        _ direction: Recall.Direction, modifiers: EventModifiers, hasMarkedText: Bool,
+        draft: String, transcript: [ChatTurn], browsing: Int?
+    ) -> Recall? {
+        if hasMarkedText { return nil }
+        if !modifiers.isDisjoint(with: [.shift, .option, .command, .control]) { return nil }
+        let messages = transcript.filter { $0.role == .user }.map(\.text)
+        let shown: Int? = browsing.flatMap { index in
+            guard messages.indices.contains(index), messages[index] == draft else { return nil }
+            return index
+        }
+        if let index = shown {
+            switch direction {
+            case .older:
+                // At the oldest message Up does nothing, but the key is still
+                // taken, or NSTextView would move the caret instead.
+                guard index > 0 else { return Recall(draft: draft, browsing: index) }
+                return Recall(draft: messages[index - 1], browsing: index - 1)
+            case .newer:
+                if index == messages.count - 1 { return Recall(draft: "", browsing: nil) }
+                return Recall(draft: messages[index + 1], browsing: index + 1)
+            }
+        }
+        // Empty means no characters at all: a newline leaves Up to move the caret.
+        guard direction == .older, draft.isEmpty, let newest = messages.indices.last else { return nil }
+        return Recall(draft: messages[newest], browsing: newest)
     }
 }
