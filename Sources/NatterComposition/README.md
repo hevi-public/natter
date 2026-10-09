@@ -224,6 +224,15 @@ the SAME `VoiceSession` through `TraceReplayer` for the golden-pinned
 scenario suite (`ReplayScenarioTests`, `LegacyTraceReplayTests`) and is
 where the G2/G3/epoch invariants get their integration-level proof.
 
+*Added 2026-10-09 (ADR 0021, part A):* `VoiceSessionReplyFilterTests` runs a reply through a real
+`VoiceSession` and reads what the speech pipeline was asked to synthesize (`ScriptedSynthesizer.generated`): a
+code block's lines are not asked for, its narration is, a plain reply is split into sentences as before, and
+the transcript keeps every character streamed. `announcementIsUntouchedByAnOpenFence` (`.security`) is
+decision 5: with a reply's fence still open, an approval ask's announcement is queued with the ask's own
+words, markup and all (the line starts "The agent wants to run echo bold _under_" and ends "Allow it?", whether
+or not an on-device narrator adds a phrase between them: the test does not depend on the Mac); and a
+`present` step is queued as written. Mutation-checked 2026-10-10: the filter applied inside `speak` fails both.
+
 *Added 2026-10-03 (natter#215):* `CanvasShapeAgreementTests` (the tool's shape
 check and the page's `normalise` accept and refuse the same data and say the same
 thing, over a 92-case table, 2,000 seeded random mutations of valid data, 3,000
