@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#147 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the multi-line message field; build and full `scripts/swift-test-checked.sh` run on macOS 27.0.1, the field driven in a scratch harness, the app not launched)
 
 ## Purpose
 
@@ -72,7 +72,8 @@ Not a library — nothing here is `public`. The internally-significant types:
 (`ChatView`, `TranscriptView` — composing `TranscriptViewKit`'s shared
 modifier stack since PR 7.3 — `ApprovalCardView`, `ConversationSidebarView`,
 `SettingsSheet`, `ControlsBar`, `QuickConfigBar`, `StatusCapsule`,
-`StemControl`, `ChatTitleHeader`, `EmptyConversationView`).
+`StemControl`, `ChatTitleHeader`, `EmptyConversationView`). Since 2026-10-09
+(natter#147), `MessageDraft`, the message field's pure key and send rules.
 
 *Added 2026-09-27 (ADR 0017, natter#190):* `ChangesWindow.swift` adds the Changes
 window, a single `Window` scene with id `changes`. It lists the selected
@@ -298,6 +299,51 @@ item 4), has the reasoning, the evidence and the mutation list.
   private folder matches. That is why git does the matching and `shown` is only
   a second line. Not fixed here (DiffViewKit).
 
+*As implemented 2026-10-09 (natter#147):* the message field in
+`ControlsBar.swift` is multi-line. Return sends; Shift-, Option- and
+Control-Return insert a newline (the owner's decision on the issue,
+2026-10-02). The field is `TextField(axis: .vertical)` with
+`.lineLimit(1...8)`. In the harness described below, the laid-out field was
+36 pt for one line, 68 pt for three, and 147 pt for twelve (eight lines, the
+cap). It went back to 36 pt when the draft was cleared. The look is unchanged:
+plain style, padding, glass rounded rectangle, and the status-dependent prompt.
+- **The decision is pure.** `MessageDraft.returnAction(modifiers:hasMarkedText:)`
+  decides what a Return does. `MessageDraft.outgoingText` decides what a draft
+  sends: it trims outer whitespace and turns every line ending, including
+  U+2028/U+2029 and carriage returns, into `\n`. Both are in `MessageDraft.swift`.
+- **Why the field handles modified Returns itself.** Measured in a scratch
+  harness on macOS 27.0.1, 2026-10-09, with key events sent in-process through
+  `NSWindow.sendEvent`. A vertical `TextField` with `.onSubmit` submits on
+  Shift-Return too. An `NSTextView` binds Return and Shift-Return to the same
+  `insertNewline:`, and Control-Return to `insertLineBreak:`, which inserts
+  U+2028. So `.onKeyPress` (Return and keypad Enter, key-down and repeat)
+  handles all of them. A newline goes in through the field editor's
+  `insertNewlineIgnoringFieldEditor:`, at the caret.
+- **No `.onSubmit`.** `onKeyPress` runs before an input method sees the key.
+  While text is marked (being composed), the handler leaves the key to the
+  system. Every send goes through the handler or the send button, so that
+  Return cannot send the draft another way.
+- **Not animated.** The height change is left un-animated, because the
+  transcript follows its container's height, and animated sibling resizes
+  drove crash #31.
+- **Unchanged.** `@FocusState draftFieldFocused`, `handleSpaceKey` and the
+  Send Now shortcut guard are not touched, because the field is still a
+  SwiftUI `TextField`. The harness checked this as well. When AppKit made the
+  field first responder, the binding went true and Space typed a space. A
+  copy of Send Now's shortcut guard did not fire. When the field resigned,
+  the binding went false and the shortcut fired again. A draft that is only
+  `"\n"` is not empty, so Space types into it rather than toggling the mic.
+  That draft sends nothing.
+- **Not verified.** These have not been tried:
+  - Real keystrokes in the running app.
+  - A real input method (Japanese or Chinese, for example) composing and
+    then pressing Return. The harness only set marked text by hand.
+  - `handleSpaceKey`'s own NSEvent monitor with the field focused.
+  - Focus after clicking the send button.
+  - Undo after an inserted newline.
+  - How a tall field looks next to the send button, which stays vertically
+    centred.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -428,6 +474,15 @@ paths `DenyList` does not cover), `shown` on hand-built entries,
 and rebinding the folders with the page's own payload checked.
 `GitWorkspaceTests` pass `privateFolders: []`. The Display window itself was not
 looked at.
+
+*Added 2026-10-09 (natter#147):* `MessageDraftTests.swift` —
+`MessageDraftReturnKeyTests` (bare Return sends; Shift-, Option- and
+Control-Return insert a newline; Command-Return, keypad Enter and Caps Lock
+send; marked text passes to the system) and `MessageDraftOutgoingTextTests`
+(U+2028/U+2029 and carriage returns become `\n`; outer whitespace is trimmed and
+inner newlines are kept; a newline-only draft sends nothing). Each test was
+mutation-checked on 2026-10-09; the commit message lists the mutations. The
+field itself is view code and has no test here.
 
 ## Open hazards
 
