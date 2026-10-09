@@ -36,11 +36,13 @@ struct ReplyBlock: Equatable, Sendable {
 /// continuation, what is and is not a list) and does only the part Foundation
 /// does not: reads the parser's flat output back into blocks, and decides what a
 /// link may do (`ReplyInline`, `ReplyLink`). A reply nothing can be made of is
-/// shown as the plain text it is.
+/// shown as the plain text it is. An underscore is never emphasis, and always
+/// shown (`ReplyUnderscores`); `*` still emphasises.
 enum ReplyMarkdown {
     static func blocks(for text: String) -> [ReplyBlock] {
         if hasLinkDefinition(text) { return plain(text) }
-        let blocks = parse(text).map(ReplyFlattener.blocks(from:)) ?? []
+        guard let underscores = ReplyUnderscores(of: text) else { return plain(text) }
+        let blocks = parse(underscores.parsed).map { ReplyFlattener.blocks(from: $0, restoring: underscores) } ?? []
         // The parser reads some texts to nothing at all: a lone fence opening
         // (what a reply that starts with a code block is for its first few
         // tokens), a long run of `>` (probed 2026-10-09). The reply still has to
@@ -100,22 +102,22 @@ private struct ReplyFlattener {
     /// later paragraph of the same item continues it.
     private var announcedItems = Set<Int>()
 
-    static func blocks(from parsed: AttributedString) -> [ReplyBlock] {
+    static func blocks(from parsed: AttributedString, restoring underscores: ReplyUnderscores) -> [ReplyBlock] {
         var flattener = ReplyFlattener()
-        return leaves(of: parsed).compactMap { flattener.block(for: $0) }
+        return leaves(of: parsed, restoring: underscores).compactMap { flattener.block(for: $0) }
     }
 
     // MARK: Grouping
 
-    private static func leaves(of parsed: AttributedString) -> [Leaf] {
+    private static func leaves(of parsed: AttributedString, restoring underscores: ReplyUnderscores) -> [Leaf] {
         var leaves: [Leaf] = []
         for run in parsed.runs {
             let components = run.presentationIntent?.components ?? []
             let id = identity(of: components)
             let piece = ReplyInlineRun(
-                text: String(parsed[run.range].characters),
+                text: underscores.restoring(String(parsed[run.range].characters)),
                 intent: run.inlinePresentationIntent ?? [],
-                link: run.link,
+                link: run.link.flatMap(underscores.restoring),
                 cell: components.first { if case .tableCell = $0.kind { true } else { false } }?.identity
             )
             // A run with no block at all (raw HTML, which the parser passes

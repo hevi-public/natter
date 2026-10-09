@@ -74,8 +74,8 @@ modifier stack since PR 7.3 — `ApprovalCardView`, `ConversationSidebarView`,
 `SettingsSheet`, `ControlsBar`, `QuickConfigBar`, `StatusCapsule`,
 `StemControl`, `ChatTitleHeader`, `EmptyConversationView`). Since natter#188 an
 assistant's bubble is an `AssistantReplyView`, over the pure `ReplyMarkdown`,
-`ReplyBlock`, `ReplySegment`, `ReplyInline`, `ReplyLink` and
-`ReplyMarkdownCache`.
+`ReplyBlock`, `ReplySegment`, `ReplyInline`, `ReplyLink`, `ReplyUnderscores`
+and `ReplyMarkdownCache`.
 
 *Added 2026-09-27 (ADR 0017, natter#190):* `ChangesWindow.swift` adds the Changes
 window, a single `Window` scene with id `changes`. It lists the selected
@@ -317,7 +317,8 @@ and cached by it.
   `ReplyInline` builds each block's text fresh, so the only attributes on it are
   the styles kept, the links `ReplyLink` allows and the note beside each;
   `ReplyMarkdown.segments(for:)` joins the text blocks into `ReplySegment`s;
-  `ReplyMarkdownCache` keeps them by the reply's text.
+  `ReplyMarkdownCache` keeps them by the reply's text; `ReplyUnderscores` keeps
+  an underscore out of the parser's emphasis rules.
 - **Why Foundation's full parse, and not inline-only plus a line splitter.**
   What is a list, how items nest, what a fence may contain and what continues a
   paragraph are CommonMark's, and a splitter would be a second, smaller and
@@ -337,11 +338,32 @@ and cached by it.
 - **What a reply is in practice.** `ClaudeCLIHarness` tells the agent to answer
   in one to three sentences of plain text, "No markdown, no lists, no code
   blocks", so most replies are plain text with at most a bare URL in them, and
-  the block rendering is for the replies that do not obey. Plain text that holds
-  Markdown punctuation now reads differently (verified 2026-10-09): `__init__`
-  is bold `init`, `a*b*c` has an italic `b`, a backslash before punctuation is
-  dropped (`\*` reads `*`), and a line that starts with `#`, `-`, `1.` or `>`
-  is a heading, a bullet, a number or a quote.
+  the block rendering is for the replies that do not obey. An underscore is never
+  emphasis, so `__init__`, `snake_case` and `_private` stay as typed (next
+  bullet). Other plain text that holds Markdown punctuation reads differently
+  (verified 2026-10-09): `a*b*c` has an italic `b`, a backslash before other
+  punctuation is dropped (`\*` reads `*`), and a line that starts with `#`, `-`,
+  `1.` or `>` is a heading, a bullet, a number or a quote.
+- **Underscores are text.** The agent is told to write plain text, and `__init__`,
+  `snake_case` and `_private` turn up in plain replies, which Markdown reads as
+  bold `init` and italic `private`; so no underscore starts emphasis, anywhere,
+  and `*` still does. `ReplyUnderscores` swaps each `_` for an 11-letter token
+  before the parse and swaps it back in every run's text and every link's URL
+  after it, so a code span or a fence needs no case of its own and nothing is
+  lost: `ReplyUnderscoreTests` pins every underscore at every prefix of a sample
+  with prose, emphasis, a heading, lists, a quote, table cells, a code span and a
+  fence. A backslash in front of an underscore is no longer an escape, so
+  `snake\_case` shows both characters, and a line of `___` is text, not a rule.
+  Why not a backslash in front of each underscore: an escape is not read in
+  code, in a `<…>` autolink, in raw HTML or in a bare URL (probed 2026-10-09: it
+  leaves `a%5C_b` in the URL of a link), and a reply's own `\_` would turn into a
+  backslash and a live underscore. Why letters, and not a character such as
+  U+E000: the address and URL rules read only letters, digits and a few marks as
+  part of a word, so `first_last@example.com` linked as `last@example.com` and
+  `https://my_bucket.s3.example.com` not at all (probed 2026-10-09), where with
+  letters both link whole. A token is used only if swapping it back in the text it
+  was swapped into gives the reply again, so a reply that holds one takes the
+  next (four are tried), and a reply that holds all four is shown as written.
 - **Links** (`ReplyLink`, `ReplyInline`; `ReplyLinkSchemeTests` and
   `ReplyLinkHostNoteTests` are `.security`). Clickable means http or https with
   a host, or mailto with an address, and nothing else: `file:`, `javascript:`,
@@ -421,7 +443,8 @@ and cached by it.
   - *Order is kept.* Blocks, runs and segments are in source order. For a text
     with no link destination and no fence language (the parser consumes those)
     every letter of the raw text is in the rendering once, in order, which
-    `ReplyStreamingTests` pins over every prefix of a sample.
+    `ReplyStreamingTests` pins over every prefix of a sample, and
+    `ReplyUnderscoreTests` pins the same for underscores (none is dropped).
   - *Raw, not rendered:* the markers of emphasis, strikethrough and code spans,
     a heading's `#`s, list markers, the language after an opening fence and the
     fence lines, a table's pipes and delimiter row, backslash escapes, a link's
@@ -441,8 +464,11 @@ and cached by it.
     ends inside it, the URL starts a character early, a URL at the start of a
     paragraph has none, an e-mail address has none and the text after it is at
     line 0) and for the line after a soft break that is indented. A follow-up
-    should check `text[range]` against the run's text before using one. They
-    were not taken here: they are wrong in the places above, and asking for them
+    should check `text[range]` against the run's text before using one, and
+    allow for the underscores: what the parser reads is the reply with each `_`
+    swapped for an 11-letter token (`ReplyUnderscores`), so a position it gives
+    counts 10 extra UTF-8 bytes for every underscore before it. They were not
+    taken here: they are wrong in the places above, and asking for them
     costs the parse +8% at 1 KB, +23% at 5 KB and +31% at 20 KB (measured
     2026-10-09).
   - *Where it would go.* `ReplyFlattener.leaves(of:)` reads each run (add the
@@ -596,11 +622,11 @@ and rebinding the folders with the page's own payload checked.
 looked at.
 
 *Added 2026-10-09 (natter#188):* the `Reply*` suites and `AssistantReplyViewTests`
-in `Tests/NatterCompositionTests` (NatterComposition's README has the list): 53
+in `Tests/NatterCompositionTests` (NatterComposition's README has the list): 63
 tests, `ReplyLinkSchemeTests` and `ReplyLinkHostNoteTests` among them, which are
 `.security`. They ran and passed on macOS on 2026-10-09
 (`scripts/swift-test-checked.sh`, 19 of 19 test targets), and each was
-mutation-checked the same day: 35 one-line breakages of the reading, the link
+mutation-checked the same day: 41 one-line breakages of the reading, the link
 rules, the cache and the view's equality, each failing at least one test (the
 table is in the commit message). The bubble, the code box and the note's look
 are view code and untested; they were rendered offscreen in a scratch harness,
