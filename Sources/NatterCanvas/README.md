@@ -378,8 +378,8 @@ window with the private, test-only `windowOcclusionDetectionEnabled = false`.
   three and has no public way to drop one.
 - `CanvasEscapeCorpusTests` (probes in `CanvasEscapeProbes.swift`) — natter#220's
   network half: every request family of ADR 0019 item 2(a) (requests,
-  subresources, frames and navigation, workers), each aimed at a 127.0.0.1
-  listener the test opens, as script through `evaluate` and, where it
+  subresources, frames and navigation, workers, WebTransport), each aimed
+  at a 127.0.0.1 listener the test opens (UDP for WebTransport), as script through `evaluate` and, where it
   applies, as agent markup through `setDocument`. Every probe runs twice:
   with `layers: []` (the control, which must reach the listener) and with
   `.all` (which must record zero connections). A probe whose control cannot
@@ -398,6 +398,10 @@ window with the private, test-only `windowOcclusionDetectionEnabled = false`.
   though the navigation delegate cancels the navigation; only
   `loadsFromNetwork = NO` closes it (the rule list alone and the CSP header
   alone do not), so that private switch is load-bearing for `show_html`.
+  `new WebTransport(url)` (HTTP/3 over UDP, aimed at a `TestUDPListener`)
+  sends datagrams under the rule list alone and under
+  `loadsFromNetwork = NO` alone; only the CSP header's `connect-src 'none'`
+  closes it, so that header is a single point of failure for WebTransport.
 - `CanvasRunawayTests` — heartbeat, kill and reload of a `while(true){}`
   page; closing a spinning panel kills its process.
 - `VendorChecksumTests` — every vendored file against `checksums.json`, and
