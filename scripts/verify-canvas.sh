@@ -25,7 +25,7 @@
 #              uncontained plain WKWebView in the same window must reach the
 #              listener. If either does not, the result is UNPROVEN and the
 #              run exits 1; a zero is never reported as a pass without them.
-#              A small window may flash on screen for ~3 s. `media
+#              A small window stays on screen for the length of the check, ~9 s (measured 2026-10-09). `media
 #              --offscreen` (passed through: `verify-canvas.sh media
 #              --offscreen`) puts the window outside every display instead.
 #   runaway  — a `while(true){}` page is caught by the panel's heartbeat,
