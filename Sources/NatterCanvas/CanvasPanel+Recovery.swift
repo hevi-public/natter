@@ -37,9 +37,13 @@ extension CanvasPanel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)
                 guard let self, !Task.isCancelled else { return }
-                if await !self.isResponsive() {
+                // A cancelled heartbeat ends unanswered (`OneShot`), which is
+                // a stop, not a miss.
+                if await !self.isResponsive(), !Task.isCancelled {
                     self.emit(.heartbeatMissed)
-                    await self.recover()
+                    // Not cancelled with the monitor: a recovery stopped
+                    // between kill and reload would leave the panel blank.
+                    _ = await Task { await self.recover() }.value
                 }
             }
         }
