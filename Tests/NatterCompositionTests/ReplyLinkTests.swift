@@ -40,6 +40,12 @@ struct ReplyLinkSchemeTests {
         "mailto:no-at-sign",
         "mailto:@example.com",
         "mailto:ann@",
+        // A domain outside ASCII that is more than a host (a mailto's path is read
+        // decoded, so %2F, %3A and %3F are a slash, a colon and a question mark
+        // there) cannot be shown whole in ASCII, so it is no address.
+        "mailto:x@ex%D0%B0mple.com%2Fevil.example",
+        "mailto:x@ex%D0%B0mple.com%3A8080",
+        "mailto:x@ex%D0%B0mple.com%3Fcc=1",
     ]
 
     @Test("a link to anything but http, https or mailto is not clickable, and its label stays as plain text", arguments: refused)
@@ -154,7 +160,26 @@ struct ReplyLinkHostNoteTests {
         // that looks like one the reader knows is told apart from it.
         ("\u{0430}pple.com", "https://\u{0430}pple.com/", "xn--pple-43d.com"),
         ("\u{4F8B}\u{3048}.jp", "https://\u{4F8B}\u{3048}.jp/", "xn--r8jz45g.jp"),
-        // Characters a reader cannot see in a label that names an address.
+        // A mail address outside ASCII shows its ASCII form too: the domain as xn--
+        // labels, a local part percent-encoded as the URL writes it. (Foundation
+        // gives a mailto's path decoded, so the xn-- test of a web host never saw
+        // these.) A Cyrillic "a" is U+0430.
+        ("x@ex\u{0430}mple.com", "mailto:x@ex\u{0430}mple.com", "x@xn--exmple-4nf.com"),
+        ("x@example.com", "mailto:x@ex\u{0430}mple.com", "x@xn--exmple-4nf.com"),
+        ("admin@example.com", "mailto:\u{0430}dmin@example.com", "%D0%B0dmin@example.com"),
+        ("x@xn--exmple-4nf.com", "mailto:x@xn--exmple-4nf.com", "x@xn--exmple-4nf.com"),
+        // An ASCII domain is shown as it is, a slash and all.
+        ("a@b.com", "mailto:a@b.com%2Fevil.example", "a@b.com/evil.example"),
+        // A mail link that pre-fills anything shows it, by name, even when the label is
+        // its address: a hidden bcc, cc or body is no more honest than a hidden host.
+        ("mailto:a@b.com", "mailto:a@b.com?bcc=evil@x.com", "a@b.com, +bcc"),
+        ("mail me", "mailto:a@b.com?subject=Hi%20there&body=Hello&cc=c@d.com", "a@b.com, +subject, +body, +cc"),
+        ("a@b.com", "mailto:a@b.com?BCC=x&bcc=y", "a@b.com, +bcc"),
+        ("a@b.com", "mailto:a@b.com?bcc", "a@b.com, +bcc"),
+        ("a@b.com", "mailto:a@b.com?x%0Ay=1&%E2%80%AEz=2&averyveryverylongparametername=3", "a@b.com, +?"),
+        ("a@b.com", "mailto:a@b.com?a=1&b=1&c=1&d=1&e=1", "a@b.com, +a, +b, +c, +d, +…"),
+        ("a@b.com", "mailto:a@b.com?", nil),
+        // Format characters (Unicode Cf) in a label that names an address.
         ("exa\u{200B}mple.com", "https://example.com", "example.com"),
         ("example.com\u{202E}", "https://example.com", "example.com"),
     ]
@@ -207,6 +232,28 @@ struct ReplyLinkHostNoteTests {
         #expect(ReplyReading.links("[bob@example.com](mailto:ann@example.com)").map(\.note) == ["ann@example.com"])
     }
 
+    @Test("a mail address that looks like another shows its ASCII form, and so does an ASCII label over it")
+    func mailLookAlike() {
+        let cyrillic = "x@ex\u{0430}mple.com"
+        for reply in ["[\(cyrillic)](mailto:\(cyrillic))", "[x@example.com](mailto:\(cyrillic))"] {
+            let links = ReplyReading.links(reply)
+            #expect(links.map(\.note) == ["x@xn--exmple-4nf.com"], "\(reply.debugDescription)")
+            #expect(links.map(\.url.absoluteString) == ["mailto:x@ex%D0%B0mple.com"], "\(reply.debugDescription)")
+            #expect(ReplyReading.shown(reply).hasSuffix(" (x@xn--exmple-4nf.com)"), "\(reply.debugDescription)")
+        }
+        #expect(ReplyReading.links("[admin@example.com](mailto:\u{0430}dmin@example.com)").map(\.note) == ["%D0%B0dmin@example.com"])
+    }
+
+    @Test("a mail link's hidden bcc, cc, subject or body is named beside it")
+    func mailPrefill() {
+        let reply = "[mailto:a@b.com](mailto:a@b.com?bcc=evil@x.com)"
+        #expect(ReplyReading.links(reply).map(\.note) == ["a@b.com, +bcc"])
+        #expect(ReplyReading.shown(reply) == "mailto:a@b.com (a@b.com, +bcc)")
+        // What the name stands for is not shown, so nothing in the query can reach the note.
+        #expect(!ReplyReading.shown(reply).contains("evil"))
+        #expect(ReplyReading.links("[a@b.com](mailto:a@b.com)").map(\.note) == [nil])
+    }
+
     @Test("markup inside a link's label reads as plain text, and the label still gets its note")
     func markupInsideALabel() {
         // Foundation's parser keeps no emphasis or code inside link text
@@ -236,7 +283,14 @@ struct ReplyLinkHostNoteTests {
             for destination in destinations {
                 let reply = "[\(label)](\(destination))"
                 for link in ReplyReading.links(reply) {
-                    let host = link.url.scheme?.lowercased() == "mailto" ? link.url.path : (link.url.host ?? "")
+                    let isMail = link.url.scheme?.lowercased() == "mailto"
+                    let host = isMail ? link.url.path : (link.url.host ?? "")
+                    if isMail && !host.unicodeScalars.allSatisfy(\.isASCII) {
+                        // `path` is the address decoded; what a reader is shown is its ASCII form.
+                        let noteIsASCII = link.note?.unicodeScalars.allSatisfy { $0.isASCII }
+                        #expect(noteIsASCII == true, "\(reply.debugDescription)")
+                        continue
+                    }
                     let visible = (link.label + (link.note.map { " (\($0))" } ?? "")).lowercased()
                     #expect(visible.contains(bare(host)), "\(reply.debugDescription) shows \(visible.debugDescription), not \(host)")
                 }

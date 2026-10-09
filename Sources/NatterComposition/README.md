@@ -341,20 +341,24 @@ payload checked. NatterApp's README has the list.
 
 *Added 2026-10-09 (natter#188):* the `Reply*` suites over NatterApp's reading of
 an assistant reply as Markdown (NatterApp's README has the design and what was
-not observed); 63 tests in 9 suites. `ReplyLinkSchemeTests` and
+not observed); 65 tests in 9 suites. `ReplyLinkSchemeTests` and
 `ReplyLinkHostNoteTests` guard link honesty (natter#188) and are deliberately
 not `.security`, which CONVENTIONS section 6 keeps for the approval path and its
-kin. The first: only http, https and mailto links are clickable, over 27 refused
-destinations (entity-encoded, upper-cased, relative, host-less, and mailto
-without an address among them) and a 1,500-reply fuzz of hostile links, read
-from the `AttributedString` the bubble's `Text` is given and not from what the
-parser said. The second: the note after a link names the destination's host
-unless the label is one word that is that host, over a table of 31 labels and
-destinations (a bare URL, `www.`, case and a trailing dot; prose; a label that
-reads like another address, with the userinfo trick, a host in the path, and a
-longer, shorter or deeper host; a host outside ASCII; invisible characters; a
-label of more than one word), and a sweep of every label against every
-destination that the real host is readable beside each link.
+kin. The first: only http, https and mailto links are clickable, over 30 refused
+destinations (entity-encoded, upper-cased, relative, host-less, mailto without
+an address, and a mailto whose domain outside ASCII holds a path, a port or a
+query among them) and a 1,500-reply fuzz of hostile links, read from the
+`AttributedString` the bubble's `Text` is given and not from what the parser
+said. The second: the note after a link names the destination's host unless the
+label is one word that is that host, over a table of 43 labels and destinations
+(a bare URL, `www.`, case and a trailing dot; prose; a label that reads like
+another address, with the userinfo trick, a host in the path, and a longer,
+shorter or deeper host; a host outside ASCII; a mail address outside ASCII,
+which shows its `xn--` form under a label in the same letters and under an ASCII
+one; the parts a mail link pre-fills, named once each, sanitized, four at most;
+format characters (Unicode Cf) in a label; a label of more than one word), and a
+sweep of every label against every destination that the real host is readable
+beside each link, in ASCII for a mail address outside it.
 `ReplyBlockStructureTests` and `ReplyInlineStyleTests` pin the blocks and styles
 (a list that a code block interrupts keeps its numbers, an HTML block between
 paragraphs is shown, a table is its rows, a soft break stays a newline).
@@ -371,30 +375,35 @@ another, and one that holds them all is shown as written. `ReplySegmentTests`
 (what is one `Text`, so one selection), `ReplyMarkdownCacheTests` (read once,
 least recently used out first, the byte budget, a streamed reply does not push
 out a drawn row) and `AssistantReplyViewTests` (equal by text). Mutation-checked
-2026-10-09 against the final code: 41 one-line breakages, with the number of
+2026-10-09 against the final code: 51 one-line breakages, with the number of
 tests each broke in brackets (the scheme check lets any scheme through [3]; no
-host note [9]; a host not lower-cased [1]; www. kept [1]; a trailing dot kept
-[1]; no xn-- rule [2]; no invisible-character rule [2]; a label of several words
+host note [11]; a host not lower-cased [1]; www. kept [1]; a trailing dot kept
+[1]; no xn-- rule [2]; no format-character rule [2]; a label of several words
 may be the host [1]; a host that contains the label's counts as the label's [3];
-a label that contains the destination's host counts as it [1]; a mailto with no
-address [1]; the note clickable [9]; soft breaks as spaces [3]; no ' | ' between
-cells [2]; no fallback for text that parses to nothing [4]; no guard for a link
-reference definition [2]; runs with no block dropped [1]; images as links [1];
-every number 1. [3]; one bullet for every depth [2]; a bullet on an item's
-second paragraph [1]; a code block's final newline kept [6]; no heading font
-[1]; a table cell as a block of its own [3]; one Text per block [4]; every gap
-one newline [3]; an unstyled quote mark [1]; a cache that never hits [5]; a
-cache that ignores recency [2]; a cache that ignores its capacity [1]; a cache
-that ignores its byte budget [1]; a cache that evicts the newest [2];
-underscores handed to the parser as they are [7]; the swap not undone in a run's
-text [9]; the swap not undone in a link's URL [1]; a stand-in used without
-checking it can be undone [1]; stand-ins that are not letters [1]; a reply
-holding every stand-in parsed as it is [1]; a view never equal to itself [1];
-the text of quotes dropped [6]; the text of struck-through words dropped [2]),
-each fails at least one test. Two survived on the first full run of the link
-tests (a label of several words may be the host, and a label that contains the
-destination's host counts as it); their cases were added and both are caught.
-The bubble's look was rendered offscreen only.
+a label that contains the destination's host counts as it [1]; a mailto with an
+empty local part or domain [1]; a mail domain left outside ASCII [3]; an xn--
+mail domain not flagged [2]; a mail local part left outside ASCII [3]; a mail
+query ignored [2]; a pre-filled mail link needing no note [2]; mail query names
+shown as they are [1]; mail query names not limited [1]; a mail query name
+listed twice [1]; a mail domain with a path or a port taken for a host [1]; an
+ASCII mail domain held to the host check [1]; the note clickable [11]; soft
+breaks as spaces [3]; no ' | ' between cells [2]; no fallback for text that
+parses to nothing [4]; no guard for a link reference definition [2]; runs with
+no block dropped [1]; images as links [1]; every number 1. [3]; one bullet for
+every depth [2]; a bullet on an item's second paragraph [1]; a code block's
+final newline kept [6]; no heading font [1]; a table cell as a block of its own
+[3]; one Text per block [4]; every gap one newline [3]; an unstyled quote mark
+[1]; a cache that never hits [5]; a cache that ignores recency [2]; a cache that
+ignores its capacity [1]; a cache that ignores its byte budget [1]; a cache that
+evicts the newest [2]; underscores handed to the parser as they are [7]; the
+swap not undone in a run's text [9]; the swap not undone in a link's URL [1]; a
+stand-in used without checking it can be undone [1]; stand-ins that are not
+letters [1]; a reply holding every stand-in parsed as it is [1]; a view never
+equal to itself [1]; the text of quotes dropped [6]; the text of struck-through
+words dropped [2]), each fails at least one test. Two survived on the first full
+run of the link tests (a label of several words may be the host, and a label
+that contains the destination's host counts as it); their cases were added and
+both are caught. The bubble's look was rendered offscreen only.
 
 ## Open hazards
 

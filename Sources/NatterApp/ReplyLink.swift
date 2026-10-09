@@ -17,22 +17,36 @@ enum ReplyLink {
         Destination(url)?.url
     }
 
-    /// The text to show in brackets after `label` ("github.com", or the address
-    /// for a mailto link), or nil when the label already says where the link
-    /// goes. Only one label skips the note: a single word, with no invisible
-    /// characters, that names the same host as the destination, so `github.com`,
-    /// `https://github.com/a/b` and `www.GitHub.com.` all stand for a link to
-    /// github.com. Prose never does, and neither does a look-alike: a label that
-    /// reads like another address still gets the real host beside it. A host
-    /// written in non-ASCII always gets its ASCII form, because the label and the
-    /// destination would otherwise agree on a name that looks like one a reader
-    /// knows.
+    /// The text to show in brackets after `label` ("github.com", or for a mailto
+    /// link its address), or nil when the label already says where the link
+    /// goes. Only one label skips the note: a single word that has no format
+    /// character in it (Unicode category Cf: zero-width and bidirectional
+    /// controls, the soft hyphen; other marks a reader cannot see, a variation
+    /// selector such as U+FE0F among them, are not looked for) and names the same
+    /// host as the destination, so `github.com`, `https://github.com/a/b` and
+    /// `www.GitHub.com.` all stand for a link to github.com. Prose never does, and
+    /// neither does a look-alike: a label that reads like another address still
+    /// gets the real host beside it.
+    ///
+    /// A name written outside ASCII always gets its ASCII form, because the label
+    /// and the destination would otherwise agree on a name that looks like one a
+    /// reader knows: a host, or the domain of a mail address, as `xn--` labels,
+    /// and a mail address's local part percent-encoded. A mail link that
+    /// pre-fills anything (`?bcc=`, `?subject=`) always gets the note, which
+    /// names what it pre-fills: `a@b.com, +bcc`.
     static func destinationNote(for url: URL, label: String) -> String? {
         guard let destination = Destination(url) else { return nil }
-        if destination.isInternational || !destination.isStated(by: label) {
-            return destination.shown
+        if destination.isInternational || !destination.extras.isEmpty || !destination.isStated(by: label) {
+            return destination.shown + destination.extras
         }
         return nil
+    }
+
+    /// Whether any label of `host` is an `xn--` label, which `URL` makes of a
+    /// name written outside ASCII, for a bare URL and a link destination alike
+    /// (verified 2026-10-09).
+    private static func hasPunycode(_ host: String) -> Bool {
+        host.lowercased().split(separator: ".").contains { $0.hasPrefix("xn--") }
     }
 
     /// What a clickable URL points at: a web host or a mail address.
@@ -42,11 +56,16 @@ enum ReplyLink {
         /// The URL as vetted, which is also what becomes clickable.
         let url: URL
         let kind: Kind
-        /// What the note says: the host, or the address.
+        /// What the note says: the host, or the address, in ASCII.
         let shown: String
         /// What a label is compared with: the host without `www.`, or the
         /// lowercased address.
         let key: String
+        /// Whether `shown` had to be put into ASCII, or already is.
+        let isInternational: Bool
+        /// A mail link's pre-filled parts, named: ", +bcc, +subject". Empty for
+        /// a web link, and for a mail link that pre-fills nothing.
+        let extras: String
 
         init?(_ parsed: URL) {
             // Made again from its text: the URLs the Markdown parser hands out
@@ -57,30 +76,29 @@ enum ReplyLink {
             switch url.scheme?.lowercased() {
             case "http", "https":
                 guard let host = Self.normalized(host: url.host) else { return nil }
-                self.init(url: url, kind: .web, shown: host, key: Self.withoutWWW(host))
+                self.init(url: url, kind: .web, shown: host, key: Self.withoutWWW(host),
+                          isInternational: ReplyLink.hasPunycode(host), extras: "")
             case "mailto":
-                guard let address = Self.address(of: url) else { return nil }
-                self.init(url: url, kind: .mail, shown: address, key: address.lowercased())
+                guard let mailbox = Mailbox(url) else { return nil }
+                self.init(url: url, kind: .mail, shown: mailbox.address, key: mailbox.address.lowercased(),
+                          isInternational: mailbox.isInternational, extras: mailbox.extras)
             default:
                 return nil
             }
         }
 
-        private init(url: URL, kind: Kind, shown: String, key: String) {
+        private init(url: URL, kind: Kind, shown: String, key: String, isInternational: Bool, extras: String) {
             self.url = url
             self.kind = kind
             self.shown = shown
             self.key = key
+            self.isInternational = isInternational
+            self.extras = extras
         }
 
-        /// A name written outside ASCII reaches here as `xn--` labels, which
-        /// `URL` produces for both a bare URL and a link destination (verified
-        /// 2026-10-09).
-        var isInternational: Bool {
-            let domain = kind == .mail ? (shown.split(separator: "@").last.map(String.init) ?? "") : shown
-            return domain.lowercased().split(separator: ".").contains { $0.hasPrefix("xn--") }
-        }
-
+        /// Whether the label is one word that names this destination: no space
+        /// in it, no format character (the doc of `destinationNote` says what
+        /// that covers), and the same host or address.
         func isStated(by label: String) -> Bool {
             let word = label.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !word.isEmpty,
@@ -112,11 +130,70 @@ enum ReplyLink {
         private static func withoutWWW(_ host: String) -> String {
             host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
+    }
 
-        private static func address(of url: URL) -> String? {
-            let address = url.path
-            let parts = address.split(separator: "@", omittingEmptySubsequences: false)
-            return parts.count == 2 && !parts[0].isEmpty && !parts[1].isEmpty ? address : nil
+    /// A mailto URL, read for what a reader can check. `URL.path` is the address
+    /// with its percent-encoding undone (verified 2026-10-09), so a character
+    /// outside ASCII is in it as itself and the `xn--` test of a host never
+    /// matches: the domain is put into ASCII the way a web host is, and the local
+    /// part is written as the URL writes it. The address is then what a label has
+    /// to match, so a label in the same non-ASCII letters never does.
+    private struct Mailbox {
+        /// The address in ASCII.
+        let address: String
+        /// Whether the domain has an `xn--` label, which one outside ASCII has now.
+        let isInternational: Bool
+        /// ", +bcc, +subject": the names of what the URL pre-fills beyond its
+        /// address. Names and not values: a body can be a paragraph, and a name
+        /// is bounded where a value is not.
+        let extras: String
+
+        /// How many names are listed before "+…".
+        private static let namesShown = 4
+
+        init?(_ url: URL) {
+            let parts = url.path.split(separator: "@", omittingEmptySubsequences: false)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+            var domain = String(parts[1])
+            if !domain.unicodeScalars.allSatisfy(\.isASCII) {
+                // Only a bare host can be put into ASCII this way: URL sets a path, a
+                // query or a port aside from the host (verified 2026-10-09), and the
+                // note would then show less than the address says. Such a domain is
+                // not an address, and the link is not clickable.
+                guard let probe = URL(string: "https://" + domain), let host = probe.host,
+                      probe.absoluteString == "https://" + host else { return nil }
+                domain = host
+            }
+            address = Self.ascii(String(parts[0])) + "@" + domain
+            isInternational = ReplyLink.hasPunycode(domain)
+            extras = Self.extras(of: url)
+        }
+
+        private static func ascii(_ text: String) -> String {
+            text.unicodeScalars.map { scalar in
+                scalar.isASCII ? String(scalar) : String(scalar).utf8.map { String(format: "%%%02X", $0) }.joined()
+            }.joined()
+        }
+
+        private static func extras(of url: URL) -> String {
+            var names: [String] = []
+            for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] where !item.name.isEmpty {
+                let name = plain(item.name)
+                if !names.contains(name) { names.append(name) }
+            }
+            guard !names.isEmpty else { return "" }
+            return names.prefix(namesShown).map { ", +" + $0 }.joined() + (names.count > namesShown ? ", +…" : "")
+        }
+
+        /// A parameter's name when it is short and plain, in lower case; "?" for
+        /// anything else, so a name cannot carry a line break or a bidirectional
+        /// control into the note.
+        private static func plain(_ name: String) -> String {
+            let lowered = name.lowercased()
+            let isPlain = lowered.count <= 16 && lowered.unicodeScalars.allSatisfy {
+                ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_"
+            }
+            return isPlain ? lowered : "?"
         }
     }
 }

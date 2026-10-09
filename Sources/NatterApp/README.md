@@ -373,16 +373,37 @@ and cached by it.
   label in plain text. A reply is text the agent wrote and the agent can be
   steered by what it read, so the rule fails towards showing more. After a
   link's label comes ` (host)` in the secondary colour, a run of its own that is
-  not clickable, unless the label is one word, with no invisible character in
-  it, that names the same host as the destination (case, a leading `www.` and a
-  trailing dot ignored): a bare URL, `[https://a.com/x](https://a.com/y)` and
-  `[a.com](https://a.com)` are left as they are, `[the issue](…)` gets
+  not clickable, unless the label is one word that names the same host as the
+  destination (case, a leading `www.` and a trailing dot ignored) and has no
+  format character in it (Unicode category Cf: zero-width and bidirectional
+  controls, the soft hyphen; other marks that do not show, a variation selector
+  such as U+FE0F among them, are not looked for): a bare URL,
+  `[https://a.com/x](https://a.com/y)` and `[a.com](https://a.com)` are left as
+  they are, `[the issue](…)` gets
   `(github.com)`, and a label that reads like another address
   (`[https://apple.com/support](https://evil.example/login)`, or
   `[apple.com](https://apple.com@evil.example)`) gets the real host. A host
   written outside ASCII always gets its `xn--` form, because a Cyrillic `а` in
   the label and in the destination would otherwise agree. A mail link shows its
-  address. The URL is rebuilt from its text before it is vetted (the parser's
+  address, and in ASCII for the same reason: the domain as `xn--` labels, a
+  local part outside ASCII percent-encoded, so `[x@exаmple.com]` over
+  `mailto:x@exаmple.com`, with a Cyrillic `а`, reads `(x@xn--exmple-4nf.com)`,
+  and so does an ASCII label over it. (A mailto's `URL.path` is the address with
+  its percent-encoding undone, verified 2026-10-09, so a character outside ASCII
+  is in it as itself, and the `xn--` test a host gets finds nothing in it unless
+  the domain is put through `URL` first.) A domain outside ASCII that is more
+  than a host is no address, and the link is not clickable: `URL` sets a path, a
+  port or a query aside from the host, and the note would show less than the
+  link says (`%2F`, `%3A` and `%3F` read as `/`, `:` and `?` once decoded). A
+  mail link that pre-fills anything always gets the note, which names what it
+  pre-fills and not the values: `mailto:a@b.com?bcc=evil@x.com` reads
+  `(a@b.com, +bcc)`. The names are lower-cased, each shows once, four show at
+  most and `+…` stands for the rest, and a name of more than 16 characters, or
+  with any but `a-z`, `0-9`, `-` and `_`, reads `?`, so that no name carries a
+  line break or a bidirectional control into the note. Not handled: a control
+  character in the ASCII part of an address (`%0A`) is shown as it is, so a note
+  can break across lines (probed 2026-10-09; the whole address is still in it).
+  The URL is rebuilt from its text before it is vetted (the parser's
   mailto URLs have an empty `path`), and the rebuilt one is what becomes
   clickable. An image is its alt text and its URL is not shown: the issue
   excludes images, and a link to one would be a bigger decision than dropping it.
@@ -624,11 +645,11 @@ and rebinding the folders with the page's own payload checked.
 looked at.
 
 *Added 2026-10-09 (natter#188):* the `Reply*` suites and `AssistantReplyViewTests`
-in `Tests/NatterCompositionTests` (NatterComposition's README has the list): 63
+in `Tests/NatterCompositionTests` (NatterComposition's README has the list): 65
 tests, `ReplyLinkSchemeTests` and `ReplyLinkHostNoteTests` among them, which
 guard link honesty and are deliberately not `.security`. They ran and passed on
 macOS on 2026-10-09 (`scripts/swift-test-checked.sh`, 19 of 19 test targets),
-and each was mutation-checked the same day: 41 one-line breakages of the
+and each was mutation-checked the same day: 51 one-line breakages of the
 reading, the link rules, the underscore swap, the cache and the view's equality,
 each failing at least one test (the list is in NatterComposition's README). The
 bubble, the code box and the note's look are view code and untested; they were
