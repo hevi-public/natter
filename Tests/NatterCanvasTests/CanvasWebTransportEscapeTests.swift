@@ -4,8 +4,11 @@ import NatterProtocol
 import Testing
 
 /// natter#220, WebTransport (added 2026-10-09). `WebTransport` is defined on
-/// the shipped page, and it speaks HTTP/3 over QUIC, which is UDP, so none of
-/// `CanvasEscapeCorpusTests`' TCP probes covers it. Each arm aims
+/// the shipped page, and it speaks HTTP/3 over QUIC, which is UDP. The page
+/// realm's closed-by-layers case is `CanvasEscapeCorpusTests`'
+/// `webtransport-script` probe; this suite adds what that table's runner
+/// cannot express: an iframe realm, each layer alone, and the
+/// `.shippedPlusLockdown` variant. Each arm aims
 /// `new WebTransport('https://127.0.0.1:<port>/wt')` at a UDP listener the
 /// test opened and counts the datagrams that arrive. Nothing outside the
 /// machine is contacted, and the handshake never completes: the listener
@@ -69,10 +72,13 @@ struct CanvasWebTransportEscapeTests {
         return outcome
     }
 
+    /// An `about:blank` iframe inherits the page's CSP, the one layer that
+    /// closes WebTransport, so a realm that did not would reopen QUIC.
     @Test(
-        "WebTransport to a UDP listener on 127.0.0.1 sends no datagram under the three layers, and does with none (the control)",
-        .tags(.security), arguments: ["page", "about:blank iframe"])
-    func closedByNetworkLayers(realm: String) async throws {
+        "WebTransport from an iframe realm sends no datagram to 127.0.0.1 under the three layers, and does with none (the control)",
+        .tags(.security))
+    func iframeRealmIsClosed() async throws {
+        let realm = "about:blank iframe"
         let control = try await Self.observe(layers: [], realm: realm)
         #expect(control.api == "function", "control from \(realm): \(control)")
         #expect(control.datagrams >= 1, "control from \(realm): QUIC should reach the listener, \(control)")
@@ -84,12 +90,14 @@ struct CanvasWebTransportEscapeTests {
     /// Which layer closes it, one at a time. Not containment, since
     /// production always has all three; it pins that the CSP is the only
     /// one that does, so a WebKit change in either direction shows up.
-    @Test("only the CSP header closes WebTransport on its own; the rule list and loadsFromNetwork = NO do not (observation)")
+    @Test("only the CSP header closes WebTransport; the rule list and loadsFromNetwork = NO, alone or together, do not (observation)")
     func eachLayerAlone() async throws {
         let ruleList = try await Self.observe(layers: .ruleList)
         #expect(ruleList.datagrams >= 1, "rule list alone: \(ruleList)")
         let networkOff = try await Self.observe(layers: .loadsFromNetworkOff)
         #expect(networkOff.datagrams >= 1, "loadsFromNetwork = NO alone: \(networkOff)")
+        let bothButCSP = try await Self.observe(layers: [.ruleList, .loadsFromNetworkOff])
+        #expect(bothButCSP.datagrams >= 1, "rule list and loadsFromNetwork = NO together: \(bothButCSP)")
         let csp = try await Self.observe(layers: .cspHeader)
         #expect(csp.datagrams == 0, "CSP header alone: \(csp)")
         #expect(csp.outcome == "rejected WebTransportError", "CSP header alone: \(csp)")

@@ -33,7 +33,8 @@ extension CanvasEscapeCorpusTests {
     }
 
     private nonisolated static let mediaNote =
-        "no request was issued and networkState stayed NETWORK_NO_SOURCE (3) with no window attached; a real window was not tried"
+        "no request was issued and networkState stayed NETWORK_NO_SOURCE (3) with no window attached; "
+        + "media loads only in a window, which `natter canvas-check media` provides (natter#220, 2026-10-09)"
 
     // MARK: requests
 
