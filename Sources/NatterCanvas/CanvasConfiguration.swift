@@ -13,6 +13,21 @@ struct CanvasNetworkLayers: OptionSet, Sendable {
     static let all: CanvasNetworkLayers = [.ruleList, .cspHeader, .loadsFromNetworkOff]
 }
 
+/// What a panel does about WebRTC. Production always uses `.shipped`
+/// (`peerConnectionEnabled = NO`, ADR 0019 item 9). The other two exist only
+/// so `CanvasWebRTCEscapeTests` (natter#220, added 2026-10-09, via
+/// `@testable import`) can run a control showing its ICE probes work when the
+/// switch is left on, and observe what Lockdown Mode alone does. As with
+/// `CanvasNetworkLayers`, there is deliberately no public way to choose one.
+enum CanvasWebRTCVariant: Sendable, Equatable {
+    /// The shipped panel: the private switch turns WebRTC off.
+    case shipped
+    /// The switch is not applied, so WebRTC keeps WebKit's default, on.
+    case leftOn
+    /// The switch is not applied; public `isLockdownModeEnabled` is on instead.
+    case lockdownOnly
+}
+
 /// Builds one panel's `WKWebViewConfiguration` with every containment layer
 /// of ADR 0019 item 2 in place.
 @MainActor
@@ -21,7 +36,7 @@ enum CanvasConfiguration {
 
     static func make(
         scheme: CanvasSchemeHandler, rules: WKContentRuleList, receiver: CanvasStatusReceiver,
-        layers: CanvasNetworkLayers = .all
+        layers: CanvasNetworkLayers = .all, webRTC: CanvasWebRTCVariant = .shipped
     ) -> (WKWebViewConfiguration, CanvasPrivateSwitches) {
         let configuration = WKWebViewConfiguration()
         // (d) nothing survives the panel. No WKProcessPool per panel: the
@@ -35,8 +50,9 @@ enum CanvasConfiguration {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.allowsAirPlayForMediaPlayback = false
         installStatusBridge(configuration.userContentController, receiver: receiver)
+        if webRTC == .lockdownOnly { configuration.defaultWebpagePreferences.isLockdownModeEnabled = true }
         let switches = CanvasPrivateSwitches(
-            peerConnectionDisabled: PrivateWebKit.disablePeerConnection(configuration.preferences),
+            peerConnectionDisabled: webRTC == .shipped && PrivateWebKit.disablePeerConnection(configuration.preferences),
             networkLoadsDisabled: layers.contains(.loadsFromNetworkOff) && PrivateWebKit.disableNetworkLoads(configuration),
             // (g): a clipboard read is refused with no native "Paste" prompt.
             domPasteRequestsDisabled: PrivateWebKit.disableDOMPasteRequests(configuration.preferences))

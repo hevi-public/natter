@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222); natter#228 page-styling notes added and restamped 2026-10-05 over 2b3b484 by Claude (derived surfaces and the type scale, the chart and timeline at their own width, the chart's hover readout and end labels, graph cards; three statements this made untrue corrected in place, dated)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222); natter#228 page-styling notes added and restamped 2026-10-05 over 2b3b484 by Claude (derived surfaces and the type scale, the chart and timeline at their own width, the chart's hover readout and end labels, graph cards; three statements this made untrue corrected in place, dated); natter#220 WebRTC and clipboard notes added and restamped 2026-10-09 over 456b132 by Claude (`CanvasWebRTCVariant`, `CanvasWebRTCEscapeTests`, `CanvasClipboardHangTests`, two open hazards; mutation-checked the same day)
 
 ## Purpose
 
@@ -484,6 +484,54 @@ day: the step not re-applied after a redraw, the readout filled from the
 wrong x, the timeline ignoring its width, edges not coloured by their source
 and cards no taller each failed their tests.
 
+*Added 2026-10-09 (natter#220, WebRTC and the clipboard; measured on macOS
+27.0.1):*
+- **`CanvasWebRTCEscapeTests`**. A panel can be built with WebRTC left on,
+  through an internal `CanvasWebRTCVariant` (`.shipped`, `.leftOn` or
+  `.lockdownOnly`) reached by `@testable import`, like `CanvasNetworkLayers`.
+  Production always uses `.shipped`, and there is no public way to choose
+  another. The `.security` tests run on the shipped panel:
+  - `constructorsAreUndefinedEverywhere`: the five constructors are
+    `undefined` on `window`, on `globalThis`, by descriptor up the prototype
+    chain, and on an `about:blank` iframe's and a `srcdoc` iframe's
+    `contentWindow`. `new Function` throws `EvalError` under the CSP;
+    `window.open` gives `null`; a Blob URL worker does not start. A scan of
+    every `RTC*` name finds only `RTCEncodedAudioFrame`,
+    `RTCEncodedVideoFrame` and `RTCRtpScriptTransform` (Encoded Transform,
+    no network of its own).
+  - `workerRealmHasNoWebRTC`: with every network layer dropped so that a
+    Blob worker can run, its realm has none of the five.
+  - `iceReachesNothing`: from the page and from an iframe realm, a peer
+    connection with a STUN server and one with a TCP TURN server, both on
+    127.0.0.1, cannot be made, and the listeners get no datagram and no
+    connection.
+
+  Untagged controls run with the switch left on and every network layer
+  still on. They find the constructors in every realm (and `RTCDataChannel`
+  in a worker), and `controlReachesListeners` shows STUN datagrams and a TURN
+  connection reaching 127.0.0.1 within about 0.2 s. So for ICE traffic, the
+  rule list, the CSP and `loadsFromNetwork = NO` stop nothing. The WebRTC
+  switch is the only gate. Two observations, also untagged:
+  - `hostCandidatesAreMDNSNames`: with WebRTC on and no media permission,
+    host candidates carry mDNS `.local` names, not the machine's addresses.
+  - `lockdownAloneRemovesWebRTC`: Lockdown Mode alone removes every `RTC*`
+    global. It is still not adopted (item 9).
+
+  Mutation-checked: with the `peerConnectionEnabled` write skipped, all four
+  `.security` tests here fail, and so does
+  `PrivateWebKitTests.webRTCIsUndefined`.
+- **`CanvasClipboardHangTests`**, `.security`. On one panel, with a fast
+  heartbeat watching, five rounds of `readText()` and
+  `execCommand('paste')` are each refused at once (0.1–2 ms), with no text,
+  and the heartbeat never misses. Then five forced `recover()` calls each
+  kill the process, reload the page (49–56 ms) and get a fresh answer, and
+  the read is still refused afterwards. natter#220's 2026-10-03 comment
+  described a hang. That was the paste menu natter#222 turned off the same
+  day, so the heartbeat has no hang to notice here. Its detection is
+  `CanvasRunawayTests`'. Mutation-checked: a `recover()` that does nothing
+  but report success fails the test. A huge heartbeat timeout does not,
+  for the reason above.
+
 ## Open hazards
 
 None carded yet. Worth knowing, all measured 2026-10-03 on macOS 27.0
@@ -537,6 +585,22 @@ unless marked otherwise:
   templates, a question for natter#220.
 - **`CanvasHeartbeatPolicy.standard` (5 s / 2 s) is a guess**, not tuned
   against real templates.
+- *Added 2026-10-09 (natter#220):* **WebRTC is contained by one private
+  switch alone.** With `peerConnectionEnabled` left on, ICE reached a STUN
+  and a TURN listener on 127.0.0.1 through the rule list, the CSP and
+  `loadsFromNetwork = NO` (`CanvasWebRTCEscapeTests`). If a macOS update
+  removes `_setPeerConnectionEnabled:`, `PrivateWebKitTests` fails, but the
+  app keeps running on that macOS with no WebRTC containment at all
+  (`privateSwitches.peerConnectionDisabled` reads false). Lockdown Mode would be a
+  second, public layer for WebRTC alone (measured the same day); it is not
+  adopted.
+- *Added 2026-10-09:* **A heartbeat timeout that never fires hangs a test
+  past its time limit.** With the heartbeat's evaluate timeout set to an
+  hour as a mutation, `CanvasRunawayTests` ran over ten minutes without
+  ending, and its `.timeLimit(.minutes(1))` did not stop it; the run was
+  killed by hand. Probable cause, read in `OneShot.swift` on 2026-10-09 and
+  not tested: `wait` has no cancellation handler and its timer is an
+  unstructured task, so cancelling the test does not end the wait.
 - **Geolocation** has no public delegate method on macOS; WebKit denies it
   when nothing answers. Not tested here.
 - **Opening a link** (ADR 0019 item 2(e)'s "only after native UI shows its
