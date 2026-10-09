@@ -183,7 +183,7 @@ struct ConversationBlockSealTests {
         check("send")
         T.reduce(&state, .harness(.delta("Let me look."), speech: T.live)); check("delta")
         // What `SessionServer.postNotice` does for an auto-allow line.
-        state.appendNotice("[Bash — allowed automatically]"); check("host notice")
+        state.appendNotice("[Bash — allowed automatically]", now: T.t0); check("host notice")
         T.reduce(&state, .harness(.delta("Running it."), speech: T.live)); check("delta")
         T.reduce(&state, .harness(.blockDone, speech: T.live)); check("blockDone")
         T.reduce(&state, .harness(.toolUse(name: "Bash", rawArgument: "ls Sources", rawArgumentIsStructured: false), speech: T.live)); check("toolUse")
