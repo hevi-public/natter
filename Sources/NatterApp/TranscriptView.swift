@@ -23,20 +23,16 @@ extension ChatView {
         case .user:
             HStack {
                 Spacer(minLength: 32)
-                CopyableBubble(turn: turn, onAccent: true) {
-                    bubble(style: .user) { Text(turn.text) }
-                }
-                .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
+                copyable(turn, maxWidth: maxBubbleWidth) { bubble(style: .user) { Text(turn.text) } }
             }
         case .assistant:
             // The one bubble that reads Markdown (natter#188): a reply has
             // links, lists and code in it; what the user said and what natter
             // says about itself stay the text they were.
             HStack {
-                CopyableBubble(turn: turn, onAccent: false) {
+                copyable(turn, maxWidth: maxBubbleWidth) {
                     bubble(style: .assistant) { AssistantReplyView(text: turn.text).equatable() }
                 }
-                .frame(maxWidth: maxBubbleWidth, alignment: .leading)
                 Spacer(minLength: 32)
             }
         case .notice:
@@ -46,6 +42,15 @@ extension ChatView {
                 Spacer()
             }
         }
+    }
+
+    /// A message's bubble with its copy control (natter#242), sized to its row: a
+    /// user's hugs the trailing edge and an assistant's the leading one.
+    private func copyable<Content: View>(
+        _ turn: ChatTurn, maxWidth: CGFloat, @ViewBuilder content: () -> Content
+    ) -> some View {
+        CopyableBubble(turn: turn, onAccent: turn.role == .user, bubble: content)
+            .frame(maxWidth: maxWidth, alignment: turn.role == .user ? .trailing : .leading)
     }
 
     private enum BubbleStyle { case user, assistant }

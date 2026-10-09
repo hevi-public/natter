@@ -1,6 +1,5 @@
 import AppKit
 import NatterProtocol
-import SwiftUI
 
 /// What copying a message, or a whole conversation, puts on the pasteboard
 /// (natter#242).
@@ -38,10 +37,9 @@ enum TranscriptCopy {
         .joined(separator: "\n\n")
     }
 
-    /// Whether Copy Conversation has anything to copy. The menu item is enabled
-    /// exactly when `markdown(_:)` is not empty, which is when some turn has text
-    /// to copy. A conversation of notices, or of replies that have not started,
-    /// has nothing, and copying nothing would only clear the clipboard.
+    /// Whether Copy Conversation has anything to copy. It is asked each time the
+    /// chat view is rebuilt, which is on every streamed token, so it must not build
+    /// the Markdown to answer.
     static func canCopy(_ turns: [ChatTurn]) -> Bool {
         turns.contains { text(of: $0) != nil }
     }
@@ -66,20 +64,5 @@ enum TranscriptCopy {
         case .notice:
             return nil
         }
-    }
-}
-
-/// The transcript of the window that has focus, for the Edit menu's Copy
-/// Conversation (natter#242). `ChatView` sets it; nil when no conversation is
-/// shown, which disables the item. A classic key rather than `@Entry`: the macro
-/// needs a compiler plugin, which CONVENTIONS §4 rules out.
-private struct ConversationTurnsKey: FocusedValueKey {
-    typealias Value = [ChatTurn]
-}
-
-extension FocusedValues {
-    var conversationTurns: [ChatTurn]? {
-        get { self[ConversationTurnsKey.self] }
-        set { self[ConversationTurnsKey.self] = newValue }
     }
 }

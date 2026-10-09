@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import NatterProtocol
 
 /// App delegate whose sole job is cleanup at quit: stop the live engine
 /// (which shuts down the persistent `claude -p` and TTS worker subprocesses)
@@ -167,17 +166,18 @@ private struct ShowChangesButton: View {
     }
 }
 
-/// Edit ▸ Copy Conversation (natter#242). Its own view because it reads the
-/// focused window's transcript (`ChatView` sets it), which a `Commands` builder
-/// cannot read.
+/// Edit ▸ Copy Conversation (natter#242). Its own view because it reads the focused
+/// window's conversation (`ChatView` sets it), which a `Commands` builder cannot.
 private struct CopyConversationButton: View {
-    @FocusedValue(\.conversationTurns) private var turns: [ChatTurn]?
+    @FocusedValue(\.copyConversation) private var target: CopyConversationTarget?
 
     var body: some View {
         Button("Copy Conversation") {
-            TranscriptCopy.copyToPasteboard(TranscriptCopy.markdown(turns ?? []))
+            // Read now, not when the menu was drawn: the transcript has moved on since.
+            guard let conversation = target?.conversation else { return }
+            TranscriptCopy.copyToPasteboard(TranscriptCopy.markdown(conversation.transcript))
         }
         .keyboardShortcut("c", modifiers: [.command, .option])
-        .disabled(!TranscriptCopy.canCopy(turns ?? []))
+        .disabled(!(target?.canCopy ?? false))
     }
 }

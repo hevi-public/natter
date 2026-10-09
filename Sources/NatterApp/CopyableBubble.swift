@@ -38,9 +38,10 @@ struct CopyableBubble<Bubble: View>: View {
                 }
             }
             .onHover { isHovering = $0 }
+            // Named apart from the system's Copy, which is also offered over selected text.
             .contextMenu {
                 if copyText != nil {
-                    Button("Copy", action: copy)
+                    Button("Copy Message", action: copy)
                 }
             }
             // The checkmark lasts 1.5 s after the last copy. `.task(id:)` cancels
