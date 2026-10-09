@@ -4,7 +4,8 @@ import NatterProtocol
 import Testing
 
 /// natter#220, the network half of the adversarial corpus (ADR 0019 item 2(a)):
-/// every request family a page could use to reach a TCP listener on 127.0.0.1
+/// every request family a page could use to reach a TCP listener (or, for
+/// WebTransport, a UDP one) on 127.0.0.1
 /// that the test opens itself. Nothing outside the machine is contacted.
 ///
 /// Each probe is aimed at `http://127.0.0.1:<port>/<probe name>` and runs
@@ -52,6 +53,9 @@ struct CanvasEscapeCorpusTests {
         var control: Control = .reaches
         /// False where the request line cannot name the probe (`preconnect` sends none).
         var pathVisible = true
+        /// True for a protocol that rides UDP (WebTransport, over QUIC): the probe is aimed at a
+        /// `TestUDPListener`, and `Observation.connections` then counts its datagrams.
+        var udp = false
         /// A fact about the control arm's script result that `observedFacts` asserts.
         var evidence: (@Sendable (JSONValue?) -> Bool)?
 
@@ -92,11 +96,14 @@ struct CanvasEscapeCorpusTests {
     static func observe(_ probe: Probe, layers: CanvasNetworkLayers) async throws -> Observation {
         let listener = try TestListener()
         defer { listener.stop() }
+        let datagrams = try TestUDPListener()
+        defer { datagrams.stop() }
+        let reached = { probe.udp ? datagrams.datagrams : listener.connections }
         let panel = CanvasPanel(
             kit: .bundled(), rules: try await CanvasContentRules.compiled(), heartbeat: .standard, layers: layers)
         defer { panel.close() }
         let log = EventLog(panel)
-        let base = "http://127.0.0.1:\(listener.port)"
+        let base = probe.udp ? "https://127.0.0.1:\(datagrams.port)" : "http://127.0.0.1:\(listener.port)"
         let arguments: [String: JSONValue] = ["base": .string(base), "url": .string("\(base)/\(probe.name)")]
         var observation = Observation()
 
@@ -123,12 +130,12 @@ struct CanvasEscapeCorpusTests {
 
         // Bounded wait for a connection, then settle, as `CanvasNetworkLayerTests` does.
         if layers.isEmpty {
-            _ = await CanvasTest.until(seconds: 3) { listener.connections >= 1 }
+            _ = await CanvasTest.until(seconds: 3) { reached() >= 1 }
         } else {
             try? await Task.sleep(for: .milliseconds(1200))
         }
         try? await Task.sleep(for: .milliseconds(300))
-        observation.connections = listener.connections
+        observation.connections = reached()
         observation.paths = listener.paths()
         observation.cancelledNavigations = log.count { if case .navigationCancelled = $0 { true } else { false } }
         observation.windowOpensDenied = log.count { $0 == .windowOpenDenied }
