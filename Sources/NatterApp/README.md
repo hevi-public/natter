@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked)
 
 ## Purpose
 
@@ -72,7 +72,10 @@ Not a library — nothing here is `public`. The internally-significant types:
 (`ChatView`, `TranscriptView` — composing `TranscriptViewKit`'s shared
 modifier stack since PR 7.3 — `ApprovalCardView`, `ConversationSidebarView`,
 `SettingsSheet`, `ControlsBar`, `QuickConfigBar`, `StatusCapsule`,
-`StemControl`, `ChatTitleHeader`, `EmptyConversationView`).
+`StemControl`, `ChatTitleHeader`, `EmptyConversationView`). Since natter#188 an
+assistant's bubble is an `AssistantReplyView`, over the pure `ReplyMarkdown`,
+`ReplyBlock`, `ReplySegment`, `ReplyInline`, `ReplyLink` and
+`ReplyMarkdownCache`.
 
 *Added 2026-09-27 (ADR 0017, natter#190):* `ChangesWindow.swift` adds the Changes
 window, a single `Window` scene with id `changes`. It lists the selected
@@ -298,6 +301,169 @@ item 4), has the reasoning, the evidence and the mutation list.
   private folder matches. That is why git does the matching and `shown` is only
   a second line. Not fixed here (DiffViewKit).
 
+*As implemented 2026-10-09 (natter#188):* an assistant's reply is read as
+Markdown, so a link in it is clickable and says where it goes. Only the
+assistant bubble changed: `TranscriptView.turnRow`'s `.assistant` case draws
+`AssistantReplyView`, and the user's bubble, the notices and the partial-text
+line stay `Text` of the string they were. `ChatTurn.text` is the source of
+truth and is never rewritten; everything below is derived from it, per text,
+and cached by it.
+
+- **The pieces.** All pure, in NatterApp, away from the view:
+  `ReplyMarkdown.blocks(for:)` parses with `AttributedString(markdown:)` in
+  `.full` syntax and reads Foundation's flat output back into `ReplyBlock`s
+  (paragraph, heading with its level, list item with its marker and depth,
+  quote, table row, code, rule) through `PresentationIntent` (`ReplyFlattener`);
+  `ReplyInline` builds each block's text fresh, so the only attributes on it are
+  the styles kept, the links `ReplyLink` allows and the note beside each;
+  `ReplyMarkdown.segments(for:)` joins the text blocks into `ReplySegment`s;
+  `ReplyMarkdownCache` keeps them by the reply's text.
+- **Why Foundation's full parse, and not inline-only plus a line splitter.**
+  What is a list, how items nest, what a fence may contain and what continues a
+  paragraph are CommonMark's, and a splitter would be a second, smaller and
+  wrong copy of it. Probed 2026-10-09 (macOS 27.0.1, Swift 6.4): a list that a
+  code block interrupts carries on its numbering (`2.`, not `1.`), and the
+  numbers after a list's first are its own count, as CommonMark has it (`1.`
+  `2.` `10.` read 1, 2, 3); a fence that is never closed runs to the end; bare
+  `https://` URLs, `www.` addresses and e-mail addresses are autolinked, also
+  when they hold `_`, `*` or `~`, and file names (`README.md`, `main.py`,
+  `lib.rs`) are not. What it costs, each handled below: some text parses to
+  nothing, tables come as cells with no separator, every scheme gets a `link`,
+  and the markup inside a link's label is dropped by the parser (`[**x**](url)`
+  reads `x`). Not autolinked either: an address without a scheme
+  (`github.com/hevi-public/natter`). `NSDataDetector` links that, and also turns
+  `lib.rs` into a link to `http://lib.rs` (verified 2026-10-09), which is why it
+  was not used.
+- **What a reply is in practice.** `ClaudeCLIHarness` tells the agent to answer
+  in one to three sentences of plain text, "No markdown, no lists, no code
+  blocks", so most replies are plain text with at most a bare URL in them, and
+  the block rendering is for the replies that do not obey. Plain text that holds
+  Markdown punctuation now reads differently (verified 2026-10-09): `__init__`
+  is bold `init`, `a*b*c` has an italic `b`, a backslash before punctuation is
+  dropped (`\*` reads `*`), and a line that starts with `#`, `-`, `1.` or `>`
+  is a heading, a bullet, a number or a quote.
+- **Links** (`ReplyLink`, `ReplyInline`; `ReplyLinkSchemeTests` and
+  `ReplyLinkHostNoteTests` are `.security`). Clickable means http or https with
+  a host, or mailto with an address, and nothing else: `file:`, `javascript:`,
+  `ftp:`, custom schemes, relative paths and a URL with no host read as their
+  label in plain text. A reply is text the agent wrote and the agent can be
+  steered by what it read, so the rule fails towards showing more. After a
+  link's label comes ` (host)` in the secondary colour, a run of its own that is
+  not clickable, unless the label is one word, with no invisible character in
+  it, that names the same host as the destination (case, a leading `www.` and a
+  trailing dot ignored): a bare URL, `[https://a.com/x](https://a.com/y)` and
+  `[a.com](https://a.com)` are left as they are, `[the issue](…)` gets
+  `(github.com)`, and a label that reads like another address
+  (`[https://apple.com/support](https://evil.example/login)`, or
+  `[apple.com](https://apple.com@evil.example)`) gets the real host. A host
+  written outside ASCII always gets its `xn--` form, because a Cyrillic `а` in
+  the label and in the destination would otherwise agree. A mail link shows its
+  address. The URL is rebuilt from its text before it is vetted (the parser's
+  mailto URLs have an empty `path`), and the rebuilt one is what becomes
+  clickable. An image is its alt text and its URL is not shown: the issue
+  excludes images, and a link to one would be a bigger decision than dropping it.
+- **A reply that is still arriving.** `blocks(for:)` does not throw, and returns
+  nothing only for text that is blank: when the parse leaves nothing visible (a
+  lone fence, a long run of `>`) the reply is one paragraph, as written. So is a
+  reply with a line that starts like a link reference definition (`[1]: …`): the
+  parser consumes the definition, and its URL shows nowhere unless a link refers
+  to it (probed 2026-10-09), which for a reply about links would lose the link.
+  The price is that a reference-style link is not clickable, and neither is
+  anything else in such a reply. An unclosed fence makes the rest code; an
+  unclosed `**`, backtick or `[label](` stays as typed; a fence marker that
+  follows text is hidden until the code under it starts. Pinned over every
+  prefix of a sample with every block and inline kind in it, and over 2,000
+  random replies (`ReplyStreamingTests`).
+- **Cost.** A reply is read when its text changes, not when it is drawn:
+  `ReplyMarkdownCache` keeps the result by the text (64 entries and 4 MB of text,
+  least recently asked for first out), and `AssistantReplyView` is `Equatable` on
+  the text and applied with `.equatable()`. Measured 2026-10-09 (Apple silicon,
+  macOS 27.0.1, scratch harness): the whole pipeline costs about 1 ms per KB of
+  reply per change (0.9 ms at 1 KB, 5.4 ms at 5 KB, 20 ms at 20 KB optimised,
+  1.1, 6.7 and 26 ms unoptimised, Foundation's parse being two thirds of it), and
+  a streamed delta all in, layout included, 4.5, 7.4 and 23.5 ms against 2.3, 4.5
+  and 2.7 ms for a plain `Text` at 1, 5 and 20 KB. The usual reply is a few
+  short sentences (above), so it costs about 1 ms. A reply of tens of KB is where
+  it shows. The way out would be to read the reply in pieces split at blank lines
+  outside fences and keep the unchanged ones; it was not done.
+- **Layout.** Consecutive paragraphs, headings, list items, quotes and table
+  rows are one `Text` (`ReplySegment.text`); a code block and a rule stand apart.
+  SwiftUI selects within one `Text` (not verified here), so this keeps a drag
+  across the reply selecting across the reply, as the single `Text` did. Its
+  price is no hanging indent: `Text` ignores paragraph styles (rendered
+  2026-10-09), so a wrapped list item returns to the left edge. The code box
+  wraps its lines and has no scroll view of its own, which might take the scroll
+  gestures the transcript's follow and unpin rules read (not tried). Nothing
+  animates.
+  Headings are `.title3` semibold, `.headline`, and semibold body from level 3.
+  Rendered offscreen, light and dark, in a scratch harness: a heading, bold,
+  italic, code, a link with its note, bullets, numbers, a code box, a quote, a
+  rule and a table's rows looked as intended.
+- **The layout-loop probe** (#31). A scratch copy of `LayoutLoopProbe`, with
+  these rows and replies of lists, code and links streaming in word by word, ran
+  on 2026-10-09: three runs of 10 s in each of three configurations (classic with
+  approval churn, classic with none, blocks with the unpin guard forced open).
+  The most writes in one pass were 10 (follow) and 6 (unpin), against 12 and 6
+  for the shipped one-line replies in plain rows, and 8 and 3 for the same long
+  replies as plain `Text`: no runaway. With the guard forced open the transcript
+  ended scrolled away from the bottom in 3 of 3 runs with these rows, in 1 of 3
+  with the shipped plain rows and in 3 of 3 with the same long replies as plain
+  `Text`, so that comes from the length of the replies and not from the rows.
+  Whether that guard is open in the app is not settled by the repo's own notes
+  (the probe's header says it stays true for the session once the user has
+  scrolled; `TranscriptView`'s comment says it is inert while the app scrolls),
+  and three runs of a stochastic probe say little, so a human who scrolls once
+  and then watches a long reply stream in should look at it.
+- **Raw text and the rendered text** (for the read-along highlight, natter#135).
+  The rendering is a function of the raw text and keeps nothing of it, so a raw
+  range maps onto it as follows, and what is dropped or added on the way is
+  recorded here rather than silent:
+  - *Order is kept.* Blocks, runs and segments are in source order. For a text
+    with no link destination and no fence language (the parser consumes those)
+    every letter of the raw text is in the rendering once, in order, which
+    `ReplyStreamingTests` pins over every prefix of a sample.
+  - *Raw, not rendered:* the markers of emphasis, strikethrough and code spans,
+    a heading's `#`s, list markers, the language after an opening fence and the
+    fence lines, a table's pipes and delimiter row, backslash escapes, a link's
+    brackets and destination, blank lines beyond one, the whitespace around a
+    block. Entities and escapes are decoded, so a run can be shorter than its
+    source. (A reply with a link reference definition is shown as written.)
+  - *Rendered, not raw:* bullets and the em space per level of nesting, the
+    number a list gives an item, ` | ` between a table's cells, ` (host)` after a
+    link, and `\n` or `\n\n` between blocks. (A quote's `> ` is in both.)
+  - *Positions.* None are kept. Foundation can attach one to every run
+    (`MarkdownParsingOptions.appliesSourcePositionAttributes`, macOS 13+, read
+    back with `Range<String.Index>(position, in: text)`). Probed 2026-10-09: for
+    text, emphasis, code-span, link-label, heading, list-item, quote and
+    table-cell runs it is the content without its markers, with columns in UTF-8
+    bytes; a soft or hard break has none; a code block's is the whole fenced
+    block, fences included. It is wrong near autolinks (the run before a bare URL
+    ends inside it, the URL starts a character early, a URL at the start of a
+    paragraph has none, an e-mail address has none and the text after it is at
+    line 0) and for the line after a soft break that is indented. A follow-up
+    should check `text[range]` against the run's text before using one. They
+    were not taken here: they are wrong in the places above, and asking for them
+    costs the parse +8% at 1 KB, +23% at 5 KB and +31% at 20 KB (measured
+    2026-10-09).
+  - *Where it would go.* `ReplyFlattener.leaves(of:)` reads each run (add the
+    position to `ReplyInlineRun`); `ReplyInline.piece` builds each rendered run
+    (carry it as an `AttributedStringKey`); `ReplySegments`' `TextRun.append`
+    joins runs in order and adds only unmarked text; `ReplySegment.code` would
+    carry a range. A raw range then maps to the rendered runs it overlaps, and
+    inside a run whose text equals its source slice, offset for offset.
+  - *The highlight.* Set `backgroundColor` or `foregroundColor` on the rendered
+    range of a copy of `ReplySegment.text`, at the view; the cache stays keyed by
+    the text alone. Measured 2026-10-09 in a scratch harness: either, or both,
+    on a range across plain, bold, code, link and list text leaves the laid-out
+    size unchanged at widths 240, 320 and 480, so a highlight cannot change a
+    row's height. Font and weight are never touched.
+- **Not observed.** The app was not launched. A link was not clicked inside a
+  selectable bubble, and a drag was not made across segments: synthetic
+  `NSEvent`s sent to a key window (`sendEvent`, and `postEvent` with the queue
+  drained) reached neither SwiftUI's link nor its selection (tried 2026-10-09;
+  `LayoutLoopProbe` found the same for a synthetic scroll on 2026-09-01). How a
+  reply streams in, and how a long one feels, were not watched.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -428,6 +594,18 @@ paths `DenyList` does not cover), `shown` on hand-built entries,
 and rebinding the folders with the page's own payload checked.
 `GitWorkspaceTests` pass `privateFolders: []`. The Display window itself was not
 looked at.
+
+*Added 2026-10-09 (natter#188):* the `Reply*` suites and `AssistantReplyViewTests`
+in `Tests/NatterCompositionTests` (NatterComposition's README has the list): 53
+tests, `ReplyLinkSchemeTests` and `ReplyLinkHostNoteTests` among them, which are
+`.security`. They ran and passed on macOS on 2026-10-09
+(`scripts/swift-test-checked.sh`, 19 of 19 test targets), and each was
+mutation-checked the same day: 35 one-line breakages of the reading, the link
+rules, the cache and the view's equality, each failing at least one test (the
+table is in the commit message). The bubble, the code box and the note's look
+are view code and untested; they were rendered offscreen in a scratch harness,
+light and dark. The app was not launched, a link was not clicked and a
+selection was not made.
 
 ## Open hazards
 

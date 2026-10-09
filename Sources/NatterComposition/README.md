@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged); natter#211 notes added and restamped 2026-10-03 over 99ca1f0 by Claude (the cut-off presentation note on the next user turn); natter#223 test notes added and restamped 2026-10-03 over 864e000 by Claude (`WorkspacePrivateFoldersTests`)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged); natter#211 notes added and restamped 2026-10-03 over 99ca1f0 by Claude (the cut-off presentation note on the next user turn); natter#223 test notes added and restamped 2026-10-03 over 864e000 by Claude (`WorkspacePrivateFoldersTests`); natter#188 test notes added and restamped 2026-10-09 over 72a1d02 by Claude (the `Reply*` suites over NatterApp's Markdown reading; this module's own source is unchanged)
 
 ## Purpose
 
@@ -338,6 +338,51 @@ conversation's private folders (INV-DISPLAY-read-never-wider-than-agent, item
 4), against a real repository in a temp folder. It includes `AppModel` binding
 the folders and rebinding them after a settings change, with the page's own
 payload checked. NatterApp's README has the list.
+
+*Added 2026-10-09 (natter#188):* the `Reply*` suites over NatterApp's reading of
+an assistant reply as Markdown (NatterApp's README has the design and what was
+not observed); 53 tests in 8 suites. `ReplyLinkSchemeTests` and
+`ReplyLinkHostNoteTests` are `.security`. The first: only http, https and mailto
+links are clickable, over 27 refused destinations (entity-encoded, upper-cased,
+relative, host-less, and mailto without an address among them) and a 1,500-reply
+fuzz of hostile links, read from the `AttributedString` the bubble's `Text` is
+given and not from what the parser said. The second: the note after a link names
+the destination's host unless the label is one word that is that host, over a
+table of 31 labels and destinations (a bare URL, `www.`, case and a trailing
+dot; prose; a label that reads like another address, with the userinfo trick, a
+host in the path, and a longer, shorter or deeper host; a host outside ASCII;
+invisible characters; a label of more than one word), and a sweep of every label
+against every destination that the real host is readable beside each link.
+`ReplyBlockStructureTests` and `ReplyInlineStyleTests` pin the blocks and styles
+(a list that a code block interrupts keeps its numbers, an HTML block between
+paragraphs is shown, a table is its rows, a soft break stays a newline).
+`ReplyStreamingTests`: after every prefix of a reply no letter is lost, text the
+parser reads to nothing and a reply with a link reference definition are shown
+as written, constructs opened and not closed show as typed, and 2,000 random
+replies render. `ReplySegmentTests` (what is one `Text`, so one selection),
+`ReplyMarkdownCacheTests` (read once, least recently used out first, the byte
+budget, a streamed reply does not push out a drawn row) and
+`AssistantReplyViewTests` (equal by text). Mutation-checked 2026-10-09 against
+the final code: 35 one-line breakages, with the number of tests each broke in
+brackets (the scheme check lets any scheme through [3]; no host note [9]; a host
+not lower-cased [1]; www. kept [1]; a trailing dot kept [1]; no xn-- rule [2];
+no invisible-character rule [2]; a label of several words may be the host [1]; a
+host that contains the label's counts as the label's [3]; a label that contains
+the destination's host counts as it [1]; a mailto with no address [1]; the note
+clickable [8]; soft breaks as spaces [3]; no ' | ' between cells [2]; no
+fallback for text that parses to nothing [4]; no guard for a link reference
+definition [2]; runs with no block dropped [1]; images as links [1]; every
+number 1. [3]; one bullet for every depth [2]; a bullet on an item's second
+paragraph [1]; a code block's final newline kept [5]; no heading font [1]; a
+table cell as a block of its own [2]; one Text per block [3]; every gap one
+newline [2]; an unstyled quote mark [1]; a cache that never hits [5]; a cache
+that ignores recency [2]; a cache that ignores its capacity [1]; a cache that
+ignores its byte budget [1]; a cache that evicts the newest [2]; a view never
+equal to itself [1]; the text of quotes dropped [4]; the text of struck-through
+words dropped [2]), each fails at least one test. Two survived on the first full
+run (a label of several words may be the host, and a label that contains the
+destination's host counts as it); their cases were added and both are caught.
+The bubble's look was rendered offscreen only.
 
 ## Open hazards
 
