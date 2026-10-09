@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222); natter#228 page-styling notes added and restamped 2026-10-05 over 2b3b484 by Claude (derived surfaces and the type scale, the chart and timeline at their own width, the chart's hover readout and end labels, graph cards; three statements this made untrue corrected in place, dated); natter#220 WebRTC and clipboard notes added and restamped 2026-10-09 over 456b132 by Claude (`CanvasWebRTCVariant`, `CanvasWebRTCEscapeTests`, `CanvasClipboardHangTests`, two open hazards; mutation-checked the same day)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222); natter#228 page-styling notes added and restamped 2026-10-05 over 2b3b484 by Claude (derived surfaces and the type scale, the chart and timeline at their own width, the chart's hover readout and end labels, graph cards; three statements this made untrue corrected in place, dated); natter#220 WebRTC and clipboard notes added and restamped 2026-10-09 over 456b132 by Claude (`CanvasWebRTCVariant`, `CanvasWebRTCEscapeTests`, `CanvasClipboardHangTests`, two open hazards; mutation-checked the same day); natter#220 Lockdown spike note added 2026-10-09 over a4dfb22 by Claude (`.shippedPlusLockdown`, `CanvasLockdownSpikeTests`)
 
 ## Purpose
 
@@ -487,8 +487,8 @@ and cards no taller each failed their tests.
 *Added 2026-10-09 (natter#220, WebRTC and the clipboard; measured on macOS
 27.0.1):*
 - **`CanvasWebRTCEscapeTests`**. A panel can be built with WebRTC left on,
-  through an internal `CanvasWebRTCVariant` (`.shipped`, `.leftOn` or
-  `.lockdownOnly`) reached by `@testable import`, like `CanvasNetworkLayers`.
+  through an internal `CanvasWebRTCVariant` (`.shipped`, `.leftOn`,
+  `.lockdownOnly` or, since the spike below, `.shippedPlusLockdown`) reached by `@testable import`, like `CanvasNetworkLayers`.
   Production always uses `.shipped`, and there is no public way to choose
   another. The `.security` tests run on the shipped panel:
   - `constructorsAreUndefinedEverywhere`: the five constructors are
@@ -531,6 +531,19 @@ and cards no taller each failed their tests.
   `CanvasRunawayTests`'. Mutation-checked: a `recover()` that does nothing
   but report success fails the test. A huge heartbeat timeout does not,
   for the reason above.
+
+*Added 2026-10-09 (natter#220, the Lockdown Mode spike; measured on macOS
+27.0.1):* **`CanvasLockdownSpikeTests`** (untagged observations, not
+containment) run all seven templates and d3 on a panel with
+`isLockdownModeEnabled` on top of the shipped configuration
+(`CanvasWebRTCVariant.shippedPlusLockdown`; production stays `.shipped`).
+Every template's `ready`, `rendered`, DOM and `present` step came out the
+same, with no error status. What changed was `WebAssembly`, WebGL,
+`backdrop-filter`, MathML and about 150 other globals (Web Audio, IndexedDB,
+service workers, WebTransport, WebCodecs, WebGPU), fonts and text widths did
+not change, and JavaScript ran 2 to 80 times slower depending on the workload (JIT off). The
+printed numbers and the recommendation are in the natter#220 report; ADR 0019
+item 9 still says "unmeasured" and is the owner's to amend.
 
 ## Open hazards
 

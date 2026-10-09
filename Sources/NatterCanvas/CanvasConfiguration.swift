@@ -26,6 +26,10 @@ enum CanvasWebRTCVariant: Sendable, Equatable {
     case leftOn
     /// The switch is not applied; public `isLockdownModeEnabled` is on instead.
     case lockdownOnly
+    /// The private switch is applied and public `isLockdownModeEnabled` is on
+    /// too, as a second layer (natter#220, the spike of 2026-10-09 that asks
+    /// whether the templates still work under Lockdown Mode). Not shipped.
+    case shippedPlusLockdown
 }
 
 /// Builds one panel's `WKWebViewConfiguration` with every containment layer
@@ -50,9 +54,9 @@ enum CanvasConfiguration {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.allowsAirPlayForMediaPlayback = false
         installStatusBridge(configuration.userContentController, receiver: receiver)
-        if webRTC == .lockdownOnly { configuration.defaultWebpagePreferences.isLockdownModeEnabled = true }
+        if webRTC == .lockdownOnly || webRTC == .shippedPlusLockdown { configuration.defaultWebpagePreferences.isLockdownModeEnabled = true }
         let switches = CanvasPrivateSwitches(
-            peerConnectionDisabled: webRTC == .shipped && PrivateWebKit.disablePeerConnection(configuration.preferences),
+            peerConnectionDisabled: (webRTC == .shipped || webRTC == .shippedPlusLockdown) && PrivateWebKit.disablePeerConnection(configuration.preferences),
             networkLoadsDisabled: layers.contains(.loadsFromNetworkOff) && PrivateWebKit.disableNetworkLoads(configuration),
             // (g): a clipboard read is refused with no native "Paste" prompt.
             domPasteRequestsDisabled: PrivateWebKit.disableDOMPasteRequests(configuration.preferences))
