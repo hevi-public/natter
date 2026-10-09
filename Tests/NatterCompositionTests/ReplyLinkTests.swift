@@ -46,6 +46,15 @@ struct ReplyLinkSchemeTests {
         "mailto:x@ex%D0%B0mple.com%2Fevil.example",
         "mailto:x@ex%D0%B0mple.com%3A8080",
         "mailto:x@ex%D0%B0mple.com%3Fcc=1",
+        // A web host written with percent-escapes. URL.host hands it back decoded: the
+        // first as a Cyrillic host that reads like apple.com and that no xn-- rule sees,
+        // then a line break, a slash, a bidirectional override, a space and a colon in it.
+        "https://%D0%B0pple.com/",
+        "https://apple.com%0A%0A%0A.evil.example/",
+        "https://apple.com%2F.evil.example/",
+        "https://apple.com%E2%80%AE.evil.example/",
+        "http://apple.com%20.evil.example/",
+        "https://apple.com%3A8080.evil.example/",
     ]
 
     @Test("a link to anything but http, https or mailto is not clickable, and its label stays as plain text", arguments: refused)
@@ -59,6 +68,32 @@ struct ReplyLinkSchemeTests {
     func allowedDestination() {
         let links = ReplyReading.links("[a](http://example.com/a) [b](HTTPS://Example.com/b) [c](mailto:ann@example.com)")
         #expect(links.map(\.url.absoluteString) == ["http://example.com/a", "HTTPS://Example.com/b", "mailto:ann@example.com"])
+    }
+
+    @Test("hosts as they are written in practice stay clickable: a port, an address, an underscore, punycode, a trailing dot, userinfo")
+    func ordinaryHosts() {
+        let destinations = [
+            "http://localhost:3000/",
+            "http://127.0.0.1:8080/x",
+            "http://[::1]:8080/",
+            "http://[2001:db8::1]/",
+            "https://my_bucket.s3.example.com/",
+            "https://xn--pple-43d.com/",
+            "https://\u{0430}pple.com/",
+            "https://EXAMPLE.com./",
+            "https://user:pw@example.com:8443/path?q=1#f",
+        ]
+        for destination in destinations {
+            let links = ReplyReading.links("[x](\(destination))")
+            #expect(links.count == 1, "\(destination)")
+        }
+    }
+
+    @Test("a bare URL with a percent-escape in its host is text, not a link")
+    func bareUrlWithEscapedHost() {
+        let reply = "see https://%D0%B0pple.com/ and https://apple.com%0A.evil.example/ now"
+        #expect(ReplyReading.links(reply).isEmpty)
+        #expect(ReplyReading.shown(reply) == reply)
     }
 
     @Test("a bare URL of another scheme is text, not a link")
@@ -170,6 +205,18 @@ struct ReplyLinkHostNoteTests {
         ("x@xn--exmple-4nf.com", "mailto:x@xn--exmple-4nf.com", "x@xn--exmple-4nf.com"),
         // An ASCII domain is shown as it is, a slash and all.
         ("a@b.com", "mailto:a@b.com%2Fevil.example", "a@b.com/evil.example"),
+        // Only visible ASCII (U+0021 to U+007E) is shown as it is. A line break, or a run
+        // of spaces, wraps into lines of nothing and pushes the end of an address out of
+        // view (rendered 2026-10-09: 2,000 spaces put the end about fourteen lines
+        // down), so any other character is written %XX, as one outside ASCII is. These
+        // pin a line break in each half, the controls at the bottom, the characters
+        // just outside the range (the space, DEL) and its two ends (! and ~).
+        ("support", "mailto:x@apple.com%0A%0A%0A.evil.example", "x@apple.com%0A%0A%0A.evil.example"),
+        ("support", "mailto:x%0D%0A@apple.com", "x%0D%0A@apple.com"),
+        ("support", "mailto:x@apple.com%00%1F", "x@apple.com%00%1F"),
+        ("support", "mailto:x@apple.com%20%20%20.evil.example", "x@apple.com%20%20%20.evil.example"),
+        ("support", "mailto:x%7F@apple.com", "x%7F@apple.com"),
+        ("support", "mailto:a!b~c@apple.com", "a!b~c@apple.com"),
         // A mail link that pre-fills anything shows it, by name, even when the label is
         // its address: a hidden bcc, cc or body is no more honest than a hidden host.
         ("mailto:a@b.com", "mailto:a@b.com?bcc=evil@x.com", "a@b.com, +bcc"),
@@ -244,6 +291,21 @@ struct ReplyLinkHostNoteTests {
         #expect(ReplyReading.links("[admin@example.com](mailto:\u{0430}dmin@example.com)").map(\.note) == ["%D0%B0dmin@example.com"])
     }
 
+    @Test("a mail address with line breaks or spaces in it is shown on one line, in full, and the link stays the author's")
+    func mailLineBreaksAndSpaces() {
+        for run in ["%0A", "%20"].map({ String(repeating: $0, count: 200) }) {
+            for address in ["x@apple.com\(run).evil.example", "x\(run)@apple.com"] {
+                let reply = "[support](mailto:\(address))"
+                let note = ReplyReading.links(reply).first?.note
+                let noteHasWhitespace = note?.contains { $0.isWhitespace }
+                #expect(note == address, "\(reply.debugDescription)")
+                #expect(noteHasWhitespace == false, "\(reply.debugDescription)")
+                #expect(ReplyReading.shown(reply) == "support (\(address))", "\(reply.debugDescription)")
+                #expect(ReplyReading.links(reply).map(\.url.absoluteString) == ["mailto:\(address)"], "\(reply.debugDescription)")
+            }
+        }
+    }
+
     @Test("a mail link's hidden bcc, cc, subject or body is named beside it")
     func mailPrefill() {
         let reply = "[mailto:a@b.com](mailto:a@b.com?bcc=evil@x.com)"
@@ -285,10 +347,11 @@ struct ReplyLinkHostNoteTests {
                 for link in ReplyReading.links(reply) {
                     let isMail = link.url.scheme?.lowercased() == "mailto"
                     let host = isMail ? link.url.path : (link.url.host ?? "")
-                    if isMail && !host.unicodeScalars.allSatisfy(\.isASCII) {
-                        // `path` is the address decoded; what a reader is shown is its ASCII form.
-                        let noteIsASCII = link.note?.unicodeScalars.allSatisfy { $0.isASCII }
-                        #expect(noteIsASCII == true, "\(reply.debugDescription)")
+                    if isMail && !host.unicodeScalars.allSatisfy({ (0x21...0x7E).contains($0.value) }) {
+                        // `path` is the address decoded; what a reader is shown is its form in visible
+                        // ASCII, in a note that may add ", +name" and so holds printable ASCII throughout.
+                        let noteIsPrintable = link.note?.unicodeScalars.allSatisfy { (0x20...0x7E).contains($0.value) }
+                        #expect(noteIsPrintable == true, "\(reply.debugDescription)")
                         continue
                     }
                     let visible = (link.label + (link.note.map { " (\($0))" } ?? "")).lowercased()

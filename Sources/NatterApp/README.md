@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched)
 
 ## Purpose
 
@@ -370,7 +370,16 @@ and cached by it.
   path and its kin). Clickable means http or https with
   a host, or mailto with an address, and nothing else: `file:`, `javascript:`,
   `ftp:`, custom schemes, relative paths and a URL with no host read as their
-  label in plain text. A reply is text the agent wrote and the agent can be
+  label in plain text, and so does a URL whose host is more than a name or an
+  address (letters, digits, `.`, `-` and `_`, or IPv6 hex digits, `:` and `.`).
+  `URL.host` hands a host back with its percent-escapes undone (verified
+  2026-10-09), so `[apple.com](https://%D0%B0pple.com/)` showed `apple.com`
+  beside a note that read `аpple.com`, a Cyrillic host that no `xn--` rule saw,
+  and `%0A`, `%2F` and `%E2%80%AE` came back as a line break, a slash and a
+  bidirectional override. A host written in Unicode is already `xn--` by then,
+  so it passes. The price: an IPv6 zone (`%en0`) and the sub-delimiters RFC 3986
+  allows in a name (`$`, `+`, `!`) are not linked. A reply is text the agent
+  wrote and the agent can be
   steered by what it read, so the rule fails towards showing more. After a
   link's label comes ` (host)` in the secondary colour, a run of its own that is
   not clickable, unless the label is one word that names the same host as the
@@ -385,13 +394,24 @@ and cached by it.
   `[apple.com](https://apple.com@evil.example)`) gets the real host. A host
   written outside ASCII always gets its `xn--` form, because a Cyrillic `а` in
   the label and in the destination would otherwise agree. A mail link shows its
-  address, and in ASCII for the same reason: the domain as `xn--` labels, a
-  local part outside ASCII percent-encoded, so `[x@exаmple.com]` over
-  `mailto:x@exаmple.com`, with a Cyrillic `а`, reads `(x@xn--exmple-4nf.com)`,
-  and so does an ASCII label over it. (A mailto's `URL.path` is the address with
-  its percent-encoding undone, verified 2026-10-09, so a character outside ASCII
-  is in it as itself, and the `xn--` test a host gets finds nothing in it unless
-  the domain is put through `URL` first.) A domain outside ASCII that is more
+  address, and in visible ASCII (U+0021 to U+007E) for the same reason: the
+  domain as `xn--` labels, and any other character of the address, in its local
+  part or its domain, written `%XX` per UTF-8 byte as the URL writes it. So
+  `[x@exаmple.com]` over `mailto:x@exаmple.com`, with a Cyrillic `а`, reads
+  `(x@xn--exmple-4nf.com)`, and so does an ASCII label over it. An address with
+  line breaks or spaces in it, as many as its author likes
+  (`mailto:x@apple.com%0A%0A%0A.evil.example`), reads `%0A` or `%20` for each
+  and stays on one line, where the raw characters would wrap into lines of
+  nothing and push `.evil.example` away from `x@apple.com`: three line breaks
+  put it three lines down (probed 2026-10-09 before this), and 2,000 spaces
+  about fourteen (rendered 2026-10-09). The space is written too for that
+  reason, though it is printable. A long run is still long, but a wall of `%20`
+  that a reader can see and not a gap (rendered 2026-10-09); the length of a note
+  is not capped. (A mailto's `URL.path` is the address with its
+  percent-encoding undone, verified 2026-10-09, so a character outside ASCII or a
+  control character is in it as itself, and the `xn--` test a host gets finds
+  nothing in it unless the domain is put through `URL` first.) A domain outside
+  ASCII that is more
   than a host is no address, and the link is not clickable: `URL` sets a path, a
   port or a query aside from the host, and the note would show less than the
   link says (`%2F`, `%3A` and `%3F` read as `/`, `:` and `?` once decoded). A
@@ -400,10 +420,8 @@ and cached by it.
   `(a@b.com, +bcc)`. The names are lower-cased, each shows once, four show at
   most and `+…` stands for the rest, and a name of more than 16 characters, or
   with any but `a-z`, `0-9`, `-` and `_`, reads `?`, so that no name carries a
-  line break or a bidirectional control into the note. Not handled: a control
-  character in the ASCII part of an address (`%0A`) is shown as it is, so a note
-  can break across lines (probed 2026-10-09; the whole address is still in it).
-  The URL is rebuilt from its text before it is vetted (the parser's
+  line break or a bidirectional control into the note. The URL is rebuilt from
+  its text before it is vetted (the parser's
   mailto URLs have an empty `path`), and the rebuilt one is what becomes
   clickable. An image is its alt text and its URL is not shown: the issue
   excludes images, and a link to one would be a bigger decision than dropping it.
@@ -649,11 +667,12 @@ and rebinding the folders with the page's own payload checked.
 looked at.
 
 *Added 2026-10-09 (natter#188):* the `Reply*` suites and `AssistantReplyViewTests`
-in `Tests/NatterCompositionTests` (NatterComposition's README has the list): 65
+in `Tests/NatterCompositionTests` (NatterComposition's README has the list): 68
 tests, `ReplyLinkSchemeTests` and `ReplyLinkHostNoteTests` among them, which
 guard link honesty and are deliberately not `.security`. They ran and passed on
-macOS on 2026-10-09 (`scripts/swift-test-checked.sh`, 19 of 19 test targets),
-and each was mutation-checked the same day: 51 one-line breakages of the
+macOS on 2026-10-09 and again on 2026-10-10 (`scripts/swift-test-checked.sh`,
+19 of 19 test targets), and each was mutation-checked again overnight,
+2026-10-09 into 2026-10-10: 63 one-line breakages of the
 reading, the link rules, the underscore swap, the cache and the view's equality,
 each failing at least one test (the list is in NatterComposition's README). The
 bubble, the code box and the note's look are view code and untested; they were

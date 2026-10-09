@@ -9,10 +9,11 @@ import Foundation
 /// rules therefore fail towards showing more: the only way to skip the host
 /// note is a positive match between the label and the destination.
 enum ReplyLink {
-    /// `url` if a reply may make it clickable: http or https with a host, or
-    /// mailto with an address. Everything else (`file:`, `javascript:`, a custom
-    /// scheme, a relative path, a URL with no host) is nil, and the caller shows
-    /// the label as plain text.
+    /// `url` if a reply may make it clickable: http or https with a host that is
+    /// a name or an address and nothing more, or mailto with an address.
+    /// Everything else (`file:`, `javascript:`, a custom scheme, a relative path,
+    /// a URL with no host, a host that has a percent-escape in it) is nil, and
+    /// the caller shows the label as plain text.
     static func clickable(_ url: URL) -> URL? {
         Destination(url)?.url
     }
@@ -31,7 +32,9 @@ enum ReplyLink {
     /// A name written outside ASCII always gets its ASCII form, because the label
     /// and the destination would otherwise agree on a name that looks like one a
     /// reader knows: a host, or the domain of a mail address, as `xn--` labels,
-    /// and a mail address's local part percent-encoded. A mail link that
+    /// and a mail address's local part percent-encoded. A mail address is shown
+    /// in visible ASCII throughout, so a line break or a space in it reads `%0A`
+    /// or `%20` and the note stays on one line. A mail link that
     /// pre-fills anything (`?bcc=`, `?subject=`) always gets the note, which
     /// names what it pre-fills: `a@b.com, +bcc`.
     static func destinationNote(for url: URL, label: String) -> String? {
@@ -75,7 +78,7 @@ enum ReplyLink {
             guard let url = URL(string: parsed.absoluteString) else { return nil }
             switch url.scheme?.lowercased() {
             case "http", "https":
-                guard let host = Self.normalized(host: url.host) else { return nil }
+                guard let host = Self.normalized(host: url.host), Self.isHostname(host) else { return nil }
                 self.init(url: url, kind: .web, shown: host, key: Self.withoutWWW(host),
                           isInternational: ReplyLink.hasPunycode(host), extras: "")
             case "mailto":
@@ -127,6 +130,24 @@ enum ReplyLink {
             return host.isEmpty ? nil : host
         }
 
+        /// Whether `host` (lower-cased) is a name or an address and nothing more:
+        /// letters, digits, `.`, `-` and `_`, or an IPv6 address (hex digits, `:`
+        /// and `.`). `URL.host` hands a host back with its percent-escapes undone
+        /// (verified 2026-10-09), so `https://%D0%B0pple.com/` came back as a
+        /// Cyrillic host that no `xn--` rule sees, beside a label `apple.com` that
+        /// it reads like, and `%0A`, `%2F` or `%E2%80%AE` as a line break, a slash
+        /// or a bidirectional override in the note. A host written in Unicode is
+        /// already `xn--` here, so it passes. The price: an IPv6 zone (`%en0`) and
+        /// the sub-delimiters RFC 3986 allows in a name (`$`, `+`, `!`) are not
+        /// linked either.
+        private static func isHostname(_ host: String) -> Bool {
+            let isAddress = host.contains(":")
+            return host.unicodeScalars.allSatisfy { scalar in
+                if isAddress { return scalar == ":" || scalar == "." || scalar.properties.isASCIIHexDigit }
+                return ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) || scalar == "." || scalar == "-" || scalar == "_"
+            }
+        }
+
         private static func withoutWWW(_ host: String) -> String {
             host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
@@ -135,11 +156,14 @@ enum ReplyLink {
     /// A mailto URL, read for what a reader can check. `URL.path` is the address
     /// with its percent-encoding undone (verified 2026-10-09), so a character
     /// outside ASCII is in it as itself and the `xn--` test of a host never
-    /// matches: the domain is put into ASCII the way a web host is, and the local
-    /// part is written as the URL writes it. The address is then what a label has
-    /// to match, so a label in the same non-ASCII letters never does.
+    /// matches: the domain is put into ASCII the way a web host is. The address
+    /// is then written in visible ASCII, every other character as the URL writes
+    /// it (`%XX`), a line break and a space among them: a run of either wraps
+    /// into lines of nothing, and would push the end of an address out of view.
+    /// The address is also what a label has to match, so a label in the same
+    /// non-ASCII letters never does.
     private struct Mailbox {
-        /// The address in ASCII.
+        /// The address in visible ASCII.
         let address: String
         /// Whether the domain has an `xn--` label, which one outside ASCII has now.
         let isInternational: Bool
@@ -164,14 +188,19 @@ enum ReplyLink {
                       probe.absoluteString == "https://" + host else { return nil }
                 domain = host
             }
-            address = Self.ascii(String(parts[0])) + "@" + domain
+            address = Self.visibleASCII(String(parts[0])) + "@" + Self.visibleASCII(domain)
             isInternational = ReplyLink.hasPunycode(domain)
             extras = Self.extras(of: url)
         }
 
-        private static func ascii(_ text: String) -> String {
+        /// `text` with each character outside visible ASCII (U+0021 to U+007E)
+        /// written as `%XX` per UTF-8 byte: one outside ASCII, a control character,
+        /// a line break, DEL, and the space. The space is written too: rendered
+        /// 2026-10-09, a run of 2,000 of them wraps into about fourteen lines of
+        /// nothing and puts the end of the address below them, as line breaks do.
+        private static func visibleASCII(_ text: String) -> String {
             text.unicodeScalars.map { scalar in
-                scalar.isASCII ? String(scalar) : String(scalar).utf8.map { String(format: "%%%02X", $0) }.joined()
+                (0x21...0x7E).contains(scalar.value) ? String(scalar) : String(scalar).utf8.map { String(format: "%%%02X", $0) }.joined()
             }.joined()
         }
 
