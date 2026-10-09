@@ -298,7 +298,9 @@ struct CanvasWebRTCEscapeTests {
     // MARK: - Engine switches (ADR 0019 item 9 already measured the rest)
 
     /// The spike saw this once (check 3, 2026-09-29); this keeps watching
-    /// it. Lockdown is not adopted (Hevi, 2026-10-03), so not `.security`.
+    /// it. Not `.security`: no shipped panel relies on Lockdown alone. Since
+    /// 2026-10-09 `show_html` panels run Lockdown on top of the switch (Hevi,
+    /// natter#220), which `CanvasLockdownSpikeTests` covers; template panels don't.
     @Test("Lockdown Mode alone, with the WebRTC switch not applied, also leaves WebRTC undefined (observation)")
     func lockdownAloneRemovesWebRTC() async throws {
         let panel = try await Self.panel(.lockdownOnly)

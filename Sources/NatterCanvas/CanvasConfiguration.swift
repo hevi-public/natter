@@ -14,10 +14,11 @@ struct CanvasNetworkLayers: OptionSet, Sendable {
 }
 
 /// What a panel does about WebRTC. Production always uses `.shipped`
-/// (`peerConnectionEnabled = NO`, ADR 0019 item 9). The other two exist only
-/// so `CanvasWebRTCEscapeTests` (natter#220, added 2026-10-09, via
-/// `@testable import`) can run a control showing its ICE probes work when the
-/// switch is left on, and observe what Lockdown Mode alone does. As with
+/// (`peerConnectionEnabled = NO`, ADR 0019 item 9). The other three exist only
+/// for natter#220's tests (added 2026-10-09, via `@testable import`): a
+/// control showing the ICE probes work with the switch left on, what Lockdown
+/// Mode alone does, and the shipped switch plus Lockdown, the configuration
+/// ADR 0019 item 3 decides for future `show_html` panels. As with
 /// `CanvasNetworkLayers`, there is deliberately no public way to choose one.
 enum CanvasWebRTCVariant: Sendable, Equatable {
     /// The shipped panel: the private switch turns WebRTC off.
