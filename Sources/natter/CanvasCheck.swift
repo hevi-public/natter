@@ -4,9 +4,10 @@ import NatterCanvas
 import NatterProtocol
 import NatterSupport
 
-/// `natter canvas-check [listener|runaway|all]` (natter#206 phase A, ADR 0019
-/// item 9 "Where the tests live"): the two containment checks that need a
-/// real local listener or a runaway page, run by scripts/verify-canvas.sh.
+/// `natter canvas-check [listener|runaway|media|all]` (natter#206 phase A, ADR
+/// 0019 item 9 "Where the tests live"): the containment checks that need a
+/// real local listener, a runaway page or a real window, run by
+/// scripts/verify-canvas.sh.
 ///
 /// - listener: a page's plain `fetch` and plain `<img>` aimed at a 127.0.0.1
 ///   listener this process opens are blocked; the listener records zero
@@ -14,18 +15,25 @@ import NatterSupport
 ///   request kind is natter#220's.
 /// - runaway: a `while(true){}` page is caught by the heartbeat and
 ///   recovered with the kill selector, after which the panel answers again.
+/// - media (natter#220, CanvasMediaCheck.swift): `<audio src>` and
+///   `<video src>` aimed at the listener, in a panel inside a real window,
+///   reach it zero times; a control proves media loading runs in that window.
+///   `media --offscreen` places the window outside every display.
 ///
 /// Prints one line per observation and a VERDICT line; exits 1 on a failure.
 @MainActor
 func runCanvasCheck(_ args: [String]) async throws {
     let which = args.first ?? "all"
-    guard ["listener", "runaway", "all"].contains(which) else {
-        throw CLIError("canvas-check: unknown check '\(which)' (listener|runaway|all)")
+    guard ["listener", "runaway", "media", "all"].contains(which) else {
+        throw CLIError("canvas-check: unknown check '\(which)' (listener|runaway|media|all)")
     }
     printSwitchReport()
     var passed = true
-    if which != "runaway" { passed = try await checkListener() && passed }
-    if which != "listener" { passed = try await checkRunaway() && passed }
+    if which == "listener" || which == "all" { passed = try await checkListener() && passed }
+    if which == "runaway" || which == "all" { passed = try await checkRunaway() && passed }
+    if which == "media" || which == "all" {
+        passed = try await checkMedia(offscreen: args.dropFirst().contains("--offscreen")) && passed
+    }
     print("VERDICT: \(passed ? "PASS" : "FAIL")")
     if !passed { throw ExitCode(1) }
 }
@@ -119,7 +127,7 @@ private func checkRunaway() async throws -> Bool {
 // MARK: - helpers
 
 @MainActor
-private func waitFor(seconds: Double, _ condition: () -> Bool) async -> Bool {
+func waitFor(seconds: Double, _ condition: () -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .milliseconds(Int(seconds * 1000))
     while !condition() {
         if ContinuousClock.now >= deadline { return false }
@@ -133,7 +141,7 @@ private func ms(_ duration: Duration) -> String {
     return "\(seconds * 1000 + attoseconds / 1_000_000_000_000_000) ms"
 }
 
-private func describe(_ value: JSONValue) -> String {
+func describe(_ value: JSONValue) -> String {
     guard case .object(let fields) = value else { return "\(value)" }
     return fields.keys.sorted().map { key in
         if case .string(let text) = fields[key] { return "\(key): \(text)" }
