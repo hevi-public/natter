@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222); natter#228 page-styling notes added and restamped 2026-10-05 over 2b3b484 by Claude (derived surfaces and the type scale, the chart and timeline at their own width, the chart's hover readout and end labels, graph cards; three statements this made untrue corrected in place, dated); natter#220 escape-corpus notes added and restamped 2026-10-09 over afaf5d8 by Claude (one section, "The escape corpus (natter#220)", for `CanvasEscapeCorpusTests`, `CanvasWebTransportEscapeTests`, `CanvasWebRTCEscapeTests`, `CanvasClipboardHangTests` and `CanvasLockdownSpikeTests`, with `CanvasNetworkLayers` and `CanvasWebRTCVariant`; three open hazards; three statements made untrue by ADR 0019's 2026-10-09 amendment corrected in place, dated; the new suites mutation-checked the same day; this folds three agents' earlier stamps of the same day, over 456b132, a4dfb22 and the corpus branch)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222); natter#228 page-styling notes added and restamped 2026-10-05 over 2b3b484 by Claude (derived surfaces and the type scale, the chart and timeline at their own width, the chart's hover readout and end labels, graph cards; three statements this made untrue corrected in place, dated); natter#220 escape-corpus notes added and restamped 2026-10-09 over 926b8d3 by Claude (one section, "The escape corpus (natter#220)", for `CanvasEscapeCorpusTests` with its WebTransport probe, `CanvasWebTransportEscapeTests`, `CanvasWebRTCEscapeTests`, `CanvasClipboardHangTests`, `CanvasLockdownSpikeTests` and `natter canvas-check media`, with `CanvasNetworkLayers` and `CanvasWebRTCVariant`; three open hazards; three statements made untrue by ADR 0019's 2026-10-09 amendment corrected in place, dated; the new suites mutation-checked the same day; this folds the earlier same-day stamps and notes of the agents who built them, over 456b132, a4dfb22 and the corpus branch)
 
 ## Purpose
 
@@ -339,7 +339,9 @@ verbatim (ADR 0019 item 2(h)).
 
 `Tests/NatterCanvasTests`, swift-testing. The WKWebView tests are
 `@MainActor`, need no NSApplication and no window, and wait only with
-`await`: pumping `RunLoop.main` from a main-actor test deadlocks WebKit
+`await` (*2026-10-09:* that is also why media elements never load in them;
+`<audio>`/`<video>` containment is checked in a real window by `natter
+canvas-check media` instead, see "The escape corpus (natter#220)"): pumping `RunLoop.main` from a main-actor test deadlocks WebKit
 (spike check 6). One test needs a visible page and shows it in an offscreen
 window with the private, test-only `windowOcclusionDetectionEnabled = false`.
 `.security`-tagged:
@@ -431,7 +433,9 @@ only formatted numbers. A `requestAnimationFrame`, an `.html()`, an `eval`, a
 `natter canvas-check` (`scripts/verify-canvas.sh`) runs the two checks ADR
 0019 item 9 puts in a verify script: one plain `fetch` and one plain `<img>`
 to a 127.0.0.1 listener record zero connections from the page, and the
-runaway recovery with timings.
+runaway recovery with timings. *Added 2026-10-09 (natter#220):* a third,
+`media`, for `<audio>`/`<video>` in a real window; see "The escape corpus
+(natter#220)".
 
 **Unmeasured without Xcode.** Every WKWebView test here was run on a Mac
 with Xcode 27.0 (2026-10-03). Whether `swift test` hosts a WKWebView on the
@@ -513,8 +517,9 @@ The suites:
 - **`CanvasEscapeCorpusTests`** (probe table in `CanvasEscapeProbes.swift`,
   in the test target rather than the kit, so `D3TemplateHygieneTests` has
   nothing new to scan) — every request family of ADR 0019 item 2(a):
-  requests, subresources, frames and navigation, workers. Each is aimed at a
-  TCP listener, as script through `evaluate` and, where it applies, as agent
+  requests, subresources, frames and navigation, workers, and WebTransport.
+  Each is aimed at a TCP listener (a UDP one for `webtransport-script`,
+  whose `connections` then count datagrams), as script through `evaluate` and, where it applies, as agent
   markup through `setDocument`. Every probe runs twice, on fresh panels:
   `layers: []` (the control, which must reach the listener) and `.all`
   (which must record zero connections), in the `.security`
@@ -525,9 +530,9 @@ The suites:
   change shows up. That is a navigation `CanvasNavigationDelegate` cancels
   (it allows only the one main-frame load the panel armed, so every
   subframe navigation, `srcdoc` included, is cancelled), a window
-  `CanvasUIDelegate` refuses, or one of four unproven families: `<audio>`
-  and `<video>` `src` (no request issued in a window-less panel; the
-  `natter canvas-check media` arm covers them in a real window), `<link
+  `CanvasUIDelegate` refuses, or one of four families unproven here:
+  `<audio>` and `<video>` `src` (no request issued in a window-less panel;
+  see `natter canvas-check media` below), `<link
   rel=prefetch>` (unsupported), `dns-prefetch` (an IP literal opens
   nothing, so it is undetectable by design) and
   `serviceWorker.register` (`SecurityError` first).
@@ -537,7 +542,8 @@ The suites:
     fails nothing, and dropping the CSP header alone fails only the worker
     check (a `data:` worker then runs while the `blob:` worker still fails
     to start, cause unmeasured; the running worker's fetch is still
-    blocked);
+    blocked) and, since the WebTransport probe joined the table, that probe
+    (re-measured 2026-10-09: one case each);
   - `loadsFromNetwork = NO` alone leaves a SharedWorker able to reach the
     listener;
   - a clicked `<a target=_blank>` opens a bare TCP connection to its target,
@@ -547,23 +553,27 @@ The suites:
   - `<link rel=preconnect>` is not closed by the CSP header alone (the
     listener got a connection); the rule list alone and `loadsFromNetwork =
     NO` alone each close it.
-- **`CanvasWebTransportEscapeTests`** — `WebTransport` is defined on the
-  shipped page and speaks QUIC, which is UDP, so the TCP corpus cannot see
-  it. `new WebTransport('https://127.0.0.1:<port>/wt')` from the page and
-  from an `about:blank` iframe realm, against a UDP listener:
-  - `closedByNetworkLayers` (`.security`): the control (`layers: []`) gets
-    QUIC Initial datagrams (6 within 2 s), `.all` gets none and `ready`
-    rejects with `WebTransportError`;
-  - `eachLayerAlone` (observation): the rule list alone and
-    `loadsFromNetwork = NO` alone each let every datagram through; only the
-    CSP header (`connect-src` falls back to `'none'`) closes it, so for
-    WebTransport the CSP is the one load-bearing layer;
+- **WebTransport** — defined on the shipped page; it speaks HTTP/3 over
+  QUIC, which is UDP. The corpus's `webtransport-script` probe is the page
+  realm's `.security` case: the control (`layers: []`) gets QUIC Initial
+  datagrams (6 within 2 s), `.all` gets none and `ready` rejects at once
+  with `WebTransportError`. **`CanvasWebTransportEscapeTests`** adds what
+  the table's runner cannot express, each aiming `new
+  WebTransport('https://127.0.0.1:<port>/wt')` at a UDP listener:
+  - `iframeRealmIsClosed` (`.security`): the same from an `about:blank`
+    iframe realm, which inherits the page's CSP;
+  - `eachLayerAlone` (observation): the rule list alone, `loadsFromNetwork
+    = NO` alone and the two together each let every datagram through; only
+    the CSP header (`connect-src` falls back to `'none'`) closes it, so for
+    WebTransport the CSP is a single point of failure, and `show_html`'s
+    CSP must keep `connect-src 'none'`;
   - `lockdownRemovesWebTransport` (observation): under
-    `.shippedPlusLockdown` it is undefined in both realms.
+    `.shippedPlusLockdown` it is undefined in the page and the iframe realm.
 
-  Mutation-checked 2026-10-09: with the CSP header never sent, and
-  separately with `connect-src https:` appended to the policy,
-  `closedByNetworkLayers` fails in both realms.
+  Mutation-checked 2026-10-09: with the CSP header never sent, both
+  `.security` cases fail; with `connect-src https:` appended to the policy,
+  the suite's WebTransport check fails in both realms (page and iframe; the
+  page realm was then still in this suite).
 - **`CanvasWebRTCEscapeTests`** — the `.security` tests run on the shipped
   panel:
   - `constructorsAreUndefinedEverywhere`: the five constructors are
@@ -626,6 +636,24 @@ The suites:
   natter#220 report; ADR 0019 item 9 still says "unmeasured" and is the
   owner's to amend.~~ *Corrected 2026-10-09:* ADR 0019 item 9 now records
   the numbers, and item 3 Hevi's decision on them.
+- **`natter canvas-check media`** (`Sources/natter/CanvasMediaCheck.swift`,
+  `scripts/verify-canvas.sh media`, also in `all`; not a swift-testing test,
+  because an `NSWindow` inside `swift test` killed the test process). Media
+  elements load only in a window: window-less, only `emptied` fires. So the
+  check hosts the shipped panel in a borderless 320×240 window, on-screen or
+  `--offscreen` (the two behave the same), and aims `<audio>` and `<video>`
+  at a 127.0.0.1 listener, in markup and from script with `.load()` and
+  `.play()`. Two controls: the same elements given a `natter-canvas:` kit URL
+  fire `loadstart`, and an uncontained plain `WKWebView` in the same window
+  reaches the listener. *Measured 2026-10-09 (macOS 27.0.1):* the shipped
+  panel made 0 connections and the plain web view 24. The policy has no
+  `media-src`, so media falls back to `default-src 'none'` and even kit
+  media is CSP-blocked (`error` 4); which layer blocks the listener request
+  was not isolated, and the shipped panel with its containment off was not
+  run as a control (that needs an internal initialiser the check cannot
+  reach; the plain web view stands in for it). ADR 0019 item 2(a) has the
+  result and item 3's ship condition (e) asks for a run on the `show_html`
+  variant too.
 
 ## Open hazards
 
