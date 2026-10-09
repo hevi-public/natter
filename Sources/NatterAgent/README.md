@@ -1,6 +1,6 @@
 # NatterAgent
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); natter#211 notes added and restamped 2026-10-03 over 2975b6a by Claude (`send(_:notes:)`, the note block's newline)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); natter#211 notes added and restamped 2026-10-03 over 2975b6a by Claude (`send(_:notes:)`, the note block's newline); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`voiceSystemPrompt` and `voiceCodingAddendum`: a reply is shown and spoken; `VoicePromptTests`; no agent has been run with the new text)
 
 ## Purpose
 
@@ -87,6 +87,37 @@ probed against CLI 2.1.277 on 2026-10-03: the CLI accepted it over
 unmerged, and the model quoted the note and the user's words back apart.
 `restrictionArguments` and `launchArguments` are untouched.
 
+*As implemented 2026-10-09 (ADR 0021, part B):* `voiceSystemPrompt` no longer
+bans markdown, lists and code blocks. Hevi, 2026-10-09: "relax the no-markdown
+rule in the prompt … we need a 'display' and a 'speak' section in the reply, so
+that the agent can say stuff independently of what's being displayed". It now
+says:
+- the reply is shown as text and spoken aloud, and its prose is both, word for
+  word, so it is written to be heard, in one to three short sentences with no
+  emoji, and light Markdown is fine;
+- code, commands, SQL and command output go in a fenced code block and tabular
+  data in a table, which are shown and never spoken, and each is kept to a short
+  snippet;
+- right after one, on its own line, comes `<say>…</say>`, in plain words what the
+  user is looking at, which is spoken and never shown;
+- code is never read aloud: say what it does.
+
+`voiceCodingAddendum` keeps "never read code, file contents, or command output
+aloud" and now points it at a short fenced excerpt with a `<say>` after it. Neither
+constant names a display tool or a size in lines: those are the display channel's,
+appended by NatterComposition (`displayRoutingAddendum`), so a launch without a
+channel is only told to keep a snippet short. The `<say>` tag, on its own line
+as the prompt asks, is exactly what NatterApp's `ReplySay` leaves out of the chat
+bubble, and a test in `SystemPromptCompositionTests` takes the tag from the
+prompt text and feeds it to `ReplySay`, since neither module can import the
+other. The speech half (a fence
+is never spoken, `<say>` is) is ADR 0021 part A, a separate change; ADR decision 9
+makes this prompt the switch, so it must not ship before that does. Nothing here
+runs the model: whether an agent follows the text (a `<say>` on its own line after a
+block, a snippet of about ten lines, no code read aloud) is not observed.
+`launchArguments` and `restrictionArguments` are untouched, and `promptVerbatim`
+(the prompt is the last argument, byte for byte) passes unchanged.
+
 ## Public surface
 
 `AgentHarness`/`AgentHarnessFactory`, `ClaudeCLIHarness`/
@@ -123,6 +154,14 @@ prompt the child never reads ends in `.exited(status)`), `ChatTitlerTests`.
 
 *Added 2026-10-03 (natter#211):* `UserMessageEncodingTests` (golden lines
 for a turn with a note and a turn without one).
+
+*Added 2026-10-09 (ADR 0021, part B):* `VoicePromptTests` (9 tests). They
+pin the parts of the text that carry the rules and not every word, so a
+rewording that keeps the rules passes. Mutation-checked 2026-10-10 with the composition tests: 15 one-line breakages of the prompt constants and of
+`systemPrompt(for:)`, each failing at least one test (the list is in NatterComposition's README).
+`LaunchArgumentsTests.addendumJoinsCleanly` pinned the junction by the old last
+word ("emoji. You may use your tools"); it now pins it by the new one ("what it
+does. You may use your tools"). It holds no `.security` test.
 
 *Added 2026-10-03 (natter#205):* `ReadScopeAgreementTests` (`.security`):
 for the same private folders and workspace, `restrictionArguments` denies

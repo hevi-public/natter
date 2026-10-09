@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged); natter#211 notes added and restamped 2026-10-03 over 99ca1f0 by Claude (the cut-off presentation note on the next user turn); natter#223 test notes added and restamped 2026-10-03 over 864e000 by Claude (`WorkspacePrivateFoldersTests`); natter#188 test notes added and restamped 2026-10-09 over 72a1d02 by Claude (the `Reply*` suites over NatterApp's Markdown reading; this module's own source is unchanged); natter#188 test notes revised and restamped 2026-10-10 over 3c22fa6 by Claude (the mail address and web host rows; this module's own source is unchanged)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged); natter#211 notes added and restamped 2026-10-03 over 99ca1f0 by Claude (the cut-off presentation note on the next user turn); natter#223 test notes added and restamped 2026-10-03 over 864e000 by Claude (`WorkspacePrivateFoldersTests`); natter#188 test notes added and restamped 2026-10-09 over 72a1d02 by Claude (the `Reply*` suites over NatterApp's Markdown reading; this module's own source is unchanged); natter#188 test notes revised and restamped 2026-10-10 over 3c22fa6 by Claude (the mail address and web host rows; this module's own source is unchanged); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`PipelineBackends.displayRoutingAddendum`; `ReplySayTests`; `SystemPromptCompositionTests`)
 
 ## Purpose
 
@@ -150,6 +150,36 @@ An approval answer or an interrupt never takes it. Any other end leaves no
 note, and `stopInternal` drops a pending one. Nothing awaits (G2/G3); the
 epoch rules are untouched because nothing is spoken. ADR 0018 item 7's
 note of the same date has the reasoning.
+
+*As implemented 2026-10-09 (ADR 0021, part B):* the prompt a launch gets changed
+in two places. The voice rules (NatterAgent's constants) now say a reply is shown
+and spoken and may carry fenced blocks, tables and `<say>…</say>`, each block a
+short snippet; and a launch with a display channel gets a third piece after the
+display sentences, `PipelineBackends.displayRoutingAddendum`: code or a table in
+a reply stays a short snippet, about ten lines, and anything longer is shown in
+the Display window instead, never pasted into the reply: a file with
+`mcp__natter-display__show_file`, a change with `…__show_diff`, long text or data
+with `…__show`, a walkthrough with `…__present`. Hevi, 2026-10-09: "make sure
+that the 'Diff tool' or even 'Artifact tool' is used for the right purposes, so
+chat should only show smaller snippets … everything else should be through the
+'artifacts'".
+- **The switch is `displayMCPConfigPath`, not `displayOptions`.** ADR 0021
+  decision 8 says the rule is included when the display channel is configured,
+  `ChatConfig.displayOptions` non-nil. `systemPrompt(for:)` already branched on
+  `displayMCPConfigPath`, which `VoiceSession.startPipeline` sets only once the
+  channel exists, so a launch whose setup failed (the helper missing, a bind
+  error) is not told to use tools it does not have. The two differ exactly then.
+  Without a channel the agent is still told to keep a snippet short (the base
+  prompt); only the size and the routing belong to the channel.
+- **A separate constant, not a clause in `displayToolsAddendum`.** That
+  constant's comment says it adds tools and does not change how replies are
+  written, and its first sentence is pinned. The routing sentence follows it, by
+  full tool names for the reason the addendum gives. A rewrite of the addendum so
+  that each tool is named once, with its size rule beside it, would be shorter;
+  it was not done here, so as not to move what natter#215's live check pinned.
+- **Not observed:** whether an agent routes a long file to `show_file` and a long
+  diff to `show_diff` instead of pasting them, or keeps a snippet near ten lines.
+  The wording is a first draft for the owner's review.
 
 ## Public surface
 
@@ -338,6 +368,79 @@ conversation's private folders (INV-DISPLAY-read-never-wider-than-agent, item
 4), against a real repository in a temp folder. It includes `AppModel` binding
 the folders and rebinding them after a settings change, with the page's own
 payload checked. NatterApp's README has the list.
+
+*Added 2026-10-09 (ADR 0021, part B):* `ReplySayTests.swift` (6 suites, 37
+tests, a parameterised test counting once) and `ReplySayAgreementTests.swift` (1
+suite, 2 tests of 44 cases) over NatterApp's `ReplySay`; NatterApp's README has
+the grammar. `ReplySayStrippingTests`: what is left out and what is not (a say
+after a fence, a line inside a paragraph, a say in the middle of a line, behind
+quote and list markers, several, empty, only a say, inside a say, tag spellings,
+texts with no say, CRLF). `ReplySayCodeTests`: a say stays in a fence of every
+kind, what closes a fence, list-item, quoted and unclosed fences, a fence marker
+that does not start its line's content, a code span read within its line.
+`ReplySayStreamingTests`: every prefix of a sample whose says hold words that
+must never show, and the start of a tag held back where a line's content starts
+and shown elsewhere. `ReplySayGeneratedTests`: every prefix of replies generated
+from words and says, against how they were built. `ReplySayRangeTests`: the
+removed ranges agree with `shown`, and 3,000 random replies are read only by
+leaving bytes out. `ReplySayBubbleTests`: the bubble reads what the shown text
+reads, the fallbacks included. `ReplySayAgreementTests`: the inputs of part A's
+`SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases and
+its sample replies (`claude/spoken-reply-filter` at 071a968, read 2026-10-10),
+with what the bubble must show, so that the bubble hides exactly what the filter
+narrates; it holds the rule the filter added after its review (a `</say>` closes
+a `<say>` even inside a code span that was never closed). Mutation-checked
+2026-10-10 against the committed code: 38 one-line breakages of the strip, run
+with the other ReplySay suites, with the number of tests each broke in brackets
+(a closed element is not taken out [27]; a say with no closing tag is shown [6];
+the start of a tag at the end is not held back [5]; any '<' near the end is held
+back [1]; only a lone '<' is held back [5]; a say is an element wherever it
+stands, mid-sentence too [6]; a say is an element only at the very start of its
+line [7]; a quote marker is not skipped [5]; a list marker is not skipped [7]; a
+number may have any number of digits [1]; a list marker needs no blank after it
+[1]; '+' is not a bullet [1]; ')' does not end a number [1]; no fences are
+recognised [8]; tilde fences are not recognised [2]; two marks make a fence [1];
+a backtick fence's info string may hold backticks [1]; a fence is closed by any
+run of three [1]; a fence is closed by either mark [1]; a closing fence may have
+text after it [1]; a closing fence may not be quoted [1]; a closing fence may
+not be indented [2]; a carriage return is not a blank [1]; a line start is never
+noted [20]; a line's content start is kept for the next line [21]; the removed
+ranges end one byte early [6]; the text after the last range is dropped [28];
+the scan runs past '<' without looking [7]; the scan runs past line feeds
+without noting them [16]; every reply is shown as nothing [55]; a say inside a
+say closes at the last closing tag, not the first [7]; a fence is never closed
+[9]; the bubble reads the reply, not the shown text [5]; the link-definition
+fallback shows the reply, say and all [1]; the underscore fallback shows the
+reply, say and all [1]; the nothing-visible fallback shows the reply, say and
+all [1]; the link-definition check reads the reply, not the shown text [1];
+(test) the old fuzz assertion: any non-blank reply shows something [1]), each
+failing at least one test (the counts are from before the agreement tests were
+added; one breakage did not compile as first written and was run again); and 21
+of them against the agreement tests alone, 20 failing at least one of its two
+tests (the one that survives, the start of a tag at the end not being held back,
+is outside the filter's corpus and is caught by `ReplySayStreamingTests`).
+
+`SystemPromptCompositionTests` gained three tests and changed one (ADR 0021,
+part B): `routingNeedsAChannel` (the size and the routing appear only with a
+channel, the short-snippet rule always, at both capabilities),
+`routingNamesEachTool` (each kind of thing too big for a reply goes to its own
+tool by its full name) and `theTagTheBubbleLeavesOut` (the tag the prompt asks
+for is the one `ReplySay` leaves out: the one place the two modules meet);
+`channelAppendsTheSentence` now expects the display sentences and then the
+routing sentence. With `VoicePromptTests` (NatterAgent) and
+`LaunchArgumentsTests.addendumJoinsCleanly`, mutation-checked 2026-10-10 against
+the committed text: 15 one-line breakages of the prompt constants and of
+`systemPrompt(for:)`, with the number of tests each broke in brackets (the old
+ban comes back: 'No markdown, no lists, no code blocks' [2]; 'shown as text and
+spoken aloud' is dropped [1]; 'fenced code block' is dropped [1]; 'on its own
+line' is dropped [1]; 'Never read code aloud' is dropped from the base [2]; the
+coding addendum no longer points at a fence and a <say> [1]; the base names the
+size limit [1]; a newline inside the base prompt [2]; the base ends without a
+full stop [2]; 'no emoji' is dropped [1]; the routing sentence is appended with
+or without a channel [2]; the routing sentence is never appended [2]; the
+routing sentence comes before the display sentences [2]; the routing sends a
+file to show_diff [1]; the prompt asks for another tag, <speak> [2]), each
+failing at least one test.
 
 *Added 2026-10-09 (natter#188):* the `Reply*` suites over NatterApp's reading of
 an assistant reply as Markdown (NatterApp's README has the design and what was
