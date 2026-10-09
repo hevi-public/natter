@@ -50,17 +50,18 @@ enum MessageDraft {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Up or Down in the message field (natter#240).
+    enum RecallDirection: Equatable {
+        /// Up: from an empty field, the newest message; otherwise one older.
+        case older
+        /// Down: one newer. Past the newest message, the field is cleared.
+        case newer
+    }
+
     /// Up and Down recall this chat's own user messages, as a shell's history
     /// does (natter#240). Once the field's text differs from the recalled
     /// message, browsing ends and Up and Down move the caret again.
     struct Recall: Equatable {
-        enum Direction: Equatable {
-            /// Up: from an empty field, the newest message; otherwise one older.
-            case older
-            /// Down: one newer. Past the newest message, the field is cleared.
-            case newer
-        }
-
         /// The field's text after the key.
         let draft: String
         /// Which of the chat's user messages, oldest first, the field shows;
@@ -70,14 +71,11 @@ enum MessageDraft {
 
     /// What an Up or Down press does: the new draft and browsing position, or
     /// nil when the key passes to the text system. Only Shift, Option, Command
-    /// and Control pass a key by modifier. Arrow keys may also carry
-    /// `.numericPad` (believed from AppKit, not measured here, 2026-10-09), so
-    /// "no modifiers" could pass every arrow key through. Browsing is judged by
-    /// the text: a position the chat no longer has (a continuation can cancel a
-    /// send and remove its turn), or a draft that differs from its message, is
-    /// not browsing.
+    /// and Control pass a key by modifier (arrow keys may carry other flags:
+    /// see the NatterApp README). Browsing is judged by the text: an edit, or a
+    /// position the chat no longer has, ends it.
     nonisolated static func recall(
-        _ direction: Recall.Direction, modifiers: EventModifiers, hasMarkedText: Bool,
+        _ direction: RecallDirection, modifiers: EventModifiers, hasMarkedText: Bool,
         draft: String, transcript: [ChatTurn], browsing: Int?
     ) -> Recall? {
         if hasMarkedText { return nil }

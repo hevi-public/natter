@@ -81,7 +81,7 @@ struct MessageDraftHistoryTests {
     }
 
     private func recall(
-        _ direction: MessageDraft.Recall.Direction, draft: String, transcript: [ChatTurn],
+        _ direction: MessageDraft.RecallDirection, draft: String, transcript: [ChatTurn],
         browsing: Int? = nil, modifiers: EventModifiers = [], marked: Bool = false
     ) -> MessageDraft.Recall? {
         MessageDraft.recall(

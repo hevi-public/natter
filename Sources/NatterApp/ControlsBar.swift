@@ -201,7 +201,7 @@ extension ChatView {
     /// Performs `MessageDraft.recall`: Up and Down walk this chat's messages while
     /// the field is empty or shows one of them unedited (natter#240).
     private func handleDraftRecall(_ press: KeyPress) -> KeyPress.Result {
-        let direction: MessageDraft.Recall.Direction = press.key == .upArrow ? .older : .newer
+        let direction: MessageDraft.RecallDirection = press.key == .upArrow ? .older : .newer
         guard let recall = MessageDraft.recall(
             direction, modifiers: press.modifiers, hasMarkedText: draftEditor?.hasMarkedText() ?? false,
             draft: draftText, transcript: viewModel.transcript, browsing: recallBrowsing
