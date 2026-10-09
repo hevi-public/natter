@@ -114,14 +114,18 @@ public struct PipelineBackends: Sendable {
     )
 
     /// The system prompt a launch gets: `voiceSystemPrompt`, plus
-    /// `voiceCodingAddendum` for `.fullAgent` (both `ClaudeCLIHarness`'s,
-    /// unchanged), plus `displayToolsAddendum` when this launch has a display
-    /// channel. Pure, so it is tested without launching `claude`.
+    /// `voiceCodingAddendum` for `.fullAgent` (both `ClaudeCLIHarness`'s),
+    /// plus `displayToolsAddendum` and `displayRoutingAddendum` when this launch
+    /// has a display channel. Pure, so it is tested without launching `claude`.
+    ///
+    /// The channel is `displayMCPConfigPath`, not `config.displayOptions`: it is
+    /// set only once the channel exists, so a launch whose setup failed is not
+    /// told about tools it does not have (ADR 0021 decision 8 says "configured").
     static func systemPrompt(for config: ChatConfig) -> String {
         var prompt = config.capability == .fullAgent
             ? voiceSystemPrompt + voiceCodingAddendum
             : voiceSystemPrompt
-        if config.displayMCPConfigPath != nil { prompt += displayToolsAddendum }
+        if config.displayMCPConfigPath != nil { prompt += displayToolsAddendum + displayRoutingAddendum }
         return prompt
     }
 
@@ -155,6 +159,23 @@ public struct PipelineBackends: Sendable {
         or timeline template for a diagram, numbers or a trace they should see, and \
         \(DisplayMCP.qualifiedName(DisplayMCP.showFileToolName)) for a workspace file, whose \
         panel present's steps can then highlight.
+        """
+
+    /// Where a reply's code and tables stop and the display tools start (ADR 0021
+    /// decision 8, 2026-10-09; Hevi: "chat should only show smaller snippets …
+    /// everything else should be through the artifacts"). The voice rules already
+    /// say a block in a reply is a short snippet; this adds the size, and where
+    /// anything bigger goes, by full tool names for the reason `displayToolsAddendum`
+    /// gives. Appended after it, since it names the same four tools, and only with
+    /// the tools: without a channel a size limit would point at nothing. The
+    /// tools' own descriptions call the place they show things the Display window.
+    static let displayRoutingAddendum = """
+         Code or a table in a reply stays a short snippet, about ten lines; \
+        anything longer is shown in the Display window instead, never pasted into the \
+        reply: a file with \(DisplayMCP.qualifiedName(DisplayMCP.showFileToolName)), a \
+        change with \(DisplayMCP.qualifiedName(DisplayMCP.showDiffToolName)), long text or \
+        data with \(DisplayMCP.qualifiedName(DisplayMCP.showToolName)), a walkthrough with \
+        \(DisplayMCP.qualifiedName(DisplayMCP.presentToolName)).
         """
 
     /// No microphone, no speakers, no local voices — and the real `claude`.
