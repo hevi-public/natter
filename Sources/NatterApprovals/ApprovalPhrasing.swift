@@ -592,7 +592,30 @@ extension PermissionAsk {
     static func host(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
         if let host = URL(string: trimmed)?.host, isHostname(host) { return host }
-        return writtenHost(in: trimmed) ?? visibleASCII(truncate(raw, limit: 60))
+        // Escaped before it is cut, or the "…" the cut appends is escaped too.
+        return authorityHost(of: trimmed)
+            ?? truncate(visibleASCII(raw.replacingOccurrences(of: "\n", with: " "), keepingSpaces: true), limit: 60)
+    }
+
+    /// The host part of `url`'s authority as written, escaped: everything
+    /// from `://` up to the first `/`, `?` or `#`, less a userinfo and a
+    /// port, with a bracketed address kept whole. Unlike `writtenHost`, which
+    /// scans a command line, it does not stop at a space, a quote or a shell
+    /// separator: the whole argument is the URL, and stopping there would
+    /// name `https://apple.com\nevil.com/` (which `URL` does not parse) as a
+    /// plain `apple.com`. Nil when there is no `://` or no host.
+    private static func authorityHost(of url: String) -> String? {
+        guard let range = url.range(of: "://") else { return nil }
+        let authority = url[range.upperBound...].prefix { !"/?#".contains($0) }
+        let afterUser = authority.lastIndex(of: "@").map { authority[authority.index(after: $0)...] } ?? authority
+        let bare: Substring
+        if afterUser.hasPrefix("["), let close = afterUser.firstIndex(of: "]") {
+            bare = afterUser[...close]
+        } else {
+            bare = afterUser.prefix { $0 != ":" }
+        }
+        guard !bare.isEmpty else { return nil }
+        return truncate(visibleASCII(String(bare)), limit: 60)
     }
 
     /// The host of the first http(s) URL anywhere in `text`, or nil. Local
@@ -638,14 +661,15 @@ extension PermissionAsk {
         }
     }
 
-    /// `text` with every scalar outside printable ASCII written as the URL
+    /// `text` with every scalar outside visible ASCII written as the URL
     /// would write it (`%XX` per UTF-8 byte), so nothing invisible, nothing
     /// that reorders the line and no look-alike letter survives into it. A
-    /// space is kept: it is what `truncate` makes of a line break.
-    static func visibleASCII(_ text: String) -> String {
+    /// space is escaped too unless `keepingSpaces`: in a host it would read
+    /// as two names, in free text it is what `truncate` makes of a line break.
+    static func visibleASCII(_ text: String, keepingSpaces: Bool = false) -> String {
         var out = ""
         for scalar in text.unicodeScalars {
-            if (0x20...0x7E).contains(scalar.value) {
+            if (0x21...0x7E).contains(scalar.value) || (keepingSpaces && scalar == " ") {
                 out.unicodeScalars.append(scalar)
             } else {
                 for byte in String(scalar).utf8 { out += String(format: "%%%02X", byte) }

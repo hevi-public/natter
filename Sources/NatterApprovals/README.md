@@ -77,7 +77,7 @@ unspeakable or answer-shaped escapes — five of them `.security`),
 spoken template's own words for every narration row, and a call with no ask is
 described exactly as its ask would be — three of them `.security`),
 `HostSpellingTests` (2026-10-10: a host is named as the URL wrote it, in
-visible ASCII, and never dropped — three of its four `.security`),
+visible ASCII, whole and never dropped — four of its six `.security`),
 `PermissionRuleStoreTests`.
 
 ## What an MCP announcement may say
@@ -127,14 +127,20 @@ natter#188 and 2026-10-10 here), so before this `fetch https://%D0%B0pple.com/`
 was announced as "fetch аpple.com" with a Cyrillic а — read and spoken exactly
 like apple.com — and `%0A`, `%2F` and `%E2%80%AE` put a line break, a slash or
 a right-to-left override into the line. A literal override or look-alike
-letter in the text is escaped the same way. The host is never dropped instead:
+letter in the text is escaped the same way. A fetch's host is read from the
+whole authority, so a URL that `URL` cannot parse (`https://apple.com\nevil.com/`)
+is not cut at the line break and named `apple.com`. The host is never dropped instead:
 an empty host would take a fetch's anchor and a command's reach clause with
 it. The rule is `ReplyLink.isHostname`'s (natter#188), repeated here because
 this module may not depend on NatterApp. What it allows: an escape that
 decodes to a plain name names that name (`%61pple.com` is apple.com, which is
 what is fetched). What it does not reach: a command's own words
 (`speakableCommand`) still carry a literal look-alike letter as written —
-though the reach clause now names that host escaped beside it.
+though the reach clause now names that host escaped beside it. Nor does it
+reach the reach clause's own reading of a host, which ends it at a space or a
+shell separator because it scans a command line: an MCP `url` field holding
+`https://apple.com;evil.com/` still ends in "from apple.com" (as before this
+change), and an IPv6 host there still ends in "from [".
 
 ## Open hazards
 

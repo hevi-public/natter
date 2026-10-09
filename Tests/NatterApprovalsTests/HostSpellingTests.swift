@@ -89,6 +89,35 @@ struct HostSpellingTests {
         #expect(curl.spokenAnnouncement.contains("from %D0%B0pple.com"), "\(curl.spokenAnnouncement)")
     }
 
+    @Test("a fetch names the whole of its host, not the part before a separator", .tags(.security),
+          arguments: [
+              // `URL` does not parse these at all.
+              ("https://apple.com\nevil.com/", "apple.com%0Aevil.com"),
+              ("https://apple.com evil.com/", "apple.com%20evil.com"),
+              ("https://apple.com\tevil.com/", "apple.com%09evil.com"),
+              // `URL` parses these into one host that is not a name.
+              ("https://apple.com;evil.com/", "apple.com;evil.com"),
+              ("https://apple.com&evil.com/", "apple.com&evil.com"),
+              ("https://apple.com'evil.com/", "apple.com'evil.com"),
+              // An IPv6 zone: the brackets are kept whole, not cut at a colon.
+              ("https://[fe80::1%25en0]:80/", "[fe80::1%25en0]"),
+          ])
+    func fetchHostIsWhole(_ url: String, _ written: String) throws {
+        // The whole argument is the URL, so the shell separators that end a
+        // host inside a command do not end it here. Cutting there named
+        // `https://apple.com\nevil.com/` as a plain "apple.com".
+        let fetch = try makeAsk(tool: "WebFetch", inputJSON: try Self.json(["url": url]))
+        #expect(fetch.spokenAnnouncement == "The agent wants to fetch \(written). Allow it?")
+    }
+
+    @Test("an argument that is not a URL is cut once, after it is escaped")
+    func fallbackKeepsItsEllipsis() {
+        let text = "fetch the docs about \u{430} " + String(repeating: "x", count: 50)
+        let named = PermissionAsk.host(text)
+        #expect(named.hasSuffix("x…"), "\(named)")
+        #expect(named.contains("%D0%B0"), "\(named)")
+    }
+
     @Test("a host that is a name or an address is named as before",
           arguments: [
               ("https://api.github.com/repos/x/y", "api.github.com"),
