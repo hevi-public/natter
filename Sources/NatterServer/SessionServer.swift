@@ -236,11 +236,11 @@ public final class SessionServer {
     /// case is blocked until someone adds it.
     public enum HostEvent: Sendable {
         case harness(HarnessEvent, speech: SpeechFacts)
-        /// `origin` has no default here, unlike `ConversationEvent.send`'s: this
-        /// is the one way a send reaches the reducer in production, and a caller
-        /// that forgot to say where the utterance came from would mark the turn
-        /// as unknown without anything noticing (natter#243). It is optional
-        /// only so a caller that genuinely does not know can say `nil`.
+        /// `origin` has no default here, nor has `ConversationEvent.send`'s: a
+        /// caller that forgot to say where the utterance came from would mark the
+        /// turn as unknown without anything noticing (natter#243), and this is the
+        /// one way a send reaches the reducer in production. It is optional only
+        /// so a caller that genuinely does not know can say `nil`.
         case send(utterance: String, exchangeID: ExchangeID, speech: SpeechFacts,
                   origin: TurnOrigin?)
         case bargeIn(cause: String, speech: SpeechFacts)

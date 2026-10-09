@@ -57,12 +57,14 @@ public enum ConversationEvent: Sendable {
     /// them.
     ///
     /// `origin` is where the utterance came from (natter#243): it marks the user
-    /// row this makes and rides on `exchangeAccepted`. nil, the default, is "not
-    /// said" and leaves both exactly as they were before there was an origin;
-    /// the one production path to this event (`SessionServer.HostEvent.send`)
-    /// has no default and always says.
+    /// row this makes and rides on `exchangeAccepted`. It has no default, so a
+    /// caller cannot leave it out by accident and mark the turn unknown without
+    /// anything noticing: a send that really does not know says `origin: nil`,
+    /// which marks neither the row nor the message and leaves both as they were
+    /// before there was an origin. The one production route to this event,
+    /// `SessionServer.HostEvent.send`, always passes the utterance's source.
     case send(utterance: String, exchangeID: ExchangeID, speech: SpeechFacts,
-              origin: TurnOrigin? = nil)
+              origin: TurnOrigin?)
 
     /// The user cut the assistant off. `cause` is the trace's `via=` text, built
     /// by whoever detected it (energy, speech, a key, a mic press).

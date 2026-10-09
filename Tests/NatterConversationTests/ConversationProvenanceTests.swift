@@ -12,7 +12,7 @@ import Testing
 /// Standalone, like `ConversationBlockSealTests`: a row added to
 /// `ConversationTransitionTests.table` appends a section to
 /// `wire-transitions.golden`, and this change leaves every golden as it was (a
-/// send that is not told its origin says nothing about it, on the wire either).
+/// send whose origin is nil says nothing about it, on the wire either).
 ///
 /// Every step runs a whole number of seconds after the one before. A test whose
 /// events all share one reading cannot tell a row stamped once, when it was
@@ -39,11 +39,11 @@ struct ConversationProvenanceTests {
         #expect(accepted(effects)?.origin == origin)
     }
 
-    @Test("a send that is not told its origin marks nothing, and its message is what it always was")
-    func noOriginSaidNoneRecorded() throws {
+    @Test("a send whose origin is nil marks nothing, and its message is what it always was")
+    func nilOriginMarksNothing() throws {
         var state = T.state()
         let effects = T.reduce(&state, .send(
-            utterance: "hello", exchangeID: T.exchangeID, speech: T.live))
+            utterance: "hello", exchangeID: T.exchangeID, speech: T.live, origin: nil))
         #expect(state.transcript.turns.map(\.origin) == [nil])
         let message = try #require(accepted(effects))
         #expect(message.origin == nil)
@@ -109,7 +109,7 @@ struct ConversationProvenanceTests {
     func fractionalReadings() {
         var state = T.state()
         T.reduce(&state, .send(
-            utterance: "hi", exchangeID: T.exchangeID, speech: T.live), now: at(0))
+            utterance: "hi", exchangeID: T.exchangeID, speech: T.live, origin: nil), now: at(0))
         T.reduce(&state, .harness(.delta("a"), speech: T.live), now: at(2.75))
         state.appendNotice("note", now: at(3.999))
         #expect(state.transcript.turns.map(\.createdAt) == [at(0), at(2), at(3)])

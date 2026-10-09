@@ -198,7 +198,8 @@ struct ConversationBlockSealTests {
     func sendSealsTheOpenRow() {
         var state = T.state(after: T.sent)
         T.reduce(&state, .harness(.delta("half"), speech: T.live))
-        T.reduce(&state, .send(utterance: "again", exchangeID: ExchangeID(), speech: T.live))
+        T.reduce(&state, .send(
+            utterance: "again", exchangeID: ExchangeID(), speech: T.live, origin: nil))
         #expect(state.transcript.turns[1].isComplete)
         #expect(state.transcript.turns.last?.role == .user)
         #expect(state.replyTurnIDs.isEmpty)
