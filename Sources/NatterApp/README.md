@@ -365,7 +365,9 @@ and cached by it.
   was swapped into gives the reply again, so a reply that holds one takes the
   next (four are tried), and a reply that holds all four is shown as written.
 - **Links** (`ReplyLink`, `ReplyInline`; `ReplyLinkSchemeTests` and
-  `ReplyLinkHostNoteTests` are `.security`). Clickable means http or https with
+  `ReplyLinkHostNoteTests` guard link honesty, natter#188's explicit requirement;
+  they are not `.security`, a tag CONVENTIONS section 6 keeps for the approval
+  path and its kin). Clickable means http or https with
   a host, or mailto with an address, and nothing else: `file:`, `javascript:`,
   `ftp:`, custom schemes, relative paths and a URL with no host read as their
   label in plain text. A reply is text the agent wrote and the agent can be
@@ -623,15 +625,15 @@ looked at.
 
 *Added 2026-10-09 (natter#188):* the `Reply*` suites and `AssistantReplyViewTests`
 in `Tests/NatterCompositionTests` (NatterComposition's README has the list): 63
-tests, `ReplyLinkSchemeTests` and `ReplyLinkHostNoteTests` among them, which are
-`.security`. They ran and passed on macOS on 2026-10-09
-(`scripts/swift-test-checked.sh`, 19 of 19 test targets), and each was
-mutation-checked the same day: 41 one-line breakages of the reading, the link
-rules, the cache and the view's equality, each failing at least one test (the
-table is in the commit message). The bubble, the code box and the note's look
-are view code and untested; they were rendered offscreen in a scratch harness,
-light and dark. The app was not launched, a link was not clicked and a
-selection was not made.
+tests, `ReplyLinkSchemeTests` and `ReplyLinkHostNoteTests` among them, which
+guard link honesty and are deliberately not `.security`. They ran and passed on
+macOS on 2026-10-09 (`scripts/swift-test-checked.sh`, 19 of 19 test targets),
+and each was mutation-checked the same day: 41 one-line breakages of the
+reading, the link rules, the underscore swap, the cache and the view's equality,
+each failing at least one test (the list is in NatterComposition's README). The
+bubble, the code box and the note's look are view code and untested; they were
+rendered offscreen in a scratch harness, light and dark. The app was not
+launched, a link was not clicked and a selection was not made.
 
 ## Open hazards
 

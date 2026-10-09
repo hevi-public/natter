@@ -342,17 +342,19 @@ payload checked. NatterApp's README has the list.
 *Added 2026-10-09 (natter#188):* the `Reply*` suites over NatterApp's reading of
 an assistant reply as Markdown (NatterApp's README has the design and what was
 not observed); 63 tests in 9 suites. `ReplyLinkSchemeTests` and
-`ReplyLinkHostNoteTests` are `.security`. The first: only http, https and mailto
-links are clickable, over 27 refused destinations (entity-encoded, upper-cased,
-relative, host-less, and mailto without an address among them) and a 1,500-reply
-fuzz of hostile links, read from the `AttributedString` the bubble's `Text` is
-given and not from what the parser said. The second: the note after a link names
-the destination's host unless the label is one word that is that host, over a
-table of 31 labels and destinations (a bare URL, `www.`, case and a trailing
-dot; prose; a label that reads like another address, with the userinfo trick, a
-host in the path, and a longer, shorter or deeper host; a host outside ASCII;
-invisible characters; a label of more than one word), and a sweep of every label
-against every destination that the real host is readable beside each link.
+`ReplyLinkHostNoteTests` guard link honesty (natter#188) and are deliberately
+not `.security`, which CONVENTIONS section 6 keeps for the approval path and its
+kin. The first: only http, https and mailto links are clickable, over 27 refused
+destinations (entity-encoded, upper-cased, relative, host-less, and mailto
+without an address among them) and a 1,500-reply fuzz of hostile links, read
+from the `AttributedString` the bubble's `Text` is given and not from what the
+parser said. The second: the note after a link names the destination's host
+unless the label is one word that is that host, over a table of 31 labels and
+destinations (a bare URL, `www.`, case and a trailing dot; prose; a label that
+reads like another address, with the userinfo trick, a host in the path, and a
+longer, shorter or deeper host; a host outside ASCII; invisible characters; a
+label of more than one word), and a sweep of every label against every
+destination that the real host is readable beside each link.
 `ReplyBlockStructureTests` and `ReplyInlineStyleTests` pin the blocks and styles
 (a list that a code block interrupts keeps its numbers, an HTML block between
 paragraphs is shown, a table is its rows, a soft break stays a newline).

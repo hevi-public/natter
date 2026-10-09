@@ -4,9 +4,10 @@ import Testing
 
 /// Which links in an assistant reply may be clicked (natter#188). A reply is text
 /// the agent wrote, and the agent can be steered by what it read, so what a link
-/// may do is a security property: these are `.security` tests, and they read the
+/// may do has to be pinned. These guard link honesty, which #188 asks for; they are
+/// not `.security` tests, a tag CONVENTIONS section 6 keeps for the approval path,
+/// restriction arguments, the audio lease and decision identity. They read the
 /// `AttributedString`s the bubble's `Text` is given, not what the parser said.
-@Suite(.tags(.security))
 struct ReplyLinkSchemeTests {
     /// Destinations that must never be clickable: other schemes, the same ones
     /// written to slip past a check on the text, paths, and URLs with nothing to
@@ -111,8 +112,8 @@ struct ReplyLinkSchemeTests {
 /// What a reply shows beside a link so its label cannot mislead about where it
 /// goes (natter#188, the issue's explicit requirement): the label is left alone
 /// only when it is the one word that names the destination's host, and a label
-/// that reads like another address never is.
-@Suite(.tags(.security))
+/// that reads like another address never is. These guard link honesty (see
+/// `ReplyLinkSchemeTests` on why they are not `.security`).
 struct ReplyLinkHostNoteTests {
     /// (label, destination, the note shown after the label; nil for none)
     static let cases: [(String, String, String?)] = [
