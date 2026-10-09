@@ -568,7 +568,7 @@ struct CanvasLockdownSpikeTests {
         let control = try await Self.pageConnections(.shippedPlusLockdown, layers: [])
         Self.say("network shippedPlusLockdown: connections with every layer=\(blocked), with no layer=\(control)")
         #expect(blocked == 0)
-        #expect(control >= 0)
+        #expect(control >= 2, "the control: both requests reach the listener when no layer is on")
         for layers in [CanvasNetworkLayers.ruleList, .cspHeader, .loadsFromNetworkOff] {
             let alone = try await Self.pageConnections(.shippedPlusLockdown, layers: layers)
             Self.say("network shippedPlusLockdown: connections with layer rawValue=\(layers.rawValue) alone=\(alone)")
