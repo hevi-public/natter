@@ -23,12 +23,15 @@ extension ChatView {
         case .user:
             HStack {
                 Spacer(minLength: 32)
-                bubble(turn.text, style: .user)
+                bubble(style: .user) { Text(turn.text) }
                     .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
             }
         case .assistant:
+            // The one bubble that reads Markdown (natter#188): a reply has
+            // links, lists and code in it; what the user said and what natter
+            // says about itself stay the text they were.
             HStack {
-                bubble(turn.text, style: .assistant)
+                bubble(style: .assistant) { AssistantReplyView(text: turn.text).equatable() }
                     .frame(maxWidth: maxBubbleWidth, alignment: .leading)
                 Spacer(minLength: 32)
             }
@@ -43,8 +46,8 @@ extension ChatView {
 
     private enum BubbleStyle { case user, assistant }
 
-    private func bubble(_ text: String, style: BubbleStyle) -> some View {
-        Text(text)
+    private func bubble<Content: View>(style: BubbleStyle, @ViewBuilder content: () -> Content) -> some View {
+        content()
             .font(.body)
             .foregroundStyle(style == .user ? .white : .primary)
             .padding(.horizontal, 14)
