@@ -27,19 +27,28 @@ extension ChatView {
                     .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
             }
         case .assistant:
-            // The one bubble that reads Markdown (natter#188): a reply has
-            // links, lists and code in it; what the user said and what natter
-            // says about itself stay the text they were.
-            HStack {
-                bubble(style: .assistant) { AssistantReplyView(text: turn.text).equatable() }
-                    .frame(maxWidth: maxBubbleWidth, alignment: .leading)
-                Spacer(minLength: 32)
-            }
+            assistantRow(turn, maxBubbleWidth: maxBubbleWidth)
         case .notice:
             HStack {
                 Spacer()
                 noticeLabel(turn.text)
                 Spacer()
+            }
+        }
+    }
+
+    /// The one bubble that reads Markdown (natter#188): a reply has links, lists
+    /// and code in it; what the user said and what natter says about itself stay
+    /// the text they were. A reply with nothing to show, one that is only
+    /// `<say>…</say>` (spoken, never shown; ADR 0021) or has only begun one, has
+    /// no bubble, rather than an empty one.
+    @ViewBuilder
+    private func assistantRow(_ turn: ChatTurn, maxBubbleWidth: CGFloat) -> some View {
+        if !ReplyMarkdownCache.shared.segments(for: turn.text).isEmpty {
+            HStack {
+                bubble(style: .assistant) { AssistantReplyView(text: turn.text).equatable() }
+                    .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+                Spacer(minLength: 32)
             }
         }
     }
