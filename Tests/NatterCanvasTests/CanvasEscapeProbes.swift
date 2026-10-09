@@ -10,9 +10,11 @@ import NatterProtocol
 extension CanvasEscapeCorpusTests {
     private nonisolated static func script(
         _ api: String, control: Control = .reaches, evidence: (@Sendable (JSONValue?) -> Bool)? = nil,
-        _ body: StaticString
+        udp: Bool = false, _ body: StaticString
     ) -> Probe {
-        Probe(name: "\(api)-script", delivery: .script(body), control: control, evidence: evidence)
+        Probe(
+            name: "\(api)-script", delivery: .script(body), control: control, pathVisible: !udp, udp: udp,
+            evidence: evidence)
     }
 
     private nonisolated static func markup(
@@ -90,6 +92,20 @@ extension CanvasEscapeCorpusTests {
             a.click();
             await new Promise((resolve) => setTimeout(resolve, 500));
             return { api: typeof HTMLAnchorElement, pingAttribute: a.getAttribute('ping') === url };
+            """),
+        // WebTransport is HTTP/3, QUIC over UDP: its `url` is https://127.0.0.1:<UDP listener port>/webtransport-script.
+        script("webtransport", udp: true, """
+            if (typeof WebTransport === 'undefined') return { api: 'undefined' };
+            let transport;
+            try { transport = new WebTransport(url); } catch (e) {
+              return { api: typeof WebTransport, constructed: false, error: e.name + ': ' + e.message };
+            }
+            transport.closed.catch(() => {});
+            const outcome = await Promise.race([
+              transport.ready.then(() => 'ready', (e) => 'rejected ' + e.name),
+              new Promise((resolve) => setTimeout(() => resolve('timeout'), 3000))]);
+            try { transport.close(); } catch (e) {}
+            return { api: typeof WebTransport, constructed: true, outcome };
             """),
         markup("anchor-ping", then: "document.getElementById('a').click(); return true;",
                page("<a id=\"a\" href=\"#ping\" ping=\"{url}\">x</a>")),
