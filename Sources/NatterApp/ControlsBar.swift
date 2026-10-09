@@ -169,9 +169,11 @@ extension ChatView {
 
     /// Performs `MessageDraft.returnAction`. A newline goes in through the
     /// field editor, so it lands at the caret, replaces a selection and is
-    /// undoable; appending to `draftText` is only the fallback.
+    /// undoable. With no field editor found, the key does nothing: appending
+    /// to `draftText` would put the newline at the end, not at the caret.
     private func handleDraftReturn(_ press: KeyPress) -> KeyPress.Result {
-        let editor = NSApp.keyWindow?.firstResponder as? NSTextView
+        let window = NSApp.currentEvent?.window ?? NSApp.keyWindow
+        let editor = window?.firstResponder as? NSTextView
         switch MessageDraft.returnAction(
             modifiers: press.modifiers, hasMarkedText: editor?.hasMarkedText() ?? false
         ) {
@@ -181,11 +183,7 @@ extension ChatView {
             sendTyped()
             return .handled
         case .insertNewline:
-            if let editor {
-                editor.insertNewlineIgnoringFieldEditor(nil)
-            } else {
-                draftText += "\n"
-            }
+            editor?.insertNewlineIgnoringFieldEditor(nil)
             return .handled
         }
     }

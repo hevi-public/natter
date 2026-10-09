@@ -318,7 +318,13 @@ plain style, padding, glass rounded rectangle, and the status-dependent prompt.
   `insertNewline:`, and Control-Return to `insertLineBreak:`, which inserts
   U+2028. So `.onKeyPress` (Return and keypad Enter, key-down and repeat)
   handles all of them. A newline goes in through the field editor's
-  `insertNewlineIgnoringFieldEditor:`, at the caret.
+  `insertNewlineIgnoringFieldEditor:`, at the caret. The editor is the first
+  responder of the key event's own window (`NSApp.currentEvent?.window`, then
+  the key window). If none is found, the key does nothing: an earlier draft of
+  this change appended `"\n"` to the draft instead, which would have put it at
+  the end rather than at the caret (review finding, 2026-10-09; reasoned to be
+  near-unreachable, since `onKeyPress` only runs while the field editor is
+  first responder).
 - **No `.onSubmit`.** `onKeyPress` runs before an input method sees the key.
   While text is marked (being composed), the handler leaves the key to the
   system. Every send goes through the handler or the send button, so that
@@ -343,6 +349,17 @@ plain style, padding, glass rounded rectangle, and the status-dependent prompt.
   - Undo after an inserted newline.
   - How a tall field looks next to the send button, which stays vertically
     centred.
+  - Autocorrect or a spell-check suggestion that would apply on Return. The
+    handler takes Return before the text system, so the draft may be sent as
+    typed (reasoned in review, not tested).
+- **Known limitation, accepted.** A Return the handler passes to the system
+  (while text is marked) is not sent, and the vertical field selects the whole
+  draft instead, so the next keystroke replaces it. Measured in the reviewer's
+  harness with hand-set marked text, 2026-10-09; the old single-line field
+  sent the draft there. An input method that commits and then passes Return on
+  (Korean 2-Set; dead keys such as Option-u then Return) would hit it.
+  Japanese and Chinese input methods are believed to keep their commit Return,
+  untested. The owner chose not to support the Korean case (2026-10-09).
 
 ## What it must never depend on
 
