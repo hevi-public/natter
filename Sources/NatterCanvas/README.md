@@ -390,8 +390,9 @@ window with the private, test-only `windowOcclusionDetectionEnabled = false`.
   kit, so `D3TemplateHygieneTests` has nothing new to scan. *Measured
   2026-10-09 by dropping layers from `.all`:* the layers overlap, so
   dropping the rule list alone fails nothing and dropping the CSP header
-  alone fails only the worker check (a blob or data worker then runs, but
-  its fetch is still blocked). `loadsFromNetwork = NO` alone leaves a
+  alone fails only the worker check (a `data:` worker then runs while the
+  `blob:` worker still fails to start, cause unmeasured; the running
+  worker's fetch is still blocked). `loadsFromNetwork = NO` alone leaves a
   SharedWorker able to reach the listener. A clicked `<a target=_blank>`
   opens a bare TCP connection to its target, with no request line, even
   though the navigation delegate cancels the navigation; only
