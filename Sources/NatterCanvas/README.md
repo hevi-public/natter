@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222); natter#228 page-styling notes added and restamped 2026-10-05 over 2b3b484 by Claude (derived surfaces and the type scale, the chart and timeline at their own width, the chart's hover readout and end labels, graph cards; three statements this made untrue corrected in place, dated)
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222); natter#228 page-styling notes added and restamped 2026-10-05 over 2b3b484 by Claude (derived surfaces and the type scale, the chart and timeline at their own width, the chart's hover readout and end labels, graph cards; three statements this made untrue corrected in place, dated; OneShot cancellation and the monitor's stop notes added and restamped 2026-10-09 over eededfa by Claude (the natter#220 time-limit hang, reproduced and fixed; mutation-checked the same day))
 
 ## Purpose
 
@@ -51,6 +51,12 @@ handed and reports status, nothing more (ADR 0019 item 1).
   SIGKILL of the pid), wait for the public terminate callback, load again.
   `close()` kills the process first, because a spinning process outlives
   its released `WKWebView` (spike check 5).
+  *Added 2026-10-09 (natter#220 follow-up):* every wait here (load, script,
+  termination) is a `OneShot`, which also ends when its task is cancelled,
+  with the timeout's fallback. A heartbeat cut short that way is not a miss,
+  and a recovery the monitor started runs to the end even if the monitor is
+  stopped or restarted meanwhile (verified in `OneShot.swift` and
+  `CanvasPanel+Recovery.swift`, 2026-10-09).
 - `CanvasTemplate` / `CanvasTemplateRegistry` — the extension point. A
   template is kit files plus ONE line in `CanvasTemplateRegistry.builtIn`;
   nothing switches on template ids. Empty in phase A. `CanvasTemplate.selftest`
@@ -383,6 +389,14 @@ window with the private, test-only `windowOcclusionDetectionEnabled = false`.
 
 Not `.security`: `CanvasTemplateRegistryTests`,
 `VendorLoadTests` (the three libraries load and run under the CSP).
+*Added 2026-10-09:* `OneShotCancellationTests` (no WebKit) — a cancelled
+wait returns its fallback in under 10 s of a 30 s timeout, also when the
+task was cancelled before it waited (the bound is loose because sibling
+suites hold the main actor; a 1.1 s hop was measured under load); a value fired afterwards does not resume it again; an
+uncancelled wait still ends with the fired value, an early value or the
+timeout. `CanvasMonitorStopTests` — stopping the monitor while a spinning
+page leaves a heartbeat unanswered emits no `heartbeatMissed` and kills no
+process. The shielded recovery (a restart mid-recovery) has no test.
 `JSONValueTests` moved to NatterProtocolTests with the type (phase B).
 
 *Added 2026-10-03 (phase B):* `MarkdownTemplateTests` — the `.security`
@@ -537,6 +551,18 @@ unless marked otherwise:
   templates, a question for natter#220.
 - **`CanvasHeartbeatPolicy.standard` (5 s / 2 s) is a guess**, not tuned
   against real templates.
+- ~~**A test's time limit cannot end a canvas wait.**~~ *Seen 2026-10-09
+  during natter#220, fixed the same day:* with a canvas heartbeat timeout
+  set to one hour as a mutation check, `CanvasRunawayTests` ran for more
+  than ten minutes under `.timeLimit(.minutes(1))` and had to be killed by
+  hand. `OneShot.wait` had no cancellation handler and its timer was an
+  unstructured task, and swift-testing's time limit only cancels the test's
+  task, so nothing reached the suspended continuation until the timer
+  fired. Reproduced the same day with a 180 s `OneShot` wait under a
+  one-minute limit: 191 s before the fix, 64 s after (a scratch test, not
+  committed). Since then the wait ends on
+  cancellation with its fallback (`OneShotCancellationTests`). A `fire`
+  that never comes still waits out the full timeout when nothing cancels.
 - **Geolocation** has no public delegate method on macOS; WebKit denies it
   when nothing answers. Not tested here.
 - **Opening a link** (ADR 0019 item 2(e)'s "only after native UI shows its
