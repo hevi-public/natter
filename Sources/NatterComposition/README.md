@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged); natter#211 notes added and restamped 2026-10-03 over 99ca1f0 by Claude (the cut-off presentation note on the next user turn); natter#223 test notes added and restamped 2026-10-03 over 864e000 by Claude (`WorkspacePrivateFoldersTests`); natter#188 test notes added and restamped 2026-10-09 over 72a1d02 by Claude (the `Reply*` suites over NatterApp's Markdown reading; this module's own source is unchanged); natter#188 test notes revised and restamped 2026-10-10 over 3c22fa6 by Claude (the mail address and web host rows; this module's own source is unchanged); natter#242 test notes added and restamped 2026-10-09 over 7caa22e by Claude (`TranscriptCopyTests`, over NatterApp's `TranscriptCopy`; this module's own source is unchanged)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged); natter#211 notes added and restamped 2026-10-03 over 99ca1f0 by Claude (the cut-off presentation note on the next user turn); natter#223 test notes added and restamped 2026-10-03 over 864e000 by Claude (`WorkspacePrivateFoldersTests`); natter#188 test notes added and restamped 2026-10-09 over 72a1d02 by Claude (the `Reply*` suites over NatterApp's Markdown reading; this module's own source is unchanged); natter#188 test notes revised and restamped 2026-10-10 over 3c22fa6 by Claude (the mail address and web host rows; this module's own source is unchanged); natter#242 test notes added and restamped 2026-10-09 over f3c5d4f by Claude (`TranscriptCopyTests`, over NatterApp's `TranscriptCopy`; this module's own source is unchanged)
 
 ## Purpose
 
@@ -423,18 +423,19 @@ both are caught. The bubble's look was rendered offscreen only.
 
 *Added 2026-10-09 (natter#242):* `TranscriptCopyTests.swift` over NatterApp's
 `TranscriptCopy`: `TranscriptCopyTextTests` (a message copies its raw text,
-Markdown and edges included, and a notice nothing),
-`TranscriptCopyMarkdownTests` (each turn labelled by its speaker, in order, one
-blank line apart, notices left out; an empty conversation, and one of notices
-alone, copy as an empty string; a turn keeps its line breaks, its edges and its
-Markdown source) and `TranscriptCopyEnablementTests` (Copy Conversation is
-enabled exactly when its copy is not empty). 11 tests in 3 suites, passing on
-macOS on 2026-10-09 (`scripts/swift-test-checked.sh`, 19 of 19 test targets).
-Mutation-checked the same day against the final `TranscriptCopy.swift`: 15
-single-edit breakages, each failing at least one test (the list is in the commit
-that added the file, 4aa4dfc). The copy control, the context-menu item and the
-Edit menu item are view code and are not tested here. This module's own source
-is unchanged.
+Markdown and edges included; a notice copies nothing; a turn with no text has
+nothing to copy), `TranscriptCopyMarkdownTests` (each turn labelled by its
+speaker, in order, one blank line apart; notices and turns with no text left
+out, so a reply that has not started leaves no label; an empty conversation, one
+of notices alone and one whose only reply has not started copy as an empty
+string; a turn keeps its line breaks, its edges and its Markdown source) and
+`TranscriptCopyEnablementTests` (Copy Conversation is enabled exactly when its
+copy is not empty). 14 tests in 3 suites, passing on macOS on 2026-10-09
+(`scripts/swift-test-checked.sh`, 19 of 19 test targets). Mutation-checked the
+same day against the final `TranscriptCopy.swift`: 16 single-edit breakages,
+each failing at least one test (the list is in the commit that re-ran them,
+f3c5d4f). The copy control, the context-menu item and the Edit menu item are
+view code and are not tested here. This module's own source is unchanged.
 
 ## Open hazards
 

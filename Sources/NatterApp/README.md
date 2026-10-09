@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); natter#242 notes added and restamped 2026-10-09 over 7caa22e by Claude (copy per message and Copy Conversation: built, tested and rendered offscreen, but the app was not launched and nothing was hovered)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); natter#242 notes added and restamped 2026-10-09 over f3c5d4f by Claude (copy per message and Copy Conversation, with the empty-turn rule and the VoiceOver hiding of the invisible control: built, tested and rendered offscreen, but the app was not launched and nothing was hovered)
 
 ## Purpose
 
@@ -556,7 +556,8 @@ The menu item reads the focused window's transcript. `ChatView` sets
 `.focusedSceneValue(\.conversationTurns, …)`, so the item is disabled when no
 conversation is shown, when the conversation holds only notices
 (`TranscriptCopy.canCopy(_:)`), and while the Display window is the key window,
-which is a different scene.
+which is a different scene. The PM accepted that on 2026-10-09: the item is
+disabled there, and that is intended, not a bug.
 
 - **Why an overlay.** The control is an overlay on the bubble, not part of its
   layout, so hovering changes no size. The transcript's follow rule reads the
@@ -566,13 +567,23 @@ which is a different scene.
 - **Why the icon is light on a user's bubble.** The user's bubble sits on the
   accent gradient, where a secondary tint is grey on blue, so
   `CopyableBubble(onAccent: true)` draws the icon white at 0.9. An assistant's
-  icon is `.secondary`.
-- **Empty turns.** A turn with no text has no control, and `copyToPasteboard`
-  refuses an empty string, so a reply that has not started cannot wipe what the
-  user had copied.
+  icon is `.secondary`. The PM kept the white icon on 2026-10-09, a deviation
+  from the design's secondary tint, since secondary is grey on blue.
+- **Turns with no text.** A turn with no text is left out of every copy, as the
+  PM ruled on 2026-10-09. `TranscriptCopy.text(of:)` returns nil for it, so it has
+  no control and no context-menu item, and Copy Conversation leaves it out, so a
+  reply that has not started yet leaves no `**Natter:**` label behind.
+  `copyToPasteboard` also refuses an empty string, so a copy of nothing never
+  wipes the clipboard.
+- **VoiceOver.** While the control is invisible it is `.accessibilityHidden`, so
+  VoiceOver cannot land on a control it cannot see. The context-menu Copy is the
+  accessible route, as the PM ruled. Whether VoiceOver reaches the context menu
+  was not checked.
 - **Rendered offscreen, not in the app (2026-10-09).** A scratch harness drew
   both bubble styles with `ImageRenderer`, light and dark, with the control
-  absent, hidden and forced visible. The three renders are the same size (840 ×
+  absent, hidden and forced visible. It ran before the empty-turn rule and the
+  VoiceOver hiding were added; neither changes a layout. The three renders are
+  the same size (840 ×
   531 px at 2×), so the overlay changes no layout; the icon sits at the
   top-trailing corner, white on the user's bubble and grey on the reply's. The
   harness drew the control with `.plain` in place of `.borderless`, because
@@ -583,8 +594,9 @@ which is a different scene.
   where the text's own menu may take precedence; whether the control covers the
   last letters of a first line that runs to the text's trailing edge (its box
   reaches 8 pt into that edge, and the sampled first lines wrapped short of it, so
-  this was not seen); and the Edit item's enablement with the sidebar focused or
-  the Display window key. `LayoutLoopProbe` composes `TranscriptViewKit` with its
+  this was not seen); VoiceOver's reading of the control and of the context
+  menu; and the Edit item's enablement with the sidebar focused or the Display
+  window key. `LayoutLoopProbe` composes `TranscriptViewKit` with its
   own synthetic rows, so `verify-layout-loop.sh` never exercises this overlay.
 
 ## What it must never depend on
