@@ -418,7 +418,11 @@ and cached by it.
   unclosed `**`, backtick or `[label](` stays as typed; a fence marker that
   follows text is hidden until the code under it starts. Pinned over every
   prefix of a sample with every block and inline kind in it, and over 2,000
-  random replies (`ReplyStreamingTests`).
+  random replies (`ReplyStreamingTests`). A reply that streams in is plain text,
+  styles and links included, from the moment a line like `[1]:` is complete
+  until it ends, whatever it showed before: a deliberate fail-safe, a few styles
+  lost against a URL shown nowhere. Probed 2026-10-09 one character at a time;
+  no test pins it.
 - **Cost.** A reply is read when its text changes, not when it is drawn:
   `ReplyMarkdownCache` keeps the result by the text (64 entries and 4 MB of text,
   least recently asked for first out), and `AssistantReplyView` is `Equatable` on
