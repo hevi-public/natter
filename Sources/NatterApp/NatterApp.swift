@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import NatterProtocol
 
 /// App delegate whose sole job is cleanup at quit: stop the live engine
 /// (which shuts down the persistent `claude -p` and TTS worker subprocesses)
@@ -126,6 +127,10 @@ struct NatterApp: App {
                     get: { model.preferences.openChangesAutomatically },
                     set: { model.setOpenChangesAutomatically($0) }))
             }
+            // Edit ▸ Copy Conversation (natter#242), after the standard pasteboard items.
+            CommandGroup(after: .pasteboard) {
+                CopyConversationButton()
+            }
         }
 
         // The file changes the agent asked for, as diffs, in a window of their
@@ -159,5 +164,20 @@ private struct ShowChangesButton: View {
     var body: some View {
         Button("Show Display") { openWindow(id: ChangesWindow.id) }
             .keyboardShortcut("d", modifiers: [.command, .shift])
+    }
+}
+
+/// Edit ▸ Copy Conversation (natter#242). Its own view because it reads the
+/// focused window's transcript (`ChatView` sets it), which a `Commands` builder
+/// cannot read.
+private struct CopyConversationButton: View {
+    @FocusedValue(\.conversationTurns) private var turns: [ChatTurn]?
+
+    var body: some View {
+        Button("Copy Conversation") {
+            TranscriptCopy.copyToPasteboard(TranscriptCopy.markdown(turns ?? []))
+        }
+        .keyboardShortcut("c", modifiers: [.command, .option])
+        .disabled(!TranscriptCopy.canCopy(turns ?? []))
     }
 }

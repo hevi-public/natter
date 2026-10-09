@@ -111,5 +111,9 @@ struct ChatView: View {
         .onChange(of: model.changesOpenRequest) { openWindow(id: ChangesWindow.id) }
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
+        // Edit ▸ Copy Conversation reads the transcript from here (natter#242).
+        // Scene-wide rather than focused-view, so the item stays enabled while
+        // the sidebar list has focus.
+        .focusedSceneValue(\.conversationTurns, viewModel.transcript)
     }
 }

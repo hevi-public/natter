@@ -23,16 +23,20 @@ extension ChatView {
         case .user:
             HStack {
                 Spacer(minLength: 32)
-                bubble(style: .user) { Text(turn.text) }
-                    .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
+                CopyableBubble(turn: turn, onAccent: true) {
+                    bubble(style: .user) { Text(turn.text) }
+                }
+                .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
             }
         case .assistant:
             // The one bubble that reads Markdown (natter#188): a reply has
             // links, lists and code in it; what the user said and what natter
             // says about itself stay the text they were.
             HStack {
-                bubble(style: .assistant) { AssistantReplyView(text: turn.text).equatable() }
-                    .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+                CopyableBubble(turn: turn, onAccent: false) {
+                    bubble(style: .assistant) { AssistantReplyView(text: turn.text).equatable() }
+                }
+                .frame(maxWidth: maxBubbleWidth, alignment: .leading)
                 Spacer(minLength: 32)
             }
         case .notice:
