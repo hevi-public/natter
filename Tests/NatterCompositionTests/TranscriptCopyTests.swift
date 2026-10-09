@@ -21,6 +21,12 @@ struct TranscriptCopyTextTests {
     func notice() {
         #expect(TranscriptCopy.text(of: turn(.notice, "Session restarted")) == nil)
     }
+
+    @Test("a turn with no text has nothing to copy: a reply that has not started yet")
+    func noText() {
+        #expect(TranscriptCopy.text(of: turn(.assistant, "")) == nil)
+        #expect(TranscriptCopy.text(of: turn(.user, "")) == nil)
+    }
 }
 
 /// The whole conversation as Markdown (natter#242): labelled by speaker, in
@@ -62,15 +68,28 @@ struct TranscriptCopyMarkdownTests {
         let reply = "**Bold** and `code`"
         #expect(TranscriptCopy.markdown([turn(.assistant, reply)]) == "**Natter:** \(reply)")
     }
+
+    @Test("a turn with no text is left out, so no label is left with nothing after it")
+    func noTextLeftOut() {
+        let turns = [turn(.user, "a"), turn(.assistant, ""), turn(.user, "b")]
+        #expect(TranscriptCopy.markdown(turns) == "**You:** a\n\n**You:** b")
+    }
+
+    @Test("a reply that has not started yet leaves the question alone, and nothing else")
+    func replyNotStarted() {
+        #expect(TranscriptCopy.markdown([turn(.user, "hi"), turn(.assistant, "")]) == "**You:** hi")
+        #expect(TranscriptCopy.markdown([turn(.assistant, "")]) == "")
+    }
 }
 
 /// Copy Conversation's enablement (natter#242): the menu item is enabled exactly
 /// when there is something to copy, which is when the copy is not empty.
 struct TranscriptCopyEnablementTests {
-    @Test("Copy Conversation has something to copy only with a user's or an assistant's turn")
+    @Test("Copy Conversation has something to copy only with a user's or an assistant's turn that has text")
     func onlySpokenTurnsEnable() {
         #expect(TranscriptCopy.canCopy([]) == false)
         #expect(TranscriptCopy.canCopy([turn(.notice, "Ready")]) == false)
+        #expect(TranscriptCopy.canCopy([turn(.assistant, "")]) == false)
         #expect(TranscriptCopy.canCopy([turn(.user, "hi")]) == true)
         #expect(TranscriptCopy.canCopy([turn(.assistant, "reply")]) == true)
     }
@@ -83,6 +102,7 @@ struct TranscriptCopyEnablementTests {
             [turn(.notice, "Ready"), turn(.assistant, "")],
             [turn(.user, "")],
             [turn(.user, "hi"), turn(.notice, "Ended")],
+            [turn(.assistant, ""), turn(.user, "hi")],
         ]
         for turns in fixtures {
             #expect(TranscriptCopy.canCopy(turns) == !TranscriptCopy.markdown(turns).isEmpty)

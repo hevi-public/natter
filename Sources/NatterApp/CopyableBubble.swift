@@ -23,11 +23,11 @@ struct CopyableBubble<Bubble: View>: View {
         self.bubble = bubble()
     }
 
-    /// What a copy would put on the pasteboard, or nil when the turn has no text:
-    /// an empty reply that has not started has nothing to copy, and no control.
+    /// What a copy of this turn puts on the pasteboard, or nil when there is
+    /// nothing to copy (`TranscriptCopy.text(of:)`): then there is no control and
+    /// no context-menu item.
     private var copyText: String? {
-        guard let text = TranscriptCopy.text(of: turn), !text.isEmpty else { return nil }
-        return text
+        TranscriptCopy.text(of: turn)
     }
 
     var body: some View {
@@ -56,7 +56,9 @@ struct CopyableBubble<Bubble: View>: View {
     }
 
     /// Visible only while the pointer is over the bubble. `allowsHitTesting`
-    /// keeps the invisible button from taking clicks or the start of a selection.
+    /// keeps the invisible button from taking clicks or the start of a selection,
+    /// and `accessibilityHidden` keeps VoiceOver from landing on a control it
+    /// cannot see; the context-menu Copy is the accessible route.
     private var copyButton: some View {
         Button(action: copy) {
             Image(systemName: showsCheckmark ? "checkmark" : "doc.on.doc")
@@ -69,6 +71,7 @@ struct CopyableBubble<Bubble: View>: View {
         .padding(4)
         .opacity(isHovering ? 1 : 0)
         .allowsHitTesting(isHovering)
+        .accessibilityHidden(!isHovering)
         .animation(.easeOut(duration: 0.12), value: isHovering)
     }
 

@@ -10,23 +10,26 @@ import SwiftUI
 /// `<say>…</say>` spoken-only sections from copies is one edit here, and nowhere
 /// else.
 enum TranscriptCopy {
-    /// The text a turn copies as, or nil for a notice. A notice is natter's own
-    /// status line, not something the conversation said. A user's and an
-    /// assistant's turn copy as they are, Markdown included, so a reply pasted
-    /// elsewhere keeps its links and lists.
+    /// The text a turn copies as, or nil when it has nothing to copy. A notice is
+    /// natter's own status line, not something the conversation said. A turn with
+    /// no text is a reply that has not started yet: left out here, it cannot leave
+    /// a label with nothing after it in a copy. A user's and an assistant's turn
+    /// otherwise copy as they are, Markdown included, so a reply pasted elsewhere
+    /// keeps its links and lists.
     static func text(of turn: ChatTurn) -> String? {
         switch turn.role {
         case .user, .assistant:
-            return turn.text
+            return turn.text.isEmpty ? nil : turn.text
         case .notice:
             return nil
         }
     }
 
     /// The conversation as Markdown: each user turn under `**You:**`, each
-    /// assistant turn under `**Natter:**`, one blank line between turns, and the
-    /// notices left out. A turn keeps its own line breaks, because the blank line
-    /// is what separates one turn from the next.
+    /// assistant turn under `**Natter:**`, one blank line between turns. The
+    /// notices and the turns with no text are left out (`text(of:)`). A turn keeps
+    /// its own line breaks, because the blank line is what separates one turn from
+    /// the next.
     static func markdown(_ turns: [ChatTurn]) -> String {
         turns.compactMap { turn -> String? in
             guard let text = text(of: turn), let label = label(of: turn.role) else { return nil }
@@ -36,9 +39,9 @@ enum TranscriptCopy {
     }
 
     /// Whether Copy Conversation has anything to copy. The menu item is enabled
-    /// exactly when `markdown(_:)` is not empty, which is when some turn is a
-    /// user's or an assistant's. A conversation of notices alone has nothing to
-    /// copy, and copying nothing would only clear the clipboard.
+    /// exactly when `markdown(_:)` is not empty, which is when some turn has text
+    /// to copy. A conversation of notices, or of replies that have not started,
+    /// has nothing, and copying nothing would only clear the clipboard.
     static func canCopy(_ turns: [ChatTurn]) -> Bool {
         turns.contains { text(of: $0) != nil }
     }
