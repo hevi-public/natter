@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191); natter#243/#245 notes added and restamped 2026-10-09 over 72a1d02 by Claude (`ClientProjection` carries `origin` and `createdAt`; the divergence report knows both)
 
 ## Purpose
 
@@ -47,6 +47,8 @@ announcements are queued as before. Exercised through `VoiceSession` by
 `NatterCompositionTests/VoiceSessionPresentationTests`, not by a
 NatterClient test of its own.
 
+*As implemented 2026-10-09 (natter#243, natter#245):* `ClientProjection.turns` builds each `ChatTurn` with the `origin` and `createdAt` the fold stamped on its entry, so they reach `ClientViewState`, `ConversationViewModel.transcript`, the app's store record and `EngineFinalState.transcript` with no other change (H7 holds: both are `let`, there is no observer, and no revision counter moves for them). `ClientProjection(restored:)` seeds from the stored turns as they are; rows saved before these fields stay nil, and the snapshot that replays them is still recognised as those rows (`Projection.apply(.snapshot)`, which compares the fields too). `divergence` compares the two fields as well, and its `kind` gained `origin` and `created` (it labelled any difference after role and text `complete`); `describe` prints ` origin=…` and ` at=…` on a row that has them and nothing on one that does not, so an old row reads as before. The check stays strict, with no tolerance for the time: both sides hold a whole second (`NatterProtocol/README.md`, "A row's time is a whole second").
+
 ## Public surface
 
 `VoiceClient`, `ClientEffect`, `TurnFacts`, `ConversationViewModel`,
@@ -79,7 +81,10 @@ for `.headless`, whose synthesizer invents its latency.
 `Tests/NatterClientTests`: `ClientBackendsTimingTests` (only `.live` records
 speech timing, natter#191), `ConversationViewModelApplyTests` (H4),
 `ClientProjectionTests` (H7's revision counters, the strict divergence
-report), `ClientStatusCompositionTests`, `ViewStatePublisherTests`
+report), `ClientProjectionProvenanceTests` (natter#243, natter#245: the turns and
+the view model carry each row's origin and time, later frames leave them, a
+restored conversation keeps its stored values, and the divergence report names an
+origin or time difference with both sides), `ClientStatusCompositionTests`, `ViewStatePublisherTests`
 (emit-only-when-dirty, monotone `seq`), `InProcessLinkTests`,
 `EngineLifecycle*Tests` (six suites, all in
 `EngineLifecycleCoordinatorTests.swift`: accepted-delta, carried-speech,

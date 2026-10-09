@@ -5,7 +5,7 @@ status: enforced
 incident: before PR 6.3, the reducer emitted an approval notice while `handle` was still running and the host appended the transcript row afterwards, so the two copies of the transcript disagreed about the ORDER of a notice relative to the assistant row above it — found by the strict client/server divergence check, not by reasoning
 enforced_in: NatterServer/SessionServer.swift#postNotice(_:now:)
 verified_by: NatterConversationTests/ConversationWireTests/wireSequencePerRow
-last_verified: 2026-09-24 by test run (local), natter#167
+last_verified: 2026-10-09 by test run (local), natter#243/#245
 ---
 ## Why
 
@@ -48,3 +48,16 @@ and carries it on `toolActivity` as `summary`. Server and fold both append
 import NatterApprovals, and re-deriving the text there would make it a second
 producer of that row's content. `foldAgreesAfterEveryEvent` now includes an MCP
 call's described line among its scripts.
+
+Since natter#243/#245 (2026-10-09), a row's `origin` and `createdAt` are produced
+once as well, at the same append. The user row's origin is the utterance's source
+(`SessionServer.execute`) and travels on `exchangeAccepted`; every row's time is
+the `now` it was appended with, and the fold reads the same reading from the
+envelope's `at` (`reduce` → `publish` → `broadcast`, and `postNotice`'s one `now`),
+so no message besides `exchangeAccepted` changed. `TranscriptEntry` equality
+includes both, so `foldAgreesAfterEveryEvent` and `snapshotEqualsReplay` compare
+them with the rest of the row, and the DEBUG `app projection mismatch` check names
+an `origin` or `created` difference. Those tests run every step at one time, so
+`SessionServerProvenanceTests` repeats the comparison with the clock moving. The
+time is kept to the whole second so that this equality can be exact (reasoning in
+`Sources/NatterProtocol/README.md`).

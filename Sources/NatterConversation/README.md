@@ -1,6 +1,6 @@
 # NatterConversation
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; natter#243/#245 notes added and restamped 2026-10-09 over 72a1d02 by Claude (`origin` on `send`, every row stamped with `now`)
 
 ## Purpose
 
@@ -35,6 +35,8 @@ here once and emitted on `ToolActivity.summary`; the row is
 
 *As implemented 2026-09-27 (ADR 0017):* the `.toolUse` case passes its `fileEdit` through, unchanged, onto the `ToolActivity` it emits. The transcript row is the same one-line notice whether or not an edit is attached.
 
+*As implemented 2026-10-09 (natter#243, natter#245):* the reducer stamps each row as it appends it. `ConversationEvent.send` takes `origin: TurnOrigin?` (default nil, so the transition table and `wire-transitions.golden` are as they were; the one production route, `SessionServer.HostEvent.send`, has no default). The user row gets `origin` and `createdAt: now`, and `ExchangeAccepted` gets `origin`. `ConversationState.appendReplyText(_:now:)` and `appendNotice(_:now:)` take the `now` of the event being reduced and stamp the row they open or add; `TranscriptLog.appendText` and `markComplete`, the only things that touch a row afterwards, cannot reach the stamp (`ChatTurn.origin` and `createdAt` are `let`). No clock is read here: the stamp is a function of the injected `now`, cut to the whole second by `ChatTurn.init` (`NatterProtocol/README.md` says why). A restored transcript is seeded as stored, so rows saved before these fields stay nil. Both goldens are byte-identical. Tests: `ConversationProvenanceTests`, standalone for the reason `ConversationBlockSealTests` is.
+
 ## Public surface
 
 `ConversationReducer`, `ConversationState`, `ConversationEvent`,
@@ -68,6 +70,10 @@ property — no effect kind requires an await), `ConversationWireTests` (the
 `ConversationBlockSealTests` (natter#103: rows open on text only, seal at
 every block end inside the epoch guard, tool notices land between the
 bubbles of a split reply, and an open assistant row is always the last row).
+`ConversationProvenanceTests` (natter#243, natter#245: the origin on the user row
+and on `exchangeAccepted`, none on any other row, every row stamped with the
+`now` it was appended at and left alone by deltas and seals, a fractional reading
+cut to its second, restored rows not back-filled).
 
 ## Open hazards
 
