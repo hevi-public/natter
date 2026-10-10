@@ -64,7 +64,8 @@ extension ChatView {
 
     /// Which look the capsule takes. A failed turn wins over everything, and a turn parked
     /// on an approval wins over the rest of the pipeline's statuses: "Thinking…" would read
-    /// as "nothing is needed from you" (the label has said so since PR 7.3).
+    /// as "nothing is needed from you". The label follows this same kind (`statusText`), so
+    /// the words and the look share one precedence and cannot drift apart.
     nonisolated static func statusKind(for status: ChatStatus, awaitingApproval: Bool) -> StatusKind {
         if case .failed = status { return .failed }
         if awaitingApproval { return .awaitingApproval }
@@ -77,35 +78,42 @@ extension ChatView {
         }
     }
 
-    private var isFailed: Bool {
-        if case .failed = viewModel.status { return true }
-        return false
+    private var statusLabel: String {
+        Self.statusText(
+            for: viewModel.status, kind: statusKind, waiting: viewModel.pendingApprovals.count,
+            micMode: micMode, micOpen: viewModel.micOpen, bargeIn: viewModel.bargeIn)
     }
 
-    private var statusLabel: String {
+    /// The words under the look. They follow `kind`, never a copy of its precedence: the label
+    /// is the waiting text exactly when the look is `.awaitingApproval`, whatever `waiting`
+    /// says. (It used to repeat "failed beats a waiting approval" by hand, which a change to
+    /// one copy could have left disagreeing with the other.) Pure, so it is tested.
+    nonisolated static func statusText(
+        for status: ChatStatus, kind: StatusKind, waiting: Int,
+        micMode: MicMode, micOpen: Bool, bargeIn: BargeInMode
+    ) -> String {
         // The claude turn is parked on the answer — say so instead of
         // "Thinking…", which reads as "nothing is needed from you".
-        if awaitingApproval, !isFailed {
-            let count = viewModel.pendingApprovals.count
-            return count > 1 ? "Waiting for your approval (\(count))" : "Waiting for your approval"
+        if kind == .awaitingApproval {
+            return waiting > 1 ? "Waiting for your approval (\(waiting))" : "Waiting for your approval"
         }
-        switch viewModel.status {
+        switch status {
         case .idle: return "Idle"
         case .starting: return "Starting…"
         case .installing(let detail): return detail.message
         case .listening:
-            guard !micMode.isGated || viewModel.micOpen else {
+            guard !micMode.isGated || micOpen else {
                 return micMode.isHoldToTalk
                     ? "Mic off — hold Space to talk"
                     : "Mic muted — press Space or the stem to talk"
             }
             return "Listening"
         case .thinking:
-            return viewModel.bargeIn == .off ? "Thinking… — mic ignored" : "Thinking…"
+            return bargeIn == .off ? "Thinking… — mic ignored" : "Thinking…"
         case .speaking:
             // Without this the muted mic reads as a bug ("it stopped hearing
             // me") rather than the setting the user chose.
-            return viewModel.bargeIn == .off ? "Speaking — mic paused" : "Speaking"
+            return bargeIn == .off ? "Speaking — mic paused" : "Speaking"
         case .failed(let failure): return "Failed: \(failure.message)"
         }
     }
