@@ -45,7 +45,7 @@ edge of a `<say>` with an empty range, so a piece's text is exactly the raw text
 the read-along highlight (natter#135) takes its ranges from. What it reads, what it holds back and for how
 long are in the type's doc comment, and the decisions behind them under "Details fixed while implementing"
 in the ADR. A reply with none of it in it comes out byte for byte as it went in, and so does anything it
-does not read (images, reference-style links, raw HTML, backslash escapes, `~~strikethrough~~`).
+does not read (reference-style links, raw HTML, backslash escapes, `~~strikethrough~~`).
 `SentenceChunker` and `cleanForSpeech` are unchanged.
 
 Verified 2026-10-10 on this branch (over `72a1d02`) by running the suites below: none of the 18 replay goldens changes (the
@@ -117,18 +117,20 @@ text into deltas (by Unicode scalar, since a real delta can end between a ZWJ an
 `\n`), a scalar at a time, and at seeded random cuts: `…IdentityTests` (a corpus of plain replies and 40 seeded
 generated ones come out byte for byte as written, and make the same sentences through `SentenceChunker` as
 before the filter; and the pin of the `cleanForSpeech` gap), `…FenceTests`, `…TableTests`, `…SayTests`,
-`…LinkTests`, `…URLTests`, `…EmphasisTests`, `…InlineCodeTests`, `…LineMarkerTests`, `…HoldBackTests` (what is
-held back, and that a newline never is), `…BlockEndTests` (decision 6, `flush`, `discard`),
+`…LinkTests`, `…URLTests`, `…EmphasisTests`, `…InlineCodeTests`, `…LineMarkerTests`,
+`…KnownLossTests` (the inline losses, pinned), `…HoldBackTests` (what is held back, and that a newline
+never is), `…BlockEndTests` (decision 6, `flush`, `discard`),
 `…RangeTests` (every piece is the raw text at its range, `narrates`, UTF-16 units), and `…FuzzTests` (250
 seeded replies built from parts whose spoken form is known, and 600 seeded strings of Markdown's own
-characters). Mutation-checked 2026-10-10: 97 one-change breaks of the filter, `VoiceClient`'s reply path and
+characters). Mutation-checked 2026-10-10: 116 one-change breaks of the filter, `VoiceClient`'s reply path and
 `cleanForSpeech` (a fence closer's length, the info-string rule, a table's delimiter row, `<say>` mid-line, a
 dropped separator, `narrates`, the UTF-16 count, a link's tail, a URL's host, port, credentials and
 trailing punctuation, flanking, a held newline, each hold released too early, the three resets, the filter
-moved into `speak`, and so on). 96 are caught, and every one of the 110 tests in these suites and in the
-client and composition suites below fails under at least one of them. The 97th drops only the first mark of an
-emphasis run and changes nothing observable: the rest of the run goes one mark at a time under the same
-rule. The list, with how many tests fail under each, is in the commit messages of the tests.
+moved into `speak`, `</say>` inside a code span or a link, an image's `!`, and so on). 115 are caught, and
+every one of the 118 tests in these suites and in the client and composition suites below fails under at
+least one of them. The one that is not drops only the first mark of an emphasis run and changes nothing
+observable: the rest of the run goes one mark at a time under the same rule. The list, with how many tests
+fail under each, is in the commit messages of the tests.
 
 ## Open hazards
 
@@ -140,7 +142,12 @@ leading pipes is spoken. `1984. A good year` at the start of a line is a list it
 telling it from a nested list takes the list's context, which the filter does not track. A `<say>` not at the
 start of a line is text.
 A row sealed in the middle of a content block by a tool notice (ADR 0014 says the CLI does not produce one)
-would start counting offsets again from the seal.
+would start counting offsets again from the seal. Inline losses, found in review and pinned by
+`…KnownLossTests`: `5*3` is spoken `53`, `all *.swift files` is `all .swift files`, a line starting `>=` loses
+its `>`, `[r][ref]` and `~~strike~~` are spoken as written, and an unpaired backtick leaves the rest of its
+line unprocessed; `cleanForSpeech` strips `*` anyway. A hold ends with its line (a table header's, with the
+next one) but is not short: a `[` can hold back up to 1,600 characters (label 400, destination 1,200: several
+sentences), a URL 2,048, and a line that starts with three backticks or tildes waits for its newline.
 
 Carded in `docs/invariants/`: `INV-EPOCH-double-check`
 (`SpeechPipeline`'s `Stages.playBack` since natter#191; `start` before), now
