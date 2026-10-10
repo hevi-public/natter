@@ -126,6 +126,24 @@ struct NatterApp: App {
                     get: { model.preferences.openChangesAutomatically },
                     set: { model.setOpenChangesAutomatically($0) }))
             }
+            // Edit ▸ Find… (natter#244). Never disabled, and acting through the
+            // model: SwiftUI refreshes a menu item only when the menu is opened,
+            // so a command that waits to be enabled by the state of the chat
+            // does nothing on its first use — see `AppModel.chatFinds`.
+            CommandGroup(after: .textEditing) {
+                Button("Find…") { model.keyChatFind?.open() }
+                    .keyboardShortcut("f", modifiers: [.command])
+                // AppKit hands ⇧⌘G to the first item on the letter G, which is
+                // this one, whatever Shift says (reproduced with a plain NSMenu
+                // and synthetic events in a scratch harness; not with a key
+                // press), so this item reads Shift itself.
+                Button("Find Next") {
+                    model.keyChatFind?.step(NSEvent.modifierFlags.contains(.shift) ? .previous : .next)
+                }
+                .keyboardShortcut("g", modifiers: [.command])
+                Button("Find Previous") { model.keyChatFind?.step(.previous) }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+            }
         }
 
         // The file changes the agent asked for, as diffs, in a window of their
