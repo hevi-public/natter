@@ -1,18 +1,21 @@
 @testable import NatterStyle
 import Testing
 
-// The exact style of each role the two migrated views use, written as the literals those
-// views drew at 72a1d02 (`StatusCapsule.swift`, `ApprovalCardView.swift`, 2026-10-10).
-// These are the data half of the migration's "zero visible change" claim; the pixel half
-// is the scratch before/after render in the PR body.
+// The exact style of each role the two migrated views use. Written as the literals those views
+// drew at 72a1d02 (`StatusCapsule.swift`, `ApprovalCardView.swift`, 2026-10-10: the data half of
+// the migration's "zero visible change" claim), and changed since only where iteration 2 says
+// so (2026-10-10, ADR 0022 Decided): the card's canonical soft tint, a failed capsule's primary
+// text with a red icon, and thinking's own purple soft tint.
 
-/// What `StatusCapsule` drew for one kind: glass tint (hue, opacity) or none, text colour, icon.
+/// What `StatusCapsule` draws for one kind: glass tint (hue, opacity) or none, text colour, icon,
+/// and the icon's own colour when it is not the text's.
 struct StatusExpectation: Sendable, CustomTestStringConvertible {
     let kind: StatusKind
     let intent: Intent
     let tint: Hue?
     let opacity: Double?
     let foreground: Foreground
+    var iconForeground: Foreground = .inherited
     let icon: Icon
     var testDescription: String { "\(kind)" }
 }
@@ -22,12 +25,14 @@ let statusExpectations: [StatusExpectation] = [
                       foreground: .secondary, icon: .symbol(.statusIdle, effect: nil)),
     StatusExpectation(kind: .busy, intent: .neutral, tint: nil, opacity: nil,
                       foreground: .secondary, icon: .progress),
+    StatusExpectation(kind: .thinking, intent: .thinking, tint: .purple, opacity: 0.25,
+                      foreground: .secondary, icon: .progress),
     StatusExpectation(kind: .listening, intent: .positive, tint: .green, opacity: 0.25,
                       foreground: .secondary, icon: .symbol(.statusListening, effect: .variableColorIterative)),
     StatusExpectation(kind: .speaking, intent: .info, tint: .blue, opacity: 0.25,
                       foreground: .secondary, icon: .symbol(.statusSpeaking, effect: .pulse)),
     StatusExpectation(kind: .failed, intent: .destructive, tint: .red, opacity: 0.35,
-                      foreground: .intent, icon: .symbol(.statusFailed, effect: nil)),
+                      foreground: .primary, iconForeground: .intent, icon: .symbol(.statusFailed, effect: nil)),
     StatusExpectation(kind: .awaitingApproval, intent: .caution, tint: .orange, opacity: 0.35,
                       foreground: .primary, icon: .symbol(.approvalPending, effect: .pulse)),
 ]
@@ -40,14 +45,40 @@ struct StatusStyleTests {
         #expect(kinds.count == StatusKind.allCases.count)
     }
 
-    @Test("each status resolves to the glass tint, text colour and icon StatusCapsule drew", arguments: statusExpectations)
+    @Test("each status resolves to its glass tint, text colour, icon and icon colour", arguments: statusExpectations)
     func status(expected: StatusExpectation) {
         let spec = StyleSpec(.status(expected.kind))
         #expect(spec.intent == expected.intent)
         #expect(spec.tint?.hue == expected.tint)
         #expect(spec.tint?.strength?.opacity == expected.opacity)
         #expect(spec.foreground == expected.foreground)
+        #expect(spec.iconForeground == expected.iconForeground)
         #expect(spec.icon == expected.icon)
+    }
+
+    @Test("a failed capsule reads in primary text and keeps only its icon red: red text on red glass was about 3.5:1")
+    func failedIsReadableAndStillRed() {
+        let spec = StyleSpec(.status(.failed))
+        #expect(spec.foreground == .primary)
+        #expect(spec.iconForeground == .intent)
+        #expect(spec.intent.hue == .red)
+    }
+
+    @Test("looks that share an icon share its colour, so a view can key the icon's identity on the icon alone")
+    func iconColourIsAFunctionOfTheIcon() {
+        for first in StatusKind.allCases {
+            for second in StatusKind.allCases where first.icon == second.icon {
+                #expect(StyleSpec(.status(first)).iconForeground == StyleSpec(.status(second)).iconForeground,
+                        "\(first) and \(second) share \(first.icon)")
+            }
+        }
+    }
+
+    @Test("thinking is tinted and starting is not: Claude working on a reply no longer looks like the app starting up")
+    func thinkingIsTintedBusyIsNot() {
+        #expect(StyleSpec(.status(.thinking)).tint == Tint(hue: .purple, strength: .soft))
+        #expect(StyleSpec(.status(.busy)).tint == nil)
+        #expect(StyleSpec(.status(.thinking)).icon == StyleSpec(.status(.busy)).icon)
     }
 
     @Test("every status is glass in a capsule with 12 x 6 pt padding, hugging its content", arguments: StatusKind.allCases)
@@ -63,7 +94,15 @@ struct StatusStyleTests {
     func iconBelongsToStatus() {
         #expect(StyleSpec(.action).icon == nil)
         #expect(StyleSpec(.card).icon == nil)
+        #expect(StyleSpec(.badge).icon == nil)
         #expect(StyleSpec(.status(.busy)).icon == .progress)
+    }
+
+    @Test("no role but a status colours an icon apart from its text")
+    func iconColourBelongsToStatus() {
+        #expect(StyleSpec(.action, .destructive).iconForeground == .inherited)
+        #expect(StyleSpec(.card, .caution).iconForeground == .inherited)
+        #expect(StyleSpec(.badge, .info).iconForeground == .inherited)
     }
 }
 
@@ -131,7 +170,7 @@ struct TintScaleTests {
     }
 
     @Test("a chip that only informs is soft and a chip that wants the person is strong", arguments: [
-        (StatusKind.listening, TintStrength.soft), (.speaking, .soft),
+        (StatusKind.listening, TintStrength.soft), (.speaking, .soft), (.thinking, .soft),
         (.failed, .strong), (.awaitingApproval, .strong),
     ])
     func statusStrength(kind: StatusKind, expected: TintStrength) {

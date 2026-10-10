@@ -24,8 +24,11 @@ public enum Role: Hashable, Sendable {
 /// which beats everything else): `StatusCapsule.swift`.
 public enum StatusKind: String, CaseIterable, Sendable {
     case idle
-    /// Starting, installing or thinking: something is in progress and a spinner says so.
+    /// Starting or installing: the app is getting ready, and a spinner says so on plain glass.
     case busy
+    /// Claude is working on a reply: a spinner too, but on tinted (purple) glass, where
+    /// starting and installing are plain (iteration 2, the audit's F8).
+    case thinking
     case listening
     case speaking
     case failed

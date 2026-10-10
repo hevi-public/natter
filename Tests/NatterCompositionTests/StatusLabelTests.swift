@@ -71,7 +71,7 @@ struct StatusLabelTests {
     }
 
     @Test("the kind decides, not the count: with any look but the waiting one the words never become the waiting text",
-          arguments: [StatusKind.idle, .busy, .listening, .speaking, .failed])
+          arguments: [StatusKind.idle, .busy, .thinking, .listening, .speaking, .failed])
     func theKindDecides(kind: StatusKind) {
         #expect(!words(.thinking, kind: kind, waiting: 3).hasPrefix("Waiting for your approval"))
     }

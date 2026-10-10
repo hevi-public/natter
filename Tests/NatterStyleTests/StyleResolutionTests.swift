@@ -18,7 +18,7 @@ func permutations<T>(_ items: [T]) -> [[T]] {
 struct IntentHueTests {
     @Test("each intent draws from its own colour family and neutral has none", arguments: [
         (Intent.neutral, Hue?.none), (.primary, .accent), (.caution, .orange),
-        (.destructive, .red), (.positive, .green), (.info, .blue),
+        (.destructive, .red), (.positive, .green), (.info, .blue), (.thinking, .purple),
     ])
     func hue(intent: Intent, expected: Hue?) {
         #expect(intent.hue == expected)
@@ -28,7 +28,7 @@ struct IntentHueTests {
 struct ConflictPrecedenceTests {
     @Test("intent precedence is strict, ascending from neutral to destructive, so a conflict has one winner")
     func intentRank() {
-        let ascending: [Intent] = [.neutral, .positive, .info, .primary, .caution, .destructive]
+        let ascending: [Intent] = [.neutral, .thinking, .positive, .info, .primary, .caution, .destructive]
         #expect(ascending.map(\.rank) == ascending.map(\.rank).sorted())
         #expect(Set(ascending.map(\.rank)).count == Intent.allCases.count)
         #expect(Set(ascending) == Set(Intent.allCases))
@@ -69,8 +69,9 @@ struct RoleDefaultsTests {
     }
 
     @Test("each status kind brings its own intent", arguments: [
-        (StatusKind.idle, Intent.neutral), (.busy, .neutral), (.listening, .positive),
-        (.speaking, .info), (.failed, .destructive), (.awaitingApproval, .caution),
+        (StatusKind.idle, Intent.neutral), (.busy, .neutral), (.thinking, .thinking),
+        (.listening, .positive), (.speaking, .info), (.failed, .destructive),
+        (.awaitingApproval, .caution),
     ])
     func statusIntent(kind: StatusKind, expected: Intent) {
         #expect(StyleSpec(.status(kind)).intent == expected)

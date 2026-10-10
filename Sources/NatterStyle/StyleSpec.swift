@@ -34,6 +34,9 @@ public struct StyleSpec: Equatable, Sendable {
     public let foreground: Foreground
     /// A status's leading icon; `nil` for every other role.
     public let icon: Icon?
+    /// The colour of that icon when it is not the text's own: a failed capsule has primary
+    /// text and a red icon. `.inherited` for every other look and role.
+    public let iconForeground: Foreground
 
     /// Resolve `role` with `traits` (any order, any repeats).
     public init(_ role: Role, _ traits: StyleTrait...) {
@@ -56,6 +59,7 @@ public struct StyleSpec: Equatable, Sendable {
         self.fillsWidth = base.fillsWidth
         self.foreground = base.foreground
         self.icon = base.icon
+        self.iconForeground = base.iconForeground
     }
 
     private static func tint(role: Role, intent: Intent, emphasis: Emphasis) -> Tint? {
@@ -102,6 +106,8 @@ struct RoleBase {
     let fillsWidth: Bool
     let foreground: Foreground
     let icon: Icon?
+    /// Only a status ever sets it, so every other role's values leave it out.
+    var iconForeground: Foreground = .inherited
 }
 
 extension RoleBase {

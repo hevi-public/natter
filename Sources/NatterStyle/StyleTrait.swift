@@ -21,6 +21,7 @@ extension StyleTrait {
     public static let destructive = StyleTrait.intent(.destructive)
     public static let positive = StyleTrait.intent(.positive)
     public static let info = StyleTrait.intent(.info)
+    public static let thinking = StyleTrait.intent(.thinking)
 
     // Emphases.
     public static let plain = StyleTrait.emphasis(.plain)

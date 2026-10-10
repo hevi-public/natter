@@ -30,9 +30,9 @@ struct StatusKindMappingTests {
         #expect(ChatView.statusKind(for: Self.installing, awaitingApproval: true) == .awaitingApproval)
     }
 
-    @Test("with no approval waiting each status maps to its own look, and starting, installing and thinking share one", arguments: [
+    @Test("with no approval waiting each status maps to its own look, except that starting and installing share one and thinking has its own", arguments: [
         (ChatStatus.idle, StatusKind.idle), (.starting, .busy), (.listening, .listening),
-        (.thinking, .busy), (.speaking, .speaking),
+        (.thinking, .thinking), (.speaking, .speaking),
     ])
     func pipelineMapping(status: ChatStatus, expected: StatusKind) {
         #expect(ChatView.statusKind(for: status, awaitingApproval: false) == expected)

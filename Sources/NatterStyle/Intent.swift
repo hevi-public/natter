@@ -11,6 +11,8 @@ public enum Hue: String, CaseIterable, Sendable {
     case red
     case green
     case blue
+    /// The thinking status's colour (iteration 2, the audit's F8).
+    case purple
 }
 
 /// What an element means. The intent decides the colour and never the shape or the
@@ -29,6 +31,9 @@ public enum Intent: String, CaseIterable, Sendable {
     case positive
     /// Informational activity: the speaking status (blue).
     case info
+    /// Claude is working on a reply: the thinking status (purple). It asks nothing of the
+    /// person, which is why it ranks lowest of the intents that have a colour.
+    case thinking
 }
 
 extension Intent {
@@ -41,6 +46,7 @@ extension Intent {
         case .destructive: .red
         case .positive: .green
         case .info: .blue
+        case .thinking: .purple
         }
     }
 
@@ -48,15 +54,17 @@ extension Intent {
     /// attention outranks one that asks for less, so an explicit warning is never quietly
     /// downgraded by a default another layer passed along. `primary` sits above `info` and
     /// `positive` because it marks THE action, and below `caution` and `destructive`
-    /// because a destructive primary action is still destructive.
+    /// because a destructive primary action is still destructive. `thinking` is the quietest
+    /// of the coloured intents: it asks nothing of the person.
     public var rank: Int {
         switch self {
         case .neutral: 0
-        case .positive: 1
-        case .info: 2
-        case .primary: 3
-        case .caution: 4
-        case .destructive: 5
+        case .thinking: 1
+        case .positive: 2
+        case .info: 3
+        case .primary: 4
+        case .caution: 5
+        case .destructive: 6
         }
     }
 }

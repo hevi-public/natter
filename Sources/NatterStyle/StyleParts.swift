@@ -58,13 +58,15 @@ public enum Foreground: Equatable, Sendable {
 }
 
 /// A symbol animation. Both repeat; both are how StatusCapsule animates today.
-public enum SymbolEffect: Equatable, Sendable {
+public enum SymbolEffect: Hashable, Sendable {
     case pulse
     case variableColorIterative
 }
 
-/// What a status shows in front of its text.
-public enum Icon: Equatable, Sendable {
+/// What a status shows in front of its text. Hashable so a view can key its identity on the
+/// icon: two looks with the same icon (starting, installing and thinking share a spinner)
+/// share one view, as they did before there was a kind per look.
+public enum Icon: Hashable, Sendable {
     case symbol(Concept, effect: SymbolEffect?)
     /// A spinner. A `ProgressView` is not a glyph, so it is not a `Concept`.
     case progress
