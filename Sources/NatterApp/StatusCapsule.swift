@@ -22,7 +22,13 @@ extension ChatView {
 
     private var statusCapsule: some View {
         HStack(spacing: 6) {
+            // One view per look: a change of look REPLACES the icon, as the old per-case
+            // branches did, and only the three busy statuses share one spinner. Without the
+            // id, speaking and waiting-for-approval (both `pulse`), and idle and failed (no
+            // effect), would update one view in place, and the icon would no longer cross-fade
+            // when an approval arrives while Claude speaks (ChatView animates on the approvals).
             statusIcon
+                .id(statusKind)
             Text(statusLabel)
                 // TODO(style-roles): fonts are not tokenised yet (audit F15: status
                 // `.callout`, card title `.callout.semibold`, the rest `.caption`).
