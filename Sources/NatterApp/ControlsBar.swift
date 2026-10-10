@@ -19,57 +19,13 @@ extension ChatView {
     var controlsRow: some View {
         VStack(alignment: .leading, spacing: 10) {
             GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    Button {
-                        if isRunning {
-                            model.stop()
-                        } else {
-                            model.start()
-                        }
-                    } label: {
-                        if isStopping {
-                            Label("Stopping…", systemImage: "stop.fill")
-                        } else {
-                            Label(isRunning ? "Stop" : "Start", systemImage: isRunning ? "stop.fill" : "play.fill")
-                        }
-                    }
-                    .buttonStyle(.glass)
-                    .tint(isRunning || isStopping ? .red : .accentColor)
-                    .disabled(isStopping)
-
-                    if micMode.isGated {
-                        talkButton
-                    }
-
-                    Button {
-                        engine.sendNow()
-                    } label: {
-                        Label("Send Now", systemImage: "arrow.up.circle")
-                    }
-                    // No shortcut while any text field is focused — the draft
-                    // field or a chat-name field — since a bare-Space
-                    // keyEquivalent would otherwise fire instead of typing a
-                    // space. In gated mic modes Space belongs to the talk key
-                    // (the NSEvent monitor above).
-                    .keyboardShortcut(
-                        (draftFieldFocused || model.isRenamingChat || micMode.isGated)
-                            ? nil : KeyboardShortcut(.space, modifiers: [])
-                    )
-                    .buttonStyle(.glass)
-                    .disabled(!isRunning)
-
-                    Button {
-                        engine.interrupt()
-                    } label: {
-                        Label("Interrupt", systemImage: "hand.raised.fill")
-                    }
-                    .buttonStyle(.glass)
-                    .tint(.orange)
-                    .disabled(!canInterrupt)
-
-                    Spacer()
-
+                // One row when the buttons, the pickers and the folder chip fit
+                // side by side; the pickers on a second row when they do not
+                // (ControlsRowLayout.swift).
+                ControlsRowLayout {
+                    actionButtons
                     quickConfigControls
+                    folderChip
                 }
             }
 
@@ -96,6 +52,59 @@ extension ChatView {
                     .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+        }
+    }
+
+    /// Start/Stop, the Talk button in the gated mic modes, Send Now and
+    /// Interrupt: the row's first subview, the same views in every arrangement.
+    private var actionButtons: some View {
+        HStack(spacing: 8) {
+            Button {
+                if isRunning {
+                    model.stop()
+                } else {
+                    model.start()
+                }
+            } label: {
+                if isStopping {
+                    Label("Stopping…", systemImage: "stop.fill")
+                } else {
+                    Label(isRunning ? "Stop" : "Start", systemImage: isRunning ? "stop.fill" : "play.fill")
+                }
+            }
+            .buttonStyle(.glass)
+            .tint(isRunning || isStopping ? .red : .accentColor)
+            .disabled(isStopping)
+
+            if micMode.isGated {
+                talkButton
+            }
+
+            Button {
+                engine.sendNow()
+            } label: {
+                Label("Send Now", systemImage: "arrow.up.circle")
+            }
+            // No shortcut while any text field is focused — the draft
+            // field or a chat-name field — since a bare-Space
+            // keyEquivalent would otherwise fire instead of typing a
+            // space. In gated mic modes Space belongs to the talk key
+            // (the NSEvent monitor above).
+            .keyboardShortcut(
+                (draftFieldFocused || model.isRenamingChat || micMode.isGated)
+                    ? nil : KeyboardShortcut(.space, modifiers: [])
+            )
+            .buttonStyle(.glass)
+            .disabled(!isRunning)
+
+            Button {
+                engine.interrupt()
+            } label: {
+                Label("Interrupt", systemImage: "hand.raised.fill")
+            }
+            .buttonStyle(.glass)
+            .tint(.orange)
+            .disabled(!canInterrupt)
         }
     }
 

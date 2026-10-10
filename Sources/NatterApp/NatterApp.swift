@@ -60,6 +60,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// The main window's size floor. `ChatView` has to lay out in the width this
+/// leaves beside the sidebar at its own minimum, whatever widens the controls
+/// row (`ChatViewWidthTests`); the measurements are in this module's README,
+/// "As implemented 2026-10-10" (natter#246, #187).
+enum WindowLayout {
+    static let minWidth: CGFloat = 900
+    static let minHeight: CGFloat = 520
+}
+
 @main
 struct NatterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -104,7 +113,7 @@ struct NatterApp: App {
                 }
                 .environmentObject(model)
             }
-            .frame(minWidth: 900, minHeight: 520)
+            .frame(minWidth: WindowLayout.minWidth, minHeight: WindowLayout.minHeight)
             .onAppear {
                 NSApplication.shared.activate()
                 appDelegate.model = model
