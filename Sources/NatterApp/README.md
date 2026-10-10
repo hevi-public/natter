@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); natter#244 notes added and restamped 2026-10-10 over bd718b4 by Claude (⌘F searches the open conversation; the bar, the keys and the Edit items were driven with synthetic key events in scratch harnesses, the app was not launched and nothing was typed on a real keyboard)
 
 ## Purpose
 
@@ -75,7 +75,9 @@ modifier stack since PR 7.3 — `ApprovalCardView`, `ConversationSidebarView`,
 `StemControl`, `ChatTitleHeader`, `EmptyConversationView`). Since natter#188 an
 assistant's bubble is an `AssistantReplyView`, over the pure `ReplyMarkdown`,
 `ReplyBlock`, `ReplySegment`, `ReplyInline`, `ReplyLink`, `ReplyUnderscores`
-and `ReplyMarkdownCache`.
+and `ReplyMarkdownCache`. Since natter#244 a chat has a find bar:
+`TranscriptSearch` (pure), `TranscriptFind` (its state) and the view in
+`FindBar.swift`.
 
 *Added 2026-09-27 (ADR 0017, natter#190):* `ChangesWindow.swift` adds the Changes
 window, a single `Window` scene with id `changes`. It lists the selected
@@ -535,6 +537,191 @@ and cached by it.
   `LayoutLoopProbe` found the same for a synthetic scroll on 2026-09-01). How a
   reply streams in, and how a long one feels, were not watched.
 
+*As implemented 2026-10-09 (natter#244):* ⌘F searches the open conversation. A
+bar opens above the transcript (a field, "3 of 12", previous, next, close); the
+bubbles of the matching turns are outlined, the current one more strongly;
+Return or ⌘G steps to the next match, ⇧Return or ⇧⌘G to the previous, Esc
+closes. v1 marks whole bubbles: the term is not marked inside one, which needs
+the raw to rendered range mapping natter#135 is building (the #188 note above
+says where it would go). Every measurement below is from a scratch harness, not
+from the app, and carries its date; the work ran past midnight, so some are
+2026-10-10.
+
+- **The pieces.** `TranscriptSearch` is pure: `matches(query:in:)`, `fold`,
+  `shown`, `step`, `settle`, and `Found`, the search as the view reads it.
+  `TranscriptFind` is the bar's state: whether it is open, the query, the id of
+  the match the user last landed on, a scroll request and a focus request, and
+  the folded text it keeps. `FindBar.swift` is the bar, an extension of
+  `ChatView` like `ChatTitleHeader.swift`. `searchOutline` in
+  `TranscriptView.swift` draws the outline. `AppModel.register(find:)` and
+  `keyChatFind`, and three items in `NatterApp.swift`'s `.commands`, are the
+  menu. In `TranscriptViewKit`, `TranscriptScrollRequest` and the JUMP rule are
+  the scroll. TranscriptViewKit has no README, so its change is recorded here
+  and in the file's own comments.
+- **What matches.** A user or assistant turn whose raw `ChatTurn.text` holds the
+  query, ignoring case and diacritics (`cafe` finds `Café`, and a letter typed
+  as one character finds the same letter typed as a base and an accent). A
+  notice never matches. An empty query matches nothing, and so does one that
+  folds to nothing; any other is taken as typed, spaces included. The unit is
+  the turn, so the count is the number of matching turns. Because the text is
+  the raw one, a query inside Markdown markup (`**x**`) or in a link's
+  destination matches a bubble that does not show it (`ReplyLink` prints a
+  link's host, not its URL). That is the price of v1 without the mapping, and it
+  goes away with natter#135.
+- **How, and what it costs.** Both sides are folded
+  (`String.folding(options:locale:)`, case and diacritics, no locale, so a
+  result does not depend on the machine's language) and the folded bytes are
+  searched with `memmem`. It is not `range(of:options:)` per turn: with case and
+  diacritics ignored that call costs about 170 ns a byte when nothing matches,
+  and it would run over the whole conversation for every keystroke and every
+  draw. Measured 2026-10-10 on Apple silicon, release and debug builds alike, a
+  few runs each, with other builds running on the machine, so good to a factor
+  of two: `range(of:options:)` took 4 to 6 ms for 100 turns of 300 characters,
+  21 to 27 ms for 500, 190 to 330 ms for 2,000 of 600. Folding alone is a tenth
+  of that or less (2 to 29 ms for the 2,000, the high end with accents in nearly
+  every turn), and happens once per text. `TranscriptFind` keeps each turn's
+  folded text and whether it matched, keyed by the turn and checked against its
+  text, so: the keystroke that first asks folds the conversation (0.2 to 0.5 ms
+  at 100 turns, 0.8 to 1.2 ms at 500, and at 2,000 of 600 characters 5 to 6 ms,
+  or 27 to 36 ms with accents in nearly every turn); a later keystroke folds
+  nothing and costs 0.1 to 2 ms; and a draw, which `ChatView` does for every
+  streamed delta and volatile speech result (how often that is, up to dozens of
+  times a second, is reasoning and was not measured), costs 0.01 to 0.7 ms in a
+  release build and 0.03 to 1.3 ms in a debug one (3 ms in one debug run, with
+  the machine busy) at up to 2,000 turns, folding only the turn that changed.
+  `TranscriptFindTests` counts the folds (`turnsFolded`). Closing the bar lets
+  all of it go.
+- **Where it differs from Foundation's search.** On ASCII, accented Latin
+  (composed and decomposed), Greek, CJK and typographic punctuation the fold
+  gives `range(of:options:)`'s answer on 40,000 random pairs
+  (`TranscriptSearchFoldingTests`, seeded). It differs for the few characters
+  that fold to several letters: `ß` is `ss`, the `ﬁ` ligature is `fi`, and the
+  fold finds part of one (`stras` in `Straße`, `i` in `ﬁ`) where Foundation's
+  search does not. The tests pin that as the behaviour.
+- **The current match.** It is an id, and the position in "3 of 12" is looked up
+  from it among the matches, which are derived from `viewModel.transcript` each
+  time the chat is drawn (not stored). So a reply that streams in, or a turn
+  that starts to match, changes the count and nothing else: no scroll, no change
+  of the current match. The first match is the newest. Return and ⌘G go toward
+  the newest and wrap to the oldest, ⇧ the other way (a question for the owner
+  in the PR). Typing keeps the current match while it still matches, and when it
+  does not takes the first match after it in the conversation, else the newest,
+  so the view does not wander as the query narrows. Typing that moves the
+  current match scrolls to it; the transcript changing never does, because a
+  jump unpins the follow.
+- **Scrolling and #31.** The kit's JUMP rule acts when `scrollRequest` changes:
+  it unpins, then `ScrollPosition.scrollTo(id:anchor:)`, instantly, from the
+  action of `onChange(of: scrollRequest)`. The argument that this is not #31
+  again is in the file's comments: the action runs from SwiftUI's run-loop
+  observer and not inside `NSHostingView.layout()` (a stack dumped from inside
+  it, 2026-10-09, four jumps), and the value it observes changes only when the
+  caller asks. On a scratch harness that copies the kit (300 rows from 13 pt to
+  several hundred, a `LazyVStack`): a jump to a row not yet realized put the
+  row's middle at the viewport's middle in every case the content does not
+  clamp, and 75 streamed deltas afterwards moved the viewport 0 pt. Three
+  breakages of the kit, each seen to fail: without the row-exists guard the
+  follow was left 238 and 243 pt behind after five appended rows (35 to 44 pt
+  with it); without the unpin the next streamed rows took the view back to the
+  bottom (659 pt); without the no-animation transaction the offset walked 27 to
+  30 steps and was still moving 460 ms later, because the `.animation` on
+  `isPinnedToBottom` animates the scroll made in the same update (instant with
+  it). A scratch copy of `LayoutLoopProbe` that jumped to a random earlier turn
+  every 600 ms, toggled a find-bar-sized sibling every 2.4 s and re-pinned every
+  fifth step ran three 14 s runs in each of eleven configurations (2026-10-10).
+  Most writes in one runloop pass, follow / unpin: 6-21 / 0-15 without the
+  search driver, 6-20 / 0-17 with it, 11-28 / 0-25 for the pre-#32 control.
+  **What that can show.** The control did not run away in this probe, here or in
+  the repo's script before this change, so the probe can show that nothing grew
+  and cannot show that the change is safe; the claim rests on the stack and on
+  the absence of a feedback edge. And `scripts/verify-layout-loop.sh` never
+  exercises JUMP: `LayoutLoopProbe` passes no request, so the rule's `onChange`
+  cannot fire there. All it can show is whether the new modifier, property and
+  `Sendable` bound disturb the default path, and its before and after cannot be
+  compared as they stand: most writes in one pass (follow / unpin, 3 runs a
+  config) were 6-19 / 0-15 before the change and 6-23 / 0-16 after, the second
+  taken while other jobs held the machine (one-minute load average 12 to 22).
+  Sequential passes of the script on two scratch copies of the tree, the kit's
+  file as it was at `bd718b4` and as it is, disagreed with each other (the new
+  kit higher in three passes, lower in the first) while the machine's load went
+  from 2 to 42. What held up is a rotation of four copies run back to back,
+  every one in every position, 80 runs of 10 s on a mostly quiet machine
+  (median load 3.5): the old kit, a second copy of it as an A/A control, the new
+  kit, and the new kit without the JUMP `onChange`. Mean follow peaks were 6.55,
+  6.40, 6.75 and 6.35, and against the old kit the rank-sum p was 0.94 for the
+  A/A copy, 0.94 for the new kit and 0.68 for the one without the `onChange`. No
+  difference this probe can see, which at 20 runs a copy is not the power to see
+  a small one.
+- **The bar.** A sibling of the transcript in `ChatView`'s stack, outside the
+  scroll view, one line and a fixed 34 pt tall, with a count in monospaced
+  digits, inserted without animation: it moves the transcript's container once
+  when it opens or closes, which FOLLOW handles as it does a window resize, and
+  never again. The probe above toggles a sibling of that height.
+- **The outline.** An always-present `.overlay` of
+  `RoundedRectangle.strokeBorder`, out of hit testing, whose colour and width
+  change: accent for an assistant's bubble (0.45 opacity and 1.5 pt for a match;
+  full and 2.5 pt for the current one), the window's text colour for a user's,
+  whose bubble is the accent colour itself. White was tried first and vanished
+  against a light window where the bubble's edge meets it. A bubble's laid-out
+  size, marked and unmarked, differs by 0.0 pt over 18 cases (2 styles, widths
+  240, 320 and 480, texts of 2, 63 and 360 characters;
+  `NSHostingView.fittingSize`, the repo's own bubble code copied into a
+  harness). Rendered offscreen, light and dark: the bar's states and the
+  outlines read clearly in both. One thing seen: a one-pixel tick on the right
+  edge of an assistant bubble's ring in the offscreen render, at what is
+  probably a fractional width, not a size difference.
+- **Space.** `KeyMonitor` makes Space the talk key unless a text field has the
+  keyboard, and `ControlsBar`'s Send Now has a bare-Space shortcut with the same
+  exception. The find field is the same, or a search for two words toggles the
+  microphone, so `handleSpaceKey` and Send Now's shortcut check
+  `findFieldFocused`. It is a flag of its own and not `isRenamingChat`, so the
+  two fields cannot overwrite each other's claim, and it has no
+  empty-means-talk-key allowance, since the find field is empty when first
+  focused. View code, not unit-tested; see "Not observed".
+- **Keys in the field.** Return steps forward, ⇧Return back, Esc closes.
+  `onKeyPress(.return)` sees a Return before `onSubmit` does, and handling the
+  Shift-Return there keeps the submit from also firing; `NSApp.currentEvent` did
+  not carry the Return's Shift by the time the submit action ran. Esc is
+  `onKeyPress(.escape)`, as in `ChatTitleHeader`. Focus is set one runloop turn
+  after the bar opens, as `beginTitleEdit` does. Checked with synthetic
+  `NSEvent`s through `NSApp.sendEvent` (2026-10-10), in an app bundle launched
+  through LaunchServices so that it was active, over the repo's `FindBar.swift`
+  and `TranscriptFind.swift` and a stub chat: ⌘F with the draft field focused
+  moved the keyboard to the find field; typing, a space and Delete edited the
+  query; Return, ⇧Return and ⌘G stepped once each; Esc closed the bar and
+  emptied the query; ⌘F again refocused it; with another window key, ⌘G did
+  nothing.
+- **The Edit menu.** Find…, Find Next and Find Previous (⌘F, ⌘G, ⇧⌘G) after
+  Select All, in the scene's `.commands`, acting through `AppModel.keyChatFind`:
+  the find bar of the chat whose window is the key window (`ChatView` mirrors
+  `controlActiveState` into `TranscriptFind.isInKeyWindow` and registers its bar
+  on appear; more than one chat can be on screen, File ▸ New Window, hence a
+  list of weak references). Not `.searchable` (a field in the toolbar, without a
+  count or stepping), and not a focused scene object or a focused value, which
+  was the first design and which I built and ran: the Commands body saw the
+  object, but SwiftUI refreshed the menu item's enabled state and action only
+  when something asked the menu's delegate for `menuNeedsUpdate` (opening the
+  menu does), so ⌘F, cold, did nothing and an action read the object as nil; the
+  same ⌘F through the model opened the bar (synthetic key events, 2026-10-10;
+  plain AppKit does validate a target at key-equivalent time, it is SwiftUI's
+  lazily refreshed items that do not). That is also why the items are never
+  disabled: Next and Previous are enabled with the bar shut and do nothing then.
+  AppKit handed ⇧⌘G to the first item on the letter G, Find Next, whatever Shift
+  said (a plain `NSMenu` and synthetic events, 2026-10-10), so Find Next reads
+  Shift itself (`NSEvent.modifierFlags`, which a synthetic event does not set,
+  so that is not checked). One more finding: a helper method on a `Commands`
+  struct, called from a `CommandGroup`'s buttons, crashed the harness in
+  `swift_task_isCurrentExecutor` the next time the body was evaluated (two runs,
+  SIGSEGV); the commands are written inline in the scene, as `Toggle Barge-in`
+  is.
+- **Not observed.** The app was not launched (it reads and rewrites the
+  developer's chat list). Not seen with a real keyboard, mouse or scroll: the
+  Shift in ⇧⌘G, Space in the find field with the key monitor live (a gated mic
+  running, and Send Now with an ungated one), the real jump-to-bottom button
+  re-pinning after a jump (the harness presses a copy of its action), a user's
+  scroll after a jump, ⌘F with the Display window in front, a second window, the
+  bar in the real window in light and dark, and a streamed reply with the bar
+  open on a long conversation.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -678,6 +865,18 @@ each failing at least one test (the list is in NatterComposition's README). The
 bubble, the code box and the note's look are view code and untested; they were
 rendered offscreen in a scratch harness, light and dark. The app was not
 launched, a link was not clicked and a selection was not made.
+
+*Added 2026-10-09 (natter#244):* `TranscriptSearchMatchingTests`,
+`TranscriptSearchNavigationTests`, `TranscriptSearchFoldingTests`,
+`TranscriptFindTests` and `FindCommandsTargetTests` in
+`Tests/NatterCompositionTests` (NatterComposition's README has the list): 47
+tests, none `.security`. They ran and passed on macOS on 2026-10-10
+(`scripts/swift-test-checked.sh`, 19 of 19 test targets), and each was
+mutation-checked the same day: 40 one-line breakages, 39 of which fail at least
+one test and one of which is equivalent (the list is in NatterComposition's
+README). The bar, the outline, the Edit items and the Space guard are view code
+and untested. They were exercised in scratch harnesses; the app was not
+launched, and "Not observed" in the note above says what needs a person.
 
 ## Open hazards
 
