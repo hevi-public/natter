@@ -169,13 +169,21 @@ public struct PipelineBackends: Sendable {
     /// gives. Appended after it, since it names the same four tools, and only with
     /// the tools: without a channel a size limit would point at nothing. The
     /// tools' own descriptions call the place they show things the Display window.
+    ///
+    /// Reworded 2026-10-10, from the independent review of part B: "a change you
+    /// made" may go to `present` as well as `show_diff` (`displayToolsAddendum`
+    /// says to prefer `present` when explaining changes, and the two now point the
+    /// same way), and the last sentence asks for one spoken sentence on what was
+    /// shown. Both are channel-only: they name the tools.
     static let displayRoutingAddendum = """
          Code or a table in a reply stays a short snippet, about ten lines; \
         anything longer is shown in the Display window instead, never pasted into the \
         reply: a file with \(DisplayMCP.qualifiedName(DisplayMCP.showFileToolName)), a \
-        change with \(DisplayMCP.qualifiedName(DisplayMCP.showDiffToolName)), long text or \
-        data with \(DisplayMCP.qualifiedName(DisplayMCP.showToolName)), a walkthrough with \
-        \(DisplayMCP.qualifiedName(DisplayMCP.presentToolName)).
+        change you made with \(DisplayMCP.qualifiedName(DisplayMCP.showDiffToolName)) (or \
+        \(DisplayMCP.qualifiedName(DisplayMCP.presentToolName)) when you walk them through \
+        it), long text or data with \(DisplayMCP.qualifiedName(DisplayMCP.showToolName)), a \
+        walkthrough with \(DisplayMCP.qualifiedName(DisplayMCP.presentToolName)). After \
+        showing something, say in one sentence what is there.
         """
 
     /// No microphone, no speakers, no local voices — and the real `claude`.

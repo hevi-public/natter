@@ -90,11 +90,13 @@ struct SystemPromptCompositionTests {
             #expect(!without.contains("ten lines"), "\(capability)")
             #expect(!without.contains("Display window"), "\(capability)")
             #expect(!without.contains("mcp__natter-display__"), "\(capability)")
+            #expect(!without.contains("After showing something"), "\(capability): nothing is shown without the tools")
 
             config.displayMCPConfigPath = "/tmp/natter-display/mcp-config.json"
             let with = PipelineBackends.systemPrompt(for: config)
             #expect(with.contains("keep each one a short snippet"), "\(capability)")
             #expect(with.contains("Code or a table in a reply stays a short snippet, about ten lines"), "\(capability)")
+            #expect(with.contains("After showing something, say in one sentence what is there."), "\(capability)")
             #expect(with.hasSuffix(PipelineBackends.displayRoutingAddendum), "\(capability): the last thing the agent reads")
         }
     }
@@ -104,16 +106,21 @@ struct SystemPromptCompositionTests {
         let routing = PipelineBackends.displayRoutingAddendum
         let routes = [
             ("a file with ", DisplayMCP.showFileToolName, ","),
-            ("a change with ", DisplayMCP.showDiffToolName, ","),
+            ("a change you made with ", DisplayMCP.showDiffToolName, " (or "),
             ("long text or data with ", DisplayMCP.showToolName, ","),
             ("a walkthrough with ", DisplayMCP.presentToolName, "."),
         ]
         for (purpose, tool, after) in routes {
             #expect(routing.contains(purpose + DisplayMCP.qualifiedName(tool) + after), "\(purpose)\(tool)")
         }
+        // 2026-10-10, from the independent review of part B: a change may also be walked through.
+        #expect(routing.contains("(or " + DisplayMCP.qualifiedName(DisplayMCP.presentToolName)
+                                 + " when you walk them through it)"))
         #expect(routing.hasPrefix(" "), "appended to a sentence that ends with a full stop")
         #expect(!routing.contains("\n"))
         #expect(routing.contains("never pasted into the reply"))
+        #expect(routing.hasSuffix("After showing something, say in one sentence what is there."),
+                "the last thing the agent reads about the display")
     }
 
     /// The prompt names the tag in one place and the bubble leaves it out in
@@ -126,5 +133,19 @@ struct SystemPromptCompositionTests {
         let reply = "Here you go.\n\n```\nSELECT 1;\n```\n" + tag.replacingOccurrences(of: "…", with: "This selects one.") + "\n"
         #expect(ReplySay(reply).shown == "Here you go.\n\n```\nSELECT 1;\n```\n\n")
         #expect(ReplyReading.shown(reply) == "Here you go.\nSELECT 1;")
+    }
+
+    /// The prompt tells the agent never to put the tag inside a sentence (2026-10-10,
+    /// from the independent review of part B), because neither half reads it there:
+    /// the filter would speak it as text and the bubble shows it as text. This is the
+    /// bubble's half of that, taken from the prompt's own example of the tag.
+    @Test("a tag inside a sentence, which the prompt forbids, is text to the bubble and shown as it is")
+    func aTagInsideASentenceIsText() throws {
+        let example = try #require(voiceSystemPrompt.range(of: "<say>…</say>"), "the prompt shows the tag")
+        let tag = String(voiceSystemPrompt[example]).replacingOccurrences(of: "…", with: "this lists the files")
+        let inside = "First, " + tag + " and then it is done."
+        #expect(ReplySay(inside).shown == inside)
+        #expect(ReplySay(inside).removed.isEmpty)
+        #expect(voiceSystemPrompt.contains("Never put it inside a sentence."))
     }
 }

@@ -11,6 +11,11 @@ import NatterSupport
 /// for word; a fenced block or a table is only shown; `<say>…</say>` is only
 /// spoken, and the chat bubble leaves it out (NatterApp's `ReplySay`). Before
 /// that date the prompt banned markdown, lists and code blocks outright.
+///
+/// The tag is never put inside a sentence (added 2026-10-10, from the independent
+/// review of part B): both halves read a `<say>` only where it opens a line (ADR
+/// decision 3, block-level in v1; part A's filter and `ReplySay`), so one inside a
+/// sentence would be shown, and spoken, as the text it is.
 public let voiceSystemPrompt = """
 You are in a spoken voice conversation, and your reply is both shown as text \
 and spoken aloud. Its prose is both, word for word, so write it to be heard: \
@@ -18,8 +23,8 @@ one to three short sentences, no emoji; light Markdown is fine. Put code, \
 commands, SQL and command output in a fenced code block, and tabular data in a \
 table. These are shown and never spoken, so keep each one a short snippet. \
 Right after one, on its own line, add <say>…</say> telling the user in plain \
-words what they are looking at; it is spoken and never shown. Never read code \
-aloud; say what it does.
+words what they are looking at; it is spoken and never shown. Never put it \
+inside a sentence. Never read code aloud; say what it does.
 """
 
 /// Appended for full-agent conversations: the reply is still spoken aloud,

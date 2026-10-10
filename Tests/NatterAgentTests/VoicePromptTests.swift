@@ -39,6 +39,17 @@ struct VoicePromptTests {
         #expect(voiceSystemPrompt.contains("spoken and never shown"))
     }
 
+    /// Added 2026-10-10, from the independent review of part B. Both halves read a
+    /// `<say>` only where it opens a line, so one inside a sentence is shown and
+    /// spoken as text (`SystemPromptCompositionTests.aTagInsideASentenceIsText`).
+    @Test("the agent is told, after what the tag is, never to put it inside a sentence")
+    func sayNeverInsideASentence() throws {
+        let tag = try #require(voiceSystemPrompt.range(of: "<say>…</say>"), "the prompt shows the tag")
+        let rule = try #require(voiceSystemPrompt.range(of: "Never put it inside a sentence."),
+                                "the prompt says where the tag does not go")
+        #expect(tag.upperBound <= rule.lowerBound, "'it' has to come after the tag it is about")
+    }
+
     @Test("the agent is told never to read code aloud, by either prompt")
     func neverReadsCode() {
         #expect(voiceSystemPrompt.contains("Never read code aloud; say what it does"))
@@ -66,6 +77,7 @@ struct VoicePromptTests {
             #expect(!prompt.contains("Display window"))
             #expect(!prompt.contains("show_file"))
             #expect(!prompt.contains("ten lines"), "the size limit is the display channel's")
+            #expect(!prompt.contains("After showing something"), "what to say after showing is the display channel's")
         }
     }
 
