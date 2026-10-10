@@ -25,6 +25,13 @@ private func isSymbol(_ name: String) -> Bool {
     NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
 }
 
+/// Whether this process can ask the OS about symbols at all: `star` is in every release of the
+/// set. Where it cannot (a headless runner with no symbol set), the two tests that need the OS
+/// are skipped with this reason, the way the repo's capability tags skip, instead of failing
+/// on a question that cannot be answered.
+private let symbolSetAvailable = isSymbol("star")
+private let needsSymbolSet = "the system symbol set cannot be queried in this process"
+
 struct ConceptRegistryTests {
     @Test("every concept has a glyph of its own: none is empty and no two concepts share one")
     func glyphsAreUnique() {
@@ -33,7 +40,8 @@ struct ConceptRegistryTests {
         #expect(Set(glyphs).count == glyphs.count)
     }
 
-    @Test("every glyph is a symbol the OS ships: an unknown name draws as nothing, silently")
+    @Test("every glyph is a symbol the OS ships: an unknown name draws as nothing, silently",
+          .enabled(if: symbolSetAvailable, Comment(rawValue: needsSymbolSet)))
     func glyphsExist() {
         for concept in Concept.allCases {
             #expect(isSymbol(concept.glyph), "\(concept) -> \(concept.glyph)")
@@ -52,7 +60,8 @@ struct ConceptRegistryTests {
         #expect(concept.glyph == glyph)
     }
 
-    @Test("a command is filled where a filled form exists, a state or setting is an outline, and the exceptions are exactly the pinned ones")
+    @Test("a command is filled where a filled form exists, a state or setting is an outline, and the exceptions are exactly the pinned ones",
+          .enabled(if: symbolSetAvailable, Comment(rawValue: needsSymbolSet)))
     func fillRule() {
         var violators: Set<Concept> = []
         for concept in Concept.allCases {
