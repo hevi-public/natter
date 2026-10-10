@@ -34,7 +34,9 @@ extension Intent {
 }
 
 extension Image {
-    /// The glyph the registry assigns to a concept.
+    /// The glyph the registry assigns to a concept. A concept with an `overlay` (only
+    /// `bargeInOff`) is drawn WITHOUT it for now: no view uses one yet, and the adapter learns
+    /// to draw overlays in iteration 2 (ADR 0022, Decided 4).
     public init(concept: Concept) {
         self.init(systemName: concept.glyph)
     }
