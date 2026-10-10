@@ -1,0 +1,139 @@
+@testable import NatterStyle
+import Testing
+
+// The exact style of each role the two migrated views use, written as the literals those
+// views drew at 72a1d02 (`StatusCapsule.swift`, `ApprovalCardView.swift`, 2026-10-10).
+// These are the data half of the migration's "zero visible change" claim; the pixel half
+// is the scratch before/after render in the PR body.
+
+/// What `StatusCapsule` drew for one kind: glass tint (hue, opacity) or none, text colour, icon.
+struct StatusExpectation: Sendable, CustomTestStringConvertible {
+    let kind: StatusKind
+    let intent: Intent
+    let tint: Hue?
+    let opacity: Double?
+    let foreground: Foreground
+    let icon: Icon
+    var testDescription: String { "\(kind)" }
+}
+
+let statusExpectations: [StatusExpectation] = [
+    StatusExpectation(kind: .idle, intent: .neutral, tint: nil, opacity: nil,
+                      foreground: .secondary, icon: .symbol(.statusIdle, effect: nil)),
+    StatusExpectation(kind: .busy, intent: .neutral, tint: nil, opacity: nil,
+                      foreground: .secondary, icon: .progress),
+    StatusExpectation(kind: .listening, intent: .positive, tint: .green, opacity: 0.25,
+                      foreground: .secondary, icon: .symbol(.statusListening, effect: .variableColorIterative)),
+    StatusExpectation(kind: .speaking, intent: .info, tint: .blue, opacity: 0.25,
+                      foreground: .secondary, icon: .symbol(.statusSpeaking, effect: .pulse)),
+    StatusExpectation(kind: .failed, intent: .destructive, tint: .red, opacity: 0.35,
+                      foreground: .intent, icon: .symbol(.statusFailed, effect: nil)),
+    StatusExpectation(kind: .awaitingApproval, intent: .caution, tint: .orange, opacity: 0.35,
+                      foreground: .primary, icon: .symbol(.approvalPending, effect: .pulse)),
+]
+
+struct StatusStyleTests {
+    @Test("the table below has exactly one row per status kind, so a new kind cannot go unchecked")
+    func tableCoversKinds() {
+        let kinds = statusExpectations.map(\.kind)
+        #expect(Set(kinds) == Set(StatusKind.allCases))
+        #expect(kinds.count == StatusKind.allCases.count)
+    }
+
+    @Test("each status resolves to the glass tint, text colour and icon StatusCapsule drew", arguments: statusExpectations)
+    func status(expected: StatusExpectation) {
+        let spec = StyleSpec(.status(expected.kind))
+        #expect(spec.intent == expected.intent)
+        #expect(spec.tint?.hue == expected.tint)
+        #expect(spec.tint?.strength?.opacity == expected.opacity)
+        #expect(spec.foreground == expected.foreground)
+        #expect(spec.icon == expected.icon)
+    }
+
+    @Test("every status is glass in a capsule with 12 x 6 pt padding, hugging its content", arguments: StatusKind.allCases)
+    func statusFrame(kind: StatusKind) {
+        let spec = StyleSpec(.status(kind))
+        #expect(spec.emphasis == .glass)
+        #expect(spec.shape == .capsule)
+        #expect(spec.padding == Padding(horizontal: 12, vertical: 6))
+        #expect(spec.fillsWidth == false)
+    }
+
+    @Test("only a status has an icon, and a spinner is not a symbol")
+    func iconBelongsToStatus() {
+        #expect(StyleSpec(.action).icon == nil)
+        #expect(StyleSpec(.card).icon == nil)
+        #expect(StyleSpec(.status(.busy)).icon == .progress)
+    }
+}
+
+struct CardStyleTests {
+    @Test("the approval card is orange glass at 0.22, 16 pt continuous corners, 14 pt padding, full width")
+    func approvalCard() {
+        let spec = StyleSpec(.card, .caution)
+        #expect(spec.emphasis == .glass)
+        #expect(spec.tint?.hue == .orange)
+        #expect(spec.tint?.strength?.opacity == 0.22)
+        #expect(spec.shape == .rounded(.surface))
+        #expect(Radius.surface.rawValue == 16)
+        #expect(spec.padding == Padding(horizontal: 14, vertical: 14))
+        #expect(spec.fillsWidth == true)
+        #expect(spec.foreground == .inherited)
+    }
+
+    @Test("the approval card's three buttons resolve to what ApprovalCardView drew")
+    func approvalButtons() {
+        let allowOnce = StyleSpec(.action, .primary, .prominent)
+        let alwaysAllow = StyleSpec(.action, .glass)
+        let deny = StyleSpec(.action, .destructive, .glass)
+        #expect(allowOnce.emphasis == .prominent && allowOnce.tint == nil)
+        #expect(alwaysAllow.emphasis == .glass && alwaysAllow.tint == nil)
+        #expect(deny.emphasis == .glass && deny.tint?.hue == .red)
+    }
+}
+
+struct TintScaleTests {
+    /// Every (role, intent) pair the scale is asked about.
+    static let uses: [(Role, Intent)] = {
+        let roles: [Role] = [.action, .card] + StatusKind.allCases.map { Role.status($0) }
+        return roles.flatMap { role in Intent.allCases.map { (role, $0) } }
+    }()
+
+    @Test("the canonical strengths are 0.25 and 0.35")
+    func canonicalSteps() {
+        #expect(TintStrength.soft.opacity == 0.25)
+        #expect(TintStrength.strong.opacity == 0.35)
+    }
+
+    @Test("a chip that only informs is soft and a chip that wants the person is strong", arguments: [
+        (StatusKind.listening, TintStrength.soft), (.speaking, .soft),
+        (.failed, .strong), (.awaitingApproval, .strong),
+    ])
+    func statusStrength(kind: StatusKind, expected: TintStrength) {
+        #expect(StyleSpec(.status(kind)).tint?.strength == expected)
+    }
+
+    @Test("caution is strong on a chip and the card's pinned legacy 0.22: three strengths for one intent, written down")
+    func cautionStrengths() {
+        #expect(StyleSpec(.status(.idle), .caution).tint?.strength == .strong)
+        #expect(StyleSpec(.card, .caution).tint?.strength == .legacySoft)
+        #expect(TintStrength.legacySoft.opacity == 0.22)
+    }
+
+    @Test("the card's caution is the only use of the off-scale strength")
+    func legacyIsPinnedToOneUse() {
+        let legacyUses = Self.uses.filter { role, intent in
+            StyleSpec(role, .intent(intent)).tint?.strength == .legacySoft
+        }
+        #expect(legacyUses.map { "\($0.0) \($0.1)" } == ["card caution"])
+    }
+
+    @Test("a surface tint always has a strength and a control tint never does")
+    func strengthBelongsToSurfaces() {
+        for (role, intent) in Self.uses {
+            let spec = StyleSpec(role, .intent(intent))
+            guard let tint = spec.tint else { continue }
+            #expect((tint.strength != nil) == !role.isControl, "\(role) \(intent)")
+        }
+    }
+}
