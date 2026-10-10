@@ -55,23 +55,25 @@ extension Foreground {
 }
 
 extension Image {
-    /// The glyph the registry assigns to a concept. A concept with an `overlay` (only
-    /// `bargeInOff`) is drawn WITHOUT it for now: no view uses one yet, and the adapter learns
-    /// to draw overlays in iteration 2 (ADR 0022, Decided 4).
+    /// The glyph the registry assigns to a concept. An `Image` cannot carry an overlay, so a
+    /// concept that has one (only `bargeInOff`) must be drawn with `ConceptIcon` or
+    /// `Label(_:concept:)`: asking this initializer for it is a programming error, loud in a
+    /// debug build instead of a silently wrong icon.
     public init(concept: Concept) {
+        assert(concept.overlay == nil, "\(concept) has an overlay, which an Image cannot draw: use ConceptIcon or Label(_:concept:)")
         self.init(systemName: concept.glyph)
     }
 }
 
-extension Label where Title == Text, Icon == Image {
-    /// A label whose icon is the glyph the registry assigns to a concept:
+extension Label where Title == Text, Icon == ConceptIcon {
+    /// A label whose icon is the concept, overlay included:
     /// `Label("Stop", concept: .stop)`, never `Label("Stop", systemImage: "stop.fill")`. The
     /// same two spellings of the title as SwiftUI's own `Label(_:systemImage:)`.
     public init(_ titleKey: LocalizedStringKey, concept: Concept) {
         self.init {
             Text(titleKey)
         } icon: {
-            Image(concept: concept)
+            ConceptIcon(concept)
         }
     }
 
@@ -79,7 +81,7 @@ extension Label where Title == Text, Icon == Image {
         self.init {
             Text(title)
         } icon: {
-            Image(concept: concept)
+            ConceptIcon(concept)
         }
     }
 }

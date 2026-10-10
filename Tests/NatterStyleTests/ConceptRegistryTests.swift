@@ -30,15 +30,20 @@ let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
     (.capability, "shield.lefthalf.filled", .setting), (.workspaceFolder, "folder", .setting),
 ]
 
+/// The concepts drawn with an overlay laid over their glyph: concept, glyph, overlay, kind.
+/// `ear.badge.xmark` and `ear.slash` do not exist and nothing else in the OS's ear family means
+/// "off" (checked 2026-10-10), hence the slash laid over `ear`. QuickConfigBar's barge-in picker
+/// draws it since iteration 2, through `Label(_:concept:)` and `ConceptIcon`.
+let glyphsOverlaid: [(Concept, String, Concept.Overlay, Concept.Kind)] = [
+    (.bargeInOff, "ear", .slash, .setting),
+]
+
 /// The concepts decided on 2026-10-10 (ADR 0022, "Decided") and registered ahead of any view
 /// that draws their registry glyph: concept, glyph, overlay, kind. Kept apart from
 /// `glyphsDrawnToday` so the registry never claims that a surface draws a glyph nobody draws
 /// yet. `sendNow` is the filled arrow, but ControlsBar still draws its own `arrow.up.circle`.
-/// `ear.badge.xmark` and `ear.slash` do not exist and nothing else in the OS's ear family
-/// means "off", hence the slash laid over `ear`.
 let glyphsDecided: [(Concept, String, Concept.Overlay?, Concept.Kind)] = [
     (.sendNow, "arrow.up.circle.fill", nil, .command),
-    (.bargeInOff, "ear", .slash, .setting),
 ]
 
 private func isSymbol(_ name: String) -> Bool {
@@ -68,9 +73,9 @@ struct ConceptRegistryTests {
         }
     }
 
-    @Test("the two tables, glyphs drawn today and concepts decided since, hold exactly one row per concept between them, so a new concept cannot go unchecked")
+    @Test("the three tables, glyphs drawn today, glyphs drawn with an overlay and concepts decided since, hold exactly one row per concept between them, so a new concept cannot go unchecked")
     func tablesCoverConcepts() {
-        let covered = glyphsDrawnToday.map(\.0) + glyphsDecided.map(\.0)
+        let covered = glyphsDrawnToday.map(\.0) + glyphsOverlaid.map(\.0) + glyphsDecided.map(\.0)
         #expect(covered.count == Concept.allCases.count)
         #expect(Set(covered) == Set(Concept.allCases))
     }
@@ -80,6 +85,14 @@ struct ConceptRegistryTests {
         #expect(concept.glyph == glyph)
         #expect(concept.kind == kind)
         #expect(concept.overlay == nil)
+    }
+
+    @Test("barge-in off is `ear` with a slash laid over it, and the only concept with an overlay", arguments: glyphsOverlaid)
+    func reproducesOverlaid(concept: Concept, glyph: String, overlay: Concept.Overlay, kind: Concept.Kind) {
+        #expect(concept.glyph == glyph)
+        #expect(concept.overlay == overlay)
+        #expect(concept.kind == kind)
+        #expect(Concept.allCases.filter { $0.overlay != nil } == glyphsOverlaid.map(\.0))
     }
 
     @Test("the registry holds the glyph, overlay and kind decided for each concept not yet drawn", arguments: glyphsDecided)

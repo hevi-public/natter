@@ -57,8 +57,8 @@ public enum Concept: String, CaseIterable, Sendable {
     case bargeIn
     /// Barge-in is off. `ear.slash` and `ear.badge.xmark` are not SF Symbols and nothing else
     /// in the OS's ear family means "off", so this is `ear` with a slash laid over it
-    /// (ADR 0022, Decided 4): `overlay` says so, and `Image(concept:)` does not draw it yet
-    /// (iteration 2, with ControlsBar). Not drawn by any view yet.
+    /// (ADR 0022, Decided 4): `overlay` says so, and `ConceptIcon` and `Label(_:concept:)`
+    /// draw it (an `Image` cannot). QuickConfigBar's barge-in picker draws it since iteration 2.
     case bargeInOff
     case model
     case capability
@@ -118,7 +118,8 @@ public enum Concept: String, CaseIterable, Sendable {
         }
     }
 
-    /// A drawing laid over a glyph, for an idea no single symbol says.
+    /// A drawing laid over a glyph, for an idea no single symbol says. It is geometry the adapter
+    /// draws (`ConceptIcon`), not a second symbol: there is no name here to misspell.
     public enum Overlay: Sendable {
         case slash
     }
@@ -132,7 +133,7 @@ public enum Concept: String, CaseIterable, Sendable {
     /// The concepts registered ahead of any view that draws them (ADR 0022, Decided 2026-10-10).
     /// `ConceptRegistryTests` keeps their glyphs in a table of their own, apart from the
     /// glyphs views draw, so neither claim is made for the other.
-    public static let notYetDrawn: Set<Concept> = [.sendNow, .bargeInOff]
+    public static let notYetDrawn: Set<Concept> = [.sendNow]
 
     /// The concepts whose glyph breaks the fill/outline rule: none since 2026-10-10 (filled
     /// means acting now, ADR 0022, Decided 1). The registry test still fails for a concept

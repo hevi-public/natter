@@ -1,5 +1,6 @@
 import SwiftUI
 import NatterProtocol
+import NatterStyle
 
 // QuickConfigBar (plan §3 PR 7.3) — moved verbatim from ChatView.swift as an
 // extension: reads `model`/`viewModel` plus ChatView's own
@@ -19,8 +20,9 @@ extension ChatView {
                     Text(mode.displayName).tag(mode)
                 }
             } label: {
-                Label("Barge-in",
-                      systemImage: model.currentBargeIn == .off ? "ear.slash" : "ear")
+                // `ear.slash` is not an SF Symbol (an empty icon slot, found 2026-10-10): the
+                // registry draws barge-in off as `ear` with a slash laid over it (ADR 0022).
+                Label("Barge-in", concept: model.currentBargeIn == .off ? .bargeInOff : .bargeIn)
             }
             .pickerStyle(.menu)
             .fixedSize()
