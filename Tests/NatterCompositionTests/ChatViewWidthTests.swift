@@ -105,18 +105,20 @@ struct ChatViewWidthTests {
         try await withChat(scenario) { reported, sidebarMinimum in
             let offered = WindowLayout.minWidth - sidebarMinimum
             #expect(sidebarMinimum > 0, "the sidebar's own minimum was measured")
+            #expect(offered >= WindowLayout.chatMinWidth,
+                    "the floor leaves \(offered) pt, under the \(WindowLayout.chatMinWidth) pt the chat column declares")
             let width = reported(ProposedViewSize(width: offered, height: nil)).width
             #expect(width <= offered, "needs \(width) pt of the \(offered) pt the floor leaves it")
         }
     }
 
-    @Test("and it keeps 100 pt of that in hand: the sidebar can be dragged out by that much before the chat is squeezed",
+    @Test("and in the narrowest column its split view will give it, the minimum the detail column declares",
           arguments: Scenario.allCases)
-    func keepsAMargin(_ scenario: Scenario) async throws {
-        try await withChat(scenario) { reported, sidebarMinimum in
-            let offered = WindowLayout.minWidth - sidebarMinimum - 100
+    func fitsItsDeclaredMinimum(_ scenario: Scenario) async throws {
+        try await withChat(scenario) { reported, _ in
+            let offered = WindowLayout.chatMinWidth
             let width = reported(ProposedViewSize(width: offered, height: nil)).width
-            #expect(width <= offered, "needs \(width) pt of \(offered) pt")
+            #expect(width <= offered, "needs \(width) pt of the \(offered) pt its column declares as its minimum")
         }
     }
 }

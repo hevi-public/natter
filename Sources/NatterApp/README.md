@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); restamped 2026-10-10 over 72a1d02 by Claude (natter#246, #187: the controls row's arrangement and the window floor's width budget, measured and rendered in scratch harnesses and held by two new suites; not seen in the running app)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); restamped 2026-10-10 over 72a1d02 by Claude (natter#246, #187: the controls row's arrangement, the window floor's width budget and the chat column's declared minimum, measured and rendered in scratch harnesses and held by two new suites; not seen in the running app)
 
 ## Purpose
 
@@ -352,13 +352,22 @@ itself was not launched.
   offered. Its fully squeezed minimum is about 340 pt. `ChatViewWidthTests`
   holds this at 660 and at 560.
 - **The window floor stays 900**, now `WindowLayout.minWidth` so the test reads
-  the app's own number. The chat gets 660 pt at the floor and is tested down to
-  560, so the sidebar can be dragged 100 pt wider (to 340) before the chat is
-  squeezed past what is tested. In the same scratch scene, a detail-column minimum
-  (`.navigationSplitViewColumnWidth(min: 560)` on the detail) made AppKit stop
-  the sidebar at 340 pt in a 900 pt window and did not raise the window's
-  minimum; without it the sidebar could be dragged to 800. Not applied: it
-  changes how far the sidebar drags, which nobody asked for.
+  the app's own number. The chat gets 660 pt at the floor (the sidebar at its
+  own minimum, 240), and is tested down to `WindowLayout.chatMinWidth`, 560.
+- **The chat column declares that 560** (`NatterApp.swift`:
+  `.navigationSplitViewColumnWidth(min:ideal:)` on the detail), added in a
+  second commit the same day after the first version left it out. In the scratch
+  scene, without it the sidebar could be dragged to 800 in a 900 pt window and
+  the detail column was then 1126 wide, past the window's edge. With it AppKit
+  stops the divider at 340 pt in a 900 pt window and at 740 in a 1300 pt one,
+  shrinks a 600 pt sidebar to 340 when the window is brought down to 900, and
+  does not raise the window's own minimum (still 900). `ideal` is required by
+  the API; 560, 660 and 1330 gave the same geometry. Rendered through the real
+  `ChatView` (900 pt window, divider dragged to its maximum): columns 340|900
+  with the declaration, 800|1078 without, and the chat's controls cut off at the
+  window's edge. The declaration is scene code and has no test (it needs a
+  window); `ChatViewWidthTests` holds the numbers it promises (the floor leaves
+  at least 560, and the chat fits 560).
 - **Small decisions.** Mic and Capability gained tooltips naming them (the
   word is gone in the icon-only form); Barge-in's and Model's are unchanged.
   The folder chip's full path is its tooltip, and a name that has to give way
@@ -503,14 +512,17 @@ looked at.
 *Added 2026-10-10 (natter#246, #187):* `ControlsRowArrangementTests` (the
 one-row-or-two rule, pure) and `ChatViewWidthTests` (the chat reports no more
 than the width it is offered, at the 660 pt the window floor leaves it and at
-560, in six states, with a control that the probe does see overflow), both in
+the 560 its column declares, in six states; the floor leaves at least 560; and
+a control that the probe does see overflow), both in
 `Tests/NatterCompositionTests`, both over `TempAppSupport`. Mutation-checked the
 same day: `<=` to `<`, a gap dropped, the folder's or the pickers' width
 ignored, the outcomes swapped, no width meaning one row each fail the first
 suite; the old controls row put back, the rule forced to one row and the icon-only
 pickers removed each fail all twelve scenario cases of the second ("needs 1194 to
 1398 pt of 660", "1328 to 1756", "901"); a probe that always reports zero fails
-the control. The arrangement's look is view code, checked only by renders
+the control; a floor lowered to 780 (540 left) and a declared minimum lowered to
+300 (the chat needs 338 to 345) each fail the second suite. The arrangement's
+look is view code, checked only by renders
 (`NSHostingController` plus `CGWindowListCreateImage`, light and dark, at 1700,
 1200, 1000 and 900 pt, before and after) in a scratch harness. A truncated
 label such as "Hold to T…" is invisible to the width test.
@@ -563,11 +575,18 @@ has been seen in the running app.
   width in `talkLabel` would, but touches the view that carries the gesture, and
   this could not be tested here.
 - **The sidebar has no maximum.** Dragged wider than the window minus about
-  340 pt it still pushes the chat past the window's edge (800 pt in the scratch
-  scene at a 900 pt window). The detail-column minimum above would stop it.
+  340 pt it pushed the chat past the window's edge (800 pt in the scratch scene
+  at a 900 pt window). *Resolved 2026-10-10:* the detail column now declares
+  `WindowLayout.chatMinWidth` (see the window-floor notes above); in a 900 pt
+  window the divider stops at 340 pt. Not yet seen in the app: a sidebar width
+  saved by an earlier launch, restored into a smaller window, is expected to be
+  shrunk the same way (the scratch scene did so for a live resize, not for a
+  restore).
 - **Not checked live:** natter#187 itself (the sidebar opening at an ordinary
   window width), resizing across each threshold while a reply streams, a mouse
-  hold-to-talk near a threshold, toggling the sidebar at 900 pt. The
+  hold-to-talk near a threshold, toggling the sidebar at 900 pt, and dragging
+  the sidebar to its widest (expected: it stops at 340 pt in a 900 pt window)
+  or launching with a wide sidebar saved by an earlier run. The
   layout-loop probe (`scripts/verify-layout-loop.sh`) mirrors the transcript's
   siblings in `ChatView`'s `VStack`, not the controls row, so it does not cover
   this change; the layout reads and writes no state.
