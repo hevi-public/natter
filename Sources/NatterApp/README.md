@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); restamped 2026-10-10 over 72a1d02 by Claude (natter#246, #187: the controls row's arrangement and the window floor's width budget, measured and rendered in scratch harnesses and held by two new suites; not seen in the running app)
 
 ## Purpose
 
@@ -298,6 +298,77 @@ item 4), has the reasoning, the evidence and the mutation list.
   private folder matches. That is why git does the matching and `shown` is only
   a second line. Not fixed here (DiffViewKit).
 
+*As implemented 2026-10-10 (natter#246, #187):* the controls row fits the
+window, and the window floor is now checked against what the chat needs.
+Measured and rendered over 72a1d02 on macOS 27 in scratch harnesses; the app
+itself was not launched.
+
+- **The defect.** Asked for its size at an offered width (`sizeThatFits`, the
+  call a layout makes), `ChatView` reported 1196 pt for any width under 1200 in
+  open mic, 1235 in toggle mode, up to 1322 in push-to-talk, and 1379 in
+  push-to-talk with a long folder name and an approval pending. The window
+  floor is 900 and the sidebar's own minimum 240, so the chat has 660 pt
+  at the floor. In a scratch SwiftUI scene of the same shape (`WindowGroup`,
+  `NavigationSplitView`, `.windowResizability(.contentSize)`, stand-in detail
+  content; not this app) a detail whose minimum is 1086 got a column 1326 wide
+  in a 900 window, so what did not fit lay past the window's right edge (read
+  from the frame sizes, not seen), and the window's own minimum stayed 900:
+  `.contentSize` never saw the chat's width.
+- **The arrangement** is `ControlsRowLayout.swift`: a `Layout` over three
+  subviews, the action buttons (`ControlsBar.actionButtons`), the quick-config
+  pickers (`quickConfigControls`) and the folder chip (`folderChip`). One row
+  exactly when the three fit side by side at their ideal widths
+  (`ControlsRowArrangement.choose`, pure): the layout as before, pickers and
+  chip trailing. Otherwise the buttons and the chip keep the first row (all
+  glass) and the pickers take a second (all menus). On their own row the
+  pickers keep their words while that fits (`ViewThatFits`), then show only
+  their icons, the word moving to the tooltip, and below that shrink until a
+  long value truncates ("Ask for everyth…"). Measured: the buttons are 300 to
+  430 pt wide (more with a Talk button), the labelled pickers 869, the icon-only
+  ones 663 and the "No Folder" chip 111. So a pane of 1330 pt or more gets one
+  row (open mic; push-to-talk 1456); from 901 pt the pickers keep their words;
+  from 695 they keep their values; under that they shrink. Barge-in is on a
+  visible row in every case (issue #18).
+- **Why a `Layout` and not a `ViewThatFits` over whole rows** (the first plan):
+  each `ViewThatFits` child is its own subtree, so a switch rebuilds the Talk
+  button, and a hold-to-talk press under way would never get its `onEnded`
+  (`talkButtonPressed` stays true, `micRelease()` never runs, the next press hits
+  the `!talkButtonPressed` guard). The label narrows by 19 pt when pressed, which
+  can itself push the row over a threshold. This was argued from SwiftUI's
+  behaviour, not reproduced: no gesture could be synthesized in a harness. Here
+  the buttons are the same views in either arrangement. `ViewThatFits` is kept
+  inside the pickers only, where rebuilding a menu costs nothing.
+- **Placement uses the measuring proposal.** An `HStack` offered exactly its own
+  reported ideal width can come back narrower and squeeze its labels: the
+  buttons' row did, and the idle Talk label rendered as "Hold to T…" until each
+  child was placed with the proposal it was measured with (found in a render,
+  2026-10-10; measured on a copy of that row: 394 pt, not its 426 ideal, for
+  offers of 400 to 430).
+- **`fittingSize` no longer tells the story.** It reports the IDEAL size, which
+  is the one-row width on purpose (1330 pt open mic, from 1346 before), so it
+  cannot show the fix. What shows it: the width the chat reports when offered
+  560 to 1700 pt, in six states (open mic, hold to talk, tap to talk, a long
+  folder name, an approval pending, all of those at once), is exactly the width
+  offered. Its fully squeezed minimum is about 340 pt. `ChatViewWidthTests`
+  holds this at 660 and at 560.
+- **The window floor stays 900**, now `WindowLayout.minWidth` so the test reads
+  the app's own number. The chat gets 660 pt at the floor and is tested down to
+  560, so the sidebar can be dragged 100 pt wider (to 340) before the chat is
+  squeezed past what is tested. In the same scratch scene, a detail-column minimum
+  (`.navigationSplitViewColumnWidth(min: 560)` on the detail) made AppKit stop
+  the sidebar at 340 pt in a 900 pt window and did not raise the window's
+  minimum; without it the sidebar could be dragged to 800. Not applied: it
+  changes how far the sidebar drags, which nobody asked for.
+- **Small decisions.** Mic and Capability gained tooltips naming them (the
+  word is gone in the icon-only form); Barge-in's and Model's are unchanged.
+  The folder chip's full path is its tooltip, and a name that has to give way
+  is shortened in the middle. A cap on the chip's width was tried and dropped:
+  the layout only ever offers it what the buttons leave, and a cap changed the
+  full-width look for long names. The chip left the pickers' `HStack` for the
+  first row because it is a glass button like the others, and because with the
+  chip there the icon-only pickers are about 5% short at the default window
+  (663 pt wanted of 628) instead of 20%.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -429,6 +500,21 @@ and rebinding the folders with the page's own payload checked.
 `GitWorkspaceTests` pass `privateFolders: []`. The Display window itself was not
 looked at.
 
+*Added 2026-10-10 (natter#246, #187):* `ControlsRowArrangementTests` (the
+one-row-or-two rule, pure) and `ChatViewWidthTests` (the chat reports no more
+than the width it is offered, at the 660 pt the window floor leaves it and at
+560, in six states, with a control that the probe does see overflow), both in
+`Tests/NatterCompositionTests`, both over `TempAppSupport`. Mutation-checked the
+same day: `<=` to `<`, a gap dropped, the folder's or the pickers' width
+ignored, the outcomes swapped, no width meaning one row each fail the first
+suite; the old controls row put back, the rule forced to one row and the icon-only
+pickers removed each fail all twelve scenario cases of the second ("needs 1194 to
+1398 pt of 660", "1328 to 1756", "901"); a probe that always reports zero fails
+the control. The arrangement's look is view code, checked only by renders
+(`NSHostingController` plus `CGWindowListCreateImage`, light and dark, at 1700,
+1200, 1000 and 900 pt, before and after) in a scratch harness. A truncated
+label such as "Hold to T…" is invisible to the width test.
+
 ## Open hazards
 
 *Added 2026-10-03 (natter#206 phase B):* carded,
@@ -464,6 +550,27 @@ read against the source, not observed. *Resolved 2026-10-05:* Hevi checked the
 Display window in the installed app, light and dark, and confirmed it looks
 right ("Checked. looks good"): the panel list reads well, and the empty band
 and the square control are gone.
+
+*Added 2026-10-10 (natter#246, #187):* none of the controls row's new behaviour
+has been seen in the running app.
+- **A mouse hold-to-talk press can move the pickers.** The Talk label is 19 pt
+  narrower while the mic is open (118 pt idle, 99 pressed), so in the 19 pt band
+  above each threshold, the one-row one included, pressing it flips the
+  arrangement under the pointer; Stop turning into "Stopping…" (36 pt wider) does
+  the same. The press itself is not lost: the buttons are the same views in
+  either arrangement, so the `DragGesture` still reaches `onEnded` (argued from
+  how `Layout` places subviews, not synthesized). Not fixed: reserving the idle
+  width in `talkLabel` would, but touches the view that carries the gesture, and
+  this could not be tested here.
+- **The sidebar has no maximum.** Dragged wider than the window minus about
+  340 pt it still pushes the chat past the window's edge (800 pt in the scratch
+  scene at a 900 pt window). The detail-column minimum above would stop it.
+- **Not checked live:** natter#187 itself (the sidebar opening at an ordinary
+  window width), resizing across each threshold while a reply streams, a mouse
+  hold-to-talk near a threshold, toggling the sidebar at 900 pt. The
+  layout-loop probe (`scripts/verify-layout-loop.sh`) mirrors the transcript's
+  siblings in `ChatView`'s `VStack`, not the controls row, so it does not cover
+  this change; the layout reads and writes no state.
 
 None carded yet against this module specifically before natter#206; several ledger rows
 tagged `(app)` in `docs/invariants/INDEX.md`'s "to be carded" table
