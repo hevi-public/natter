@@ -4,7 +4,12 @@ import Testing
 /// ADR 0021 decision 1: prose is spoken as written, minus the Markdown that has no
 /// spoken form. Each case is also run at every cut of the text into deltas.
 struct SpokenReplyFilterLinkTests {
-    @Test("a link is spoken as its label", arguments: [
+    @Test("a link is spoken as its label, and an image as its alt text", arguments: [
+        ("![a diagram](https://x.org/d.png) is shown\n", "a diagram is shown\n"),
+        ("![**bold** alt](u) end", "bold alt end"),
+        ("![](u) x", " x"),
+        ("Wow! [see](u) now", "Wow! see now"),
+        ("- ![shot](s.png)\n", "shot\n"),
         ("[the docs](https://example.com/docs) are good.\n", "the docs are good.\n"),
         ("See [**bold** label](http://x.org/a_b) now", "See bold label now"),
         ("[a [b] c](u) end", "a [b] c end"),
@@ -26,6 +31,8 @@ struct SpokenReplyFilterLinkTests {
         "[",
         "[a] [b](",
         "[a](b\nc) end\n",
+        "wow![note] and ![a](b",
+        "bang! [a] and ! \n",
     ])
     func notALink(input: String) {
         expectSpoken(input, input)
@@ -214,6 +221,27 @@ struct SpokenReplyFilterLineMarkerTests {
         ("a\n   ---   \nb", "a\n\nb"),
     ])
     func thematicBreaks(input: String, spoken: String) {
+        expectSpoken(input, spoken)
+    }
+}
+
+/// Where the filter and the bubble's renderer read a line differently, and the filter
+/// is the one that is wrong or short (ADR 0021, consequences). They are pinned as they
+/// are, not as they should be: a change to any of them is meant to be seen, and the ADR
+/// changed with it. `cleanForSpeech` strips every `*` on every line anyway, so a fix on
+/// this side for the stars would not change what is heard.
+struct SpokenReplyFilterKnownLossTests {
+    @Test("known loss: what the filter reads as Markdown and the bubble shows as written, and the reverse", arguments: [
+        // A `*` that opens emphasis on the filter's flanking rule but pairs with nothing.
+        ("all *.swift files\n", "all .swift files\n"),
+        // A quote marker is taken wherever a line starts with `>`, `>=` included.
+        (">= 5 is true\n", "= 5 is true\n"),
+        // Reference-style links and strikethrough are not read at all.
+        ("see [r][ref] and ~~strike~~\n", "see [r][ref] and ~~strike~~\n"),
+        // An unpaired backtick leaves the rest of its line as it is, markup included.
+        ("Use the `foo and **bold** and [a](u)\n", "Use the foo and **bold** and [a](u)\n"),
+    ])
+    func knownLoss(input: String, spoken: String) {
         expectSpoken(input, spoken)
     }
 }

@@ -52,6 +52,26 @@ struct SpokenReplyFilterHoldBackTests {
         #expect(spoken(["a <ht", "tp and"]) == ["a ", "<http and"])
     }
 
+    @Test("a ! waits for the character after it, and an image for its link")
+    func bangHold() {
+        // The chunker ends a sentence at whitespace after the mark, so the wait costs nothing.
+        #expect(spoken(["Great!", " Next."]) == ["Great", "! Next."])
+        #expect(spoken(["![a", "](u) x"]) == ["", "a x"])
+        #expect(spoken(["wow!", "[note] x"]) == ["wow", "![note] x"])
+    }
+
+    @Test("a </say> cut in two inside a code span is still the end of the narration")
+    func sayEndInSpanIsHeld() {
+        #expect(spoken(["<say>`x</s", "ay> y"]) == ["x", "\n y"])
+    }
+
+    @Test("a </say> cut in two inside a link is still the end of the narration, and the link is released as written")
+    func sayEndInLinkIsHeld() {
+        #expect(spoken(["<say>[x](a</s", "ay>b)"]) == ["", "[x](a\nb)"])
+        #expect(spoken(["<say>see [docs](a", "</say>b) word"]) == ["see ", "[docs](a\nb) word"])
+        #expect(spoken(["<say>see [docs](a</say", ">b) word"]) == ["see ", "[docs](a\nb) word"])
+    }
+
     @Test("a code span is spoken as it arrives")
     func codeSpanIsNotHeld() {
         #expect(spoken(["a `co", "de more", " and more\n"]) == ["a co", "de more", " and more\n"])
@@ -123,6 +143,8 @@ struct SpokenReplyFilterBlockEndTests {
         ("> ", ""),
         ("1.", ""),
         ("<", "<"),
+        ("wow!", "wow!"),
+        ("!", "!"),
     ])
     func heldTextIsDecidedAtBlockEnd(tail: String, spoken: String) {
         var filter = SpokenReplyFilter()

@@ -66,11 +66,14 @@ public struct SpokenPiece: Sendable, Equatable {
 /// - a line that starts with ``` or `~~~` until its end, and a line that starts
 ///   with `|` until the line after it is known, because a table's header can
 ///   only be told from prose by its delimiter row;
-/// - inside a line, a `[` until its link closes or fails to, a `*` or `_` run
-///   and a backtick run until the character after it, an `h` or a `<` until it
-///   is clear whether a URL or a tag begins, a URL until it ends. None of these
-///   is held past the end of its line, so a stray `[` cannot silence a
-///   paragraph.
+/// - inside a line, a `[` until its link closes or fails to (in narration a
+///   `</say>` makes it fail), a `*` or `_` run and a backtick run until the
+///   character after it, an `h` or a `<` until it is clear whether a URL or a
+///   tag begins, a URL until it ends, a `!` until the character after it. None
+///   of these is held past the end of its line, so a stray `[` cannot silence a
+///   paragraph; the long ones are also capped (a `[` waits for at most 400
+///   characters of label and 1,200 of destination, a URL for 2,048), and a
+///   pending link can still hold back several sentences.
 ///
 /// ## Markdown it reads
 ///
@@ -85,14 +88,17 @@ public struct SpokenPiece: Sendable, Equatable {
 ///   row. All of it is silent. A `|` line with no delimiter row is prose, also
 ///   at the end of the block.
 /// - **`<say>`:** `<say>` opens narration only as the first thing on a line,
-///   after any list or quote marker; `</say>` closes it wherever it is. Inside a
-///   fence everything is code, and inside `<say>` everything is spoken text
-///   apart from `</say>`: the outermost construct wins. An unclosed `<say>` is
-///   spoken.
-/// - **Inline:** a link is its label; a bare `http(s)://` URL is its host; `*`
-///   and `_` emphasis, inline-code backticks, a heading's `#`s, `-` `*` `+` `1.`
-///   `1)` markers, a quote's `>` and a line of `---`, `***` or `___` are dropped. Inline code is
-///   otherwise spoken as written.
+///   after any list or quote marker. `</say>` closes it wherever it is: inside
+///   an inline code span, which it ends, and inside a link's or an image's label
+///   or destination, which it cuts, so that is no link and is spoken as written.
+///   Inside a fence everything is code, and inside `<say>` everything is spoken
+///   text apart from `</say>`: the outermost construct wins. An unclosed
+///   `<say>` is spoken.
+/// - **Inline:** a link is its label and an image its alt text; a bare
+///   `http(s)://` URL is its host; `*` and `_` emphasis, inline-code backticks,
+///   a heading's `#`s, `-` `*` `+` `1.` `1)` markers, a quote's `>` and a line
+///   of `---`, `***` or `___` are dropped. Inline code is otherwise spoken as
+///   written.
 ///
 /// Nothing else is touched, so a reply with none of this in it comes out
 /// byte for byte as it went in. `SentenceChunker.cleanForSpeech` still runs

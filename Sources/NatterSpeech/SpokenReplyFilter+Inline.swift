@@ -15,12 +15,14 @@ extension SpokenReplyFilter {
             mode = .lineStart
             return true
         }
+        if first == "<", say != nil, let handled = stepSayEnd(final: final) { return handled }
         if let ticks = codeSpan { return stepCodeSpan(ticks: ticks, final: final) }
         switch first {
         case "`": return openCodeSpan(final: final)
         case "*", "_": return stepEmphasis(final: final)
         case "<": return stepAngle(final: final)
         case "[": return stepBracket(final: final)
+        case "!": return stepImage(final: final)
         case "h", "H": return stepURL(final: final)
         default:
             emit(1)
@@ -74,20 +76,28 @@ extension SpokenReplyFilter {
 
     // MARK: `</say>` and `<https://…>`
 
-    private mutating func stepAngle(final: Bool) -> Bool {
-        if say != nil {
-            switch buffer.literal("</say>", at: 0).settled(final: final) {
-            case .found(let end):
-                separate(as: currentSource)
-                buffer.advance(end)
-                say = nil
-                return true
-            case .needMore:
-                return false
-            case .absent:
-                break
-            }
+    /// `</say>` ends the narration wherever it stands — inside an inline code span
+    /// too, and that ends the span. An unbalanced backtick in narration ("Use the
+    /// `foo") must not swallow the tag: that kept the narration open, and the fence
+    /// after it was read aloud. Nor may a link's label or destination (`ReplyBuffer.link`
+    /// stops at the tag), whose text is removed unread. Nil when the tag is not here
+    /// (ADR 0021, details).
+    private mutating func stepSayEnd(final: Bool) -> Bool? {
+        switch buffer.literal("</say>", at: 0).settled(final: final) {
+        case .found(let end):
+            separate(as: currentSource)
+            buffer.advance(end)
+            say = nil
+            codeSpan = nil
+            return true
+        case .needMore:
+            return false
+        case .absent:
+            return nil
         }
+    }
+
+    private mutating func stepAngle(final: Bool) -> Bool {
         switch buffer.autolink(final: final) {
         case .found(let url):
             speakHost(of: url, through: url.rawEnd + 1)
@@ -102,7 +112,7 @@ extension SpokenReplyFilter {
     // MARK: links and URLs
 
     private mutating func stepBracket(final: Bool) -> Bool {
-        switch buffer.link(final: final) {
+        switch buffer.link(narrating: say != nil, final: final) {
         case .needMore:
             return false
         case .absent:
@@ -113,6 +123,31 @@ extension SpokenReplyFilter {
             // and the destination.
             buffer.remove(link.labelEnd..<link.end)
             buffer.advance(1)
+        }
+        return true
+    }
+
+    /// `![alt](url)`: an image is spoken as its alt text, so the `!` goes with the
+    /// rest of its syntax. A `!` waits for the character after it, which costs a
+    /// sentence nothing: the chunker ends one at whitespace after the mark.
+    private mutating func stepImage(final: Bool) -> Bool {
+        guard let next = buffer.scalar(1) else {
+            guard final else { return false }
+            emit(1)
+            return true
+        }
+        guard next == "[" else {
+            emit(1)
+            return true
+        }
+        switch buffer.link(at: 1, narrating: say != nil, final: final) {
+        case .needMore:
+            return false
+        case .absent:
+            emit(1)
+        case .found(let link):
+            buffer.remove(link.labelEnd..<link.end)
+            buffer.advance(2)
         }
         return true
     }
@@ -140,10 +175,13 @@ extension SpokenReplyFilter {
 }
 
 extension ReplyBuffer {
-    /// `[label](destination)` at the first cell: where the label ends and
-    /// where the link does. Nested brackets in the label are balanced; a
-    /// newline ends the search, so a bracket that is not a link is released at
-    /// the end of its line at the latest.
+    /// `[label](destination)` at `start` (the first cell, or the second for an
+    /// image): where the label ends and where the link does, as distances from the
+    /// first cell. Nested brackets in the label are balanced; a newline ends the
+    /// search, so a bracket that is not a link is released at the end of its line
+    /// at the latest. In narration a `</say>` ends it too, in the label or in the
+    /// destination: the tag closes the narration wherever it stands, so no link
+    /// reaches across it and the text it cuts is spoken as written.
     struct Link {
         var labelEnd: Int
         var end: Int
@@ -157,23 +195,24 @@ extension ReplyBuffer {
         var rawEnd: Int
     }
 
-    func link(final: Bool) -> Probe<Link> {
+    func link(at start: Int = 0, narrating: Bool = false, final: Bool) -> Probe<Link> {
         var depth = 0
-        var at = 1
+        var at = start + 1
         while true {
             guard let next = scalar(at) else { return final ? .absent : .needMore }
-            if at > ReplyMarkup.maxLinkLabel || next == "\n" { return .absent }
+            if at - start > ReplyMarkup.maxLinkLabel || next == "\n" { return .absent }
+            if narrating, next == "<", endsNarration(at: at) { return .absent }
             if next == "[" {
                 depth += 1
             } else if next == "]" {
-                if depth == 0 { return destination(after: at, final: final) }
+                if depth == 0 { return destination(after: at, narrating: narrating, final: final) }
                 depth -= 1
             }
             at += 1
         }
     }
 
-    private func destination(after close: Int, final: Bool) -> Probe<Link> {
+    private func destination(after close: Int, narrating: Bool, final: Bool) -> Probe<Link> {
         guard let open = scalar(close + 1) else { return final ? .absent : .needMore }
         guard open == "(" else { return .absent }
         var depth = 0
@@ -181,6 +220,7 @@ extension ReplyBuffer {
         while true {
             guard let next = scalar(at) else { return final ? .absent : .needMore }
             if at - close > ReplyMarkup.maxLinkDestination || next == "\n" { return .absent }
+            if narrating, next == "<", endsNarration(at: at) { return .absent }
             if next == "(" {
                 depth += 1
             } else if next == ")" {
@@ -189,6 +229,14 @@ extension ReplyBuffer {
             }
             at += 1
         }
+    }
+
+    /// Whether a `</say>` starts at `k`, for a search that must stop where the
+    /// narration does. A tag cut short by the end of the text is not one yet, and the
+    /// search reaching the end of the text is what holds it back until it is.
+    private func endsNarration(at k: Int) -> Bool {
+        if case .found = literal("</say>", at: k) { return true }
+        return false
     }
 
     /// `http://` or `https://` at `k`, and the distance just past it.

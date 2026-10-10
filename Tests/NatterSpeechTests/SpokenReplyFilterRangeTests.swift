@@ -66,6 +66,8 @@ struct SpokenReplyFilterRangeTests {
         "Look \u{1F440} here:\n```\ncode \u{1F600}\n```\n<say>ok \u{1F44D}</say>\n\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} done",
         "~~~\nunclosed fence\n<say>never narrated</say>",
         "[a [b] c](u) and [d](e",
+        "![diagram](https://x.org/d.png)\n<say>Use the `foo</say> then more.\n```\ncode\n```\n",
+        "<say>[x]( word </say>)\n<say>see [docs](a</say>b) word</say> after\n- <say>![alt </say> x](u) y\n```\ncode\n```\n",
     ]
 
     @Test("every spoken piece is the raw text at its range, however the reply is cut", arguments: SpokenReplyFilterRangeTests.marked)

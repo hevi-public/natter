@@ -188,6 +188,58 @@ struct SpokenReplyFilterSayTests {
         expectSpoken("Wrap it in `<say>` tags.\n", "Wrap it in <say> tags.\n")
     }
 
+    /// An unbalanced backtick in narration used to swallow the tag: the span ran on to
+    /// the end of the line, `</say>` was spoken as text, the narration stayed open, and
+    /// the fence after it was read aloud (a review finding, 2026-10-10). The tag ends
+    /// the narration wherever it stands, and an open span with it.
+    @Test("</say> ends the narration even inside an inline code span, and ends the span", arguments: [
+        ("<say>Use the `foo</say> then more.\n```\ncode\n```\n", "Use the foo\n then more.\n"),
+        ("<say>``two ticks`</say> after\n", "two ticks`\n after\n"),
+        ("<say>a `b</say> **c**\n", "a b\n c\n"),
+        ("<say>`x</say>", "x\n"),
+        ("<say>one\nUse `foo</say>\n| a |\n|---|\n| 1 |\nafter", "one\nUse foo\n\nafter"),
+    ])
+    func closerEndsAnOpenCodeSpan(input: String, spoken: String) {
+        expectSpoken(input, spoken)
+    }
+
+    @Test("inside a code span in prose, </say> is still text: only an open narration is ended by it")
+    func closerInProseCodeSpan() {
+        expectSpoken("Wrap it in `</say>` tags.\n", "Wrap it in </say> tags.\n")
+    }
+
+    /// The same tag inside a link or an image. The label's closing bracket and the
+    /// destination are removed unread, so a tag in the destination went with them, the
+    /// narration stayed open, and the bubble (which ends it at the tag) hid text the
+    /// voice never said (found by part B's differential fuzz of the bubble against this
+    /// filter, 2026-10-10). A link the tag cuts is no link: what is before the tag is
+    /// narration as written, and what is after it is prose as written.
+    @Test("</say> ends the narration inside a link's or an image's label or destination, and a link it cuts is no link", arguments: [
+        ("<say>[x]( word </say>)", "[x]( word \n)"),
+        ("<say>see [docs](a</say>b) word</say> after", "see [docs](a\nb) word</say> after"),
+        ("<say>[a </say> b](c) d", "[a \n b](c) d"),
+        ("<say>![alt </say> x](u) y", "![alt \n x](u) y"),
+        ("<say>![alt](u </say>)", "![alt](u \n)"),
+        ("<say>[a [b](c) </say> d](e)", "[a b \n d](e)"),
+        ("<say>[x](</say>)", "[x](\n)"),
+        ("<say>[x](y</say>", "[x](y\n"),
+        ("<say>[x](a</sa", "[x](a</sa"),
+        ("<say>one\n[x](y</say>\n| a |\n|---|\n| 1 |\nafter", "one\n[x](y\n\nafter"),
+    ])
+    func closerEndsAnOpenLink(input: String, spoken: String) {
+        expectSpoken(input, spoken)
+    }
+
+    @Test("a link that closes before the tag is still a link, a tag that is not </say> does not cut one, and outside narration the tag is text inside a link")
+    func linksAroundTheCloser() {
+        expectSpoken("<say>see [docs](http://x.y) now</say> after\n", "see docs now\n after\n")
+        expectSpoken("<say>[a](b)</say>[c](d)\n", "a\nc\n")
+        expectSpoken("<say>[x](a</sa>b) c</say>", "x c\n")
+        expectSpoken("<say>[a<b](c) d</say>", "a<b d\n")
+        expectSpoken("[a](b</say>c) d\n", "a d\n")
+        expectSpoken("![alt](u</say>) d\n", "alt d\n")
+    }
+
     @Test("narration and prose on one line never share a sentence")
     func sayIsSeparated() {
         expectSpoken("<say>Done.</say> And more.\n", "Done.\n And more.\n")
