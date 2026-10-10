@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged)
 
 ## Purpose
 
@@ -599,27 +599,39 @@ own: no agent writes the tag until the prompt asks for it.
 - **The two implementations must agree.** There are two, because NatterApp does
   not import NatterSpeech; one shared function is a follow-up. `ReplySayAgreementTests`
   pins them to one corpus: the inputs of NatterSpeechTests'
-  `SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases and
-  the sample replies of `SpokenReplyFilterRangeTests` (`claude/spoken-reply-filter`
-  at b32887e, read 2026-10-10), 34 replies and 18 fence templates, each with what
-  the bubble must show. It includes the rule added to the filter after its review:
-  a `</say>` closes an open `<say>` even inside an inline code span, which it ends
-  (`` <say>Use the `foo</say> then more. ``), which is how the bubble already read
-  it. Checked too by a differential fuzz that was not kept (2026-10-10): the two
-  compiled into one scratch package, a marker word in each part of 100,000 random
-  replies, half made of characters and half of lines (about 377,000 words), asking
-  of every word whether the filter narrates it and the bubble hides it. Against
-  the filter at b32887e: no disagreement, balanced code spans holding a `</say>`
-  included, except in replies built to put a `</say>` inside a link's
-  destination. Against 071a968, before the rule, the only disagreements were a
-  backtick run opened in narration before its `</say>`. Where they still differ,
-  none of it pinned: the filter drops a markdown link's (or an image's)
-  destination before it looks for a closer, so in `<say>[x]( word </say>)` its
-  narration goes on past the `</say>`, where the ADR says a `</say>` closes
-  wherever it stands and the bubble closes (a fix on the filter's side); and a
-  reply that ends in `<`, `<s`, `<sa` or `<say` where a line's content starts is
-  spoken by the filter as text once its block ends, and held back by the bubble
-  for as long as that is the end of the text it has, finished or not
+  `SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases,
+  `SpokenReplyFilterHoldBackTests` (whole) and the sample replies of
+  `SpokenReplyFilterRangeTests` (`claude/spoken-reply-filter` at 9befddc, part A's
+  final commit, read 2026-10-10), 53 replies and 18 fence templates, each with what
+  the bubble must show. It includes two rules the filter gained after its review.
+  A `</say>` closes an open `<say>` even inside an inline code span, which it ends
+  (`` <say>Use the `foo</say> then more. ``). And, since 9befddc, a `</say>` ends the
+  narration inside a link's or an image's label or destination too, and the link it
+  cuts is no link: what is before the tag is narration as written and what is after
+  it is prose as written, so `<say>[a </say> b](c) d` speaks and shows ` b](c) d`.
+  The bubble never read links and ends a `<say>` at its first `</say>` wherever that
+  stands, so it already read both as the filter does now. `ReplySayLinkTests` says
+  what it then shows (the rest of the line as written, brackets and all, and no link;
+  the reading trims the blank in front), and the every-prefix test has a say that
+  ends in a label. Checked too by a differential fuzz that was not kept (2026-10-10):
+  the two compiled into one scratch package (the filter's five files at 9befddc,
+  unedited, and `ReplySay.swift`), a marker word in each part of random replies,
+  half made of characters and half of lines, asking of every word whether the filter
+  narrates it and the bubble hides it, speaks it as prose and the bubble shows it, or
+  drops it (a fence, a table, markup) and the bubble shows it. Against 9befddc: four
+  seeds (7, 23, 101, 20261010) of 100,000 replies each, about 392,000 words a seed
+  (1,570,544 in all), no disagreement; and again with 12 more line templates that put
+  a `</say>` in a link's or an image's label or destination, about 435,000 words a seed
+  (1,739,099 in all), none. The same fuzz against the filter at b32887e, before the
+  rule, found for seed 7 5,684 disagreements in the line-oriented half (254 distinct
+  minimal ones), and 11,281 with the added templates (495), the 40 shortest of each
+  all a `</say>` inside a link or an image, where the filter went on narrating past
+  the tag; so the fuzz can see this rule's boundary. What it cannot see is what a cut link's text
+  becomes, because that text is brackets and a destination and carries no marker
+  word; that is why the cases are listed. Where they still differ, none of it
+  pinned: a reply that ends in `<`, `<s`, `<sa` or `<say` where a line's content
+  starts is spoken by the filter as text once its block ends, and held back by the
+  bubble for as long as that is the end of the text it has, finished or not
   (`ChatTurn.isComplete` could say, through the view and the cache's key; not
   done).
 - **What stays: code.** A `<say>` in a fenced block is code and is shown. A fence is
@@ -641,7 +653,8 @@ own: no agent writes the tag until the prompt asks for it.
   this is from the spec, part A's code and the tests.
 - **Streaming.** `ReplySayStreamingTests` pins a sample (prose, two fences, a
   `<say>` after each, one between two lines of a paragraph, one over several lines,
-  one in a list item and one in a quote, each with a word that occurs nowhere else)
+  one in a list item and one in a quote, and, since 2026-10-10, one that ends
+  inside a link's label, each with a word that occurs nowhere else)
   at every prefix: no spoken word, no `<` and no `say` is on screen, every letter
   written outside a `<say>` is, in order, and what is shown only grows. A fence is
   code from its opening line, so a `<say>` in one is on screen from its first
@@ -817,8 +830,10 @@ launched, a link was not clicked and a selection was not made.
 *Added 2026-10-09 (ADR 0021, part B):* `ReplySayTests.swift` and
 `ReplySayAgreementTests.swift` in `Tests/NatterCompositionTests`
 (NatterComposition's README has the list): 39 tests in 7 suites, a parameterised
-test counting once (the agreement tests are two tests of 52 cases). They ran and
-passed on macOS on 2026-10-10 (`scripts/swift-test-checked.sh`, 19 of 19 test targets, 1,298 tests, on the branch rebased onto bd718b4), and each was mutation-checked the
+test counting once (the agreement tests are two tests of 52 cases); 42 tests in 8
+suites since later the same day, when `ReplySayLinkTests` was added and the
+agreement corpus moved to part A's final commit (two tests of 71 cases). They ran and
+passed on macOS on 2026-10-10 (`scripts/swift-test-checked.sh`, 19 of 19 test targets, 1,298 tests, on the branch rebased onto bd718b4; 1,304 over df1fd89 with the later change), and each was mutation-checked the
 same night: 38 one-line breakages of the strip, its line and fence rules, the
 ranges it reports and the places the bubble's reading calls it, each failing at
 least one test (the list is in NatterComposition's README). One earlier test

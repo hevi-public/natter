@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged); natter#211 notes added and restamped 2026-10-03 over 99ca1f0 by Claude (the cut-off presentation note on the next user turn); natter#223 test notes added and restamped 2026-10-03 over 864e000 by Claude (`WorkspacePrivateFoldersTests`); natter#188 test notes added and restamped 2026-10-09 over 72a1d02 by Claude (the `Reply*` suites over NatterApp's Markdown reading; this module's own source is unchanged); natter#188 test notes revised and restamped 2026-10-10 over 3c22fa6 by Claude (the mail address and web host rows; this module's own source is unchanged); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`PipelineBackends.displayRoutingAddendum`; `ReplySayTests`; `SystemPromptCompositionTests`); routing sentence reworded and restamped 2026-10-10 over 1587d79 by Claude (from the independent review of part B: "a change you made", the `present` clause, the sentence after showing)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged); natter#211 notes added and restamped 2026-10-03 over 99ca1f0 by Claude (the cut-off presentation note on the next user turn); natter#223 test notes added and restamped 2026-10-03 over 864e000 by Claude (`WorkspacePrivateFoldersTests`); natter#188 test notes added and restamped 2026-10-09 over 72a1d02 by Claude (the `Reply*` suites over NatterApp's Markdown reading; this module's own source is unchanged); natter#188 test notes revised and restamped 2026-10-10 over 3c22fa6 by Claude (the mail address and web host rows; this module's own source is unchanged); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`PipelineBackends.displayRoutingAddendum`; `ReplySayTests`; `SystemPromptCompositionTests`); routing sentence reworded and restamped 2026-10-10 over 1587d79 by Claude (from the independent review of part B: "a change you made", the `present` clause, the sentence after showing); agreement corpus moved to part A's final commit and `ReplySayLinkTests` added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement)
 
 ## Purpose
 
@@ -376,9 +376,10 @@ the folders and rebinding them after a settings change, with the page's own
 payload checked. NatterApp's README has the list.
 
 *Added 2026-10-09 (ADR 0021, part B):* `ReplySayTests.swift` (6 suites, 37
-tests, a parameterised test counting once) and `ReplySayAgreementTests.swift` (1
-suite, 2 tests of 52 cases) over NatterApp's `ReplySay`; NatterApp's README has
-the grammar. `ReplySayStrippingTests`: what is left out and what is not (a say
+tests, a parameterised test counting once; 7 suites and 40 tests since 2026-10-10,
+when `ReplySayLinkTests` was added) and `ReplySayAgreementTests.swift` (1 suite, 2
+tests of 52 cases; 71 since 2026-10-10) over NatterApp's `ReplySay`; NatterApp's
+README has the grammar. `ReplySayStrippingTests`: what is left out and what is not (a say
 after a fence, a line inside a paragraph, a say in the middle of a line, behind
 quote and list markers, several, empty, only a say, inside a say, tag spellings,
 texts with no say, CRLF). `ReplySayCodeTests`: a say stays in a fence of every
@@ -391,11 +392,14 @@ from words and says, against how they were built. `ReplySayRangeTests`: the
 removed ranges agree with `shown`, and 3,000 random replies are read only by
 leaving bytes out. `ReplySayBubbleTests`: the bubble reads what the shown text
 reads, the fallbacks included. `ReplySayAgreementTests`: the inputs of part A's
-`SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases and
-its sample replies (`claude/spoken-reply-filter` at b32887e, read 2026-10-10),
-with what the bubble must show, so that the bubble hides exactly what the filter
-narrates; it holds the rule the filter added after its review (a `</say>` closes
-a `<say>` even inside a code span that was never closed). Mutation-checked
+`SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases,
+`SpokenReplyFilterHoldBackTests` (whole) and its sample replies
+(`claude/spoken-reply-filter` at 9befddc, part A's final commit, read 2026-10-10;
+b32887e until then), with what the bubble must show, so that the bubble hides
+exactly what the filter narrates; it holds the two rules the filter added after
+its review (a `</say>` closes a `<say>` even inside a code span that was never
+closed, and, since 9befddc, inside a link's or an image's label or destination,
+where the link it cuts is no link). Mutation-checked
 2026-10-10 against the committed code: 38 one-line breakages of the strip, run
 with the other ReplySay suites, with the number of tests each broke in brackets
 (a closed element is not taken out [27]; a say with no closing tag is shown [6];
@@ -425,6 +429,30 @@ added; one breakage did not compile as first written and was run again); and 21
 of them against the agreement tests alone, 20 failing at least one of its two
 tests (the one that survives, the start of a tag at the end not being held back,
 is outside the filter's corpus and is caught by `ReplySayStreamingTests`).
+
+*Added 2026-10-10 (ADR 0021, part B, after part A's final commit 9befddc):*
+`ReplySayLinkTests` and 19 cases in the agreement corpus. While it narrates, the
+filter ends a link's or an image's label or destination at a `</say>`: the tag
+closes the narration wherever it stands, the link it cuts is no link, what is
+before the tag is narration as written and what is after it is prose as written
+(`<say>[a </say> b](c) d` speaks and shows ` b](c) d`). The strip never read links
+and ends a say at its first tag, so it already did the same. A differential fuzz
+cannot see what a cut link becomes, because that text is brackets and a
+destination, which carry no marker word, so these say it: the strip shows what
+follows the tag as it stands (`aCutLinkIsText`, six replies: a label, an image, a
+destination, a nested link), the bubble's reading of it is the same text with no
+link in it, a link that closes before the tag or a tag that is not `</say>` goes
+with the say (`aLinkInsideASay`), and with no say open a `</say>` in a link or an
+image is text there (`noSayOpen`). The every-prefix tests have a say that ends
+inside a label. Mutation-checked 2026-10-10 against the committed code: 6
+one-line breakages of the strip, each failing at least one test, the new ones
+among them (the number of tests each broke in brackets): a closing tag directly
+before ')' does not end the say, as the filter did before 9befddc [2]; a closing
+tag inside a label that is not closed yet does not [4]; a say ends at the last
+closing tag on its line [5]; the rest of the line after the tag is dropped when it
+holds a ']' [4]; a closing tag after a ']' or '(' in the say does not end it [4];
+a closing tag with no say open is removed when anything but a blank stands in
+front of it [9].
 
 `SystemPromptCompositionTests` gained four tests and changed one (ADR 0021,
 part B): `routingNeedsAChannel` (the size, the routing and the sentence after

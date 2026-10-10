@@ -10,11 +10,18 @@ import Testing
 ///
 /// NatterApp does not import NatterSpeech, so the agreement is pinned by a corpus
 /// that both sides run. These are the inputs of NatterSpeechTests'
-/// `SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases and
-/// the sample replies of `SpokenReplyFilterRangeTests` (branch
-/// `claude/spoken-reply-filter`, commit b32887e, read 2026-10-10), each with what
-/// the bubble must show where the filter's tests have what is spoken. When the two
-/// sides are one function (the follow-up the coordinator named), these go with it.
+/// `SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases,
+/// `SpokenReplyFilterHoldBackTests` (whole) and the sample replies of
+/// `SpokenReplyFilterRangeTests` (branch `claude/spoken-reply-filter`, commit
+/// 9befddc, read 2026-10-10), each with what the bubble must show where the
+/// filter's tests have what is spoken. When the two sides are one function (the
+/// follow-up the coordinator named), these go with it.
+///
+/// 9befddc is the filter's final commit for part A. Since b32887e, which this
+/// corpus first cited, the filter ends a link's or an image's label or destination
+/// at a `</say>` while it narrates, so the tag closes the narration wherever it
+/// stands and the link it cuts is no link; the cases for that are below. The
+/// bubble never read links, so it already ended the narration at the first tag.
 struct ReplySayAgreementTests {
     private func shown(_ reply: String) -> String { ReplySay(reply).shown }
 
@@ -40,7 +47,7 @@ struct ReplySayAgreementTests {
         ("<say>no stop</say>text\n", "text\n"),
         // The rule added after review: `</say>` closes an open `<say>` even inside an
         // inline code span that was never closed, and that ends the span.
-        // (SpokenReplyFilterSayTests.closerEndsAnOpenCodeSpan, and closerInProseCodeSpan, at b32887e)
+        // (SpokenReplyFilterSayTests.closerEndsAnOpenCodeSpan, and closerInProseCodeSpan, unchanged at 9befddc)
         ("<say>Use the `foo</say> then more.\n```\ncode\n```\n", " then more.\n```\ncode\n```\n"),
         ("<say>``two ticks`</say> after\n", " after\n"),
         ("<say>a `b</say> **c**\n", " **c**\n"),
@@ -50,7 +57,34 @@ struct ReplySayAgreementTests {
         ("<say>Use the `foo</say> then more.", " then more."),
         ("<say>a ``` b</say> after", " after"),
         ("<say>```</say>\nafter", "\nafter"),
+        // The tag inside a link or an image, and the filter's rule added in 9befddc:
+        // `</say>` ends the narration there too, the link it cuts is no link, what is before the
+        // tag is narration as written and what is after it is prose as written, so the bubble
+        // shows the rest of the line as it stands, brackets and all.
+        // (SpokenReplyFilterSayTests.closerEndsAnOpenLink, and linksAroundTheCloser)
+        ("<say>[x]( word </say>)", ")"),
+        ("<say>see [docs](a</say>b) word</say> after", "b) word</say> after"),
+        ("<say>[a </say> b](c) d", " b](c) d"),
+        ("<say>![alt </say> x](u) y", " x](u) y"),
+        ("<say>![alt](u </say>)", ")"),
+        ("<say>[a [b](c) </say> d](e)", " d](e)"),
+        ("<say>[x](</say>)", ")"),
+        ("<say>[x](y</say>", ""),
+        ("<say>[x](a</sa", ""),
+        ("<say>one\n[x](y</say>\n| a |\n|---|\n| 1 |\nafter", "\n| a |\n|---|\n| 1 |\nafter"),
+        ("<say>see [docs](http://x.y) now</say> after\n", " after\n"),
+        ("<say>[a](b)</say>[c](d)\n", "[c](d)\n"),
+        ("<say>[x](a</sa>b) c</say>", ""),
+        ("<say>[a<b](c) d</say>", ""),
+        // Outside narration the tag is text, in a link too.
+        ("[a](b</say>c) d\n", "[a](b</say>c) d\n"),
+        ("![alt](u</say>) d\n", "![alt](u</say>) d\n"),
+        // SpokenReplyFilterHoldBackTests.sayEndInLinkIsHeld, whole
+        ("<say>[x](a</say>b)", "b)"),
+        ("<say>see [docs](a</say>b) word", "b) word"),
         // SpokenReplyFilterRangeTests.marked
+        ("<say>[x]( word </say>)\n<say>see [docs](a</say>b) word</say> after\n- <say>![alt </say> x](u) y\n```\ncode\n```\n",
+         ")\nb) word</say> after\n-  x](u) y\n```\ncode\n```\n"),
         ("# Plan\n\nHere is the query:\n```sql\nSELECT id, name FROM users\nWHERE created_at > now() - interval '7 days';\n```\n"
             + "<say>This selects every user who signed up this week, newest first.</say>\n\nAnything else?\n",
          "# Plan\n\nHere is the query:\n```sql\nSELECT id, name FROM users\nWHERE created_at > now() - interval '7 days';\n```\n"

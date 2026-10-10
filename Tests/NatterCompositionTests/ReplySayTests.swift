@@ -184,6 +184,45 @@ struct ReplySayCodeTests {
     }
 }
 
+/// A `</say>` inside a link's or an image's label or destination (part A's final
+/// commit, 9befddc, 2026-10-10). While it narrates, the speech filter ends the
+/// narration at the tag there too, and the link the tag cuts is no link: what is
+/// before the tag is narration as written, what is after it is prose as written. The
+/// strip never read links, so it has always ended the say at the first tag wherever it
+/// stands; these say what the bubble then shows, and that none of it is a link. The
+/// filter's differential fuzz cannot see this, because the text a cut link loses is
+/// brackets and a destination, which carry no marker word.
+struct ReplySayLinkTests {
+    @Test("a closing tag inside a link's or an image's label or destination ends the say; what follows it is shown as written, and the link it cuts is no link", arguments: [
+        ("<say>[a </say> b](c) d", " b](c) d", "b](c) d"),
+        ("<say>![alt </say> x](u) y", " x](u) y", "x](u) y"),
+        ("<say>[x]( word </say>)", ")", ")"),
+        ("<say>![alt](u </say>)", ")", ")"),
+        ("<say>[a [b](c) </say> d](e)", " d](e)", "d](e)"),
+        ("<say>see [docs](a</say>b) word</say> after", "b) word</say> after", "b) word</say> after"),
+    ])
+    func aCutLinkIsText(reply: String, stripped: String, bubble: String) {
+        #expect(ReplySay(reply).shown == stripped, "\(reply.debugDescription)")
+        #expect(ReplyReading.shown(reply) == bubble, "\(reply.debugDescription)")
+        #expect(ReplyReading.links(reply).isEmpty, "\(reply.debugDescription)")
+    }
+
+    @Test("a say is left out whole when its link closes before the tag, or the tag in it is not </say>")
+    func aLinkInsideASay() {
+        #expect(ReplySay("<say>see [docs](http://x.y) now</say> after\n").shown == " after\n")
+        #expect(ReplySay("<say>[x](a</sa>b) c</say>").shown == "")
+        #expect(ReplySay("<say>[a<b](c) d</say>").shown == "")
+    }
+
+    @Test("with no say open, a closing tag in a link or an image is text there, and the strip leaves the reply as it was")
+    func noSayOpen() {
+        for reply in ["[a](b</say>c) d\n", "![alt](u</say>) d\n", "[a </say> b](c)"] {
+            #expect(ReplySay(reply).shown == reply, "\(reply.debugDescription)")
+            #expect(ReplySay(reply).removed.isEmpty, "\(reply.debugDescription)")
+        }
+    }
+}
+
 /// A reply arrives token by token. Whatever prefix of it is on screen, the
 /// start of a say is not, and nothing else is missing.
 struct ReplySayStreamingTests {
@@ -194,8 +233,10 @@ struct ReplySayStreamingTests {
     }
 
     /// Prose, a fence, a say after it, a say between two lines of a paragraph, a
-    /// second fence, a say over several lines, a say in a list item and in a quote.
-    /// The words in the says occur nowhere else.
+    /// second fence, a say over several lines, a say in a list item and in a quote,
+    /// and a say that ends inside a link's label (part A's 9befddc: the tag cuts the
+    /// link, and the rest of it is shown as written). The words in the says occur
+    /// nowhere else.
     private static let parts: [Part] = [
         .shown("Here is the query.\n\n```\nSELECT name FROM users WHERE joined > lastweek;\n```\n"),
         .spoken("<say>ZEBRA this selects every user who joined this week.</say>"),
@@ -207,7 +248,9 @@ struct ReplySayStreamingTests {
         .spoken("<say>WOMBAT a bulleted aside.</say>"),
         .shown("\n> a quote\n> "),
         .spoken("<say>NARWHAL quoted narration</say>"),
-        .shown("\nBye."),
+        .shown("\n"),
+        .spoken("<say>LLAMA the notes [here </say>"),
+        .shown(" and the rest](there)\n\nBye."),
     ]
 
     private static let reply = parts.map { part -> String in
@@ -216,7 +259,7 @@ struct ReplySayStreamingTests {
         }
     }.joined()
 
-    private static let spokenWords = ["ZEBRA", "QUOKKA", "MARMOT", "WOMBAT", "NARWHAL"]
+    private static let spokenWords = ["ZEBRA", "QUOKKA", "MARMOT", "WOMBAT", "NARWHAL", "LLAMA"]
 
     private func letters(_ text: String) -> String { text.filter(\.isLetter) }
 
