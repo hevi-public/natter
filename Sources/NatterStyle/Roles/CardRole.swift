@@ -11,10 +11,8 @@ extension RoleBase {
 }
 
 extension TintScale {
-    static func card(intent: Intent) -> TintStrength? {
-        // TODO(style-roles): the card's caution is `.legacySoft` (0.22), the status chip's
-        // caution is `.strong` (0.35), and the controls row's Interrupt is a full-colour
-        // button tint: three strengths for one intent. The card takes `.soft` in iteration 2.
-        intent == .caution ? .legacySoft : .soft
-    }
+    /// A card is a calm surface, whatever its intent: `soft`. Caution therefore reads
+    /// `soft` on a card and `strong` on a status chip (which wants the person), and is a
+    /// full-colour button tint on Interrupt.
+    static func card(intent: Intent) -> TintStrength? { .soft }
 }

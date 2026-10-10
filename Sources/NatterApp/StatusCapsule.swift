@@ -39,8 +39,7 @@ extension ChatView {
                 .truncationMode(.tail)
         }
         // TODO(style-roles): what is still inconsistent in this look is pinned where the table
-        // is, in NatterStyle, not here: a failed capsule is red text on red glass (audit F8),
-        // and caution is 0.35 on this chip but 0.22 on the approval card.
+        // is, in NatterStyle, not here: a failed capsule is red text on red glass (audit F8).
         .natterStyle(.status(statusKind))
     }
 

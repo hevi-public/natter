@@ -79,8 +79,7 @@ extension StyleTrait {
 }
 
 /// How hard a surface is tinted, per use. The only place the numbers live (ADR 0022):
-/// two canonical steps, and one off-scale entry kept so today's look does not move.
-/// One entry per role, each in that role's own file under `Roles/`.
+/// two canonical steps. One entry per role, each in that role's own file under `Roles/`.
 enum TintScale {
     /// `nil` for a control: its button style decides how its `.tint` is mixed in.
     static func strength(role: Role, intent: Intent) -> TintStrength? {

@@ -60,9 +60,6 @@ struct ApprovalCardView: View {
                     .foregroundStyle(.tertiary)
             }
         }
-        // TODO(style-roles): the card's caution tint is 0.22 where the status chip's is
-        // 0.35 (NatterStyle's `TintScale` pins it as `.legacySoft`); iteration 2 takes
-        // the canonical `.soft` (0.25), a visible change with its own render.
         .natterStyle(.card, .caution)
     }
 }

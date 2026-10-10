@@ -68,12 +68,13 @@ struct StatusStyleTests {
 }
 
 struct CardStyleTests {
-    @Test("the approval card is orange glass at 0.22, 16 pt continuous corners, 14 pt padding, full width")
+    @Test("the approval card is orange glass at the canonical soft 0.25, 16 pt continuous corners, 14 pt padding, full width")
     func approvalCard() {
         let spec = StyleSpec(.card, .caution)
         #expect(spec.emphasis == .glass)
         #expect(spec.tint?.hue == .orange)
-        #expect(spec.tint?.strength?.opacity == 0.22)
+        #expect(spec.tint?.strength == .soft)
+        #expect(spec.tint?.strength?.opacity == 0.25)
         #expect(spec.shape == .rounded(.surface))
         #expect(Radius.surface.rawValue == 16)
         #expect(spec.padding == Padding(horizontal: 14, vertical: 14))
@@ -99,10 +100,11 @@ struct TintScaleTests {
         return roles.flatMap { role in Intent.allCases.map { (role, $0) } }
     }()
 
-    @Test("the canonical strengths are 0.25 and 0.35")
+    @Test("the canonical strengths are 0.25 and 0.35, and the scale has no others")
     func canonicalSteps() {
         #expect(TintStrength.soft.opacity == 0.25)
         #expect(TintStrength.strong.opacity == 0.35)
+        #expect(TintStrength.allCases == [.soft, .strong])
     }
 
     @Test("a chip that only informs is soft and a chip that wants the person is strong", arguments: [
@@ -113,19 +115,17 @@ struct TintScaleTests {
         #expect(StyleSpec(.status(kind)).tint?.strength == expected)
     }
 
-    @Test("caution is strong on a chip and the card's pinned legacy 0.22: three strengths for one intent, written down")
+    @Test("caution is strong on a chip, soft on a card, and a full-colour tint with no strength on a button: written down")
     func cautionStrengths() {
         #expect(StyleSpec(.status(.idle), .caution).tint?.strength == .strong)
-        #expect(StyleSpec(.card, .caution).tint?.strength == .legacySoft)
-        #expect(TintStrength.legacySoft.opacity == 0.22)
+        #expect(StyleSpec(.card, .caution).tint?.strength == .soft)
+        #expect(StyleSpec(.action, .caution, .glass).tint == Tint(hue: .orange, strength: nil))
     }
 
-    @Test("the card's caution is the only use of the off-scale strength")
-    func legacyIsPinnedToOneUse() {
-        let legacyUses = Self.uses.filter { role, intent in
-            StyleSpec(role, .intent(intent)).tint?.strength == .legacySoft
-        }
-        #expect(legacyUses.map { "\($0.0) \($0.1)" } == ["card caution"])
+    @Test("a card is soft whatever its intent: a calm surface, not a chip that wants the person",
+          arguments: Intent.allCases.filter { $0.hue != nil })
+    func cardIsSoft(intent: Intent) {
+        #expect(StyleSpec(.card, .intent(intent)).tint?.strength == .soft)
     }
 
     @Test("a surface tint always has a strength and a control tint never does")
