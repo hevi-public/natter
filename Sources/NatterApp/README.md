@@ -598,26 +598,27 @@ own: no agent writes the tag until the prompt asks for it.
   pins them to one corpus: the inputs of NatterSpeechTests'
   `SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases and
   the sample replies of `SpokenReplyFilterRangeTests` (`claude/spoken-reply-filter`
-  at 071a968, read 2026-10-10), 26 replies and 18 fence templates, each with what
+  at b32887e, read 2026-10-10), 34 replies and 18 fence templates, each with what
   the bubble must show. It includes the rule added to the filter after its review:
-  a `</say>` closes an open `<say>` even inside an inline code span that was never
-  closed (`` <say>Use the `foo</say> then more. ``), which is how the bubble already
-  read it. Checked too by a differential fuzz that was not kept (2026-10-10): the
-  two compiled into one scratch package, a marker word in each part of 100,000
-  random replies, half made of characters and half of lines (about 377,000 words),
-  asking of every word whether the filter narrates it and the bubble hides it.
-  Agreement was complete, with that rule emulated in the filter; against 071a968
-  as committed, the only disagreements were a backtick run opened in narration
-  before its `</say>`. Where they still differ, none of it pinned: the filter
-  drops a markdown link's destination before it looks for a closer, so in
-  `<say>[x]( word </say>)` its narration goes on past the `</say>` where the ADR
-  says a `</say>` closes wherever it stands and the bubble closes; a reply that
-  ends in `<`, `<s`, `<sa` or `<say` where a line's content starts is spoken by
-  the filter as text once its block ends, and held back by the bubble for as long
-  as that is the end of the text it has, finished or not (`ChatTurn.isComplete`
-  could say, through the view and the cache's key; not done); and the bubble
-  closes at the first `</say>` inside a balanced code span too, which the rule
-  above does not say.
+  a `</say>` closes an open `<say>` even inside an inline code span, which it ends
+  (`` <say>Use the `foo</say> then more. ``), which is how the bubble already read
+  it. Checked too by a differential fuzz that was not kept (2026-10-10): the two
+  compiled into one scratch package, a marker word in each part of 100,000 random
+  replies, half made of characters and half of lines (about 377,000 words), asking
+  of every word whether the filter narrates it and the bubble hides it. Against
+  the filter at b32887e: no disagreement, balanced code spans holding a `</say>`
+  included, except in replies built to put a `</say>` inside a link's
+  destination. Against 071a968, before the rule, the only disagreements were a
+  backtick run opened in narration before its `</say>`. Where they still differ,
+  none of it pinned: the filter drops a markdown link's (or an image's)
+  destination before it looks for a closer, so in `<say>[x]( word </say>)` its
+  narration goes on past the `</say>`, where the ADR says a `</say>` closes
+  wherever it stands and the bubble closes (a fix on the filter's side); and a
+  reply that ends in `<`, `<s`, `<sa` or `<say` where a line's content starts is
+  spoken by the filter as text once its block ends, and held back by the bubble
+  for as long as that is the end of the text it has, finished or not
+  (`ChatTurn.isComplete` could say, through the view and the cache's key; not
+  done).
 - **What stays: code.** A `<say>` in a fenced block is code and is shown. A fence is
   three or more backticks or tildes where a line's content starts (a list item or
   a quote holds one: `1. ` and three backticks opens it); the info string of a
@@ -813,7 +814,7 @@ launched, a link was not clicked and a selection was not made.
 *Added 2026-10-09 (ADR 0021, part B):* `ReplySayTests.swift` and
 `ReplySayAgreementTests.swift` in `Tests/NatterCompositionTests`
 (NatterComposition's README has the list): 39 tests in 7 suites, a parameterised
-test counting once (the agreement tests are two tests of 44 cases). They ran and
+test counting once (the agreement tests are two tests of 52 cases). They ran and
 passed on macOS on 2026-10-10 (`scripts/swift-test-checked.sh`, 19 of 19 test targets, 1,298 tests, on the branch rebased onto bd718b4), and each was mutation-checked the
 same night: 38 one-line breakages of the strip, its line and fence rules, the
 ranges it reports and the places the bubble's reading calls it, each failing at

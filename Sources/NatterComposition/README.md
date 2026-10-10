@@ -371,7 +371,7 @@ payload checked. NatterApp's README has the list.
 
 *Added 2026-10-09 (ADR 0021, part B):* `ReplySayTests.swift` (6 suites, 37
 tests, a parameterised test counting once) and `ReplySayAgreementTests.swift` (1
-suite, 2 tests of 44 cases) over NatterApp's `ReplySay`; NatterApp's README has
+suite, 2 tests of 52 cases) over NatterApp's `ReplySay`; NatterApp's README has
 the grammar. `ReplySayStrippingTests`: what is left out and what is not (a say
 after a fence, a line inside a paragraph, a say in the middle of a line, behind
 quote and list markers, several, empty, only a say, inside a say, tag spellings,
@@ -386,7 +386,7 @@ removed ranges agree with `shown`, and 3,000 random replies are read only by
 leaving bytes out. `ReplySayBubbleTests`: the bubble reads what the shown text
 reads, the fallbacks included. `ReplySayAgreementTests`: the inputs of part A's
 `SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases and
-its sample replies (`claude/spoken-reply-filter` at 071a968, read 2026-10-10),
+its sample replies (`claude/spoken-reply-filter` at b32887e, read 2026-10-10),
 with what the bubble must show, so that the bubble hides exactly what the filter
 narrates; it holds the rule the filter added after its review (a `</say>` closes
 a `<say>` even inside a code span that was never closed). Mutation-checked

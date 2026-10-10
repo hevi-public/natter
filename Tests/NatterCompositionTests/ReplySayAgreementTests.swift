@@ -12,7 +12,7 @@ import Testing
 /// that both sides run. These are the inputs of NatterSpeechTests'
 /// `SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases and
 /// the sample replies of `SpokenReplyFilterRangeTests` (branch
-/// `claude/spoken-reply-filter`, commit 071a968, read 2026-10-10), each with what
+/// `claude/spoken-reply-filter`, commit b32887e, read 2026-10-10), each with what
 /// the bubble must show where the filter's tests have what is spoken. When the two
 /// sides are one function (the follow-up the coordinator named), these go with it.
 struct ReplySayAgreementTests {
@@ -40,6 +40,13 @@ struct ReplySayAgreementTests {
         ("<say>no stop</say>text\n", "text\n"),
         // The rule added after review: `</say>` closes an open `<say>` even inside an
         // inline code span that was never closed, and that ends the span.
+        // (SpokenReplyFilterSayTests.closerEndsAnOpenCodeSpan, and closerInProseCodeSpan, at b32887e)
+        ("<say>Use the `foo</say> then more.\n```\ncode\n```\n", " then more.\n```\ncode\n```\n"),
+        ("<say>``two ticks`</say> after\n", " after\n"),
+        ("<say>a `b</say> **c**\n", " **c**\n"),
+        ("<say>`x</say>", ""),
+        ("<say>one\nUse `foo</say>\n| a |\n|---|\n| 1 |\nafter", "\n| a |\n|---|\n| 1 |\nafter"),
+        ("Wrap it in `</say>` tags.\n", "Wrap it in `</say>` tags.\n"),
         ("<say>Use the `foo</say> then more.", " then more."),
         ("<say>a ``` b</say> after", " after"),
         ("<say>```</say>\nafter", "\nafter"),
@@ -57,6 +64,10 @@ struct ReplySayAgreementTests {
         ("Look \u{1F440} here:\n```\ncode \u{1F600}\n```\n<say>ok \u{1F44D}</say>\n\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} done",
          "Look \u{1F440} here:\n```\ncode \u{1F600}\n```\n\n\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} done"),
         ("~~~\nunclosed fence\n<say>never narrated</say>", "~~~\nunclosed fence\n<say>never narrated</say>"),
+        ("![diagram](https://x.org/d.png)\n<say>Use the `foo</say> then more.\n```\ncode\n```\n",
+         "![diagram](https://x.org/d.png)\n then more.\n```\ncode\n```\n"),
+        // SpokenReplyFilterHoldBackTests.sayEndInSpanIsHeld, whole
+        ("<say>`x</say> y", " y"),
     ]
 
     @Test("the bubble hides what the speech filter narrates and shows the rest, over the filter's own cases",
