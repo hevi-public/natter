@@ -1,6 +1,6 @@
 # NatterAgent
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); natter#211 notes added and restamped 2026-10-03 over 2975b6a by Claude (`send(_:notes:)`, the note block's newline); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`voiceSystemPrompt` and `voiceCodingAddendum`: a reply is shown and spoken; `VoicePromptTests`; no agent has been run with the new text)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); natter#211 notes added and restamped 2026-10-03 over 2975b6a by Claude (`send(_:notes:)`, the note block's newline); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`voiceSystemPrompt` and `voiceCodingAddendum`: a reply is shown and spoken; `VoicePromptTests`; no agent has been run with the new text); never-inside-a-sentence rule added and restamped 2026-10-10 over 1587d79 by Claude (from the independent review of part B; `VoicePromptTests.sayNeverInsideASentence`)
 
 ## Purpose
 
@@ -99,7 +99,12 @@ says:
   data in a table, which are shown and never spoken, and each is kept to a short
   snippet;
 - right after one, on its own line, comes `<say>…</say>`, in plain words what the
-  user is looking at, which is spoken and never shown;
+  user is looking at, which is spoken and never shown, and which is never put
+  inside a sentence (added 2026-10-10, from the independent review of part B: both
+  halves read a `<say>` only where it opens a line, so one inside a sentence is
+  shown, and spoken, as the text it is; `VoicePromptTests.sayNeverInsideASentence`
+  pins the rule, and `SystemPromptCompositionTests.aTagInsideASentenceIsText` the
+  bubble's half of it);
 - code is never read aloud: say what it does.
 
 `voiceCodingAddendum` keeps "never read code, file contents, or command output
@@ -155,10 +160,11 @@ prompt the child never reads ends in `.exited(status)`), `ChatTitlerTests`.
 *Added 2026-10-03 (natter#211):* `UserMessageEncodingTests` (golden lines
 for a turn with a note and a turn without one).
 
-*Added 2026-10-09 (ADR 0021, part B):* `VoicePromptTests` (9 tests). They
+*Added 2026-10-09 (ADR 0021, part B):* `VoicePromptTests` (10 tests since
+2026-10-10, when `sayNeverInsideASentence` was added). They
 pin the parts of the text that carry the rules and not every word, so a
 rewording that keeps the rules passes. Mutation-checked 2026-10-10 with the composition tests: 15 one-line breakages of the prompt constants and of
-`systemPrompt(for:)`, each failing at least one test (the list is in NatterComposition's README).
+`systemPrompt(for:)`, each failing at least one test (the list is in NatterComposition's README), and 9 more for the review's two wording changes (also listed there).
 `LaunchArgumentsTests.addendumJoinsCleanly` pinned the junction by the old last
 word ("emoji. You may use your tools"); it now pins it by the new one ("what it
 does. You may use your tools"). It holds no `.security` test.

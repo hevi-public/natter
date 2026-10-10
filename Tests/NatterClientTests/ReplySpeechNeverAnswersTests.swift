@@ -29,11 +29,17 @@ import Testing
 /// Scope, stated so that the title is not read as more than it is. This is barge-in
 /// off, without echo cancellation (`aecActive` is false until an audio backend says
 /// otherwise). With echo cancellation active there is no cooldown, and a final that
-/// arrives after a reply sentence has ended is taken as an answer: only an
-/// announcement opens an echo window (`AnnouncementEcho`), and then it refuses the
-/// announcement's own words. Read from the code and shown in a scratch test on
-/// 2026-10-10, not kept; it is how a plain reply sentence has always behaved, and it
-/// is not pinned here because it is not a property to keep.
+/// arrives after a reply sentence has ended is taken as an answer in every barge-in
+/// mode (a scratch test on 2026-10-10 fed `transcript` a "yes" right after
+/// `spokenEnd(type: .reply)`; not kept). With barge-in off the sentence's own voice
+/// never reaches the recognizer, so that is a property of feeding the client
+/// directly; with full or speech-only, which includes the default, it takes echo
+/// residue that comes back as a final after the sentence has ended, and whether it
+/// ever does was not measured. Only an announcement opens an echo window
+/// (`AnnouncementEcho`), and it refuses the announcement's own words, "allow it"
+/// among them, and not "yes" or "go ahead". A plain reply sentence has always
+/// behaved this way; it is written down in NatterClient's README, and it is not
+/// pinned here because it is not a property to keep.
 ///
 /// The announcement's own case, through the whole engine, is
 /// `NatterCompositionTests/AnnouncementEchoNeverAnswersTests`. The server's half
