@@ -13,14 +13,19 @@ import Testing
 /// surfaces that draw it through the registry (the status capsule and the approval card).
 /// Where a surface draws two glyphs for one concept (the hold-to-talk label shows `mic` for
 /// "muted", the tap button `mic.slash`), the one the registry keeps is the one listed here.
+/// The approval card's three buttons draw `allowOnce`, `approvalAllowed` and `approvalDenied`
+/// since iteration 2 (the audit's F9, 2026-10-10); the two shields are idle states (outcomes),
+/// so they stay outlines even on a button.
 let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
     (.start, "play.fill", .command), (.stop, "stop.fill", .command),
     (.interrupt, "hand.raised.fill", .command), (.send, "arrow.up", .command),
+    (.allowOnce, "checkmark", .command),
     (.micOpen, "mic.fill", .liveState), (.statusListening, "waveform", .liveState),
     (.statusSpeaking, "waveform.circle.fill", .liveState),
     (.statusFailed, "exclamationmark.triangle.fill", .liveState),
     (.approvalPending, "lock.badge.clock.fill", .liveState),
     (.micMuted, "mic.slash", .idleState), (.statusIdle, "moon.zzz", .idleState),
+    (.approvalAllowed, "checkmark.shield", .idleState), (.approvalDenied, "xmark.shield", .idleState),
     (.micMode, "mic", .setting), (.bargeIn, "ear", .setting), (.model, "cpu", .setting),
     (.capability, "shield.lefthalf.filled", .setting), (.workspaceFolder, "folder", .setting),
 ]
@@ -33,8 +38,6 @@ let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
 /// means "off", hence the slash laid over `ear`.
 let glyphsDecided: [(Concept, String, Concept.Overlay?, Concept.Kind)] = [
     (.sendNow, "arrow.up.circle.fill", nil, .command),
-    (.approvalAllowed, "checkmark.shield", nil, .idleState),
-    (.approvalDenied, "xmark.shield", nil, .idleState),
     (.bargeInOff, "ear", .slash, .setting),
 ]
 

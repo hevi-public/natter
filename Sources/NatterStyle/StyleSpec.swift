@@ -87,6 +87,7 @@ enum TintScale {
         case .action: action(intent: intent)
         case .status: status(intent: intent)
         case .card: card(intent: intent)
+        case .badge: badge(intent: intent)
         }
     }
 }
@@ -109,6 +110,7 @@ extension RoleBase {
         case .action: self = .action
         case .status(let kind): self = .status(kind)
         case .card: self = .card
+        case .badge: self = .badge
         }
     }
 }

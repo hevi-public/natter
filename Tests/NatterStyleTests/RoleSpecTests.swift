@@ -93,10 +93,33 @@ struct CardStyleTests {
     }
 }
 
+struct BadgeStyleTests {
+    @Test("a badge is neutral glass in a capsule with 8 x 2 pt padding and secondary text, hugging its content")
+    func badge() {
+        let spec = StyleSpec(.badge)
+        #expect(spec.intent == .neutral)
+        #expect(spec.emphasis == .glass)
+        #expect(spec.tint == nil)
+        #expect(spec.shape == .capsule)
+        #expect(spec.padding == Padding(horizontal: 8, vertical: 2))
+        #expect(spec.fillsWidth == false)
+        #expect(spec.foreground == .secondary)
+        #expect(spec.icon == nil)
+    }
+
+    @Test("a badge given an intent is tinted soft with that intent's hue: it informs and never wants the person",
+          arguments: Intent.allCases.filter { $0.hue != nil })
+    func tinted(intent: Intent) {
+        let spec = StyleSpec(.badge, .intent(intent))
+        #expect(spec.tint?.hue == intent.hue)
+        #expect(spec.tint?.strength == .soft)
+    }
+}
+
 struct TintScaleTests {
     /// Every (role, intent) pair the scale is asked about.
     static let uses: [(Role, Intent)] = {
-        let roles: [Role] = [.action, .card] + StatusKind.allCases.map { Role.status($0) }
+        let roles: [Role] = [.action, .card, .badge] + StatusKind.allCases.map { Role.status($0) }
         return roles.flatMap { role in Intent.allCases.map { (role, $0) } }
     }()
 

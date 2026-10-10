@@ -30,6 +30,9 @@ public enum Concept: String, CaseIterable, Sendable {
     case sendNow
     /// The arrow inside the circular send button (the button supplies the circle).
     case send
+    /// Allow this one request: the approval card's Allow once. `checkmark` has no filled form,
+    /// so the fill rule has nothing to say about it.
+    case allowOnce
 
     // Live states: going on right now.
     case micOpen
@@ -43,9 +46,10 @@ public enum Concept: String, CaseIterable, Sendable {
     case micMuted
     case statusIdle
     /// A request was allowed: an outcome, not a command. The shield family means level and
-    /// outcome (ADR 0022, Decided 3). Not drawn by any view yet.
+    /// outcome (ADR 0022, Decided 3), so it is drawn on the approval card's Always allow, a
+    /// standing level of reach. Being an outcome it is an outline, even on a button.
     case approvalAllowed
-    /// A request was denied: an outcome. Not drawn by any view yet.
+    /// A request was denied: an outcome, drawn on the approval card's Deny.
     case approvalDenied
 
     // Settings: a value the person can change.
@@ -75,7 +79,7 @@ public enum Concept: String, CaseIterable, Sendable {
 
     public var kind: Kind {
         switch self {
-        case .start, .stop, .interrupt, .sendNow, .send:
+        case .start, .stop, .interrupt, .sendNow, .send, .allowOnce:
             .command
         case .micOpen, .statusListening, .statusSpeaking, .statusFailed, .approvalPending:
             .liveState
@@ -94,6 +98,7 @@ public enum Concept: String, CaseIterable, Sendable {
         case .interrupt: "hand.raised.fill"
         case .sendNow: "arrow.up.circle.fill"
         case .send: "arrow.up"
+        case .allowOnce: "checkmark"
         case .micOpen: "mic.fill"
         case .micMuted: "mic.slash"
         case .statusIdle: "moon.zzz"
@@ -127,7 +132,7 @@ public enum Concept: String, CaseIterable, Sendable {
     /// The concepts registered ahead of any view that draws them (ADR 0022, Decided 2026-10-10).
     /// `ConceptRegistryTests` keeps their glyphs in a table of their own, apart from the
     /// glyphs views draw, so neither claim is made for the other.
-    public static let notYetDrawn: Set<Concept> = [.sendNow, .approvalAllowed, .approvalDenied, .bargeInOff]
+    public static let notYetDrawn: Set<Concept> = [.sendNow, .bargeInOff]
 
     /// The concepts whose glyph breaks the fill/outline rule: none since 2026-10-10 (filled
     /// means acting now, ADR 0022, Decided 1). The registry test still fails for a concept

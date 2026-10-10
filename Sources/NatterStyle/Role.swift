@@ -13,6 +13,9 @@ public enum Role: Hashable, Sendable {
     case status(StatusKind)
     /// A pinned banner that fills the width: the approval card.
     case card
+    /// A small tag or count beside content: the approval card's "+N more". A capsule of glass
+    /// that hugs its text, tinted only when a trait gives it an intent.
+    case badge
 }
 
 /// The states the status capsule can show. NatterStyle has its own vocabulary on purpose:

@@ -13,9 +13,10 @@ import NatterStyle
 /// the outcome as a notice turn.
 ///
 /// Since ADR 0022 (2026-10-10) the card's glass, its caution tint, its buttons'
-/// emphasis and its icon come from NatterStyle; the look is unchanged (scratch
-/// before/after render in the PR that moved it). What each button DOES is still
-/// decided here and nowhere else.
+/// emphasis and symbols, its header icon and its "+N more" badge come from NatterStyle.
+/// Moving it there changed nothing; iteration 2 (2026-10-10) then changed the look on
+/// purpose: the canonical soft tint, a symbol on each button, a hint that reads, and the
+/// badge. What each button DOES is still decided here and nowhere else.
 struct ApprovalCardView: View {
     @EnvironmentObject private var model: AppModel
 
@@ -33,7 +34,7 @@ struct ApprovalCardView: View {
                 if queued > 0 {
                     Text("+\(queued) more")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .natterStyle(.badge)
                 }
             }
             Text(ask.inputSummary)
@@ -43,21 +44,32 @@ struct ApprovalCardView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
-                // TODO(style-roles): the three buttons have no symbols (audit F9 suggests
-                // checkmark, checkmark.shield and xmark); iteration 2 adds the concepts.
-                Button("Allow once") { model.decide(ask, .allowOnce) }
-                    .natterStyle(.action, .primary, .prominent)
-                Button("Always allow") { model.decide(ask, .allowAlways) }
-                    .natterStyle(.action, .glass)
-                Button("Deny") { model.decide(ask, .deny) }
-                    .natterStyle(.action, .destructive, .glass)
+                // Each symbol is a concept (ADR 0022, F9): a check for the one request, the
+                // allowed shield for a standing allowance, the denied shield for Deny.
+                Button {
+                    model.decide(ask, .allowOnce)
+                } label: {
+                    Label("Allow once", concept: .allowOnce)
+                }
+                .natterStyle(.action, .primary, .prominent)
+                Button {
+                    model.decide(ask, .allowAlways)
+                } label: {
+                    Label("Always allow", concept: .approvalAllowed)
+                }
+                .natterStyle(.action, .glass)
+                Button {
+                    model.decide(ask, .deny)
+                } label: {
+                    Label("Deny", concept: .approvalDenied)
+                }
+                .natterStyle(.action, .destructive, .glass)
                 Spacer()
-                // TODO(style-roles): `.tertiary` caption fails contrast in light, about
-                // 2.2:1 (audit F9); iteration 2 takes `.secondary`. Fonts and the text
-                // hierarchy are not tokenised yet (audit F15), here and above.
+                // TODO(style-roles): fonts and the text hierarchy are not tokenised yet
+                // (audit F15), here and above.
                 Text("or say “yes” / “no”")
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
         }
         .natterStyle(.card, .caution)

@@ -46,6 +46,27 @@ extension Image {
     }
 }
 
+extension Label where Title == Text, Icon == Image {
+    /// A label whose icon is the glyph the registry assigns to a concept:
+    /// `Label("Stop", concept: .stop)`, never `Label("Stop", systemImage: "stop.fill")`. The
+    /// same two spellings of the title as SwiftUI's own `Label(_:systemImage:)`.
+    public init(_ titleKey: LocalizedStringKey, concept: Concept) {
+        self.init {
+            Text(titleKey)
+        } icon: {
+            Image(concept: concept)
+        }
+    }
+
+    public init<S: StringProtocol>(_ title: S, concept: Concept) {
+        self.init {
+            Text(title)
+        } icon: {
+            Image(concept: concept)
+        }
+    }
+}
+
 extension View {
     /// Style this view as `role`, modified by `traits` in any order:
     ///
