@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); ADR 0022 notes added and restamped 2026-10-10 over 0d8240f by Claude (`StatusCapsule` and `ApprovalCardView` take their look from `NatterStyle`; `swift build`, the new tests and the architecture check ran on macOS 27.0.1, and the two views were rendered before and after in a scratch harness, on a2489b7; 0d8240f adds one `.id` and was not re-rendered, its effect on view identity was checked by a scratch probe; the app itself was not launched)
 
 ## Purpose
 
@@ -298,6 +298,38 @@ item 4), has the reasoning, the evidence and the mutation list.
   private folder matches. That is why git does the matching and `shown` is only
   a second line. Not fixed here (DiffViewKit).
 
+*As implemented 2026-10-10 (ADR 0022):* `StatusCapsule.swift` and
+`ApprovalCardView.swift` take their look from `NatterStyle` and nothing else is
+migrated yet (`ControlsBar`, `QuickConfigBar`, `NatterApp.swift` and the transcript
+files were left alone on purpose: other work is changing them).
+- **`StatusCapsule`.** The capsule is `.natterStyle(.status(statusKind))`: the glass
+  tint, text colour, shape and padding come from the module's table, and the icon is
+  built from `statusKind.icon` (a spinner, or a symbol with an optional repeating
+  effect). What stays here is which kind to show: `ChatView.statusKind(for:awaitingApproval:)`
+  (`nonisolated static`, pure) puts a failed turn first, a turn waiting on an approval
+  next, and the pipeline's `ChatStatus` after that, where `.starting`, `.installing`
+  and `.thinking` are one `.busy` look. It replaced three `switch`es (icon, tint, text
+  colour) that each had to repeat that precedence. `statusLabel` and `isFailed` are as
+  they were. The icon carries `.id(statusKind)`: one view per look, as the old per-case
+  branches had, so an approval arriving while Claude speaks still cross-fades the icon
+  (without the id, speaking and waiting-for-approval, and idle and failed, would update
+  one view in place; checked by a scratch probe, since no render shows transitions).
+- **`ApprovalCardView`.** The card is `.natterStyle(.card, .caution)`, its header icon
+  is `Image(concept: .approvalPending)` in `Intent.caution.color`, and the three buttons
+  are `.natterStyle(.action, …)`: Allow once primary and prominent, Always allow plain
+  glass, Deny destructive glass. What each button does is unchanged and still decided
+  only here (`model.decide(ask, …)`).
+- **Same look, on purpose.** Both views draw the modifier chain they drew at 72a1d02
+  with the same values. The inconsistencies that reproduces are marked
+  `TODO(style-roles)` at the call sites and recorded in ADR 0022: the card's tint is
+  0.22 where the status chip's caution is 0.35, a failed capsule is red text on red
+  glass, the hint is `.tertiary`, the three approval buttons have no symbols, and
+  fonts and the text hierarchy are still literals.
+- **Checked by:** `StatusKindMappingTests` (below) for the precedence; `NatterStyleTests`
+  for what each look is; and a scratch before/after render of 42 states (46 compared, with four
+  housekeeping renders) in light and dark with an active key window (`Sources/NatterStyle/README.md` has the method and the
+  result), and for the icon's view identity a scratch probe over every pair of looks. The views were not looked at in the running app.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -305,9 +337,11 @@ item 4), has the reasoning, the evidence and the mutation list.
 since 2026-09-27 `DiffViewKit` (the Changes window, ADR 0017), and
 since 2026-09-24 `NatterSupport` (`architecture/modules.json`), which
 `AppPreferences.swift` and `ChatStore.swift` always imported but reached only
-transitively until every import had to be a direct edge, and since
+transitively until every import had to be a direct edge, since
 2026-10-03 `NatterCanvas` (the Display window's canvas tabs, ADR 0019; it
-needs no WebKit import of its own, since a panel is hosted as an `NSView`). It is one of only two targets allowed
+needs no WebKit import of its own, since a panel is hosted as an `NSView`), and
+since 2026-10-10 `NatterStyle` (the style-role tokens, ADR 0022: a leaf with no
+edges of its own, imported by `StatusCapsule` and `ApprovalCardView`). It is one of only two targets allowed
 `unsafeFlags` (the Info.plist embedding for TCC prompts) and the only
 non-`Natter*`-named target required to be Swift 6 regardless (the naming
 glob catches it anyway).
@@ -429,6 +463,12 @@ and rebinding the folders with the page's own payload checked.
 `GitWorkspaceTests` pass `privateFolders: []`. The Display window itself was not
 looked at.
 
+*Added 2026-10-10 (ADR 0022):* `StatusKindMappingTests` (in `Tests/NatterCompositionTests`,
+5 tests): a failed turn is shown as failed with or without an approval waiting; a waiting
+approval overrides every status that has not failed, `.installing` included; and with
+no approval each status maps to its own look, `.starting`, `.installing` and `.thinking`
+sharing `.busy`. What each look is has its tests in `NatterStyleTests`.
+
 ## Open hazards
 
 *Added 2026-10-03 (natter#206 phase B):* carded,
@@ -469,3 +509,10 @@ None carded yet against this module specifically before natter#206; several ledg
 tagged `(app)` in `docs/invariants/INDEX.md`'s "to be carded" table
 (N1, N3, R2, R3, R4, R6, R7, G6/H10, G7) name behaviour that lives here and
 has not been carded.
+
+*Added 2026-10-10 (ADR 0022):* `QuickConfigBar.swift:23` names `ear.slash` for the
+barge-in picker when barge-in is off. It is not an SF Symbol on macOS 27.0.1 (absent
+from the OS's own symbol list, `NSImage(systemSymbolName:)` returns nil), and a `Label`
+given it renders its title with an empty icon slot, as it does for a deliberately bogus
+name (scratch render, 2026-10-10). Not fixed here: that file belongs to the controls-row
+work. The question of which glyph says "off" is for Hevi (ADR 0022, question 4).
