@@ -23,8 +23,7 @@ extension ChatView {
         case .user:
             HStack {
                 Spacer(minLength: 32)
-                bubble(style: .user) { Text(turn.text) }
-                    .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
+                copyable(turn, maxWidth: maxBubbleWidth) { bubble(style: .user) { Text(turn.text) } }
             }
         case .assistant:
             assistantRow(turn, maxBubbleWidth: maxBubbleWidth)
@@ -37,6 +36,15 @@ extension ChatView {
         }
     }
 
+    /// A message's bubble with its copy control (natter#242), sized to its row: a
+    /// user's hugs the trailing edge and an assistant's the leading one.
+    private func copyable<Content: View>(
+        _ turn: ChatTurn, maxWidth: CGFloat, @ViewBuilder content: () -> Content
+    ) -> some View {
+        CopyableBubble(turn: turn, onAccent: turn.role == .user, bubble: content)
+            .frame(maxWidth: maxWidth, alignment: turn.role == .user ? .trailing : .leading)
+    }
+
     /// The one bubble that reads Markdown (natter#188): a reply has links, lists
     /// and code in it; what the user said and what natter says about itself stay
     /// the text they were. A reply with nothing to show, one that is only
@@ -46,8 +54,9 @@ extension ChatView {
     private func assistantRow(_ turn: ChatTurn, maxBubbleWidth: CGFloat) -> some View {
         if !ReplyMarkdownCache.shared.segments(for: turn.text).isEmpty {
             HStack {
-                bubble(style: .assistant) { AssistantReplyView(text: turn.text).equatable() }
-                    .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+                copyable(turn, maxWidth: maxBubbleWidth) {
+                    bubble(style: .assistant) { AssistantReplyView(text: turn.text).equatable() }
+                }
                 Spacer(minLength: 32)
             }
         }

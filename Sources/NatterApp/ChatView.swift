@@ -111,5 +111,38 @@ struct ChatView: View {
         .onChange(of: model.changesOpenRequest) { openWindow(id: ChangesWindow.id) }
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
+        // A scene value, not a focused one. A focused value is read only while
+        // this view, or one inside it, holds keyboard focus; clicking the sidebar
+        // list moves focus out of the chat, which would grey Copy Conversation out.
+        .focusedSceneValue(\.copyConversation, CopyConversationTarget(
+            conversation: viewModel, canCopy: TranscriptCopy.canCopy(viewModel.transcript)))
+    }
+}
+
+/// What Edit ▸ Copy Conversation needs from the focused window (natter#242).
+///
+/// It names the conversation rather than carrying its transcript. A focused value
+/// is handed to the menu again whenever it changes, and the transcript changes on
+/// every streamed token; the menu reads `conversation.transcript` only when the
+/// item is used. `canCopy` is what the enablement follows, and it changes only when
+/// the conversation first gains or loses text to copy, so `==` compares just those
+/// two, and an update that changes neither is no change.
+struct CopyConversationTarget: Equatable {
+    let conversation: ConversationViewModel
+    let canCopy: Bool
+
+    static func == (lhs: CopyConversationTarget, rhs: CopyConversationTarget) -> Bool {
+        lhs.conversation === rhs.conversation && lhs.canCopy == rhs.canCopy
+    }
+}
+
+private struct CopyConversationKey: FocusedValueKey {
+    typealias Value = CopyConversationTarget
+}
+
+extension FocusedValues {
+    var copyConversation: CopyConversationTarget? {
+        get { self[CopyConversationKey.self] }
+        set { self[CopyConversationKey.self] = newValue }
     }
 }
