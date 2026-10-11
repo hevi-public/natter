@@ -11,7 +11,8 @@
 /// a decision in ADR 0022 says so), the section headers of `SettingsSheet` and the context menu of
 /// `ConversationSidebarView` (since iteration 2b, 2026-10-11), and the concepts registered ahead of
 /// any view that draws them: `notYetDrawn`. Other suggestions from the UI audit are not in it; they
-/// join with the change that adopts them.
+/// join with the change that adopts them (`display` and `newChat` did, on 2026-10-11: the audit's F4
+/// and F11).
 ///
 /// **Fill and outline: filled means acting now** (ADR 0022, Decided 1, implemented 2026-10-10).
 /// A `command` is something pressing acts on right now, and a `liveState` is something going on
@@ -101,6 +102,12 @@ public enum Concept: String, CaseIterable, Sendable {
     /// do not. (The audit and the brief wrote `trash`; the fill rule decides, not the suggestion.)
     case delete
 
+    // Commands added 2026-10-11 (the UI audit's F4 and F11), appended so that parallel branches merge cleanly.
+    /// The Display toolbar item in ChatView, which opens the Display window.
+    case display
+    /// New Chat on the empty state: the same `AppModel.newConversation()` as the sidebar's button.
+    case newChat
+
     /// What the concept is, which decides whether it is filled (ADR 0022, Decided 1).
     public enum Kind: Sendable {
         /// Pressing it acts now. Filled where a filled form exists.
@@ -128,6 +135,10 @@ public enum Concept: String, CaseIterable, Sendable {
         case .voice, .timing, .auditoryCues, .reach, .toolPermissions:
             .setting
         case .rename, .nameAutomatically, .delete:
+            .command
+        case .display:
+            .command
+        case .newChat:
             .command
         }
     }
@@ -166,6 +177,10 @@ public enum Concept: String, CaseIterable, Sendable {
         case .rename: "pencil"
         case .nameAutomatically: "sparkles"
         case .delete: "trash.fill"
+        // A command, and the filled form exists: the fill rule asks for `.fill` (ADR 0022, Decided 1).
+        case .display: "rectangle.on.rectangle.angled.fill"
+        // A command with no filled form (`square.and.pencil.fill` does not exist), so an outline.
+        case .newChat: "square.and.pencil"
         }
     }
 
