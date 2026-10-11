@@ -1,6 +1,6 @@
 # NatterSpeech
 
-> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191); pipeline-signal notes added 2026-09-28 over cf07dcc by Claude (natter#204 phase A); `SpeechPipeline` sections re-verified 2026-10-03 at the merge of main (0719562) into natter#204's branch by Claude; child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); `SpokenReplyFilter` notes added 2026-10-09 over 72a1d02 by Claude (ADR 0021, part A), run against the final code and suites 2026-10-10
+> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191); pipeline-signal notes added 2026-09-28 over cf07dcc by Claude (natter#204 phase A); `SpeechPipeline` sections re-verified 2026-10-03 at the merge of main (0719562) into natter#204's branch by Claude; child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); `SpokenReplyFilter` notes added 2026-10-09 over 72a1d02 by Claude (ADR 0021, part A), run against the final code and suites 2026-10-10; natter#135 notes added 2026-10-11 over efd403f by Claude (`SpokenSentenceBuffer`, `SentenceChunker.cutSentences`)
 
 ## Purpose
 
@@ -51,12 +51,26 @@ does not read (reference-style links, raw HTML, backslash escapes, `~~strikethro
 Verified 2026-10-10 on this branch (over `72a1d02`) by running the suites below: none of the 18 replay goldens changes (the
 scripted replies are plain sentences, and the two field traces never logged reply text).
 
+*As implemented 2026-10-11 (natter#135):* the read-along highlight takes its ranges from the filter, so the
+reply path no longer joins the pieces into a plain string before cutting sentences. `SpokenSentenceBuffer`
+keeps the pieces beside the string (`text` is the string `VoiceClient` used to keep, byte for byte) and gives
+each sentence a `SpokenSentence`: its text, the span of the raw text its pieces cover (`rawRange`, UTF-16 from
+the start of the block, as the pieces have it), and the source of its first piece (`.prose`, or
+`.say(narrates:)`; the newline the filter adds at each edge of a `<say>` keeps the two out of one sentence).
+`takeSentences` is `SentenceChunker`'s cut and `takeRest` is the trimmed remainder `replyFlush` always spoke.
+The cut is shared, not copied: `extractSentences` is now `cutSentences(from:).map(\.text)`, where
+`cutSentences` is the same loop reporting where each trimmed sentence stood in the buffer. The sentence text
+spoken is therefore unchanged, which `SpokenSentenceBufferTests` checks against the old string path at
+every cut of its corpus, and the replay suite was run unchanged (2026-10-11). The "`SentenceChunker` and
+`cleanForSpeech` are unchanged" above is still true of what they return.
+
 ## Public surface
 
 `SpeechPipeline`, `SpeechTiming`, `Synthesizer`, `LocalTTS`, `AppleSynthesizer`,
 `NullSynthesizer`, `SpeechSource`, `SpeechResult`, `SpeechAnalyzerSource`,
 `NullSpeechSource`, `TTSEngine`, `TTSWorker`, `SpeechRequest`,
-`SentenceChunker`, `SpokenReplyFilter`, `SpokenPiece`, `LocalVoiceProvisioner`, `VenvSetup`, `NatterSpeechModule`,
+`SentenceChunker`, `SpokenReplyFilter`, `SpokenPiece`, `SpokenSentenceBuffer`, `SpokenSentence` (natter#135),
+`LocalVoiceProvisioner`, `VenvSetup`, `NatterSpeechModule`,
 and the free functions `bestVoice`, `bestFemaleVoice`, `renderToFile`
 (Apple TTS) and `ensureMicrophoneAuthorization`, `makeTranscriber` (STT).
 
@@ -131,6 +145,14 @@ every one of the 118 tests in these suites and in the client and composition sui
 least one of them. The one that is not drops only the first mark of an emphasis run and changes nothing
 observable: the rest of the run goes one mark at a time under the same rule. The list, with how many tests
 fail under each, is in the commit messages of the tests.
+
+*Added 2026-10-11 (natter#135):* `SpokenSentenceBufferTests`. Over 58 replies (part A's range corpus, 40 of
+its fuzz replies and seven more that put a sentence end next to markup), each cut whole, at every scalar,
+one scalar at a time and at seeded random points: the sentences are the ones the old string path queued,
+and each sentence's raw range and source are what part A's own test-side account of them says
+(`SentenceRanges.locate` in `SpokenReplyFilterRangeTests`). Four hand cases pin a range spanning a link's
+destination, narration as its own sentence, UTF-16 across an emoji and the trimmed rest. Mutation-checked
+2026-10-11; the list is in natter#135's PR body.
 
 ## Open hazards
 
