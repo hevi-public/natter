@@ -30,14 +30,16 @@ clean build, measured 2026-10-11; why is not established), which rules out
 counting lines. What a set cannot see is listed in check-warnings.sh's header.
 
 Python stdlib only; nothing here shells out. Exit 0 when there is no new
-warning, 1 when there is, 2 when the answer cannot be given, matching the
-repo's exit contract (docs/DEV-LOOP.md).
+warning, 1 when there is, 2 when the answer cannot be given (a log that is not
+one, an unreadable file, a crash in this file), matching the repo's exit
+contract (docs/DEV-LOOP.md).
 """
 
 import argparse
 import os
 import re
 import sys
+import traceback
 from collections import OrderedDict, namedtuple
 
 sys.dont_write_bytecode = True
@@ -348,6 +350,11 @@ def main(argv=None):
         return args.run(args)
     except OSError as error:
         print(f"check-warnings: {error}", file=sys.stderr)
+        return 2
+    except Exception:
+        # Python exits 1 on an uncaught exception, which the exit contract reads
+        # as "head has a new warning". A crash here is "could not run".
+        traceback.print_exc()
         return 2
 
 

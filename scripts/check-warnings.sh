@@ -6,9 +6,9 @@
 #   base, head     revisions git resolves; head defaults to HEAD. Both are COMMITS:
 #                  each is exported with `git archive` into a temporary directory and
 #                  built there, so the caller's tree, .build and worktree list are
-#                  never touched, and uncommitted edits are not built (a note says so
-#                  when head is HEAD and the tree is dirty — commit them first, a WIP
-#                  commit will do).
+#                  never touched, and uncommitted or untracked changes are not built (a
+#                  note says so when head is HEAD and the tree has any — commit them
+#                  first, a WIP commit will do).
 #   --base-log F   compare against a log an earlier run saved, instead of building base
 #   --save-logs D  keep base.log and head.log in D, for --base-log next time
 #
@@ -55,8 +55,9 @@
 #
 # WHAT IT CAN MISS. Read this before trusting an OK.
 #   - Two identical warnings in one file are one key. Un-isolating ConceptIcon.init
-#     warns at both of its call sites in NatterStyleModifier.swift and is reported
-#     once; a third one added to a file that already has two is not reported at all.
+#     warns at both of its call sites in NatterStyleModifier.swift (lines 79 and 87,
+#     measured 2026-10-11) and is reported once; a third one added to a file that
+#     already has two is not reported at all.
 #     Counting lines instead is no answer: NatterApp's warnings are each printed
 #     twice in one clean build (measured 2026-10-11), so a count would call a
 #     rebuild a regression.
@@ -152,10 +153,12 @@ fi
 
 short() { git -C "$ROOT" rev-parse --short "$1"; }
 
+# Untracked files count: a new source file that was never `git add`ed is missing from
+# the exported head just as an unsaved edit is, and is the likelier of the two.
 if [ "$HEAD_SHA" = "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" ] \
-   && [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
-    echo "check-warnings: NOTE: head is HEAD ($(short "$HEAD_SHA")) and the working tree has uncommitted" \
-         "changes. They are NOT built; commit them first (a WIP commit will do)."
+   && [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then
+    echo "check-warnings: NOTE: head is HEAD ($(short "$HEAD_SHA")) and the working tree has uncommitted or" \
+         "untracked changes. They are NOT built; commit them first (a WIP commit will do)."
 fi
 
 # ------------------------------------------------------------------- builds

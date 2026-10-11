@@ -421,6 +421,16 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("is not a check-warnings log", err)
 
+    def test_a_crash_in_the_reader_exits_2_and_not_1(self):
+        # Python exits 1 on an uncaught exception, which the exit contract reads
+        # as "head has a new warning": a bug here would pass for a finding.
+        original = wd.parse
+        self.addCleanup(setattr, wd, "parse", original)
+        wd.parse = lambda *args, **kwargs: 1 / 0
+        status, _, err = self.run_compare(*self.logs(trailing_closure(CHECKOUT_B), trailing_closure(CHECKOUT_A)))
+        self.assertEqual(status, 2)
+        self.assertIn("ZeroDivisionError", err)
+
     def test_a_missing_log_exits_2(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
