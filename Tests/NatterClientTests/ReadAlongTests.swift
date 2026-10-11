@@ -82,6 +82,10 @@ struct ReadAlongTests {
         readAlong.started(ids[1])
         readAlong.ended(ids[0], cancelled: false, turnOver: true)
         #expect(readAlong.current == SpeakingChunk(turnID: row, range: 11..<20))
+        // Nor does it count as this one finishing: cut off, it stays through the turn's end.
+        readAlong.ended(ids[1], cancelled: true, turnOver: true)
+        readAlong.turnEnded()
+        #expect(readAlong.current == SpeakingChunk(turnID: row, range: 11..<20))
     }
 
     @Test("a dropped last sentence lets a finished reply's highlight go")
@@ -172,5 +176,30 @@ struct ConversationViewModelSpeakingChunkTests {
         #expect(published == [lit, nil])
         #expect(viewModel.speakingChunk == nil)
         token.cancel()
+    }
+}
+
+/// `ClientProjection.openReplyRowID`: the row reply deltas are landing in.
+struct ClientProjectionOpenReplyRowTests {
+    private let exchange = ExchangeID(rawValue: UUID())
+
+    private func envelope(_ seq: UInt64, _ body: ServerMessage) -> ServerEnvelope {
+        ServerEnvelope(
+            seq: Seq(rawValue: seq), conversationID: ConversationID(rawValue: UUID()),
+            at: Date(timeIntervalSince1970: 1_000_000), body: body)
+    }
+
+    @Test("the open assistant row while deltas land in it, and nothing for a user row or once it is sealed")
+    func openRow() {
+        let view = ClientProjection()
+        #expect(view.openReplyRowID == nil)
+        view.apply(envelope(1, .exchangeAccepted(ExchangeAccepted(
+            exchangeID: exchange, input: "hello", queuePosition: 0, acceptedAt: Date(timeIntervalSince1970: 0)))))
+        #expect(view.openReplyRowID == nil, "the last row is the user's")
+        view.apply(envelope(2, .replyDelta(ReplyDelta(exchangeID: exchange, blockIndex: 0, text: "Hi."))))
+        #expect(view.openReplyRowID == view.turns.last?.id)
+        #expect(view.turns.last?.role == .assistant)
+        view.apply(envelope(3, .replyBlockDone(exchange, blockIndex: 0)))
+        #expect(view.openReplyRowID == nil, "sealed")
     }
 }

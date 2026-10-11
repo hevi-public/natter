@@ -104,11 +104,28 @@ struct ReplyReadAlongTests {
     func rawOffsets() {
         expectLit("<say>Said, not shown.</say>\nShown text. More.", "Shown text.", ["Shown text."])
         // The same words said and then shown: what is shown is found where it is shown.
-        let twice = "<say>Same words.</say>\nSame words. More."
+        let twice = "<say>Same words.</say>\nSame words."
         let shownAt = ReadAlongLighting.range(of: "</say>\nSame words.", in: twice)
         #expect(ReadAlongLighting.litText(twice, (shownAt.lowerBound + 7)..<shownAt.upperBound) == ["Same words."])
         expectLit("\u{1F600} one. two \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} three.", "two \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} three.",
                   ["two \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} three."])
+    }
+
+    @Test("a character decoded from an entity is lit where it stands, and the same character further on does not pull the rest after it")
+    func entityFoundNowhereNear() {
+        let filler = String(repeating: "Some words in between. ", count: 4)
+        let reply = "Tom &copy; Jerry. " + filler + "Then \u{00A9} here."
+        expectLit(reply, "Tom &copy; Jerry.", ["Tom \u{00A9} Jerry."])
+        expectLit(reply, "Then \u{00A9} here.", ["Then \u{00A9} here."])
+    }
+
+    @Test("nothing drawn carries the marks the map reads")
+    func marksAreOff() {
+        let reply = "- item [a](https://example.com/x).\n\n> quote\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+        for segment in ReplyMarkdown.rendering(for: reply).segments {
+            guard case .text(let text) = segment else { continue }
+            #expect(text.runs.allSatisfy { $0[ReplyAddedText.self] == nil })
+        }
     }
 
     @Test("narration of a fence lights the code box, and narration of a table lights its rows whole")

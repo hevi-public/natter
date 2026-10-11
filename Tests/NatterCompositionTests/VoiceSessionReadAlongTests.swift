@@ -136,6 +136,41 @@ struct VoiceSessionReadAlongTests {
         _ = await rig.engine.stop()
     }
 
+    /// Lets one sentence through synthesis per `release()`, and then fails any line
+    /// containing "cannot be spoken", so a drop can be made to land last.
+    final class GatedFailingSynthesizer: Synthesizer {
+        let inner = ScriptedSynthesizer(gated: true)
+        struct Refused: Error {}
+        func generate(text: String, voice: String?) async throws -> URL {
+            let url = try await inner.generate(text: text, voice: voice)
+            if text.contains("cannot be spoken") { throw Refused() }
+            return url
+        }
+        func shutdown() {}
+    }
+
+    @Test("a dropped last sentence is what lets a finished reply's highlight go, when it lands after the rest has played")
+    func droppedLast() async throws {
+        let synthesizer = GatedFailingSynthesizer()
+        let rig = Rig(synthesizer: synthesizer, reply: { _, _ in
+            [.delta("The first is fine. This one cannot be spoken.\n"), .blockDone,
+             .turnDone(isError: false, message: nil)]
+        })
+        try await rig.startTurn()
+        defer { synthesizer.inner.releaseAll() }
+
+        try await play(1, synthesizer.inner, rig)
+        #expect(lit(rig)?.text == "The first is fine.")
+        try await rig.waitUntil("the second to reach synthesis") { synthesizer.inner.generatedCount >= 2 }
+        await rig.finishPlaying()
+        try await Task.sleep(for: .milliseconds(50))
+        await rig.engine.drain()
+        #expect(lit(rig)?.text == "The first is fine.", "the second is still queued")
+        synthesizer.inner.release()
+        try await rig.waitUntil("the drop to clear it", timeout: 2) { speakingChunk(rig) == nil }
+        _ = await rig.engine.stop()
+    }
+
     @Test("a sentence the pipeline drops leaves the queue, so a finished reply's highlight still goes")
     func droppedSentence() async throws {
         let synthesizer = VoiceSessionPresentationTests.FailingSynthesizer()
