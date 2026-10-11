@@ -227,6 +227,9 @@ let package = Package(
                 // The Display window's canvas tabs (ADR 0019, natter#206 phase B,
                 // 2026-10-03).
                 "NatterCanvas",
+                // The style-role tokens (ADR 0022, 2026-10-10): StatusCapsule and
+                // ApprovalCardView take their look from it.
+                "NatterStyle",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
@@ -320,6 +323,24 @@ let package = Package(
                 .treatAllWarnings(as: .error),
             ],
             linkerSettings: [.linkedFramework("WebKit")]
+        ),
+        // The style-role token system (ADR 0022, 2026-10-10): intent x emphasis x role
+        // resolved to plain data, the symbol registry, and the one SwiftUI adapter that
+        // turns a resolved style into modifiers. A leaf with no edges (SwiftUI is a
+        // system framework, not a package target), so it imports no wire type and the
+        // app maps its own vocabulary onto it.
+        // It is a `Natter*` name and not a `*Kit` one (cf. `TranscriptViewKit`,
+        // `DiffViewKit`, which carry no product identity): what it holds IS product
+        // identity, the app's look. So it is Swift 6 with warnings as errors from the
+        // first line. `README.md` is excluded so the build keeps the warning set it had
+        // (SwiftPM warns about every unhandled file in a target directory).
+        .target(
+            name: "NatterStyle",
+            exclude: ["README.md"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .treatAllWarnings(as: .error),
+            ]
         ),
         // client
         natterTarget("NatterAudio", dependencies: shared),
@@ -433,6 +454,18 @@ let package = Package(
         .testTarget(
             name: "NatterCanvasTests",
             dependencies: ["NatterCanvas", "NatterProtocol"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // NatterStyle (ADR 0022, 2026-10-10): the resolver's rules (defaults, same-axis
+        // conflicts, downgrades, order independence), the tint table, each status's and
+        // the card's exact spec, and the symbol registry checked against the symbols the
+        // OS ships. Pure data, so no window and no rendering; the pixel proof of the two
+        // migrated views is a scratch render, recorded in the PR body.
+        .testTarget(
+            name: "NatterStyleTests",
+            dependencies: ["NatterStyle"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
@@ -645,6 +678,8 @@ let package = Package(
         // through VoiceSession with a DisplaySocketClient.
         // NatterCanvas since 2026-10-03 (natter#206 phase B): StubCanvasHost
         // stands in for a CanvasPanel in AppModelCanvasTests.
+        // NatterStyle since 2026-10-10 (ADR 0022): StatusKindMappingTests pins which
+        // look StatusCapsule picks for a ChatStatus and a waiting approval.
         .testTarget(
             name: "NatterCompositionTests",
             dependencies: [
@@ -652,7 +687,22 @@ let package = Package(
                 "NatterAudio", "NatterSpeech", "NatterAgent", "NatterApprovals",
                 "NatterClient", "NatterProtocol", "NatterTrace", "NatterSupport",
                 "NatterPersistence", "DiffViewKit", "NatterDisplay", "NatterCanvas",
+                "NatterStyle",
             ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        // The CLI's own tests (natter#251, 2026-10-11): the pure parts of `natter
+        // chat`'s terminal — what it prints of a streaming reply
+        // (`ShownReplyStream`) and, with line mode, what a key does. They live in
+        // the executable because nothing else uses them, and a test target may
+        // depend on the target it is named for (check-architecture.py rule 4).
+        // NatterSpeech for `ReplySay`, which the tests compare against; listed in
+        // modules.json testExtra. Swift 6, though `natter` itself is still v5.
+        .testTarget(
+            name: "natterTests",
+            dependencies: ["natter", "NatterSpeech"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

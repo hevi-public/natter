@@ -45,7 +45,14 @@ struct SpeechTest {
 
     static func printUsage() {
         print("""
-        natter — voice conversation with Claude, and a playground for Apple speech APIs
+        natter — the Natter engine's probe harness, and a playground for speech APIs
+
+        This is a tool for testing and trying things, not a supported way to
+        chat: the app is that. `natter chat --headless`, driven through piped
+        stdin, is how scripts/verify-*.sh check the engine without a microphone.
+        As a chat client it lags the app on purpose (no saved conversations, no
+        display window, no Markdown), and matching the app is a non-goal.
+        Sources/natter/README.md has the details.
 
         USAGE:
           natter voices [--lang en]
@@ -67,11 +74,16 @@ struct SpeechTest {
 
           natter chat [--engine kokoro|qwen|apple] [--voice <name>] [--locale en-US]
                           [--mic open|ptt|toggle] [--barge-in full|speech|off]
-              Voice conversation with Claude (via claude -p). Speak, pause, and
-              Claude answers aloud; talk over it to interrupt. Return to quit.
+              A voice conversation with Claude, run by the same engine as the
+              app, for probing it. Speak, pause, and Claude answers aloud; talk
+              over it to interrupt. Return to quit. --headless runs it with no
+              microphone or speakers, reading typed lines from stdin (give it
+              last).
               --barge-in says whether the MIC may interrupt: full (energy +
               speech), speech (words only, noise can't), off (nothing does —
               the mic is paused while Claude speaks). `b` cycles it live.
+              In a terminal, `t` opens a prompt for typed messages: Return
+              sends each line, Esc goes back to the single keys.
 
           natter narrate <tool> <input-json>
               Print the approval line a tool-permission ask would be announced

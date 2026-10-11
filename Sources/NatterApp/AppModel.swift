@@ -33,6 +33,45 @@ final class AppModel: ObservableObject {
     /// key / Send Now shortcut instead of reaching the field. (handleSpaceKey)
     @Published var isRenamingChat = false
 
+    /// The find bars of the chats on screen (natter#244), for the Edit menu's
+    /// Find commands: each `ChatView` registers its bar while it is on screen.
+    /// More than one chat can be (File ▸ New Window opens another window over the
+    /// same model), and the commands must reach the one in the key window, so
+    /// this is a list and not a single reference. Weak, and not published: a chat
+    /// owns its bar and nothing renders this.
+    ///
+    /// Why the commands reach a chat through the model and not through a
+    /// focused scene object, which was the first design. Built and run in a
+    /// scratch harness (2026-10-10, macOS 27.0.1, key events sent with
+    /// `NSApp.sendEvent`, not typed): the Commands body did see the object, but
+    /// the menu item's enabled state and its action stayed as they were when the
+    /// item was made, until something asked the menu's delegate for
+    /// `menuNeedsUpdate` (opening the menu does). So ⌘F, cold, did nothing, and
+    /// an action that read the object found nil. Items that act on this model
+    /// have the shape `Toggle Barge-in` and `Show Display` already have, and
+    /// the same ⌘F, cold, opened the bar.
+    private var chatFinds: [WeakFind] = []
+
+    private struct WeakFind {
+        weak var find: TranscriptFind?
+    }
+
+    func register(find: TranscriptFind) {
+        chatFinds.removeAll { $0.find == nil || $0.find === find }
+        chatFinds.append(WeakFind(find: find))
+    }
+
+    func unregister(find: TranscriptFind) {
+        chatFinds.removeAll { $0.find == nil || $0.find === find }
+    }
+
+    /// The find bar the Find commands act on: that of the chat whose window is
+    /// the key window. With the Display window or a sheet in front, there is
+    /// none and ⌘F does nothing, rather than open a bar nobody can see.
+    var keyChatFind: TranscriptFind? {
+        chatFinds.lazy.compactMap(\.find).first { $0.isInKeyWindow }
+    }
+
     /// Base config used for brand-new conversations and as the settings
     /// sheet's starting point; conversations with their own `configSnapshot`
     /// override it when their engine is created.
@@ -757,9 +796,13 @@ final class AppModel: ObservableObject {
         guard !texts.isEmpty else { return }
         updateConversation(conversationID) { convo in
             for text in texts {
+                // The one row appended outside the engine, so no injected clock
+                // reaches it: `Date()`, as this file reads `updatedAt` (natter#245).
+                // `ChatTurn` cuts it to the whole second the others carry.
                 convo.turns.append(ChatTurn(
                     id: UUID(), role: .notice,
-                    text: "[unsent speech: \(text)]", isComplete: true
+                    text: "[unsent speech: \(text)]", isComplete: true,
+                    createdAt: Date()
                 ))
             }
         }

@@ -10,6 +10,11 @@ import Foundation
 // `toolActivity`/`notice`/`turnState(.done)`), a notice row per
 // `toolActivity`/`notice` — #103.
 //
+// Each row is stamped when it is appended: `createdAt` from the envelope that
+// carried the message, and the user row's `origin` from `ExchangeAccepted`
+// (natter#243, natter#245). Nothing the fold does to a row afterwards — a delta,
+// a seal — touches either.
+//
 // It lives in NatterProtocol rather than NatterClient for two reasons, one of
 // them a test:
 //   - §B.5's snapshot-fallback property is `Projection(from: snapshot) ==
@@ -179,11 +184,16 @@ public struct Projection: Sendable {
             if let cursor, seq <= cursor { return [] }
             cursor = seq
         }
-        return apply(envelope.body)
+        return apply(envelope.body, at: envelope.at)
     }
 
+    /// `at` is when the server stamped the message — the envelope's `at` — and is
+    /// the `createdAt` of any row this message appends (natter#245). The server
+    /// appends every row with the same `now` it broadcasts the row's message
+    /// with, so the two copies of a row are stamped by one reading. A message
+    /// applied without its envelope has no time to give, and its rows have none.
     @discardableResult
-    public mutating func apply(_ message: ServerMessage) -> Change {
+    public mutating func apply(_ message: ServerMessage, at: Date? = nil) -> Change {
         switch message {
         case .snapshot(let snapshot):
             // A snapshot of the rows we already hold is the restore case (see
@@ -207,7 +217,9 @@ public struct Projection: Sendable {
             // reachable path), then the user row; the reply bookkeeping starts empty.
             var change = seal()
             replyIndices = []
-            appendRow(TranscriptEntry(role: .user, text: accepted.input, isComplete: true))
+            appendRow(TranscriptEntry(
+                role: .user, text: accepted.input, isComplete: true,
+                origin: accepted.origin, createdAt: at))
             userIndex = state.transcript.count - 1
             change.formUnion([.transcript, .rows])
             return change
@@ -240,7 +252,8 @@ public struct Projection: Sendable {
                 state.transcript[index].text += delta.text
                 return [.transcript]
             }
-            appendRow(TranscriptEntry(role: .assistant, text: delta.text, isComplete: false))
+            appendRow(TranscriptEntry(
+                role: .assistant, text: delta.text, isComplete: false, createdAt: at))
             let index = state.transcript.count - 1
             openIndex = index
             replyIndices.append(index)
@@ -253,8 +266,8 @@ public struct Projection: Sendable {
 
         case .toolActivity(let activity):
             var change = seal()
-            appendRow(
-                TranscriptEntry(role: .notice, text: activity.transcriptText, isComplete: true))
+            appendRow(TranscriptEntry(
+                role: .notice, text: activity.transcriptText, isComplete: true, createdAt: at))
             change.formUnion([.transcript, .rows])
             if let edit = activity.fileEdit, !fileEdits.contains(where: { $0.id == edit.id }) {
                 fileEdits.append(edit)
@@ -264,7 +277,8 @@ public struct Projection: Sendable {
 
         case .notice(let notice):
             var change = seal()
-            appendRow(TranscriptEntry(role: .notice, text: notice.text, isComplete: true))
+            appendRow(TranscriptEntry(
+                role: .notice, text: notice.text, isComplete: true, createdAt: at))
             change.formUnion([.transcript, .rows])
             return change
 

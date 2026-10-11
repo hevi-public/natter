@@ -1,6 +1,6 @@
 # NatterAgent
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); natter#211 notes added and restamped 2026-10-03 over 2975b6a by Claude (`send(_:notes:)`, the note block's newline); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`voiceSystemPrompt` and `voiceCodingAddendum`: a reply is shown and spoken; `VoicePromptTests`; no agent has been run with the new text); never-inside-a-sentence rule added and restamped 2026-10-10 over 1587d79 by Claude (from the independent review of part B; `VoicePromptTests.sayNeverInsideASentence`)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); natter#211 notes added and restamped 2026-10-03 over 2975b6a by Claude (`send(_:notes:)`, the note block's newline); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`voiceSystemPrompt` and `voiceCodingAddendum`: a reply is shown and spoken; `VoicePromptTests`; no agent has been run with the new text); never-inside-a-sentence rule added and restamped 2026-10-10 over 1587d79 by Claude (from the independent review of part B; `VoicePromptTests.sayNeverInsideASentence`); `ReplySay`'s module corrected and restamped 2026-10-11 over 5b7e827 by Claude (natter#251, in a note and in `voiceSystemPrompt`'s doc comment; this module's code is unchanged)
 
 ## Purpose
 
@@ -120,6 +120,11 @@ is never spoken, `<say>` is) is ADR 0021 part A, a separate change; ADR decision
 makes this prompt the switch, so it must not ship before that does. Nothing here
 runs the model: whether an agent follows the text (a `<say>` on its own line after a
 block, a snippet of about ten lines, no code read aloud) is not observed.
+
+*As implemented 2026-10-11 (natter#251):* `ReplySay` is NatterSpeech's now, not
+NatterApp's. The app's bubble and `natter chat` both leave a `<say>` out through
+it. NatterAgent and NatterSpeech still cannot import each other, so the test
+above is still where the prompt's tag and the strip meet.
 `launchArguments` and `restrictionArguments` are untouched, and `promptVerbatim`
 (the prompt is the last argument, byte for byte) passes unchanged.
 
