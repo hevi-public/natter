@@ -22,6 +22,8 @@ struct ReplyBlock: Equatable, Sendable {
     var kind: Kind
     var text: AttributedString
 
+    var withoutMarks: ReplyBlock { ReplyBlock(kind: kind, text: text.withoutReplyMarks) }
+
     /// Whether the block puts anything on screen.
     var isVisible: Bool {
         kind == .rule || text.characters.contains { !$0.isWhitespace }
@@ -43,7 +45,13 @@ struct ReplyBlock: Equatable, Sendable {
 /// the fallbacks included, reads the text the bubble shows.
 enum ReplyMarkdown {
     static func blocks(for reply: String) -> [ReplyBlock] {
-        let text = ReplySay(reply).shown
+        markedBlocks(shown: ReplySay(reply).shown).map(\.withoutMarks)
+    }
+
+    /// The blocks of `text`, the reply without its `<say>`s, with what the
+    /// rendering adds still marked (`ReplyAddedText`), for the read-along map
+    /// (natter#135).
+    static func markedBlocks(shown text: String) -> [ReplyBlock] {
         if hasLinkDefinition(text) { return plain(text) }
         guard let underscores = ReplyUnderscores(of: text) else { return plain(text) }
         let blocks = parse(underscores.parsed).map { ReplyFlattener.blocks(from: $0, restoring: underscores) } ?? []

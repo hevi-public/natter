@@ -1,4 +1,5 @@
 import SwiftUI
+import NatterClient
 import NatterProtocol
 import TranscriptViewKit
 
@@ -65,11 +66,20 @@ extension ChatView {
         if !ReplyMarkdownCache.shared.segments(for: turn.text).isEmpty {
             HStack {
                 copyable(turn, maxWidth: maxBubbleWidth) {
-                    bubble(style: .assistant, mark: mark) { AssistantReplyView(text: turn.text).equatable() }
+                    bubble(style: .assistant, mark: mark) {
+                        AssistantReplyView(text: turn.text, speaking: speaking(in: turn)).equatable()
+                    }
                 }
                 Spacer(minLength: 32)
             }
         }
+    }
+
+    /// The raw range of `turn` being read aloud, or nil for every other row
+    /// (natter#135). No scrolling: if the row is off-screen it is lit off-screen.
+    private func speaking(in turn: ChatTurn) -> Range<Int>? {
+        guard let chunk = viewModel.speakingChunk, chunk.turnID == turn.id else { return nil }
+        return chunk.range
     }
 
     private enum BubbleStyle { case user, assistant }

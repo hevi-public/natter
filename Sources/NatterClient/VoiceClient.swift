@@ -201,11 +201,17 @@ public final class VoiceClient {
     /// The sentence buffer the chunker consumes. Client-side by §1.4
     /// ("`replyBuffer`, sentence extraction → `SentenceChunker` on
     /// `replyDelta`/`replyBlockDone` | C"), which is also where the wire puts it.
-    private var replyBuffer = ""
+    /// Since natter#135 it keeps the filter's ranges beside the text, so each
+    /// sentence knows where in the reply it came from; the text and its cut are
+    /// the plain string's.
+    private var replyBuffer = SpokenSentenceBuffer()
     /// What of the reply is spoken at all (ADR 0021): code and tables are not, `<say>`
     /// is. It feeds `replyBuffer` and nothing else — `speak` serves announcements and
     /// `present` steps too and never sees it (decision 5).
     private var replyFilter = SpokenReplyFilter()
+    /// Which row and range each queued reply sentence lights, and which is being
+    /// spoken (natter#135). Display only: nothing here is read by a decision.
+    private var readAlong = ReadAlong()
     /// Lazily resolved announcement voice (see `voice(for:)`). Config is fixed for
     /// a client's lifetime, so one resolution is enough.
     private var announcementVoice: String?
@@ -271,6 +277,8 @@ public final class VoiceClient {
     // MARK: - reading, for the host's frame
 
     public var isSpeaking: Bool { speaking }
+    /// The reply sentence being spoken, as the bubble lights it (natter#135).
+    public var speakingChunk: SpeakingChunk? { readAlong.current }
     /// The client's view of the conversation — every server-derived field of one
     /// frame (§B.7). `version` is the dirty signal, like `viewVersion` for the
     /// device facts.
@@ -444,6 +452,7 @@ public final class VoiceClient {
         assembler.finals.removeAll()
         assembler.volatileText = ""
         clearReply()
+        updateReadAlong { $0 = ReadAlong() }
         assembler.lastSentUtterance = ""
         assembler.lastSentFinals.removeAll()
         partialText = ""
@@ -1057,11 +1066,12 @@ public final class VoiceClient {
         assembler.lastSentUtterance = utterance
         assembler.lastSentFinals = segments
         partialText = ""
+        updateReadAlong { $0.sent() }
     }
 
     // MARK: - playback
 
-    public func spokenStart() -> [ClientEffect] {
+    public func spokenStart(id: SpeechID) -> [ClientEffect] {
         speaking = true
         // Cut any working cue still sounding. It is 1.4 s long and was fired
         // before this sentence existed, so without this it plays underneath the
@@ -1072,6 +1082,8 @@ public final class VoiceClient {
         effects.append(contentsOf: refreshMicGate())
         // `.status(.speaking)` was an effect here until PR 6.3; `speaking == true`
         // IS that status now (`ClientStatus.compose`).
+        // The read-along highlight (natter#135), for the view only.
+        updateReadAlong { $0.started(id) }
         return effects
     }
 
@@ -1081,7 +1093,7 @@ public final class VoiceClient {
     /// sentence must not re-arm the tail, and the engine's call site for the whole
     /// of the reasoning.)
     public func spokenEnd(
-        cancelled: Bool, type: SpeechType, facts: TurnFacts
+        id: SpeechID, cancelled: Bool, type: SpeechType, facts: TurnFacts
     ) -> [ClientEffect] {
         // An approval announcement is the ONE utterance the user is meant to answer
         // the instant it stops, so it does not get the mute tail — and whether an ask
@@ -1110,7 +1122,15 @@ public final class VoiceClient {
         // PR 6.3. It is the same value composed: `speaking` is false now, so the
         // conversation's phase decides, and `.working`/`.awaitingApproval` →
         // `.thinking`, `.idle` → `.listening`.
+        // The read-along highlight (natter#135), for the view only.
+        updateReadAlong { $0.ended(id, cancelled: cancelled, turnOver: !facts.inTurn) }
         return effects
+    }
+
+    /// The pipeline let a request go without playing it (natter#204's
+    /// `onSpeechDropped`). Only the read-along highlight's queue reads it.
+    public func speechDropped(id: SpeechID, facts: TurnFacts) {
+        updateReadAlong { $0.dropped(id, turnOver: !facts.inTurn) }
     }
 
     /// The "your turn" cue: the reply is over as a whole, not just this sentence.
@@ -1134,15 +1154,23 @@ public final class VoiceClient {
     /// silence bookkeeping (`lastSentUtterance` deliberately survives — the reply
     /// audio may still be queued, and speech that resumes before any of it is heard
     /// reclaims the utterance as a continuation).
-    public func noteTurnEnded() { assembler.lastActivity = clock.now }
+    public func noteTurnEnded() {
+        assembler.lastActivity = clock.now
+        updateReadAlong { $0.turnEnded() }
+    }
 
     // MARK: - the reply chunker
 
     /// Reply text the user is still listening for: append what the filter lets
     /// through to the sentence buffer and speak whatever complete sentences that
     /// makes.
+    ///
+    /// The delta has already been folded into the projection (`VoiceSession`
+    /// drains the link before it applies the reducer's effects), so the open row
+    /// is the row it landed in: that is the row its sentences light (natter#135).
     public func replyText(_ text: String, epoch turnEpoch: Int) -> (effects: [ClientEffect], queued: Int) {
-        replyBuffer += replyFilter.feed(text).map(\.text).joined()
+        readAlong.delta(text, openRow: projection.openReplyRowID)
+        replyBuffer.append(replyFilter.feed(text))
         return speakCompleteSentences(epoch: turnEpoch)
     }
 
@@ -1150,12 +1178,11 @@ public final class VoiceClient {
     /// What the filter was holding back is decided now and comes out as text like
     /// any other, so it is cut into sentences before the remainder is spoken.
     public func replyFlush(epoch turnEpoch: Int) -> (effects: [ClientEffect], queued: Int) {
-        replyBuffer += replyFilter.flush().map(\.text).joined()
+        replyBuffer.append(replyFilter.flush())
         var (effects, queued) = speakCompleteSentences(epoch: turnEpoch)
-        let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-        replyBuffer = ""
-        guard !rest.isEmpty else { return (effects, queued) }
-        effects += speak(rest, as: .reply, epoch: turnEpoch)
+        defer { readAlong.blockEnded() }
+        guard let rest = replyBuffer.takeRest() else { return (effects, queued) }
+        effects += speakReplySentence(rest, epoch: turnEpoch)
         return (effects, queued + 1)
     }
 
@@ -1164,18 +1191,38 @@ public final class VoiceClient {
     private func speakCompleteSentences(epoch turnEpoch: Int) -> (effects: [ClientEffect], queued: Int) {
         var effects: [ClientEffect] = []
         var queued = 0
-        for sentence in SentenceChunker.extractSentences(from: &replyBuffer) {
-            effects.append(contentsOf: speak(sentence, as: .reply, epoch: turnEpoch))
+        for sentence in replyBuffer.takeSentences() {
+            effects.append(contentsOf: speakReplySentence(sentence, epoch: turnEpoch))
             queued += 1
         }
         return (effects, queued)
     }
 
+    /// One reply sentence to the pipeline, under an id the read-along highlight
+    /// remembers it by (natter#135).
+    private func speakReplySentence(_ sentence: SpokenSentence, epoch turnEpoch: Int) -> [ClientEffect] {
+        let id = SpeechID()
+        readAlong.queue(sentence, id: id)
+        return speak(sentence.text, as: .reply, epoch: turnEpoch, id: id)
+    }
+
     /// Drops the buffered sentence and whatever the filter holds, so a fence left
     /// open by a reply that was cut off cannot swallow the next one.
+    ///
+    /// The read-along highlight keeps what it lights: sentences already queued may
+    /// still play (a turn's end discards the buffer while its last sentences do).
     private func clearReply() {
-        replyBuffer = ""
+        replyBuffer.removeAll()
         replyFilter.discard()
+        readAlong.blockEnded()
+    }
+
+    /// Every change to what the read-along highlight lights goes through here, so
+    /// the frame is marked dirty exactly when it changed.
+    private func updateReadAlong(_ change: (inout ReadAlong) -> Void) {
+        let before = readAlong.current
+        change(&readAlong)
+        if readAlong.current != before { viewVersion &+= 1 }
     }
 
     /// Queues one utterance for synthesis. The caller counts it, which is what

@@ -52,6 +52,10 @@ public final class ConversationViewModel: ObservableObject {
     /// Changes window.
     @Published public private(set) var displayRequest: DisplayRequest?
     public private(set) var displayRequestRevision: UInt64
+    /// The reply sentence being spoken, as the bubble lights it, or nil
+    /// (natter#135). Published when it moves: a few times a reply, once per
+    /// sentence.
+    @Published public private(set) var speakingChunk: SpeakingChunk?
 
     /// Deliberately NOT @Published: nothing renders it, and publishing it
     /// would fire objectWillChange on every volatile STT update — SwiftUI
@@ -115,6 +119,7 @@ public final class ConversationViewModel: ObservableObject {
         fileEditRevision = seed.fileEditRevision
         displayRequest = seed.displayRequest
         displayRequestRevision = seed.displayRequestRevision
+        speakingChunk = seed.speakingChunk
         pendingSpeechText = seed.pendingSpeechText
         lastAppliedSeq = seed.seq
     }
@@ -226,6 +231,9 @@ public final class ConversationViewModel: ObservableObject {
             displayRequestRevision = s.displayRequestRevision
             displayRequest = s.displayRequest
         }
+        // After the transcript, outside the order H4 constrains: the row it names
+        // is already in place when it lands.
+        if speakingChunk != s.speakingChunk { speakingChunk = s.speakingChunk }
         pendingSpeechText = s.pendingSpeechText           // plain var, no publish
     }
 

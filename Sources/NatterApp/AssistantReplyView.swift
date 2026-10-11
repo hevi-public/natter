@@ -8,17 +8,27 @@ import SwiftUI
 ///
 /// Nothing here animates: a reply's height changes with every token it grows by,
 /// and the transcript's follow rule (`TranscriptViewKit`) reads exactly that.
+///
+/// While the reply is read aloud, the sentence being spoken is lit (natter#135):
+/// `speaking` is its raw range, and only the row being spoken is given one, so
+/// every other row still compares equal and is not drawn again when the
+/// highlight moves. Lighting changes a colour and nothing else (`ReplyRendering.tint`),
+/// so a row's height cannot change with it, and nothing here writes state or
+/// reads geometry (issue #31).
 struct AssistantReplyView: View, Equatable {
     let text: String
+    /// The raw range of `text` being spoken, in UTF-16 units, or nil.
+    var speaking: Range<Int>? = nil
 
     var body: some View {
+        let rendering = ReplyMarkdownCache.shared.rendering(for: text)
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(ReplyMarkdownCache.shared.segments(for: text).enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(rendering.segments.enumerated()), id: \.offset) { index, segment in
                 switch segment {
                 case .text(let attributed):
-                    Text(attributed)
+                    Text(rendering.text(attributed, segment: index, speaking: speaking))
                 case .code(let code):
-                    CodeBox(code: code)
+                    CodeBox(code: code, isLit: rendering.isLit(segment: index, speaking: speaking))
                 case .rule:
                     Divider()
                 }
@@ -30,14 +40,19 @@ struct AssistantReplyView: View, Equatable {
 /// A fenced block: monospaced on a faint plate. Long lines wrap rather than
 /// scroll: a scroll view of its own inside the transcript's might take the scroll
 /// gestures the follow and unpin rules read, and was not tried.
+///
+/// While narration about it is spoken, the plate takes the read-along tint
+/// (natter#135): the whole block, since narration is about the block.
 private struct CodeBox: View {
     let code: String
+    let isLit: Bool
 
     var body: some View {
         Text(verbatim: code)
             .font(.system(.callout, design: .monospaced))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isLit ? ReplyRendering.tint : Color.primary.opacity(0.08)))
     }
 }

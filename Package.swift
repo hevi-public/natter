@@ -621,12 +621,13 @@ let package = Package(
         // machine is expressed against two local protocols. NatterProtocol
         // for the messages and the transport; NatterSupport for `ManualClock` and
         // `LockedBox`; NatterCues for the `RecordingCuePlayer` a `VoiceClient` is
-        // built over (modules.json testExtra).
+        // built over (modules.json testExtra). NatterSpeech since natter#135, for the
+        // `SpokenSentence` values `ReadAlongTests` queues (NatterClient imports it itself).
         .testTarget(
             name: "NatterClientTests",
             dependencies: [
                 "NatterClient", "NatterProtocol", "NatterSupport", "NatterCues",
-                "NatterTestSupport",
+                "NatterTestSupport", "NatterSpeech",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

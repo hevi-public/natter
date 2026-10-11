@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191); ADR 0021 part B note and test list added and restamped 2026-10-10 over 1587d79 by Claude (`ReplySpeechNeverAnswersTests`; this module's own source is unchanged); reply-filter notes added 2026-10-09 over 72a1d02 by Claude (ADR 0021, part A), run against the final code and suites 2026-10-10; natter#243/#245 notes added and restamped 2026-10-09 over 72a1d02 by Claude (`ClientProjection` carries `origin` and `createdAt`; the divergence report knows both)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191); ADR 0021 part B note and test list added and restamped 2026-10-10 over 1587d79 by Claude (`ReplySpeechNeverAnswersTests`; this module's own source is unchanged); reply-filter notes added 2026-10-09 over 72a1d02 by Claude (ADR 0021, part A), run against the final code and suites 2026-10-10; natter#243/#245 notes added and restamped 2026-10-09 over 72a1d02 by Claude (`ClientProjection` carries `origin` and `createdAt`; the divergence report knows both); the two merged 2026-10-11 by Claude (natter#135 merges part A into part B); natter#135 notes added and restamped 2026-10-11 over efd403f by Claude (`ReadAlong`, `SpeakingChunk`, `VoiceClient.speakingChunk`, `ClientProjection.openReplyRowID`; `ReadAlongTests`)
 
 ## Purpose
 
@@ -95,9 +95,47 @@ that the words are not in the bubble.
 
 *As implemented 2026-10-09 (natter#243, natter#245):* `ClientProjection.turns` builds each `ChatTurn` with the `origin` and `createdAt` the fold stamped on its entry, so they reach `ClientViewState`, `ConversationViewModel.transcript`, the app's store record and `EngineFinalState.transcript` with no other change (H7 holds: both are `let`, there is no observer, and no revision counter moves for them). `ClientProjection(restored:)` seeds from the stored turns as they are; rows saved before these fields stay nil, and the snapshot that replays them is still recognised as those rows (`Projection.apply(.snapshot)`, which compares the fields too). `divergence` compares the two fields as well, and its `kind` gained `origin` and `created` (it labelled any difference after role and text `complete`); `describe` prints ` origin=…` and ` at=…` on a row that has them and nothing on one that does not, so an old row reads as before. The check stays strict, with no tolerance for the time: both sides hold a whole second (`NatterProtocol/README.md`, "A row's time is a whole second").
 
+*As implemented 2026-10-11 (natter#135, the read-along highlight):* the bubble lights the
+reply sentence being spoken. The owner's ask (2026-09-17) was to be able to find the place in
+a longer reply by looking; the design of 2026-10-09 put the pieces here.
+- **Where each sentence came from.** `replyBuffer` is a `NatterSpeech.SpokenSentenceBuffer`
+  now, so each sentence keeps the raw range the filter gave its pieces. Every reply sentence is
+  queued under its own `SpeechID` (`speakReplySentence`), and `ReadAlong` (pure, this module)
+  remembers what it lights: its row and its raw range, or for `<say>` narration the block it
+  narrates (ADR 0021 decision 7); narration of nothing on screen lights nothing.
+- **Which row.** `VoiceSession` folds a delta's envelope into the projection before it applies
+  the reducer's `replyText` effect, so at `replyText` the projection's open assistant row is the
+  row the delta landed in (`ClientProjection.openReplyRowID`, read off the end: an open
+  assistant row is always the last). That answers the design's open question without touching
+  the conversation layer, whose row ids are not the client's anyway (`Projection` mints its own).
+  The filter counts offsets from the start of a content block, so `ReadAlong` also remembers how
+  much of the block came before the row opened: a row sealed mid-block (ADR 0021, "Offsets", not
+  a case the CLI produces) starts its offsets at zero, and a sentence that straddles the seal
+  lights its part in the later row.
+- **When it moves and goes.** `spokenStart(id:)` lights the sentence (any other speech, an
+  approval announcement or a `present` step, unlights, since the bubble would claim to be what
+  is being said). A normal `spokenEnd(id:…)` leaves it lit until the next sentence starts, so it
+  does not flicker between sentences, and it goes once the turn is over and no reply sentence is
+  still queued (the end, a drop, or `noteTurnEnded`, whichever is last): a highlight on a
+  finished reply asserts something false. A cancelled end leaves it where the speech stopped,
+  until the next send (`noteSent`). Each of these acts only for the id lit last, because an old
+  sentence's end can arrive after a new one has started. `replyDiscard` at a turn's end does not
+  touch it: the last sentences are still playing then. `speechDropped(id:facts:)` is new and
+  takes a dropped sentence out of the queue.
+- **Off the wire.** `speakingChunk` reaches the app through `ClientViewState` and
+  `ConversationViewModel` (assigned after the transcript, outside the order H4 constrains), and
+  `viewVersion` moves only when it changes (`updateReadAlong`). Playback is this device's, like
+  `micOpen`; no `ServerMessage` changed.
+- **The approval path.** `spokenStart` and `spokenEnd` gained the id parameter and one line each,
+  after the `speaking`, gate, tail and cooldown lines, which are unchanged; nothing the
+  read-along keeps is read by `transcript`, `approvalAnswer` or the gate.
+  `ReplySpeechNeverAnswersTests` changed only at those two call sites.
+- **No scrolling**, by decision on the issue: the highlight is lit where the row is, on screen or
+  not.
+
 ## Public surface
 
-`VoiceClient`, `ClientEffect`, `TurnFacts`, `ConversationViewModel`,
+`VoiceClient`, `ClientEffect`, `TurnFacts`, `ConversationViewModel`, `SpeakingChunk` (natter#135),
 `ClientViewState`, `ClientProjection`, `ClientStatus`, `ClientPhase`,
 `ViewStatePublisher`, `EngineLifecycleCoordinator`, `StopPhase`, `LifecycleEngine`,
 `LifecycleFinalState`, `ClientAudioConfig`, `ClientBackends`.
@@ -136,12 +174,12 @@ origin or time difference with both sides), `ClientStatusCompositionTests`, `Vie
 `EngineLifecycleCoordinatorTests.swift`: accepted-delta, carried-speech,
 run-intent, serialization, termination, and `EngineLifecycleStopPhaseTests`
 for natter#43 — synchronous `.stopping`, ignored repeat taps, the timeout
-path against a hand-fired deadline). `VoiceClient`'s interception order has one
-test of its own, `ReplySpeechNeverAnswersTests` (`.security`, 2026-10-10: a spoken
-reply sentence cannot answer a parked ask; seven one-line breakages of `VoiceClient`
-and `MicGatePolicy` each fail it). It is otherwise exercised end to end by
-`NatterReplayTests/ReplayScenarioTests` (`backchannelIgnored`, `speechBargeIn` and
-the rest of that suite).
+path against a hand-fired deadline). `VoiceClient` has two tests of its own,
+`VoiceClientReplyFilterTests` (part A, below) and `ReplySpeechNeverAnswersTests` (`.security`, 2026-10-10: a spoken reply sentence
+cannot answer a parked ask; seven one-line breakages of `VoiceClient` and
+`MicGatePolicy` each fail it). Its interception order is otherwise exercised end
+to end by `NatterReplayTests/ReplayScenarioTests` (`backchannelIgnored`,
+`speechBargeIn` and the rest of that suite).
 
 *Added 2026-10-09 (ADR 0021, part A):* `VoiceClientReplyFilterTests` builds a `VoiceClient` over a
 recording cue player and no devices and reads how many sentences its reply path queues: a fenced block or a
@@ -149,6 +187,18 @@ table queues none, narration queues one, an unclosed fence at the block end none
 what the filter held back is cut into sentences before the remainder, and `replyDiscard`,
 `interruptPlayback` and `reset` each forget an open fence. Mutation-checked 2026-10-10 with the filter's
 suite (see `Sources/NatterSpeech/README.md`).
+
+*Added 2026-10-11 (natter#135):* `ReadAlongTests` (pure, `@testable`): a start lights its range
+and the next moves it; a normal end does not unlight mid-turn; the highlight goes when the turn
+is over and nothing is queued, whichever comes last, and a dropped last sentence counts; a
+cancelled end stays through the turn's end until the next send; a late end of an earlier
+sentence is ignored; other speech unlights; narration lights its block, or nothing; a row that
+opens mid-block counts from where it opened, and a block end starts over; no open row lights
+nothing. `ConversationViewModelSpeakingChunkTests`: the view model publishes the chunk a frame
+carries, only when it moves. `ClientProjectionOpenReplyRowTests`: the open row is the assistant
+row deltas land in, never a user row or a sealed one. Through the real pipeline it is
+`NatterCompositionTests/VoiceSessionReadAlongTests`.
+Mutation-checked 2026-10-11; the list is in natter#135's PR body.
 
 ## Open hazards
 

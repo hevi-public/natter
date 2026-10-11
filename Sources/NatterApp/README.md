@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched); natter#147 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the multi-line message field; build and full `scripts/swift-test-checked.sh` run on macOS 27.0.1, the field driven in a scratch harness, the app not launched); natter#240 notes added and restamped 2026-10-09 over 03ebdc7 by Claude (the Up/Down recall; `swift build` with no warnings in the touched files, the full `scripts/swift-test-checked.sh` run at 19 of 19 targets, and a mutation check of its 16 tests; no key event sent, the app not launched); natter#247 notes added and restamped 2026-10-09 over 4feec59 by Claude (the empty-transcript placeholder, `EmptyTranscriptView.swift`; how it looks was not seen live); natter#247 review changes restamped 2026-10-09 over the review-fix commit on top of ee9d008 by Claude (partial text now hides the placeholder; the sub-bullet in the As-implemented note lists the rest); natter#245 note added and restamped 2026-10-09 over 72a1d02 by Claude (`appendUnsentSpeechNotices` stamps its row; nothing else here changed); restamped 2026-10-10 over 72a1d02 by Claude (natter#246, #187: the controls row's arrangement, the window floor's width budget and the chat column's declared minimum, measured and rendered in scratch harnesses and held by two new suites; not seen in the running app); natter#244 notes added and restamped 2026-10-10 over bd718b4 by Claude (⌘F searches the open conversation; the bar, the keys and the Edit items were driven with synthetic key events in scratch harnesses, the app was not launched and nothing was typed on a real keyboard); ADR 0022 notes added and restamped 2026-10-10 over 32babd0 by Claude (`StatusCapsule` and `ApprovalCardView` take their look from `NatterStyle`; `swift build`, the new tests and the architecture check ran on macOS 27.0.1, and the two views were rendered before and after in a scratch harness, on a2489b7; 0d8240f adds one `.id` and was not re-rendered, its effect on view identity was checked by a scratch probe; the app itself was not launched); ADR 0022 iteration 2 notes added and restamped 2026-10-10 over 218b52e by Claude (`ApprovalCardView`, `StatusCapsule` and `QuickConfigBar`: `swift build`, a full `scripts/swift-test-checked.sh` (20 of 20 targets) and `scripts/check-architecture.py` ran on macOS 27.0.1 / Swift 6.4; the view identity of the capsule and the card was checked by a scratch probe on the real view code with no window shown, and the barge-in picker was drawn offscreen before and after; glass cannot be drawn offscreen, so no tint was seen, and the app itself was not launched); ADR 0022 iteration 2b notes added and restamped 2026-10-11 over ae2d365 by Claude (`SettingsSheet` and `ConversationSidebarView`: a clean `swift build` whose warnings are those of a clean build of 868abd4, a full `scripts/swift-test-checked.sh` (20 of 20 targets), `scripts/check-architecture.py`, `scripts/check-invariant-refs.sh` and `scripts/gen-views.sh --check` ran on macOS 27.0.1 / Swift 6.4; the real sheet and the real sidebar row were drawn offscreen before and after, and the real context-menu block was read as the `NSMenu` SwiftUI builds from it, with no window ever shown; glass cannot be drawn offscreen, so none of the new glass was seen, and the app itself was not launched); ADR 0022's F4 and F11 notes added and restamped 2026-10-11 over 005d644 by Claude, restacked onto iteration 2b at 4c8d842 (`ChatView`'s Display toolbar item is `Label("Display", concept: .display)`; `EmptyConversationView` has a New Chat button, `Label("New Chat", concept: .newChat)`, that calls `AppModel.newConversation()`; `ConversationSidebarView`'s New Chat button draws `newChat` too; a fresh `swift build` and `scripts/swift-test-checked.sh` (20 of 20 targets) ran on macOS 27.0.1 / Swift 6.4; nothing was rendered and the app itself was not launched); `ReplySay` moved to NatterSpeech and restamped 2026-10-11 over 5b7e827 by Claude (natter#251; `ReplyMarkdown.swift` gained the import, the README's claim that NatterApp does not import NatterSpeech corrected in place)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched); natter#147 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the multi-line message field; build and full `scripts/swift-test-checked.sh` run on macOS 27.0.1, the field driven in a scratch harness, the app not launched); natter#240 notes added and restamped 2026-10-09 over 03ebdc7 by Claude (the Up/Down recall; `swift build` with no warnings in the touched files, the full `scripts/swift-test-checked.sh` run at 19 of 19 targets, and a mutation check of its 16 tests; no key event sent, the app not launched); natter#247 notes added and restamped 2026-10-09 over 4feec59 by Claude (the empty-transcript placeholder, `EmptyTranscriptView.swift`; how it looks was not seen live); natter#247 review changes restamped 2026-10-09 over the review-fix commit on top of ee9d008 by Claude (partial text now hides the placeholder; the sub-bullet in the As-implemented note lists the rest); natter#245 note added and restamped 2026-10-09 over 72a1d02 by Claude (`appendUnsentSpeechNotices` stamps its row; nothing else here changed); restamped 2026-10-10 over 72a1d02 by Claude (natter#246, #187: the controls row's arrangement, the window floor's width budget and the chat column's declared minimum, measured and rendered in scratch harnesses and held by two new suites; not seen in the running app); natter#244 notes added and restamped 2026-10-10 over bd718b4 by Claude (⌘F searches the open conversation; the bar, the keys and the Edit items were driven with synthetic key events in scratch harnesses, the app was not launched and nothing was typed on a real keyboard); ADR 0022 notes added and restamped 2026-10-10 over 32babd0 by Claude (`StatusCapsule` and `ApprovalCardView` take their look from `NatterStyle`; `swift build`, the new tests and the architecture check ran on macOS 27.0.1, and the two views were rendered before and after in a scratch harness, on a2489b7; 0d8240f adds one `.id` and was not re-rendered, its effect on view identity was checked by a scratch probe; the app itself was not launched); ADR 0022 iteration 2 notes added and restamped 2026-10-10 over 218b52e by Claude (`ApprovalCardView`, `StatusCapsule` and `QuickConfigBar`: `swift build`, a full `scripts/swift-test-checked.sh` (20 of 20 targets) and `scripts/check-architecture.py` ran on macOS 27.0.1 / Swift 6.4; the view identity of the capsule and the card was checked by a scratch probe on the real view code with no window shown, and the barge-in picker was drawn offscreen before and after; glass cannot be drawn offscreen, so no tint was seen, and the app itself was not launched); ADR 0022 iteration 2b notes added and restamped 2026-10-11 over ae2d365 by Claude (`SettingsSheet` and `ConversationSidebarView`: a clean `swift build` whose warnings are those of a clean build of 868abd4, a full `scripts/swift-test-checked.sh` (20 of 20 targets), `scripts/check-architecture.py`, `scripts/check-invariant-refs.sh` and `scripts/gen-views.sh --check` ran on macOS 27.0.1 / Swift 6.4; the real sheet and the real sidebar row were drawn offscreen before and after, and the real context-menu block was read as the `NSMenu` SwiftUI builds from it, with no window ever shown; glass cannot be drawn offscreen, so none of the new glass was seen, and the app itself was not launched); ADR 0022's F4 and F11 notes added and restamped 2026-10-11 over 005d644 by Claude, restacked onto iteration 2b at 4c8d842 (`ChatView`'s Display toolbar item is `Label("Display", concept: .display)`; `EmptyConversationView` has a New Chat button, `Label("New Chat", concept: .newChat)`, that calls `AppModel.newConversation()`; `ConversationSidebarView`'s New Chat button draws `newChat` too; a fresh `swift build` and `scripts/swift-test-checked.sh` (20 of 20 targets) ran on macOS 27.0.1 / Swift 6.4; nothing was rendered and the app itself was not launched); `ReplySay` moved to NatterSpeech and restamped 2026-10-11 over 5b7e827 by Claude (natter#251; `ReplyMarkdown.swift` gained the import, the README's claim that NatterApp does not import NatterSpeech corrected in place); natter#135 notes added and restamped 2026-10-11 over efd403f by Claude (the read-along highlight: `ReplySourceMap`, `ReplyRendering`, `AssistantReplyView`'s `speaking`; rendered offscreen, light and dark, and measured in an offscreen copy of the layout-loop probe; the app was not launched)
 
 ## Purpose
 
@@ -517,7 +517,8 @@ and cached by it.
     range inside one has no rendering at all: the read-along highlight has no
     text to light for a `<say>`, which ADR decision 7 handles by lighting the
     block it narrates. `ReplySay.removed` holds the ranges of the raw text, in
-    order, so a map is a walk over them; nothing uses it yet. Positions Foundation
+    order, so a map is a walk over them; nothing uses it yet (*since 2026-10-11
+    natter#135's `ReplySourceMap` walks them, as `removedUTF8`*). Positions Foundation
     gives are positions in the reply minus these ranges (and plus the underscore
     tokens, below).
   - *Raw, not rendered:* the markers of emphasis, strikethrough and code spans,
@@ -529,7 +530,8 @@ and cached by it.
   - *Rendered, not raw:* bullets and the em space per level of nesting, the
     number a list gives an item, ` | ` between a table's cells, ` (host)` after a
     link, and `\n` or `\n\n` between blocks. (A quote's `> ` is in both.)
-  - *Positions.* None are kept. Foundation can attach one to every run
+  - *Positions.* None are kept (*natter#135, 2026-10-11, finds them again by
+    alignment instead; see its note below*). Foundation can attach one to every run
     (`MarkdownParsingOptions.appliesSourcePositionAttributes`, macOS 13+, read
     back with `Range<String.Index>(position, in: text)`). Probed 2026-10-09: for
     text, emphasis, code-span, link-label, heading, list-item, quote and
@@ -1263,7 +1265,88 @@ caller uses, and the grammar above still describes it. Its tests stayed in
 `Tests/NatterCompositionTests`, with one added import each. Since this was
 integrated with natter#242 (2026-10-11), `TranscriptCopy.swift` and
 `TranscriptCopyTests.swift` import NatterSpeech too, for a reply's copy, which is
-`ReplySay(turn.text).shown`.
+`ReplySay(turn.text).shown`. Since it was integrated with natter#135 (2026-10-11),
+`ReplyReadAlong.swift` imports NatterSpeech as well, and `removedUTF8` is a fifth
+`public` name.
+
+*As implemented 2026-10-11 (natter#135, the read-along highlight):* while a reply is read aloud,
+the bubble lights the sentence being spoken, so a longer reply can be found again by looking
+(the owner, 2026-09-17: "if I can easily see the sentences being said, that's better than
+nothing"). The highlight moves as playback moves and is not a progress bar: only the sentence
+being said is lit. Where the sentence comes from and when the highlight moves and goes are
+NatterClient's (its README); this module draws it.
+
+- **What is lit.** `TranscriptView.assistantRow` hands `AssistantReplyView` the raw range being
+  spoken (`speaking`, UTF-16 units of `ChatTurn.text`) for the row named by
+  `ConversationViewModel.speakingChunk`, and nil for every other row, so every other row still
+  compares equal and is not drawn again. A text segment gets `ReplyRendering.tint` (the accent
+  colour at 25%) as the background of the run read from that range, with whatever the rendering
+  added between its first and last scalar (a link's ` (host)`, ` | ` between cells); a code box
+  gets the same tint on its plate. While narration plays, what is lit is the block it narrates
+  (ADR 0021 decision 7): a fence's box, or a table's rows whole. Code and tables are never
+  spoken themselves, so block granularity is the only granularity they have; nothing is lit
+  inside a table cell by cell.
+- **Colour only** (issue #31). Background colour, never a font, a weight or anything that could
+  change a row's height, as measured on 2026-10-09 (the bullet above, "The highlight"); the
+  offscreen renders of 2026-10-11 gave the same size, 376 by 195 points, lit four ways and
+  unlit, light and dark. Nothing writes state, no `GeometryReader`, `PreferenceKey` or
+  `.onGeometryChange` is in a row, and nothing animates.
+- **The map** (`ReplySourceMap`, pure, `ReplyReadAlong.swift`). For each Unicode scalar a segment
+  shows, the UTF-16 offset in the raw reply it was read from, or -1 for text the rendering
+  added. What the rendering adds is marked with an attribute (`ReplyAddedText`) where it is
+  made (the list prefix and quote mark and the breaks between blocks in `ReplySegments`, ` | `
+  and the link note in `ReplyInline`) and taken off before anything is drawn
+  (`withoutReplyMarks`; `blocks(for:)` and `segments(from:)` return what they always did, which
+  the existing `Reply*` suites confirm). Every other run is looked for whole in the reply less
+  its `<say>`s, from where the last one was found and within 4,096 scalars; a run that is not
+  there as written (an entity or escape decoded, a soft break's trailing blanks dropped, a list's
+  indent taken off a code line) is matched a scalar at a time, each within 64 of the last, and a
+  scalar found nowhere near gets -1 rather than pulling the rest out of step. `ReplySay`'s
+  removed spans (`removedUTF8`) carry the offsets across the `<say>`s. Foundation's source
+  positions were not used, for the reasons under "Positions" above. Where it can be wrong: a
+  run's text that also occurs in markup just before it (a link's destination, a table's
+  delimiter row) is found there first. That puts one run's origin a few characters back, inside
+  markup of the same sentence, so what is lit does not change; `ReplyReadAlongTests.generated`
+  found no case where it did, over 60 generated replies.
+- **Cost.** The map is made with the segments, once per text, in `ReplyMarkdownCache`
+  (`rendering(for:)`; `segments(for:)` is its segments), so moving the highlight re-reads
+  nothing: lighting a segment is a copy of its `AttributedString` with one attribute set, 5 to
+  10 microseconds. Measured 2026-10-11 in a scratch test on an Apple-silicon Mac with a load
+  average of 13: the map adds 0.11, 0.50 and 1.98 ms to the 1.4, 6.1 and 24.7 ms the reading
+  takes at 1, 5 and 20 KB in a release build (0.43, 1.94 and 7.66 ms over 1.9, 8.4 and 33 ms in a
+  debug build), so about 8% optimised. The cache's byte budget counts the text only; the map
+  adds four bytes per shown scalar to an entry.
+- **No scrolling**, decided on the issue: the highlight never moves the transcript. When the
+  voice is behind the text (it usually is: text streams faster than it is read), the lit
+  sentence can be above the viewport while the transcript follows the bottom.
+- **Sofa distance / small sizes.** Nothing here has a small or degraded form of its own: the
+  bubble is 0.65 of the window's width, and the highlight is the same tint on the same text at
+  any size, wrapping with it. Nothing was added for it.
+- **The layout-loop probe** (#31). `scripts/verify-layout-loop.sh` itself was not run: its probe is a SwiftUI
+  `App` whose window would come up on the screen, and on this machine a scratch host with the
+  `.accessory` policy became active (below), which takes the owner's keyboard focus; that the
+  shipped probe would too is an inference, not observed, and was not risked. An offscreen copy was run
+  instead on 2026-10-11 (a scratch package: `LayoutLoopProbe`'s instrumentation, drivers,
+  siblings and pre-#32 control verbatim, the shared `TranscriptView` and this module's `Reply*`
+  files and `AssistantReplyView` copied from the branch; a borderless window at -20000,-20000
+  in an app with the `.prohibited` activation policy, which reported every run not key, not
+  active and on no screen), with the script's five configurations, two 14 s runs each. The
+  first try, with the `.accessory` policy, did activate for one 6 s run: the probe app was the
+  active app, with no key window and nothing on screen. Peak writes in one pass (follow / unpin),
+  over the ten runs of each arm: the shipped plain rows 2–5 / 0–5; Markdown rows with the voice
+  simulated and no highlight 3–6 / 0–5; the same with the highlight moving, about 12 moves a
+  run, 3–9 / 0–5 (one run at 9). The pre-#32 control: 2–12 / 0–7 with plain rows, and 51, 57
+  and 71 follow writes in one pass with Markdown rows and the highlight, so the copy can still
+  see the loop. No run died. A second arm put an `.onGeometryChange` on the rows (so its counts
+  are not used) and sampled every 100 ms whether the lit sentence, placed by its character
+  offset in its row, was inside the viewport: at a window 560 points tall it never left it (449
+  samples at 120 ms a word, 487 at 300 ms a word); at 380 points tall and 300 ms a word it was
+  off screen in 20 of 491 samples (4%), in every one of the four replies lit. The simulated voice
+  is slower than the text, as a real one is; how often a real reply in a real window leaves its
+  highlight above the viewport was not measured.
+- **Not observed.** The app was not launched, so the highlight was not seen moving under a real
+  voice, and how it reads from a sofa was not judged. The tint was rendered offscreen with
+  `ImageRenderer` on a plain background, not on the bubble's material in a key window.
 
 ## What it must never depend on
 
@@ -1503,7 +1586,20 @@ sharing `.busy` (since iteration 2, 2026-10-10, `.thinking` has a look of its ow
 tests, same target) pins that the label follows the kind, not the count of waiting approvals,
 and the wording of every status.
 
+*Added 2026-10-11 (natter#135):* `ReplyReadAlongTests` in `Tests/NatterCompositionTests` (over
+`ReplySourceMap` and `ReplyRendering`; NatterComposition's README has the list) and, through the
+real pipeline, `VoiceSessionReadAlongTests`. The existing `Reply*` suites ran unchanged, which is
+what shows the marks are off everything drawn. `TranscriptView.assistantRow`'s choice of row and
+the tint's look are view code and untested; the bubble was rendered offscreen only.
+
 ## Open hazards
+
+*Added 2026-10-11 (natter#135):* the read-along highlight does not scroll, by decision, so when
+the voice is behind a long reply the lit sentence can be above the viewport (4% of samples in a
+380-point window in the offscreen probe above; never in a 560-point one). The map finds positions
+again rather than keeping them, so a decoded character the reply holds as an entity, or a run
+that also occurs in the markup just before it, can be placed a few characters off; within one
+sentence that lights the same text, and the generated test found no case where it crossed one.
 
 *Added 2026-10-03 (natter#206 phase B):* carded,
 `INV-CANVAS-status-never-speaks-or-approves` (`CanvasPanels.receive`).

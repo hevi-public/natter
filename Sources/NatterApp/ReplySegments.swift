@@ -15,10 +15,16 @@ enum ReplySegment: Equatable, Sendable {
 
 extension ReplyMarkdown {
     static func segments(for text: String) -> [ReplySegment] {
-        segments(from: blocks(for: text))
+        rendering(for: text).segments
     }
 
     static func segments(from blocks: [ReplyBlock]) -> [ReplySegment] {
+        markedSegments(from: blocks).map(\.withoutMarks)
+    }
+
+    /// `segments(from:)` with what the rendering adds still marked
+    /// (`ReplyAddedText`), for the read-along map (natter#135).
+    static func markedSegments(from blocks: [ReplyBlock]) -> [ReplySegment] {
         var segments: [ReplySegment] = []
         var run = TextRun()
         func closeText() {
@@ -60,10 +66,16 @@ extension ReplyMarkdown {
         private static func separator(from previous: ReplyBlock.Kind, to next: ReplyBlock.Kind) -> AttributedString {
             switch (previous, next) {
             case (.listItem, .listItem), (.heading, _), (.paragraph, .listItem), (.quote, .quote), (.tableRow, .tableRow):
-                return AttributedString("\n")
+                return added("\n")
             default:
-                return AttributedString("\n\n")
+                return added("\n\n")
             }
+        }
+
+        private static func added(_ text: String) -> AttributedString {
+            var added = AttributedString(text)
+            added[ReplyAddedText.self] = true
+            return added
         }
 
         /// A list item's indent and bullet or number, a quote's mark. There is no
@@ -72,9 +84,9 @@ extension ReplyMarkdown {
         private static func prefix(of kind: ReplyBlock.Kind) -> AttributedString {
             switch kind {
             case .listItem(let depth, let marker):
-                return AttributedString(String(repeating: "\u{2003}", count: depth) + marker + "\u{00A0}")
+                return added(String(repeating: "\u{2003}", count: depth) + marker + "\u{00A0}")
             case .quote:
-                var mark = AttributedString("> ")
+                var mark = added("> ")
                 mark.foregroundColor = .secondary
                 return mark
             default:

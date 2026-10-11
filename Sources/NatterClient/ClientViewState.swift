@@ -98,6 +98,10 @@ public struct ClientViewState: Sendable {
     public let displayRequest: DisplayRequest?
     /// O(1) change token for `displayRequest`, same rule as `fileEditRevision`.
     public let displayRequestRevision: UInt64
+    /// The reply sentence being spoken, as the bubble lights it, or nil
+    /// (natter#135). A device fact like `micOpen`: playback is this client's, so
+    /// it is never on the wire.
+    public let speakingChunk: SpeakingChunk?
 
     /// Monotonic emission counter (per engine; seed = 0, first emission = 1).
     /// apply() drops frames older than the last applied one — the rescue path
@@ -118,6 +122,7 @@ public struct ClientViewState: Sendable {
         pendingSpeechText: String?,
         fileEdits: [FileEdit] = [], fileEditRevision: UInt64 = 0,
         displayRequest: DisplayRequest? = nil, displayRequestRevision: UInt64 = 0,
+        speakingChunk: SpeakingChunk? = nil,
         seq: UInt64, emittedAt: Date
     ) {
         self.status = status
@@ -135,6 +140,7 @@ public struct ClientViewState: Sendable {
         self.fileEditRevision = fileEditRevision
         self.displayRequest = displayRequest
         self.displayRequestRevision = displayRequestRevision
+        self.speakingChunk = speakingChunk
         self.seq = seq
         self.emittedAt = emittedAt
     }
