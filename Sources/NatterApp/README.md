@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched); natter#147 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the multi-line message field; build and full `scripts/swift-test-checked.sh` run on macOS 27.0.1, the field driven in a scratch harness, the app not launched); natter#240 notes added and restamped 2026-10-09 over 03ebdc7 by Claude (the Up/Down recall; `swift build` with no warnings in the touched files, the full `scripts/swift-test-checked.sh` run at 19 of 19 targets, and a mutation check of its 16 tests; no key event sent, the app not launched); natter#247 notes added and restamped 2026-10-09 over 4feec59 by Claude (the empty-transcript placeholder, `EmptyTranscriptView.swift`; how it looks was not seen live); natter#247 review changes restamped 2026-10-09 over the review-fix commit on top of ee9d008 by Claude (partial text now hides the placeholder; the sub-bullet in the As-implemented note lists the rest); natter#245 note added and restamped 2026-10-09 over 72a1d02 by Claude (`appendUnsentSpeechNotices` stamps its row; nothing else here changed); restamped 2026-10-10 over 72a1d02 by Claude (natter#246, #187: the controls row's arrangement, the window floor's width budget and the chat column's declared minimum, measured and rendered in scratch harnesses and held by two new suites; not seen in the running app); natter#244 notes added and restamped 2026-10-10 over bd718b4 by Claude (⌘F searches the open conversation; the bar, the keys and the Edit items were driven with synthetic key events in scratch harnesses, the app was not launched and nothing was typed on a real keyboard)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched); natter#147 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the multi-line message field; build and full `scripts/swift-test-checked.sh` run on macOS 27.0.1, the field driven in a scratch harness, the app not launched); natter#240 notes added and restamped 2026-10-09 over 03ebdc7 by Claude (the Up/Down recall; `swift build` with no warnings in the touched files, the full `scripts/swift-test-checked.sh` run at 19 of 19 targets, and a mutation check of its 16 tests; no key event sent, the app not launched); natter#247 notes added and restamped 2026-10-09 over 4feec59 by Claude (the empty-transcript placeholder, `EmptyTranscriptView.swift`; how it looks was not seen live); natter#247 review changes restamped 2026-10-09 over the review-fix commit on top of ee9d008 by Claude (partial text now hides the placeholder; the sub-bullet in the As-implemented note lists the rest); natter#245 note added and restamped 2026-10-09 over 72a1d02 by Claude (`appendUnsentSpeechNotices` stamps its row; nothing else here changed); restamped 2026-10-10 over 72a1d02 by Claude (natter#246, #187: the controls row's arrangement, the window floor's width budget and the chat column's declared minimum, measured and rendered in scratch harnesses and held by two new suites; not seen in the running app); natter#244 notes added and restamped 2026-10-10 over bd718b4 by Claude (⌘F searches the open conversation; the bar, the keys and the Edit items were driven with synthetic key events in scratch harnesses, the app was not launched and nothing was typed on a real keyboard); ADR 0022 notes added and restamped 2026-10-10 over 32babd0 by Claude (`StatusCapsule` and `ApprovalCardView` take their look from `NatterStyle`; `swift build`, the new tests and the architecture check ran on macOS 27.0.1, and the two views were rendered before and after in a scratch harness, on a2489b7; 0d8240f adds one `.id` and was not re-rendered, its effect on view identity was checked by a scratch probe; the app itself was not launched)
 
 ## Purpose
 
@@ -1155,6 +1155,40 @@ from the app, and carries its date; the work ran past midnight, so some are
   bar in the real window in light and dark, and a streamed reply with the bar
   open on a long conversation.
 
+*As implemented 2026-10-10 (ADR 0022):* `StatusCapsule.swift` and
+`ApprovalCardView.swift` take their look from `NatterStyle` and nothing else is
+migrated yet (`ControlsBar`, `QuickConfigBar`, `NatterApp.swift` and the transcript
+files were left alone on purpose: other work is changing them).
+- **`StatusCapsule`.** The capsule is `.natterStyle(.status(statusKind))`: the glass
+  tint, text colour, shape and padding come from the module's table, and the icon is
+  built from `statusKind.icon` (a spinner, or a symbol with an optional repeating
+  effect). What stays here is which kind to show: `ChatView.statusKind(for:awaitingApproval:)`
+  (`nonisolated static`, pure) puts a failed turn first, a turn waiting on an approval
+  next, and the pipeline's `ChatStatus` after that, where `.starting`, `.installing`
+  and `.thinking` are one `.busy` look. It replaced three `switch`es (icon, tint, text
+  colour) that each had to repeat that precedence. The label reads the same kind: `statusLabel`
+  passes it to `ChatView.statusText(...)` (pure, `nonisolated static`), which says the waiting
+  text exactly when the look is `.awaitingApproval`, so the words and the look cannot drift
+  apart (it used to repeat the precedence by hand, next to `isFailed`, which is gone). The icon carries `.id(statusKind)`: one view per look, as the old per-case
+  branches had, so an approval arriving while Claude speaks still cross-fades the icon
+  (without the id, speaking and waiting-for-approval, and idle and failed, would update
+  one view in place; checked by a scratch probe, since no render shows transitions).
+- **`ApprovalCardView`.** The card is `.natterStyle(.card, .caution)`, its header icon
+  is `Image(concept: .approvalPending)` in `Intent.caution.color`, and the three buttons
+  are `.natterStyle(.action, …)`: Allow once primary and prominent, Always allow plain
+  glass, Deny destructive glass. What each button does is unchanged and still decided
+  only here (`model.decide(ask, …)`).
+- **Same look, on purpose.** Both views draw the modifier chain they drew at 72a1d02
+  with the same values. The inconsistencies that reproduces are marked
+  `TODO(style-roles)` at the call sites and recorded in ADR 0022: the card's tint is
+  0.22 where the status chip's caution is 0.35, a failed capsule is red text on red
+  glass, the hint is `.tertiary`, the three approval buttons have no symbols, and
+  fonts and the text hierarchy are still literals.
+- **Checked by:** `StatusKindMappingTests` (below) for the precedence; `NatterStyleTests`
+  for what each look is; and a scratch before/after render of 42 states (46 compared, with four
+  housekeeping renders) in light and dark with an active key window (`Sources/NatterStyle/README.md` has the method and the
+  result), and for the icon's view identity a scratch probe over every pair of looks. The views were not looked at in the running app.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -1162,9 +1196,11 @@ from the app, and carries its date; the work ran past midnight, so some are
 since 2026-09-27 `DiffViewKit` (the Changes window, ADR 0017), and
 since 2026-09-24 `NatterSupport` (`architecture/modules.json`), which
 `AppPreferences.swift` and `ChatStore.swift` always imported but reached only
-transitively until every import had to be a direct edge, and since
+transitively until every import had to be a direct edge, since
 2026-10-03 `NatterCanvas` (the Display window's canvas tabs, ADR 0019; it
-needs no WebKit import of its own, since a panel is hosted as an `NSView`). It is one of only two targets allowed
+needs no WebKit import of its own, since a panel is hosted as an `NSView`), and
+since 2026-10-10 `NatterStyle` (the style-role tokens, ADR 0022: a leaf with no
+edges of its own, imported by `StatusCapsule` and `ApprovalCardView`). It is one of only two targets allowed
 `unsafeFlags` (the Info.plist embedding for TCC prompts) and the only
 non-`Natter*`-named target required to be Swift 6 regardless (the naming
 glob catches it anyway).
@@ -1381,6 +1417,14 @@ README). The bar, the outline, the Edit items and the Space guard are view code
 and untested. They were exercised in scratch harnesses; the app was not
 launched, and "Not observed" in the note above says what needs a person.
 
+*Added 2026-10-10 (ADR 0022):* `StatusKindMappingTests` (in `Tests/NatterCompositionTests`,
+5 tests): a failed turn is shown as failed with or without an approval waiting; a waiting
+approval overrides every status that has not failed, `.installing` included; and with
+no approval each status maps to its own look, `.starting`, `.installing` and `.thinking`
+sharing `.busy`. What each look is has its tests in `NatterStyleTests`. `StatusLabelTests` (5
+tests, same target) pins that the label follows the kind, not the count of waiting approvals,
+and the wording of every status.
+
 ## Open hazards
 
 *Added 2026-10-03 (natter#206 phase B):* carded,
@@ -1449,3 +1493,10 @@ None carded yet against this module specifically before natter#206; several ledg
 tagged `(app)` in `docs/invariants/INDEX.md`'s "to be carded" table
 (N1, N3, R2, R3, R4, R6, R7, G6/H10, G7) name behaviour that lives here and
 has not been carded.
+
+*Added 2026-10-10 (ADR 0022):* `QuickConfigBar.swift:23` names `ear.slash` for the
+barge-in picker when barge-in is off. It is not an SF Symbol on macOS 27.0.1 (absent
+from the OS's own symbol list, `NSImage(systemSymbolName:)` returns nil), and a `Label`
+given it renders its title with an empty icon slot, as it does for a deliberately bogus
+name (scratch render, 2026-10-10). Not fixed here: that file belongs to the controls-row
+work. Decided 2026-10-10 (ADR 0022, Decided 4): `ear` with a slash overlay, registered as `Concept.bargeInOff` and not drawn by any view yet; the fix in this file and the overlay drawing in `NatterStyle`'s adapter are iteration 2.
