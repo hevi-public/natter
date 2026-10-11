@@ -213,7 +213,8 @@ extension ChatView {
         let direction: MessageDraft.RecallDirection = press.key == .upArrow ? .older : .newer
         guard let recall = MessageDraft.recall(
             direction, modifiers: press.modifiers, hasMarkedText: draftEditor?.hasMarkedText() ?? false,
-            draft: draftText, transcript: viewModel.transcript, browsing: recallBrowsing
+            draft: draftText, transcript: viewModel.transcript, browsing: recallBrowsing,
+            includeSpoken: model.preferences.recallIncludesSpoken
         ) else { return .ignored }
         draftText = recall.draft
         recallBrowsing = recall.browsing

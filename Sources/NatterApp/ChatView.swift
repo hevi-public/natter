@@ -128,10 +128,12 @@ struct ChatView: View {
             SettingsSheet(
                 config: model.effectiveConfig,
                 defaultModel: model.preferences.defaultModel,
+                recallIncludesSpoken: model.preferences.recallIncludesSpoken,
                 activeModel: viewModel.activeModel,
                 permissions: model.permissions,
                 onRevoke: { model.revokeAlwaysAllow($0) }
-            ) { newConfig, newDefaultModel in
+            ) { newConfig, newDefaultModel, newRecallIncludesSpoken in
+                model.setRecallIncludesSpoken(newRecallIncludesSpoken)
                 model.apply(config: newConfig, defaultModel: newDefaultModel)
             }
         }
