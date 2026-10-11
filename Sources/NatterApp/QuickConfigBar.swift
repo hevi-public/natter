@@ -144,10 +144,10 @@ extension ChatView {
         )
     }
 
+    /// The same folder rule as the empty-chat placeholder (natter#247), so the
+    /// two cannot disagree about what a folder is called.
     private var workspaceName: String {
-        guard let path = model.effectiveConfig.workspaceDirectory, !path.isEmpty else {
-            return "No Folder"
-        }
-        return URL(fileURLWithPath: path).lastPathComponent
+        EmptyTranscriptView.folderName(
+            workspaceDirectory: model.effectiveConfig.workspaceDirectory) ?? "No Folder"
     }
 }
