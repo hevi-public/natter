@@ -8,15 +8,19 @@
 #                  built there, so the caller's tree, .build and worktree list are
 #                  never touched, and uncommitted or untracked changes are not built (a
 #                  note says so when head is HEAD and the tree has any — commit them
-#                  first, a WIP commit will do).
+#                  first, a WIP commit will do). Base is replaced by its MERGE BASE
+#                  with head, as quality-delta.sh does (a note says so), so that only
+#                  the branch's own changes are measured: a main that has moved on has
+#                  fixed or added warnings of its own, and neither is this change's.
 #   --base-log F   compare against a log an earlier run saved, instead of building base
 #   --save-logs D  keep base.log and head.log in D, for --base-log next time
 #
 # Exit:  0 = head has no warning that base lacks (warnings that went away are listed)
 #        1 = head has a warning that base lacks (listed, with where to find it)
 #        2 = this script could not run: bad arguments, a revision that does not
-#            resolve, a missing tool, a saved log that is not a log of base, or a
-#            build that failed — there is no comparison, so there is no verdict
+#            resolve, base and head with no common ancestor or no commit between
+#            them, a missing tool, a saved log that is not a log of base, or a build
+#            that failed — there is no comparison, so there is no verdict
 #        (the repo-wide contract — docs/DEV-LOOP.md, scripts/update-app.sh)
 #
 # WHY THIS EXISTS (natter#268, 2026-10-11). NatterStyle builds with
@@ -77,7 +81,8 @@
 # macOS 27.0.1) with other agents' builds holding the load average at 28 to 160: a whole
 # run, 72a1d02 against 32901b8, took 397 s (157 s and 234 s for the two builds), and a
 # lone clean `swift build --build-tests` of 32901b8 took 142 s (1,527 build steps). Less
-# on a quiet machine. Base moves only when main does, so its half is reusable:
+# on a quiet machine. Base is the merge base, which moves only when the branch is rebased
+# or merged with main, so its half is reusable across the runs of one branch:
 #
 #     scripts/check-warnings.sh --save-logs /tmp/cw origin/main
 #     scripts/check-warnings.sh --base-log /tmp/cw/base.log origin/main
@@ -133,10 +138,24 @@ for tool in git swift python3 tar; do
 done
 [ -r "$PY" ] || fail "$PY is missing"
 
+short() { git -C "$ROOT" rev-parse --short "$1"; }
+
 BASE_SHA=$(git -C "$ROOT" rev-parse --verify --quiet "${BASE_REV}^{commit}") \
     || fail "base '$BASE_REV' does not resolve to a commit"
 HEAD_SHA=$(git -C "$ROOT" rev-parse --verify --quiet "${HEAD_REV}^{commit}") \
     || fail "head '$HEAD_REV' does not resolve to a commit"
+
+# Only the branch's own changes count, the way scripts/quality-delta.sh measures them.
+# A main that has moved on since the branch was cut has fixed or added warnings of its
+# own; compared with the main tip, a warning it fixed would be reported as head's new
+# one. Everything below, the saved-log check included, uses the merge base.
+MERGE_BASE=$(git -C "$ROOT" merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null) \
+    || fail "base '$BASE_REV' and head '$HEAD_REV' have no common ancestor, so there is no base to compare with"
+if [ "$MERGE_BASE" != "$BASE_SHA" ]; then
+    echo "check-warnings: NOTE: base $BASE_REV is not an ancestor of head, so base is the merge base" \
+         "$(short "$MERGE_BASE"): only the branch's own changes are compared."
+    BASE_SHA=$MERGE_BASE
+fi
 
 # The compiler and the target: two compilers disagree about warnings, so a base log
 # from another one is not a base for this head.
@@ -151,8 +170,6 @@ if [ -n "$SAVE_DIR" ]; then
     mkdir -p "$SAVE_DIR" || fail "--save-logs: cannot make $SAVE_DIR"
 fi
 
-short() { git -C "$ROOT" rev-parse --short "$1"; }
-
 # Untracked files count: a new source file that was never `git add`ed is missing from
 # the exported head just as an unsaved edit is, and is the likelier of the two.
 if [ "$HEAD_SHA" = "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" ] \
@@ -160,6 +177,12 @@ if [ "$HEAD_SHA" = "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" ] \
     echo "check-warnings: NOTE: head is HEAD ($(short "$HEAD_SHA")) and the working tree has uncommitted or" \
          "untracked changes. They are NOT built; commit them first (a WIP commit will do)."
 fi
+
+# Two builds of one commit would end in "no new warnings" for a head that was never
+# built: the usual cause is uncommitted work on a branch that is still at main's tip,
+# and the note above is why.
+[ "$BASE_SHA" != "$HEAD_SHA" ] \
+    || fail "head $(short "$HEAD_SHA") adds no commit to base (the same commit, or already in it), so there is nothing to compare"
 
 # ------------------------------------------------------------------- builds
 

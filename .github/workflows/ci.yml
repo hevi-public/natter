@@ -117,10 +117,12 @@ jobs:
         run: python3 scripts/test-update-app.py
       - name: check-warnings log reader and its argument surface
         # scripts/lib/warning_diff.py takes `swift build`'s OUTPUT as input and
-        # never builds, so like the step above it needs no build and sits in the
-        # one-second job. The subprocess cases only reach check-warnings.sh's
-        # argument and preflight answers, which all come before its first build.
-        # The script itself is not run here: it is two clean builds (natter#268).
+        # never builds, so like the step above it needs no build and sits in this
+        # job. The subprocess cases (about a dozen, a few seconds: each runs the
+        # script, and `swift --version` with it) only reach check-warnings.sh's
+        # argument, revision and saved-log checks, which all come before its first
+        # build. The script itself is not run here: it is two clean builds
+        # (natter#268).
         run: python3 scripts/test-check-warnings.py
       - name: Invariant-card cross-reference check
         # docs/invariants/README.md's own gate: every INV-* reference in

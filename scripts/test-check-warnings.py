@@ -22,8 +22,11 @@ rule for, and a header with another commit.
 
 No build runs and no command is run: parse(), compare() and format_report()
 take log TEXT, so this file passes strings in. The subprocess cases at the end
-are the exception, and they only reach the script's argument and preflight
-checks, which all answer before the first build starts.
+are the exception, and they only reach the script's argument, revision and
+saved-log checks, which all answer before the first build starts. Some of them
+run a copy of the script in a throwaway git repository, because the shapes of
+history they need (a main that moved on after a branch was cut, a root with no
+common ancestor) are not in a shallow CI checkout.
 
 Python stdlib only. Exit 0 when everything passes, 1 otherwise.
 
@@ -33,6 +36,7 @@ Python stdlib only. Exit 0 when everything passes, 1 otherwise.
 import contextlib
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -501,12 +505,8 @@ class HeaderTests(unittest.TestCase):
         self.assertEqual(header["swift"], "line one line two")
 
 
-class ScriptSurfaceTests(unittest.TestCase):
-    """What check-warnings.sh answers before it builds anything.
-
-    Every case here ends in an argument or preflight check, which is reached
-    before the first `git archive` or `swift build`, so none of them builds.
-    """
+class ScriptTestCase(unittest.TestCase):
+    """Helpers for running check-warnings.sh; no cases of its own."""
 
     SCRIPT = os.path.join(ROOT, "scripts", "check-warnings.sh")
 
@@ -518,6 +518,21 @@ class ScriptSurfaceTests(unittest.TestCase):
         # (docs/DEV-LOOP.md); 1 would read as "your change adds a warning".
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn(phrase, result.stderr)
+
+    def write_log_of(self, commit):
+        handle = tempfile.NamedTemporaryFile("w", suffix=".log", delete=False)
+        handle.write(wd.format_header(commit, "Apple Swift version 6.4", CHECKOUT_A, "/scratch/a") + "x\n")
+        handle.close()
+        self.addCleanup(os.unlink, handle.name)
+        return handle.name
+
+
+class ScriptSurfaceTests(ScriptTestCase):
+    """What check-warnings.sh answers before it builds anything.
+
+    Every case here ends in an argument or preflight check, which is reached
+    before the first `git archive` or `swift build`, so none of them builds.
+    """
 
     def test_help_prints_the_whole_header_and_nothing_after_it(self):
         # The header is also the script's documentation, printed by --help; if
@@ -563,11 +578,93 @@ class ScriptSurfaceTests(unittest.TestCase):
                                "/nonexistent/base.log")
 
     def test_a_base_log_of_another_commit_exits_2_without_building(self):
-        handle = tempfile.NamedTemporaryFile("w", suffix=".log", delete=False)
-        handle.write(wd.format_header("0" * 40, "Apple Swift version 6.4", CHECKOUT_A, "/scratch/a") + "x\n")
-        handle.close()
-        self.addCleanup(os.unlink, handle.name)
-        self.assert_cannot_run(self.run_script("--base-log", handle.name, "HEAD"), "base is")
+        result = self.run_script("--base-log", self.write_log_of("0" * 40), "HEAD")
+        self.assert_cannot_run(result, "base is")
+        self.assertNotIn("merge base", result.stdout)  # base is HEAD itself: nothing to substitute
+
+
+class ScriptHistoryTests(ScriptTestCase):
+    """The same script, run in a throwaway repository whose history has the shapes
+    the real one has: a main that moved on after a branch was cut, and a root with
+    no ancestor in common. Still nothing is built: each case ends in a check that
+    comes before the first `git archive`."""
+
+    def make_repo(self):
+        repo = tempfile.mkdtemp(prefix="check-warnings-test.")
+        self.addCleanup(shutil.rmtree, repo, True)
+        os.makedirs(os.path.join(repo, "scripts", "lib"))
+        shutil.copy(self.SCRIPT, os.path.join(repo, "scripts"))
+        shutil.copy(os.path.join(ROOT, "scripts", "lib", "warning_diff.py"), os.path.join(repo, "scripts", "lib"))
+
+        def git(*args):
+            # No signing, no hooks, no identity from the machine's own config.
+            done = subprocess.run(
+                ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+                 "-c", "core.hooksPath=/dev/null", "-C", repo, *args],
+                capture_output=True, text=True, check=True)
+            return done.stdout.strip()
+
+        def commit(name):
+            with open(os.path.join(repo, name), "w", encoding="utf-8") as handle:
+                handle.write(name)
+            git("add", "-A")
+            git("commit", "-q", "-m", name)
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q", "-b", "main")
+        return os.path.join(repo, "scripts", "check-warnings.sh"), git, commit
+
+    def test_a_main_that_moved_on_is_replaced_by_the_merge_base(self):
+        # The branch is cut at `cut`; main then gets a commit of its own. Compared
+        # with main's tip, a warning that commit fixed would be reported as the
+        # branch's new one. The saved log below is of main's tip, so if the script
+        # used the tip it would accept the log; it must refuse it, naming `cut`.
+        script, git, commit = self.make_repo()
+        cut = commit("cut")
+        git("checkout", "-q", "-b", "feature")
+        commit("on the branch")
+        git("checkout", "-q", "main")
+        tip = commit("main moves on")
+        result = subprocess.run([script, "--base-log", self.write_log_of(tip), "main", "feature"],
+                                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("is not an ancestor of head, so base is the merge base " + cut[:7], result.stdout)
+        self.assertIn(f"but base is {cut}", result.stderr)
+
+    def test_a_base_that_is_already_an_ancestor_is_left_alone(self):
+        script, git, commit = self.make_repo()
+        cut = commit("cut")
+        commit("on the branch")
+        result = subprocess.run([script, "--base-log", self.write_log_of("0" * 40), cut, "HEAD"],
+                                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertNotIn("merge base", result.stdout)
+        self.assertIn(f"but base is {cut}", result.stderr)
+
+    def test_a_root_with_no_common_ancestor_exits_2(self):
+        script, git, commit = self.make_repo()
+        commit("main")
+        empty = git("hash-object", "-w", "-t", "tree", "/dev/null")
+        git("branch", "lone", git("commit-tree", empty, "-m", "an unrelated root"))
+        result = subprocess.run([script, "main", "lone"], capture_output=True, text=True, timeout=120)
+        self.assert_cannot_run(result, "have no common ancestor")
+
+    def test_a_head_with_nothing_of_its_own_exits_2_instead_of_comparing_a_commit_with_itself(self):
+        # Uncommitted work on a branch still at main's tip is the usual way to get
+        # here, and "no new warnings" for a head that was never built is the false
+        # pass this refuses to print.
+        script, git, commit = self.make_repo()
+        commit("main")
+        result = subprocess.run([script, "main"], capture_output=True, text=True, timeout=120)
+        self.assert_cannot_run(result, "adds no commit to base")
+
+    def test_a_head_already_in_base_exits_2_too(self):
+        script, git, commit = self.make_repo()
+        commit("older")
+        git("branch", "behind")
+        commit("newer")
+        result = subprocess.run([script, "main", "behind"], capture_output=True, text=True, timeout=120)
+        self.assert_cannot_run(result, "adds no commit to base")
 
 
 def main():
