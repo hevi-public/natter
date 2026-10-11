@@ -202,6 +202,10 @@ public final class VoiceClient {
     /// ("`replyBuffer`, sentence extraction → `SentenceChunker` on
     /// `replyDelta`/`replyBlockDone` | C"), which is also where the wire puts it.
     private var replyBuffer = ""
+    /// What of the reply is spoken at all (ADR 0021): code and tables are not, `<say>`
+    /// is. It feeds `replyBuffer` and nothing else — `speak` serves announcements and
+    /// `present` steps too and never sees it (decision 5).
+    private var replyFilter = SpokenReplyFilter()
     /// Lazily resolved announcement voice (see `voice(for:)`). Config is fixed for
     /// a client's lifetime, so one resolution is enough.
     private var announcementVoice: String?
@@ -439,7 +443,7 @@ public final class VoiceClient {
         thinkingCue.reset()
         assembler.finals.removeAll()
         assembler.volatileText = ""
-        replyBuffer = ""
+        clearReply()
         assembler.lastSentUtterance = ""
         assembler.lastSentFinals.removeAll()
         partialText = ""
@@ -1021,7 +1025,7 @@ public final class VoiceClient {
         _ = epoch.bump()
         audio?.stopPlayback()
         speaking = false
-        replyBuffer = ""
+        clearReply()
         micGatePolicy.speechMuteUntil = .distantPast
         return refreshMicGate()
     }
@@ -1134,10 +1138,30 @@ public final class VoiceClient {
 
     // MARK: - the reply chunker
 
-    /// Reply text the user is still listening for: append it to the sentence
-    /// buffer and speak whatever complete sentences that makes.
+    /// Reply text the user is still listening for: append what the filter lets
+    /// through to the sentence buffer and speak whatever complete sentences that
+    /// makes.
     public func replyText(_ text: String, epoch turnEpoch: Int) -> (effects: [ClientEffect], queued: Int) {
-        replyBuffer += text
+        replyBuffer += replyFilter.feed(text).map(\.text).joined()
+        return speakCompleteSentences(epoch: turnEpoch)
+    }
+
+    /// End of a block (or of an uninterrupted turn): speak what is left, trimmed.
+    /// What the filter was holding back is decided now and comes out as text like
+    /// any other, so it is cut into sentences before the remainder is spoken.
+    public func replyFlush(epoch turnEpoch: Int) -> (effects: [ClientEffect], queued: Int) {
+        replyBuffer += replyFilter.flush().map(\.text).joined()
+        var (effects, queued) = speakCompleteSentences(epoch: turnEpoch)
+        let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        replyBuffer = ""
+        guard !rest.isEmpty else { return (effects, queued) }
+        effects += speak(rest, as: .reply, epoch: turnEpoch)
+        return (effects, queued + 1)
+    }
+
+    public func replyDiscard() { clearReply() }
+
+    private func speakCompleteSentences(epoch turnEpoch: Int) -> (effects: [ClientEffect], queued: Int) {
         var effects: [ClientEffect] = []
         var queued = 0
         for sentence in SentenceChunker.extractSentences(from: &replyBuffer) {
@@ -1147,15 +1171,12 @@ public final class VoiceClient {
         return (effects, queued)
     }
 
-    /// End of a block (or of an uninterrupted turn): speak what is left, trimmed.
-    public func replyFlush(epoch turnEpoch: Int) -> (effects: [ClientEffect], queued: Int) {
-        let rest = replyBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Drops the buffered sentence and whatever the filter holds, so a fence left
+    /// open by a reply that was cut off cannot swallow the next one.
+    private func clearReply() {
         replyBuffer = ""
-        guard !rest.isEmpty else { return ([], 0) }
-        return (speak(rest, as: .reply, epoch: turnEpoch), 1)
+        replyFilter.discard()
     }
-
-    public func replyDiscard() { replyBuffer = "" }
 
     /// Queues one utterance for synthesis. The caller counts it, which is what
     /// keeps the end-of-speech cue's accounting from drifting from what was

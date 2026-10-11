@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191); ADR 0021 part B note and test list added and restamped 2026-10-10 over 1587d79 by Claude (`ReplySpeechNeverAnswersTests`; this module's own source is unchanged)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191); reply-filter notes added 2026-10-09 over 72a1d02 by Claude (ADR 0021, part A), run against the final code and suites 2026-10-10; ADR 0021 part B note and test list added and restamped 2026-10-10 over 1587d79 by Claude (`ReplySpeechNeverAnswersTests`; this module's own source is unchanged); the two merged 2026-10-11 by Claude (natter#135 merges part A into part B)
 
 ## Purpose
 
@@ -49,6 +49,14 @@ every existing caller leaves it to the default, so reply sentences and
 announcements are queued as before. Exercised through `VoiceSession` by
 `NatterCompositionTests/VoiceSessionPresentationTests`, not by a
 NatterClient test of its own.
+
+*As implemented 2026-10-09 (ADR 0021, part A):* `VoiceClient.replyText` feeds each reply delta to a
+`NatterSpeech.SpokenReplyFilter` and appends what it lets through to `replyBuffer`, in front of the
+chunker; `replyFlush` ends the filter's block first and cuts what it released into sentences before it
+speaks the remainder; `replyDiscard`, `interruptPlayback` and `reset` clear the filter with the buffer, so a
+fence left open by a reply that was cut off cannot swallow the next one. `speak` is untouched and the filter
+is not reachable from it (ADR 0021 decision 5): an approval announcement or a `present` step is queued as
+written. `VoiceSessionReplyFilterTests` (NatterCompositionTests) shows both against the real pipeline.
 
 *As implemented 2026-10-10 (ADR 0021, part B):* nothing in this module changed;
 what changed is what the agent can say. A `<say>` is spoken and not shown, so the
@@ -123,12 +131,19 @@ report), `ClientStatusCompositionTests`, `ViewStatePublisherTests`
 `EngineLifecycleCoordinatorTests.swift`: accepted-delta, carried-speech,
 run-intent, serialization, termination, and `EngineLifecycleStopPhaseTests`
 for natter#43 — synchronous `.stopping`, ignored repeat taps, the timeout
-path against a hand-fired deadline). `VoiceClient` has one test of its own,
-`ReplySpeechNeverAnswersTests` (`.security`, 2026-10-10: a spoken reply sentence
+path against a hand-fired deadline). `VoiceClient` has two tests of its own,
+`VoiceClientReplyFilterTests` (part A, below) and `ReplySpeechNeverAnswersTests` (`.security`, 2026-10-10: a spoken reply sentence
 cannot answer a parked ask; seven one-line breakages of `VoiceClient` and
 `MicGatePolicy` each fail it). Its interception order is otherwise exercised end
 to end by `NatterReplayTests/ReplayScenarioTests` (`backchannelIgnored`,
 `speechBargeIn` and the rest of that suite).
+
+*Added 2026-10-09 (ADR 0021, part A):* `VoiceClientReplyFilterTests` builds a `VoiceClient` over a
+recording cue player and no devices and reads how many sentences its reply path queues: a fenced block or a
+table queues none, narration queues one, an unclosed fence at the block end none, an unclosed `<say>` one,
+what the filter held back is cut into sentences before the remainder, and `replyDiscard`,
+`interruptPlayback` and `reset` each forget an open fence. Mutation-checked 2026-10-10 with the filter's
+suite (see `Sources/NatterSpeech/README.md`).
 
 ## Open hazards
 
