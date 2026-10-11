@@ -17,8 +17,10 @@ import Testing
 /// since iteration 2 (the audit's F9, 2026-10-10); the two shields are idle states (outcomes),
 /// so they stay outlines even on a button.
 /// Since iteration 2b (2026-10-11) the settings sheet's section headers draw `voice`, `timing`,
-/// `auditoryCues`, `reach` and `toolPermissions` (rows at the end), and Microphone, Barge-in and Model
-/// reuse `micMode`, `bargeIn` and `model` above. All are settings, so all are outlines.
+/// `auditoryCues`, `reach` and `toolPermissions`, and the sidebar's context menu draws `rename`,
+/// `nameAutomatically` and `delete` (rows at the end). Microphone, Barge-in and Model reuse `micMode`,
+/// `bargeIn` and `model` above. The headers are settings, so outlines; the menu's items are commands,
+/// so filled where a filled form exists: `trash.fill` is, `pencil` and `sparkles` have none.
 let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
     (.start, "play.fill", .command), (.stop, "stop.fill", .command),
     (.interrupt, "hand.raised.fill", .command), (.send, "arrow.up", .command),
@@ -34,6 +36,8 @@ let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
     (.voice, "waveform.circle", .setting), (.timing, "timer", .setting),
     (.auditoryCues, "speaker.wave.2", .setting), (.reach, "folder.badge.gearshape", .setting),
     (.toolPermissions, "lock.shield", .setting),
+    (.rename, "pencil", .command), (.nameAutomatically, "sparkles", .command),
+    (.delete, "trash.fill", .command),
 ]
 
 /// The concepts drawn with an overlay laid over their glyph: concept, glyph, overlay, kind.
