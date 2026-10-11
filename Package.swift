@@ -106,6 +106,10 @@ let package = Package(
                 "NatterComposition", "NatterProtocol", "NatterApprovals", "NatterSupport",
                 "NatterSpeech", "NatterTrace", "NatterCanvas",
             ],
+            // natter#264 added this README without excluding it, which added an
+            // "unhandled file" warning; `scripts/check-warnings.sh` found it
+            // (natter#268, 2026-10-11).
+            exclude: ["README.md"],
             // The one target still on `legacyV5` after PR 8.2, and the only one
             // whose rename did NOT come with the Swift 6 flip: under `.v6` this
             // target produces three `SendingRisksDataRace` errors —
