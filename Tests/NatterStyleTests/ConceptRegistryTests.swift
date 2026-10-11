@@ -21,6 +21,8 @@ import Testing
 /// `nameAutomatically` and `delete` (rows at the end). Microphone, Barge-in and Model reuse `micMode`,
 /// `bargeIn` and `model` above. The headers are settings, so outlines; the menu's items are commands,
 /// so filled where a filled form exists: `trash.fill` is, `pencil` and `sparkles` have none.
+/// `display` (ChatView's toolbar) was added on 2026-10-11, the audit's F4, and is a filled command
+/// because `rectangle.on.rectangle.angled.fill` exists.
 let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
     (.start, "play.fill", .command), (.stop, "stop.fill", .command),
     (.interrupt, "hand.raised.fill", .command), (.send, "arrow.up", .command),
@@ -38,6 +40,7 @@ let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
     (.toolPermissions, "lock.shield", .setting),
     (.rename, "pencil", .command), (.nameAutomatically, "sparkles", .command),
     (.delete, "trash.fill", .command),
+    (.display, "rectangle.on.rectangle.angled.fill", .command),
 ]
 
 /// The concepts drawn with an overlay laid over their glyph: concept, glyph, overlay, kind.

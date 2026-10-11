@@ -3,6 +3,7 @@ import SwiftUI
 import NatterClient
 import NatterComposition
 import NatterProtocol
+import NatterStyle
 import UniformTypeIdentifiers
 
 /// The chat detail view: title header, transcript, pending-approval card,
@@ -83,7 +84,7 @@ struct ChatView: View {
                 Button {
                     openWindow(id: ChangesWindow.id)
                 } label: {
-                    Label("Display", systemImage: "plusminus")
+                    Label("Display", concept: .display)
                 }
                 .help("Show the Display window: the workspace diff, the agent's edits and what it showed (⇧⌘D)")
             }
