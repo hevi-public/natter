@@ -9,24 +9,32 @@ import TranscriptViewKit
 // mirror of it; what stays here is what is specific to a chat transcript —
 // turning a `ChatTurn` into a bubble or a notice.
 extension ChatView {
-    var transcriptScrollView: some View {
+    /// `found` is the open search (natter#244): the bubbles of the matching
+    /// turns are outlined, and `find.jump` is a request to scroll to one,
+    /// which the kit acts on as a user's scroll (its JUMP rule).
+    func transcriptScrollView(found: TranscriptSearch.Found) -> some View {
         TranscriptViewKit.TranscriptView(
             transcript: viewModel.transcript,
             onRenderPass: { viewModel.noteRenderPass() },
-            rowContent: turnRow
+            scrollRequest: find.jump.map {
+                TranscriptViewKit.TranscriptScrollRequest(id: $0.id, anchor: .center, token: $0.token)
+            },
+            rowContent: { turn, maxBubbleWidth in
+                turnRow(turn, maxBubbleWidth: maxBubbleWidth, mark: found.mark(for: turn.id))
+            }
         )
     }
 
     @ViewBuilder
-    private func turnRow(_ turn: ChatTurn, maxBubbleWidth: CGFloat) -> some View {
+    private func turnRow(_ turn: ChatTurn, maxBubbleWidth: CGFloat, mark: TranscriptSearch.Mark) -> some View {
         switch turn.role {
         case .user:
             HStack {
                 Spacer(minLength: 32)
-                copyable(turn, maxWidth: maxBubbleWidth) { bubble(style: .user) { Text(turn.text) } }
+                copyable(turn, maxWidth: maxBubbleWidth) { bubble(style: .user, mark: mark) { Text(turn.text) } }
             }
         case .assistant:
-            assistantRow(turn, maxBubbleWidth: maxBubbleWidth)
+            assistantRow(turn, maxBubbleWidth: maxBubbleWidth, mark: mark)
         case .notice:
             HStack {
                 Spacer()
@@ -51,11 +59,13 @@ extension ChatView {
     /// `<say>…</say>` (spoken, never shown; ADR 0021) or has only begun one, has
     /// no bubble, rather than an empty one.
     @ViewBuilder
-    private func assistantRow(_ turn: ChatTurn, maxBubbleWidth: CGFloat) -> some View {
+    private func assistantRow(
+        _ turn: ChatTurn, maxBubbleWidth: CGFloat, mark: TranscriptSearch.Mark
+    ) -> some View {
         if !ReplyMarkdownCache.shared.segments(for: turn.text).isEmpty {
             HStack {
                 copyable(turn, maxWidth: maxBubbleWidth) {
-                    bubble(style: .assistant) { AssistantReplyView(text: turn.text).equatable() }
+                    bubble(style: .assistant, mark: mark) { AssistantReplyView(text: turn.text).equatable() }
                 }
                 Spacer(minLength: 32)
             }
@@ -64,7 +74,9 @@ extension ChatView {
 
     private enum BubbleStyle { case user, assistant }
 
-    private func bubble<Content: View>(style: BubbleStyle, @ViewBuilder content: () -> Content) -> some View {
+    private func bubble<Content: View>(
+        style: BubbleStyle, mark: TranscriptSearch.Mark, @ViewBuilder content: () -> Content
+    ) -> some View {
         content()
             .font(.body)
             .foregroundStyle(style == .user ? .white : .primary)
@@ -85,7 +97,32 @@ extension ChatView {
                     shape.fill(.regularMaterial)
                 }
             }
+            .overlay { searchOutline(style: style, mark: mark) }
             .textSelection(.enabled)
+    }
+
+    /// The outline of a bubble that matches the open search (natter#244): subtle
+    /// for a match, stronger for the current one. Always present and only its
+    /// colour and width change, so a mark neither adds a view to the row nor
+    /// changes its size: an overlay takes its parent's size and adds none (the
+    /// laid-out size of a bubble, marked and not, is measured to be the same,
+    /// NatterApp's README). Drawn inside the bubble (`strokeBorder`) so the
+    /// scroll view cannot clip it at an edge, and out of hit testing so it takes
+    /// no drag or link click from the text. A user's bubble is the accent colour
+    /// itself, where an accent outline would vanish, so its outline is the
+    /// window's text colour (black in light, white in dark): white was seen to
+    /// disappear against a light window, where the bubble's edge meets it.
+    private func searchOutline(style: BubbleStyle, mark: TranscriptSearch.Mark) -> some View {
+        let color: Color = switch (style, mark) {
+        case (_, .none): .clear
+        case (.assistant, .match): Color.accentColor.opacity(0.45)
+        case (.assistant, .current): Color.accentColor
+        case (.user, .match): Color.primary.opacity(0.4)
+        case (.user, .current): Color.primary
+        }
+        return RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(color, lineWidth: mark == .current ? 2.5 : 1.5)
+            .allowsHitTesting(false)
     }
 
     private func noticeLabel(_ text: String) -> some View {

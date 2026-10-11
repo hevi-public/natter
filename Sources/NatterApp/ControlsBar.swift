@@ -103,12 +103,12 @@ extension ChatView {
                 Label("Send Now", systemImage: "arrow.up.circle")
             }
             // No shortcut while any text field is focused — the draft
-            // field or a chat-name field — since a bare-Space
-            // keyEquivalent would otherwise fire instead of typing a
-            // space. In gated mic modes Space belongs to the talk key
-            // (the NSEvent monitor above).
+            // field, the find field or a chat-name field — since a
+            // bare-Space keyEquivalent would otherwise fire instead of
+            // typing a space. In gated mic modes Space belongs to the
+            // talk key (the NSEvent monitor above).
             .keyboardShortcut(
-                (draftFieldFocused || model.isRenamingChat || micMode.isGated)
+                (draftFieldFocused || findFieldFocused || model.isRenamingChat || micMode.isGated)
                     ? nil : KeyboardShortcut(.space, modifiers: [])
             )
             .buttonStyle(.glass)

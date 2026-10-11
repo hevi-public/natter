@@ -1,6 +1,6 @@
 # NatterComposition
 
-> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged); natter#211 notes added and restamped 2026-10-03 over 99ca1f0 by Claude (the cut-off presentation note on the next user turn); natter#223 test notes added and restamped 2026-10-03 over 864e000 by Claude (`WorkspacePrivateFoldersTests`); natter#188 test notes added and restamped 2026-10-09 over 72a1d02 by Claude (the `Reply*` suites over NatterApp's Markdown reading; this module's own source is unchanged); natter#188 test notes revised and restamped 2026-10-10 over 3c22fa6 by Claude (the mail address and web host rows; this module's own source is unchanged); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`PipelineBackends.displayRoutingAddendum`; `ReplySayTests`; `SystemPromptCompositionTests`); routing sentence reworded and restamped 2026-10-10 over 1587d79 by Claude (from the independent review of part B: "a change you made", the `present` clause, the sentence after showing); agreement corpus moved to part A's final commit and `ReplySayLinkTests` added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement); natter#242 test notes added and restamped 2026-10-09 over 9d65cd8 by Claude (`TranscriptCopyTests`, over NatterApp's `TranscriptCopy`; this module's own source is unchanged); natter#242 `TranscriptCopySayTests` entry added and restamped 2026-10-11 over c27b898 by Claude (this module's own source is unchanged); natter#147 test entry added and restamped 2026-10-09 over 72a1d02 by Claude (`MessageDraftTests.swift`; this module's own source is unchanged); natter#240 test entry added and restamped 2026-10-09 over 03ebdc7 by Claude (`MessageDraftHistoryTests` in `MessageDraftTests.swift`; this module's own source is unchanged); natter#247 test entry added and restamped 2026-10-09 over 4feec59 by Claude (`EmptyTranscriptViewTests`; this module's own source is unchanged); natter#247 review changes restamped 2026-10-09 over the review-fix commit on top of ee9d008 by Claude (`EmptyTranscriptIsShownTests`)
+> Verified against source: 2026-09-26, commit 112a19e, by Claude (natter#181; natter#22's test entry added over e4bdad0); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); display-channel notes added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`show`); natter#214 test notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the diff panels); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file` checked in the socket handler; panel steps); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the d3 clause, `CanvasShapeAgreementTests`, `AppModelPresentStepTests`); natter#215 live-check note added and restamped 2026-10-03 over 5e4f089 by Claude (the addendum's first sentence names panels; `SystemPromptCompositionTests`); events section re-verified 2026-09-26 against f1264aa by Claude (natter#191); natter#228's test entry added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215` and a full `scripts/swift-test-checked.sh` run on macOS (the panel list and archive, and archiving while a `show` is loading; this module's own source is unchanged); natter#211 notes added and restamped 2026-10-03 over 99ca1f0 by Claude (the cut-off presentation note on the next user turn); natter#223 test notes added and restamped 2026-10-03 over 864e000 by Claude (`WorkspacePrivateFoldersTests`); natter#188 test notes added and restamped 2026-10-09 over 72a1d02 by Claude (the `Reply*` suites over NatterApp's Markdown reading; this module's own source is unchanged); natter#188 test notes revised and restamped 2026-10-10 over 3c22fa6 by Claude (the mail address and web host rows; this module's own source is unchanged); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`PipelineBackends.displayRoutingAddendum`; `ReplySayTests`; `SystemPromptCompositionTests`); routing sentence reworded and restamped 2026-10-10 over 1587d79 by Claude (from the independent review of part B: "a change you made", the `present` clause, the sentence after showing); agreement corpus moved to part A's final commit and `ReplySayLinkTests` added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement); natter#242 test notes added and restamped 2026-10-09 over 9d65cd8 by Claude (`TranscriptCopyTests`, over NatterApp's `TranscriptCopy`; this module's own source is unchanged); natter#242 `TranscriptCopySayTests` entry added and restamped 2026-10-11 over c27b898 by Claude (this module's own source is unchanged); natter#147 test entry added and restamped 2026-10-09 over 72a1d02 by Claude (`MessageDraftTests.swift`; this module's own source is unchanged); natter#240 test entry added and restamped 2026-10-09 over 03ebdc7 by Claude (`MessageDraftHistoryTests` in `MessageDraftTests.swift`; this module's own source is unchanged); natter#247 test entry added and restamped 2026-10-09 over 4feec59 by Claude (`EmptyTranscriptViewTests`; this module's own source is unchanged); natter#247 review changes restamped 2026-10-09 over the review-fix commit on top of ee9d008 by Claude (`EmptyTranscriptIsShownTests`); natter#244 test notes added and restamped 2026-10-10 over bd718b4 by Claude (the find suites over NatterApp's search of the open conversation; this module's own source is unchanged)
 
 ## Purpose
 
@@ -610,6 +610,63 @@ recall the chat's own user messages: the keys, the browsing position, and the
 modifier and marked-text pass-through). NatterApp's README has the list.
 
 *Added 2026-10-09 (natter#247):* `EmptyTranscriptViewTests` (NatterApp's `EmptyTranscriptView`, tested from this target): `howToTalk` gives its own sentence for each mic mode, with and without a running session (one parameterized test, six cases); `summary` names the model, folder and mic mode in that order, and leaves out a missing or empty model or folder with no stray separator; `folderName` gives the last path component, and nothing when no folder is set; `isShown` shows it only while the transcript is empty and no partial text is showing (three tests). The view is NatterApp's, and its README has the list.
+
+*Added 2026-10-09 (natter#244):* the find suites over NatterApp's search of the
+open conversation (NatterApp's README has the design and what was not observed);
+47 tests in 5 suites, none `.security`. `TranscriptSearchMatchingTests` (9):
+case and diacritics are ignored whichever side has them, a letter typed as one
+character finds the same letter typed as a base and an accent, a notice never
+matches, an empty query matches nothing and any other is taken as typed (spaces
+included), matches come back oldest first, a turn holding the query several
+times is one match, the raw text is what is searched (markup and a link's
+destination included, as v1 documents), and a reply that gains the word as it
+streams starts matching as the same turn. `TranscriptSearchNavigationTests`
+(11): next and previous wrap both ways, a single match is its own neighbour,
+nothing shown yet, which match the count calls current, and what typing does to
+it (`settle`: it stays while it matches, else the first match after it, else the
+newest). `TranscriptSearchFoldingTests` (4): the fold gives
+`range(of:options:)`'s answer on 40,000 seeded random pairs of ordinary text
+(ASCII, accents composed and not, Greek, CJK, typographic punctuation), the
+plain cases and the ends of the text, the characters that fold to several
+letters (pinned as the behaviour, since there it differs from Foundation's
+search), and a query that folds to nothing. `TranscriptFindTests` (19): the
+newest match is current first and typing scrolls to it; typing on does not
+scroll again; a match that arrives while the bar is open changes the count and
+moves nothing, and never asks for a scroll; a step starts from the match the
+count shows; stepping wraps and every step is a new scroll request, onto the
+same turn too; a closed bar finds nothing and steps nowhere; closing forgets the
+query and the folded text; a token is never reused; a draw folds only the turns
+that changed and a keystroke folds none (`turnsFolded`); a turn that is gone is
+not counted. `FindCommandsTargetTests` (4): the Edit menu's Find commands reach
+a chat's bar only while its window is the key window, with two chats on screen
+they reach the one that is key, a chat that went off screen is not reached, and
+the model holds a bar weakly. Mutation-checked 2026-10-10 against the final
+code: 40 one-line breakages, 39 of which fail at least one test, with the number
+of tests each broke in brackets (no case folding [5]; no diacritic folding [4];
+notices are searched [9]; assistant turns are not searched [17]; empty query
+matches every user/assistant turn [1]; matches newest first [5]; query is
+trimmed [1]; a query as long as the text is not found [5]; an empty needle is
+found [0]; the haystack is not folded [3]; shown ignores the current match [4];
+shown falls back to the oldest [1]; next does not wrap [2]; previous does not
+wrap [2]; next and previous swapped [6]; with nothing shown, next starts at the
+newest [1]; settle goes straight to the newest [3]; settle searches from the
+start, not from the previous match [4]; position is zero-based [5]; the current
+match is marked like the others [1]; matching turns are not marked [2]; typing
+always asks for a scroll [1]; typing never asks for a scroll [4]; a jump reuses
+the last token [3]; closing keeps the query [3]; closing keeps the folded text
+[1]; a closed bar still finds [1]; a closed bar still steps [1]; opening an open
+bar does not ask for the keyboard [1]; tokens restart after a close [1]; a turn
+arriving moves the current match and scrolls [1]; step starts from the stored
+current, not the shown one [1]; a changed turn keeps its old folded text [1]; a
+new query keeps the old answers [2]; a new query folds the conversation again
+[1]; notices are folded [8]; the Find commands act on a chat whose window is not
+key [3]; only the newest chat is reachable [2]; a chat that went off screen is
+still reached [1]; the model holds find bars strongly [1]). The one that
+survives is equivalent: without the empty-needle guard in `contains`, `memmem`
+returns no match for an empty needle on macOS 27.0.1 (probed), so the guard is
+portability. The bar, the outline, the Edit menu items and the Space guard in
+`KeyMonitor` and `ControlsBar` are view code and untested; they were exercised
+in scratch harnesses, not in the app (NatterApp's README).
 
 ## Open hazards
 
