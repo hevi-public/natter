@@ -476,6 +476,15 @@ final class AppModel: ObservableObject {
         preferencesStore.save(preferences)
     }
 
+    /// Whether Up/Down recall offers spoken messages too (owner, 2026-10-11:
+    /// "Make it configurable."). On by default; see
+    /// `AppPreferences.recallIncludesSpoken`.
+    func setRecallIncludesSpoken(_ on: Bool) {
+        guard preferences.recallIncludesSpoken != on else { return }
+        preferences.recallIncludesSpoken = on
+        preferencesStore.save(preferences)
+    }
+
     /// ⌘B / menu: straight to off and back, skipping `.speechOnly` — the
     /// picker in the controls row is right there for the middle setting, and
     /// the shortcut exists for the moment the room gets loud mid-reply.

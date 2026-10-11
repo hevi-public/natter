@@ -82,12 +82,18 @@ struct MessageDraftHistoryTests {
 
     private func recall(
         _ direction: MessageDraft.RecallDirection, draft: String, transcript: [ChatTurn],
-        browsing: Int? = nil, modifiers: EventModifiers = [], marked: Bool = false
+        browsing: Int? = nil, modifiers: EventModifiers = [], marked: Bool = false,
+        includeSpoken: Bool = true
     ) -> MessageDraft.Recall? {
         MessageDraft.recall(
             direction, modifiers: modifiers, hasMarkedText: marked,
-            draft: draft, transcript: transcript, browsing: browsing
+            draft: draft, transcript: transcript, browsing: browsing, includeSpoken: includeSpoken
         )
+    }
+
+    /// User turns with the given origins, oldest first: `("a", .typed)`.
+    private func turns(_ entries: (String, TurnOrigin?)...) -> [ChatTurn] {
+        entries.map { ChatTurn(id: UUID(), role: .user, text: $0.0, isComplete: true, origin: $0.1) }
     }
 
     @Test("Up in an empty field recalls the newest message")
@@ -192,5 +198,48 @@ struct MessageDraftHistoryTests {
         ]
         #expect(recall(.older, draft: "", transcript: transcript)
             == MessageDraft.Recall(draft: "b", browsing: 1))
+    }
+
+    // Owner, 2026-10-11: whether recall offers spoken messages is a setting,
+    // `AppPreferences.recallIncludesSpoken`, on by default.
+
+    @Test("with spoken messages left out, Up skips a spoken message")
+    func spokenOffSkipsSpoken() {
+        let transcript = turns(("a", .typed), ("b", .spoken), ("c", .typed))
+        #expect(recall(.older, draft: "", transcript: transcript, includeSpoken: false)
+            == MessageDraft.Recall(draft: "c", browsing: 1))
+        #expect(recall(.older, draft: "c", transcript: transcript, browsing: 1, includeSpoken: false)
+            == MessageDraft.Recall(draft: "a", browsing: 0))
+    }
+
+    @Test("with spoken messages left out, Down steps over the skipped one and clears past the newest")
+    func spokenOffDownStepsPastSkipped() {
+        let transcript = turns(("a", .typed), ("b", .spoken), ("c", .typed))
+        #expect(recall(.newer, draft: "a", transcript: transcript, browsing: 0, includeSpoken: false)
+            == MessageDraft.Recall(draft: "c", browsing: 1))
+        #expect(recall(.newer, draft: "c", transcript: transcript, browsing: 1, includeSpoken: false)
+            == MessageDraft.Recall(draft: "", browsing: nil))
+    }
+
+    @Test("with spoken messages included, Up and Down recall a spoken message too")
+    func spokenOnKeepsSpoken() {
+        let transcript = turns(("a", .typed), ("b", .spoken), ("c", .typed))
+        #expect(recall(.older, draft: "c", transcript: transcript, browsing: 2, includeSpoken: true)
+            == MessageDraft.Recall(draft: "b", browsing: 1))
+        #expect(recall(.newer, draft: "a", transcript: transcript, browsing: 0, includeSpoken: true)
+            == MessageDraft.Recall(draft: "b", browsing: 1))
+    }
+
+    @Test("a message with no recorded origin counts as typed when spoken messages are left out")
+    func nilOriginCountsAsTyped() {
+        let transcript = turns(("a", nil), ("b", .spoken))
+        #expect(recall(.older, draft: "", transcript: transcript, includeSpoken: false)
+            == MessageDraft.Recall(draft: "a", browsing: 0))
+    }
+
+    @Test("with spoken messages left out, a chat of only spoken messages passes Up through")
+    func spokenOffOnlySpokenPassesThrough() {
+        let transcript = turns(("a", .spoken), ("b", .spoken))
+        #expect(recall(.older, draft: "", transcript: transcript, includeSpoken: false) == nil)
     }
 }
