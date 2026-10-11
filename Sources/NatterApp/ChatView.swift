@@ -26,6 +26,9 @@ struct ChatView: View {
     let engine: VoiceSession
 
     @State var draftText = ""
+    /// The message Up or Down last recalled into the field (natter#240), by index
+    /// among the chat's user messages; nil when not browsing.
+    @State var recallBrowsing: Int?
     @State var showingSettings = false
     @State var showingFolderPicker = false
     @State var keyMonitor: Any?
@@ -43,6 +46,9 @@ struct ChatView: View {
             chatTitleHeader
 
             transcriptScrollView
+                // An overlay beside the scroll view, never inside it: the
+                // transcript's scroll rules (#31) must not see the placeholder.
+                .overlay { emptyTranscriptOverlay }
 
             // Pinned, not inline in the transcript: the claude turn is PARKED
             // on this answer, so the prompt must not be scrollable away — and
@@ -111,5 +117,38 @@ struct ChatView: View {
         .onChange(of: model.changesOpenRequest) { openWindow(id: ChangesWindow.id) }
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
+        // A scene value, not a focused one. A focused value is read only while
+        // this view, or one inside it, holds keyboard focus; clicking the sidebar
+        // list moves focus out of the chat, which would grey Copy Conversation out.
+        .focusedSceneValue(\.copyConversation, CopyConversationTarget(
+            conversation: viewModel, canCopy: TranscriptCopy.canCopy(viewModel.transcript)))
+    }
+}
+
+/// What Edit ▸ Copy Conversation needs from the focused window (natter#242).
+///
+/// It names the conversation rather than carrying its transcript. A focused value
+/// is handed to the menu again whenever it changes, and the transcript changes on
+/// every streamed token; the menu reads `conversation.transcript` only when the
+/// item is used. `canCopy` is what the enablement follows, and it changes only when
+/// the conversation first gains or loses text to copy, so `==` compares just those
+/// two, and an update that changes neither is no change.
+struct CopyConversationTarget: Equatable {
+    let conversation: ConversationViewModel
+    let canCopy: Bool
+
+    static func == (lhs: CopyConversationTarget, rhs: CopyConversationTarget) -> Bool {
+        lhs.conversation === rhs.conversation && lhs.canCopy == rhs.canCopy
+    }
+}
+
+private struct CopyConversationKey: FocusedValueKey {
+    typealias Value = CopyConversationTarget
+}
+
+extension FocusedValues {
+    var copyConversation: CopyConversationTarget? {
+        get { self[CopyConversationKey.self] }
+        set { self[CopyConversationKey.self] = newValue }
     }
 }

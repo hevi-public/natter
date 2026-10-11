@@ -66,3 +66,4 @@ A superseded ADR is never edited or deleted; its `status` changes to `superseded
 | [0018](0018-agent-driven-display-on-its-own-channel.md) | The agent drives the display through its own MCP channel, never the approval channel; narration and display are timed by playback | proposed | 2026-09-28 |
 | [0019](0019-display-content-renders-in-a-contained-web-canvas.md) | Everything the agent shows renders in one contained web canvas (WKWebView, bundled templates and libraries, no network); natter keeps the data and the control | proposed | 2026-09-28 |
 | [0020](0020-child-stdin-sigpipe-off-per-descriptor.md) | A child's stdin has SIGPIPE turned off on its own descriptor and is written with a throwing call; no process-wide SIGPIPE ignore | proposed | 2026-09-28 |
+| [0021](0021-reply-shown-and-spoken.md) | A reply is shown and spoken as the same text, except code and tables, which are only shown, and `<say>`, which is only spoken | proposed | 2026-10-09 |

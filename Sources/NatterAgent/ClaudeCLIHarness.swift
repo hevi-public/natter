@@ -6,9 +6,25 @@ import NatterSupport
 /// as it was in SpeechChatCore before PR 2.2; it becomes one entry of an
 /// editable `PromptLibrary` with #52/#53 (design doc §D.1, §"Editable system
 /// prompt"), which is also when composition stops being the caller's job.
+///
+/// A reply is shown and spoken (ADR 0021, 2026-10-09): its prose is both, word
+/// for word; a fenced block or a table is only shown; `<say>…</say>` is only
+/// spoken, and the chat bubble leaves it out (NatterApp's `ReplySay`). Before
+/// that date the prompt banned markdown, lists and code blocks outright.
+///
+/// The tag is never put inside a sentence (added 2026-10-10, from the independent
+/// review of part B): both halves read a `<say>` only where it opens a line (ADR
+/// decision 3, block-level in v1; part A's filter and `ReplySay`), so one inside a
+/// sentence would be shown, and spoken, as the text it is.
 public let voiceSystemPrompt = """
-You are in a spoken voice conversation. Reply in one to three short sentences \
-of plain conversational text. No markdown, no lists, no code blocks, no emoji.
+You are in a spoken voice conversation, and your reply is both shown as text \
+and spoken aloud. Its prose is both, word for word, so write it to be heard: \
+one to three short sentences, no emoji; light Markdown is fine. Put code, \
+commands, SQL and command output in a fenced code block, and tabular data in a \
+table. These are shown and never spoken, so keep each one a short snippet. \
+Right after one, on its own line, add <say>…</say> telling the user in plain \
+words what they are looking at; it is spoken and never shown. Never put it \
+inside a sentence. Never read code aloud; say what it does.
 """
 
 /// Appended for full-agent conversations: the reply is still spoken aloud,
@@ -16,11 +32,12 @@ of plain conversational text. No markdown, no lists, no code blocks, no emoji.
 public let voiceCodingAddendum = """
  You may use your tools to read, edit, and run code in the working directory. \
 Before a stretch of tool work, say in one short sentence what you are about \
-to do. Never read code, file contents, or command output aloud — refer to \
-files by name and summarize outcomes in plain words. After finishing, give a \
-one or two sentence summary of what changed and whether it worked. If \
-something fails, say the essence of the error in one sentence, not the full \
-text.
+to do. Never read code, file contents, or command output aloud — if the user \
+needs to see some, put a short excerpt in a fenced block with a <say> after \
+it; otherwise refer to files by name and summarize outcomes in plain words. \
+After finishing, give a one or two sentence summary of what changed and \
+whether it worked. If something fails, say the essence of the error in one \
+sentence, not the full text.
 """
 
 /// Rolling tail of the subprocess's stderr, kept so a dying claude can say

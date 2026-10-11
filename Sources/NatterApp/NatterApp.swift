@@ -145,6 +145,10 @@ struct NatterApp: App {
                     get: { model.preferences.openChangesAutomatically },
                     set: { model.setOpenChangesAutomatically($0) }))
             }
+            // Edit ▸ Copy Conversation (natter#242), after the standard pasteboard items.
+            CommandGroup(after: .pasteboard) {
+                CopyConversationButton()
+            }
         }
 
         // The file changes the agent asked for, as diffs, in a window of their
@@ -178,5 +182,21 @@ private struct ShowChangesButton: View {
     var body: some View {
         Button("Show Display") { openWindow(id: ChangesWindow.id) }
             .keyboardShortcut("d", modifiers: [.command, .shift])
+    }
+}
+
+/// Edit ▸ Copy Conversation (natter#242). Its own view because it reads the focused
+/// window's conversation (`ChatView` sets it), which a `Commands` builder cannot.
+private struct CopyConversationButton: View {
+    @FocusedValue(\.copyConversation) private var target: CopyConversationTarget?
+
+    var body: some View {
+        Button("Copy Conversation") {
+            // Read now, not when the menu was drawn: the transcript has moved on since.
+            guard let conversation = target?.conversation else { return }
+            TranscriptCopy.copyToPasteboard(TranscriptCopy.markdown(conversation.transcript))
+        }
+        .keyboardShortcut("c", modifiers: [.command, .option])
+        .disabled(!(target?.canCopy ?? false))
     }
 }

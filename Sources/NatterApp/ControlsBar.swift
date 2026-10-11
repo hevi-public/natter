@@ -1,9 +1,13 @@
+import AppKit
 import SwiftUI
 
 // ControlsBar + TalkButton (plan §3 PR 7.3) — moved verbatim from
 // ChatView.swift as an extension: reads `viewModel`/`model`/`engine`/
 // `micMode` plus ChatView's own `draftText`/`draftFieldFocused`/
 // `talkButtonPressed`, and calls into `quickConfigControls` (QuickConfigBar.swift).
+// Changed since the move: the message field is multi-line (natter#147,
+// 2026-10-09), and Up and Down recall this chat's messages (natter#240,
+// 2026-10-09). Its key handling is `MessageDraft` (MessageDraft.swift).
 extension ChatView {
     /// Running as far as the controls are concerned: the mirror says so AND no Stop
     /// is in flight or timed out. The mirror alone stays `.listening` until the
@@ -31,14 +35,27 @@ extension ChatView {
 
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    TextField("Message", text: $draftText, prompt: inputPrompt)
+                    // Grows to 8 lines, then scrolls. The height change is
+                    // not animated, on purpose: the transcript above follows
+                    // its container's height, and animated sibling resizes
+                    // drove crash #31 (TranscriptViewKit/TranscriptView.swift).
+                    // No `.onSubmit`: every send goes through
+                    // `handleDraftReturn`, so a Return the input method keeps
+                    // cannot send by another path.
+                    TextField("Message", text: $draftText, prompt: inputPrompt, axis: .vertical)
+                        .lineLimit(1...8)
                         .textFieldStyle(.plain)
                         .font(.body)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .focused($draftFieldFocused)
-                        .onSubmit(sendTyped)
+                        .onKeyPress(keys: [.return, Self.keypadEnter], phases: [.down, .repeat]) { press in
+                            handleDraftReturn(press)
+                        }
+                        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                            handleDraftRecall(press)
+                        }
 
                     Button {
                         sendTyped()
@@ -49,7 +66,7 @@ extension ChatView {
                     }
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.circle)
-                    .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(MessageDraft.outgoingText(draftText).isEmpty)
                 }
             }
         }
@@ -159,10 +176,55 @@ extension ChatView {
         }
     }
 
+    /// Keypad Enter's character. A vertical field without `.onSubmit` would
+    /// otherwise ignore it.
+    private static let keypadEnter = KeyEquivalent("\u{3}")
+
+    /// The field editor the key event went to. Return and Up/Down both need its
+    /// marked-text state, so both read it here.
+    private var draftEditor: NSTextView? {
+        let window = NSApp.currentEvent?.window ?? NSApp.keyWindow
+        return window?.firstResponder as? NSTextView
+    }
+
+    /// Performs `MessageDraft.returnAction`. A newline goes in through the
+    /// field editor, so it lands at the caret, replaces a selection and is
+    /// undoable. With no field editor found, the key does nothing: appending
+    /// to `draftText` would put the newline at the end, not at the caret.
+    private func handleDraftReturn(_ press: KeyPress) -> KeyPress.Result {
+        let editor = draftEditor
+        switch MessageDraft.returnAction(
+            modifiers: press.modifiers, hasMarkedText: editor?.hasMarkedText() ?? false
+        ) {
+        case .passToSystem:
+            return .ignored
+        case .send:
+            sendTyped()
+            return .handled
+        case .insertNewline:
+            editor?.insertNewlineIgnoringFieldEditor(nil)
+            return .handled
+        }
+    }
+
+    /// Performs `MessageDraft.recall`: Up and Down walk this chat's messages while
+    /// the field is empty or shows one of them unedited (natter#240).
+    private func handleDraftRecall(_ press: KeyPress) -> KeyPress.Result {
+        let direction: MessageDraft.RecallDirection = press.key == .upArrow ? .older : .newer
+        guard let recall = MessageDraft.recall(
+            direction, modifiers: press.modifiers, hasMarkedText: draftEditor?.hasMarkedText() ?? false,
+            draft: draftText, transcript: viewModel.transcript, browsing: recallBrowsing
+        ) else { return .ignored }
+        draftText = recall.draft
+        recallBrowsing = recall.browsing
+        return .handled
+    }
+
     private func sendTyped() {
-        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        engine.sendText(trimmed)
+        let text = MessageDraft.outgoingText(draftText)
+        guard !text.isEmpty else { return }
+        engine.sendText(text)
         draftText = ""
+        recallBrowsing = nil
     }
 }

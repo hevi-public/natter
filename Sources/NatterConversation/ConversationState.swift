@@ -239,7 +239,11 @@ public struct ConversationState: Sendable {
     /// Empty text opens nothing — the same rule as `TranscriptLog.appendText` and
     /// the client fold, or the server would hold an empty row the wire never
     /// described.
-    public mutating func appendReplyText(_ text: String) {
+    ///
+    /// `now` stamps the row when this call OPENS it (`ChatTurn.createdAt`,
+    /// natter#245) and is not read again: later text lands in the open row
+    /// through `TranscriptLog.appendText`, which cannot reach the stamp.
+    public mutating func appendReplyText(_ text: String, now: Date) {
         guard !text.isEmpty else { return }
         let id: UUID
         if let open = currentAssistantTurnID {
@@ -248,7 +252,8 @@ public struct ConversationState: Sendable {
             id = UUID()
             currentAssistantTurnID = id
             replyTurnIDs.append(id)
-            transcript.append(ChatTurn(id: id, role: .assistant, text: "", isComplete: false))
+            transcript.append(ChatTurn(
+                id: id, role: .assistant, text: "", isComplete: false, createdAt: now))
         }
         transcript.appendText(text, to: id)
     }
@@ -265,10 +270,12 @@ public struct ConversationState: Sendable {
     /// Seals first, then appends: nothing lands under an open bubble. Every notice
     /// the reducer or the host (`SessionServer.postNotice`) appends goes through
     /// here, which is what puts the `[Read…]` line BETWEEN the two halves of a
-    /// split reply (#103).
-    public mutating func appendNotice(_ text: String) {
+    /// split reply (#103). `now` is the row's `createdAt`, and the same reading
+    /// the caller broadcasts the row's message with.
+    public mutating func appendNotice(_ text: String, now: Date) {
         markAssistantTurnComplete()
-        transcript.append(ChatTurn(id: UUID(), role: .notice, text: text, isComplete: true))
+        transcript.append(ChatTurn(
+            id: UUID(), role: .notice, text: text, isComplete: true, createdAt: now))
     }
 
     /// Invisible repair for a continuation: since no reply audio was heard, the

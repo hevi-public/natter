@@ -91,6 +91,9 @@ extension ChatView {
         case .installing(let detail): return detail.message
         case .listening:
             guard !micMode.isGated || viewModel.micOpen else {
+                // EmptyTranscriptView.howToTalk repeats the tails of these two
+                // phrases. They are copied, not shared, because the contexts
+                // differ, so a change to one should change both.
                 return micMode.isHoldToTalk
                     ? "Mic off — hold Space to talk"
                     : "Mic muted — press Space or the stem to talk"
