@@ -189,7 +189,10 @@ is over and nothing is queued, whichever comes last, and a dropped last sentence
 cancelled end stays through the turn's end until the next send; a late end of an earlier
 sentence is ignored; other speech unlights; narration lights its block, or nothing; a row that
 opens mid-block counts from where it opened, and a block end starts over; no open row lights
-nothing. Through the real pipeline it is `NatterCompositionTests/VoiceSessionReadAlongTests`.
+nothing. `ConversationViewModelSpeakingChunkTests`: the view model publishes the chunk a frame
+carries, only when it moves. `ClientProjectionOpenReplyRowTests`: the open row is the assistant
+row deltas land in, never a user row or a sealed one. Through the real pipeline it is
+`NatterCompositionTests/VoiceSessionReadAlongTests`.
 Mutation-checked 2026-10-11; the list is in natter#135's PR body.
 
 ## Open hazards

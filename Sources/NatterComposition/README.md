@@ -591,14 +591,18 @@ presentation tests' rig (a gated synthesizer and an audio backend that holds eac
 `play`) and reads the published frame: each reply sentence lights its own raw text in its row
 while it plays and the highlight stays between sentences, goes once a finished reply has
 played; a barge-in leaves it on the sentence it cut off until the next send; narration lights
-the fence it narrates; a `present` step unlights it. `ReplyReadAlongTests` (over NatterApp's
+the fence it narrates; the trimmed rest a block ends with lights too; a sentence that fails
+synthesis leaves the queue, and when that drop lands after the rest has played it is what
+clears the highlight (and dirties the frame); a `present` step unlights it. `ReplyReadAlongTests` (over NatterApp's
 `ReplySourceMap`): plain prose lights exactly itself; emphasis, code spans, headings, list and
 quote markers are skipped; a link lights its label and note and not its destination; an
 entity, an escape and an underscore are found; offsets are the raw reply's after a `<say>` and
 across emoji; a fence lights its box and a table its rows whole; lighting changes only the
 background; the cache reads a reply once however often the highlight moves; the view's
 equality includes the range; and 60 generated replies through the real speech filter and
-sentence buffer, where each sentence lights exactly the marker words of the raw text it covers.
+sentence buffer, where each sentence lights exactly the marker words of the raw text it covers;
+an entity decoded where it stands with the same character further on; the same words said and
+then shown; and that nothing drawn carries the map's marks.
 Mutation-checked 2026-10-11; the list is in natter#135's PR body.
 
 ## Open hazards
