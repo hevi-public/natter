@@ -1265,7 +1265,9 @@ caller uses, and the grammar above still describes it. Its tests stayed in
 `Tests/NatterCompositionTests`, with one added import each. Since this was
 integrated with natter#242 (2026-10-11), `TranscriptCopy.swift` and
 `TranscriptCopyTests.swift` import NatterSpeech too, for a reply's copy, which is
-`ReplySay(turn.text).shown`.
+`ReplySay(turn.text).shown`. Since it was integrated with natter#135 (2026-10-11),
+`ReplyReadAlong.swift` imports NatterSpeech as well, and `removedUTF8` is a fifth
+`public` name.
 
 *As implemented 2026-10-11 (natter#135, the read-along highlight):* while a reply is read aloud,
 the bubble lights the sentence being spoken, so a longer reply can be found again by looking

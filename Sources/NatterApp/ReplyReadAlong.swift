@@ -1,4 +1,5 @@
 import Foundation
+import NatterSpeech
 import SwiftUI
 
 /// Marks text the bubble's rendering adds that the reply does not hold: a list

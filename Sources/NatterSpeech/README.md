@@ -58,7 +58,9 @@ still has its grammar, under the part B note. It moved so that `natter chat`
 can print a reply without its `<say>`s through the same function as the app's
 bubble rather than through a copy. The type and its scan are byte for byte what
 they were, except that `ReplySay`, `init`, `shown` and `removed` are `public`.
-The scan stays `private`.
+The scan stays `private`. Since this was integrated with natter#135 (2026-10-11),
+`removedUTF8`, which natter#135 added for NatterApp's read-along map
+(`ReplyReadAlong.swift`), is `public` too.
 
 Why this module and not another (decided 2026-10-11):
 
