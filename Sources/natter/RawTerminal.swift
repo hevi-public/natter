@@ -10,8 +10,9 @@ import Darwin
 ///   the terminal, puts the default action back and raises the signal again,
 ///   so the process still dies of it as it did before.
 ///
-/// Not covered: a crash, SIGKILL, and a stop (Ctrl-Z), which leaves the shell
-/// in raw mode until the process is resumed and quits.
+/// Not covered: a crash and SIGKILL, which leave the terminal raw, and a stop
+/// (Ctrl-Z), which this does not handle; whether the shell puts its own
+/// settings back while the job is stopped was not checked (natter#251).
 ///
 /// Ctrl-C was the common case: until natter#251 it killed the process with
 /// echo still off, and the shell took no visible input until `stty sane`.

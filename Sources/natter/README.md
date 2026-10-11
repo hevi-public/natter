@@ -231,9 +231,11 @@ that no longer extends what was printed is printed again whole.
   is left with no echo until `stty sane`. (Fixed 2026-10-11, natter#251:
   `RawTerminal` restores the terminal on SIGINT, SIGTERM, SIGHUP, SIGQUIT,
   `exit` and the normal return.)
-- *Added 2026-10-11 (natter#251):* Ctrl-Z stops the process with raw mode on,
-  and `fg` resumes it in raw mode, but the shell in between gets no echo. A
-  crash or SIGKILL also leaves the terminal raw. Neither is handled.
+- *Added 2026-10-11 (natter#251):* a crash or SIGKILL leaves the terminal
+  raw. Ctrl-Z stops the process with raw mode set and is not handled either.
+  Shells such as zsh and bash save and restore their own terminal settings
+  around a stopped job, so the shell may well be fine while it is stopped,
+  and raw mode back after `fg`. Neither was checked.
 - *Added 2026-10-11 (natter#251):* output that arrives while a line is being
   typed lands on the line being typed: a streaming reply, an `[approval]`
   line, the `you:` line, which erases the line it is printed over. The line
