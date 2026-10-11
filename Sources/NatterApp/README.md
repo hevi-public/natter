@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); ADR 0022 notes added and restamped 2026-10-10 over 32babd0 by Claude (`StatusCapsule` and `ApprovalCardView` take their look from `NatterStyle`; `swift build`, the new tests and the architecture check ran on macOS 27.0.1, and the two views were rendered before and after in a scratch harness, on a2489b7; 0d8240f adds one `.id` and was not re-rendered, its effect on view identity was checked by a scratch probe; the app itself was not launched); ADR 0022 iteration 2 notes added and restamped 2026-10-10 over 218b52e by Claude (`ApprovalCardView`, `StatusCapsule` and `QuickConfigBar`: `swift build`, a full `scripts/swift-test-checked.sh` (20 of 20 targets) and `scripts/check-architecture.py` ran on macOS 27.0.1 / Swift 6.4; the view identity of the capsule and the card was checked by a scratch probe on the real view code with no window shown, and the barge-in picker was drawn offscreen before and after; glass cannot be drawn offscreen, so no tint was seen, and the app itself was not launched)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); ADR 0022 notes added and restamped 2026-10-10 over 32babd0 by Claude (`StatusCapsule` and `ApprovalCardView` take their look from `NatterStyle`; `swift build`, the new tests and the architecture check ran on macOS 27.0.1, and the two views were rendered before and after in a scratch harness, on a2489b7; 0d8240f adds one `.id` and was not re-rendered, its effect on view identity was checked by a scratch probe; the app itself was not launched); ADR 0022 iteration 2 notes added and restamped 2026-10-10 over 218b52e by Claude (`ApprovalCardView`, `StatusCapsule` and `QuickConfigBar`: `swift build`, a full `scripts/swift-test-checked.sh` (20 of 20 targets) and `scripts/check-architecture.py` ran on macOS 27.0.1 / Swift 6.4; the view identity of the capsule and the card was checked by a scratch probe on the real view code with no window shown, and the barge-in picker was drawn offscreen before and after; glass cannot be drawn offscreen, so no tint was seen, and the app itself was not launched); ADR 0022 iteration 2b notes added and restamped 2026-10-11 over ae2d365 by Claude (`SettingsSheet` and `ConversationSidebarView`: a clean `swift build` whose warnings are those of a clean build of 868abd4, a full `scripts/swift-test-checked.sh` (20 of 20 targets), `scripts/check-architecture.py`, `scripts/check-invariant-refs.sh` and `scripts/gen-views.sh --check` ran on macOS 27.0.1 / Swift 6.4; the real sheet and the real sidebar row were drawn offscreen before and after, and the real context-menu block was read as the `NSMenu` SwiftUI builds from it, with no window ever shown; glass cannot be drawn offscreen, so none of the new glass was seen, and the app itself was not launched)
 
 ## Purpose
 
@@ -362,6 +362,32 @@ nothing else.
   three pickers and the folder button still name their symbols, unchanged: that is the controls
   row's own migration. `ControlsBar` and the transcript files were not touched.
 
+*As implemented 2026-10-11 (ADR 0022, iteration 2b, the owner's "use Liquid Glass in the sidebar and
+settings too"; `Sources/NatterStyle/README.md` has the commits, the before and after of each, the decisions
+and the evidence):* two files change, and nothing else here.
+- **`SettingsSheet`.** Cancel and Apply are `.natterStyle(.action, .glass)` and
+  `.natterStyle(.action, .primary, .prominent)` in a `GlassEffectContainer(spacing: 8)`; Clear and Choose... are
+  small glass buttons in one container beside the workspace path, and Remove (each tool permission's row) a small
+  red glass one (`.destructive, .glass`). The eight section headers are `Label("…", concept:)` with
+  `.natterStyle(.sectionHeader)`: the system's bold title and a light, hierarchical, secondary symbol in an 18 pt
+  slot (Microphone, Barge-in and Model reuse the quick-config row's `micMode`, `bargeIn` and `model`). Footers are
+  `.footnote` (were `.caption`), "Voice (engine default if empty)" is "Voice name" with the prompt "Engine
+  default", and the fixed 600 pt height is `minHeight: 480, idealHeight: 600`. What each control does is the same
+  code: `onApply`, `onRevoke(tool)`, `dismiss()`, `chooseWorkspace()` and the draft bindings are untouched, and the
+  keyboard shortcuts (Escape cancels, Return applies) are still on the two buttons. No glass sits behind the Form.
+- **`ConversationSidebarView`.** A row has no icon (the title starts 30 pt sooner), the context menu's Rename,
+  Name Automatically and Delete have symbols (`pencil`, `sparkles`, `trash.fill`, from the registry; the buttons'
+  actions, `role: .destructive` and `.disabled(conversation.titlingSlice == nil)` are the same code), and New Chat
+  has `.help("New chat")`. The `List`'s selection pill and material are the system's. New Chat's symbol is still the
+  literal `square.and.pencil`, deliberately (see NatterStyle's README). The delete confirmation dialog is unchanged.
+- **Not touched:** `ControlsBar`, `QuickConfigBar`, `ChatView` and its toolbar, `ChatTitleHeader`, the transcript
+  files, `EmptyConversationView` (other work is changing them), and `Reset to defaults` in the settings sheet.
+- **Checked by:** `NatterStyleTests` (58 tests, for the role and the concepts the two views draw); a scratch
+  render of the real `SettingsSheet.swift` and the real `ConversationRow`, before and after, light and dark, with
+  flat stand-ins for glass and no window ever shown; a scratch read of the real context-menu block as the `NSMenu`
+  SwiftUI builds (before: no item had an image; after: all three do; the disabled state of Name Automatically as
+  before). The views were not looked at in the running app.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -373,7 +399,7 @@ transitively until every import had to be a direct edge, since
 2026-10-03 `NatterCanvas` (the Display window's canvas tabs, ADR 0019; it
 needs no WebKit import of its own, since a panel is hosted as an `NSView`), and
 since 2026-10-10 `NatterStyle` (the style-role tokens, ADR 0022: a leaf with no
-edges of its own, imported by `StatusCapsule`, `ApprovalCardView` and, since iteration 2, `QuickConfigBar`). It is one of only two targets allowed
+edges of its own, imported by `StatusCapsule`, `ApprovalCardView` and, since iteration 2, `QuickConfigBar`, and, since iteration 2b, `SettingsSheet` and `ConversationSidebarView`). It is one of only two targets allowed
 `unsafeFlags` (the Info.plist embedding for TCC prompts) and the only
 non-`Natter*`-named target required to be Swift 6 regardless (the naming
 glob catches it anyway).
@@ -556,3 +582,13 @@ work. Decided 2026-10-10 (ADR 0022, Decided 4): `ear` with a slash overlay, regi
 with no window shown (the real picker code before and after, light and dark): barge-in on is
 byte-identical, barge-in off goes from an empty icon slot to the slashed ear. Not looked at
 in the running app.
+
+*Added 2026-10-11 (ADR 0022, iteration 2b):* none of the settings sheet's or the sidebar's new look has been
+looked at on a window. What cannot be read from source or drawn offscreen, for a person to look at: the glass of
+Cancel, Apply, Clear, Choose... and Remove (light and dark, and how the two beside the workspace path merge);
+the sheet's real size (`minHeight: 480, idealHeight: 600`); that Delete in the sidebar's menu still looks
+destructive (its role is not readable from the `NSMenu` on macOS 27.0.1) and how one filled glyph (`trash.fill`)
+beside two outlines reads; the sidebar's row without an icon beside the system's selection pill; the "New chat"
+tooltip. Two literals stay by design: New Chat's `square.and.pencil` (`ConversationSidebarView`), and
+`pencil` and `sparkles` in `ChatTitleHeader.swift`. The sheet's `Reset to defaults` is still a borderless caption
+button, the one button of the sheet the brief did not name.
