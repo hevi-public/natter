@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); `ReplySay` moved to NatterSpeech and restamped 2026-10-11 over 5b7e827 by Claude (natter#251; `ReplyMarkdown.swift` gained the import, the README's claim that NatterApp does not import NatterSpeech corrected in place)
 
 ## Purpose
 
@@ -75,7 +75,8 @@ modifier stack since PR 7.3 — `ApprovalCardView`, `ConversationSidebarView`,
 `StemControl`, `ChatTitleHeader`, `EmptyConversationView`). Since natter#188 an
 assistant's bubble is an `AssistantReplyView`, over the pure `ReplyMarkdown`,
 `ReplyBlock`, `ReplySegment`, `ReplyInline`, `ReplyLink`, `ReplyUnderscores`,
-`ReplySay` (ADR 0021) and `ReplyMarkdownCache`.
+`ReplySay` (ADR 0021; in NatterSpeech since natter#251, 2026-10-11) and
+`ReplyMarkdownCache`.
 
 *Added 2026-09-27 (ADR 0017, natter#190):* `ChangesWindow.swift` adds the Changes
 window, a single `Window` scene with id `changes`. It lists the selected
@@ -597,7 +598,11 @@ own: no agent writes the tag until the prompt asks for it.
   change if inline `<say>` becomes a v2 (ADR 0021, consequences), in both places,
   and the prompt's rule with it.
 - **The two implementations must agree.** There are two, because NatterApp does
-  not import NatterSpeech; one shared function is a follow-up. `ReplySayAgreementTests`
+  not import NatterSpeech; one shared function is a follow-up. (Corrected
+  2026-10-11, natter#251: NatterApp does import NatterSpeech, in
+  `ChatStore.swift` and `SettingsSheet.swift`, and it did before part B. The
+  reason there are two is that part A's filter is not on this base. `ReplySay`
+  now lives in NatterSpeech beside where the filter goes; see the note below.) `ReplySayAgreementTests`
   pins them to one corpus: the inputs of NatterSpeechTests'
   `SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases,
   `SpokenReplyFilterHoldBackTests` (whole) and the sample replies of
@@ -682,6 +687,14 @@ own: no agent writes the tag until the prompt asks for it.
 - **Not observed.** The app was not launched with an agent that writes `<say>`,
   and the bubble was not looked at with one. The empty-bubble rule and the
   layout under a reply that grows from nothing were not watched.
+
+*As implemented 2026-10-11 (natter#251):* `ReplySay.swift` moved to NatterSpeech,
+so that `natter chat` can strip a reply with the same function. NatterSpeech's
+README says why that module. Nothing about the bubble changed.
+`ReplyMarkdown.swift` imports NatterSpeech and calls `ReplySay(reply).shown` as
+before. The type's code is the same apart from `public` on the four names a
+caller uses, and the grammar above still describes it. Its tests stayed in
+`Tests/NatterCompositionTests`, with one added import each.
 
 ## What it must never depend on
 

@@ -1,4 +1,5 @@
 import Foundation
+import NatterSpeech
 import Testing
 @testable import NatterApp
 
@@ -8,8 +9,11 @@ import Testing
 /// for text and the bubble hides is heard as noise and never seen; one that the
 /// filter narrates and the bubble shows is seen as a tag and heard once.
 ///
-/// NatterApp does not import NatterSpeech, so the agreement is pinned by a corpus
-/// that both sides run. These are the inputs of NatterSpeechTests'
+/// The filter is not on this branch's base (it is part A's, a separate change),
+/// so the agreement is pinned by a corpus that both sides run. (This said until
+/// 2026-10-11 that NatterApp does not import NatterSpeech, which was never so:
+/// `ChatStore.swift` imports it. Since natter#251 `ReplySay` is in NatterSpeech,
+/// the module part A puts the filter in.) These are the inputs of NatterSpeechTests'
 /// `SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases,
 /// `SpokenReplyFilterHoldBackTests` (whole) and the sample replies of
 /// `SpokenReplyFilterRangeTests` (branch `claude/spoken-reply-filter`, commit

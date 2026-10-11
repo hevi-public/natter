@@ -20,18 +20,20 @@ import Foundation
 /// lower case, no attributes. A `<say>` in a fenced block is code and stays.
 /// Nothing else is changed, not even the blank line an element leaves behind.
 /// The grammar, what it leaves out on purpose and what was not observed are in
-/// NatterApp's README.
+/// NatterApp's README (ADR 0021 part B). It lives here, beside the speech side,
+/// so the app's bubble and the CLI's `natter chat` read a reply with one function
+/// (natter#251; NatterSpeech's README).
 ///
 /// `removed` says where, so a raw position (natter#135) can be carried across
 /// the gap. Copying a reply to the pasteboard should copy `shown` (natter#242).
-struct ReplySay: Equatable, Sendable {
-    let shown: String
+public struct ReplySay: Equatable, Sendable {
+    public let shown: String
     private let text: String
     /// UTF-8 offsets into `text`. Every span starts at a `<` and ends after a `>`
     /// or at the end, so none cuts a character.
     private let spans: [Range<Int>]
 
-    init(_ text: String) {
+    public init(_ text: String) {
         let bytes = Array(text.utf8)
         let spans = ReplySayScan.removedSpans(in: bytes)
 
@@ -51,7 +53,7 @@ struct ReplySay: Equatable, Sendable {
 
     /// Ranges of the text given that `shown` lacks: in order and apart. Worked
     /// out when asked, not when a reply is read.
-    var removed: [Range<String.Index>] {
+    public var removed: [Range<String.Index>] {
         let utf8 = text.utf8
         return spans.map { utf8.index(utf8.startIndex, offsetBy: $0.lowerBound)..<utf8.index(utf8.startIndex, offsetBy: $0.upperBound) }
     }

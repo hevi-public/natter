@@ -1,4 +1,5 @@
 import Foundation
+import NatterSpeech
 import SwiftUI
 
 /// One block of an assistant reply once its Markdown has been read, flat: a
