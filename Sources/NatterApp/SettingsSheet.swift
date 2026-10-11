@@ -356,8 +356,8 @@ struct SettingsSheet: View {
 
     private var recallFootnote: String {
         draftRecallIncludesSpoken
-            ? "Up and Down in an empty message field step back through what you've sent in this chat, spoken or typed."
-            : "Up and Down in an empty message field step back through what you've typed in this chat; spoken messages are skipped."
+            ? "Up in an empty message field steps back through what you've sent in this chat, spoken or typed, and Down steps forward again."
+            : "Up in an empty message field steps back through what you've typed in this chat, skipping what you said, and Down steps forward again."
     }
 
     private var bargeInFootnote: String {
