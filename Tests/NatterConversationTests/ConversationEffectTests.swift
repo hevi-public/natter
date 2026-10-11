@@ -62,7 +62,7 @@ struct ConversationEffectTests {
         _ = ConversationReducer.reduce(
             &state,
             .send(utterance: "go", exchangeID: ConversationTransitionTests.exchangeID,
-                  speech: ConversationTransitionTests.live),
+                  speech: ConversationTransitionTests.live, origin: nil),
             now: ConversationTransitionTests.t0)
         let ask = ConversationTransitionTests.ask()
         var queue = state.approvals

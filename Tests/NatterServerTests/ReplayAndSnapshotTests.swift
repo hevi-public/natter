@@ -265,9 +265,19 @@ struct SubscriptionTests {
     /// `closeTurnAtStop`) — the wire replayed from the start folds to exactly the
     /// server's own transcript, `isComplete` included. A row mutated without its
     /// message, or a seal on one side only, fails at the step that did it.
+    ///
+    /// Since natter#243/#245 a row is also compared by `origin` and `createdAt`.
+    /// Every step here runs at `ServerFixture.t0`, so that part of the comparison
+    /// is weak; `SessionServerProvenanceTests` repeats it with the clock moving.
     @Test("the fold agrees with the server's transcript after every event")
     func foldAgreesAfterEveryEvent() {
-        typealias Row = TranscriptEntry
+        /// A row as these steps leave it: stamped `t0`, and the user row is the
+        /// typed utterance `ServerFixture.utterance` sends.
+        func row(role: TranscriptEntry.Role, text: String, isComplete: Bool) -> TranscriptEntry {
+            TranscriptEntry(
+                role: role, text: text, isComplete: isComplete,
+                origin: role == .user ? .typed : nil, createdAt: ServerFixture.t0)
+        }
         let exchangeID = ExchangeID()
         let opening: [Step] = [
             Self.send("read the notes", exchangeID: exchangeID),
@@ -286,13 +296,13 @@ struct SubscriptionTests {
         }
         let stop: Step = { fixture in fixture.server.closeTurnAtStop(now: ServerFixture.t0) }
 
-        let user = Row(role: .user, text: "read the notes", isComplete: true)
-        let scripts: [(name: String, alwaysAllowed: Set<String>, steps: [Step], expected: [Row])] = [
+        let user = row(role: .user, text: "read the notes", isComplete: true)
+        let scripts: [(name: String, alwaysAllowed: Set<String>, steps: [Step], expected: [TranscriptEntry])] = [
             ("split reply", [], Self.splitReply(exchangeID: exchangeID), [
                 user,
-                Row(role: .assistant, text: "Let me read the notes file.", isComplete: true),
-                Row(role: .notice, text: "[read notes.md…]", isComplete: true),
-                Row(role: .assistant, text: "It says the kettle gets descaled every Tuesday.",
+                row(role: .assistant, text: "Let me read the notes file.", isComplete: true),
+                row(role: .notice, text: "[read notes.md…]", isComplete: true),
+                row(role: .assistant, text: "It says the kettle gets descaled every Tuesday.",
                     isComplete: true),
             ]),
             ("tool-first", [], opening + [
@@ -303,8 +313,8 @@ struct SubscriptionTests {
                 Self.harness(.turnDone(isError: false, message: nil)),
             ], [
                 user,
-                Row(role: .notice, text: "[read notes.md…]", isComplete: true),
-                Row(role: .assistant, text: "It says Tuesday.", isComplete: true),
+                row(role: .notice, text: "[read notes.md…]", isComplete: true),
+                row(role: .assistant, text: "It says Tuesday.", isComplete: true),
             ]),
             // The host half: `.openTurn` → `markReplyStarted`, `.notice` →
             // `postNotice`, applied by `harness(_:)` exactly as the engine does.
@@ -319,10 +329,10 @@ struct SubscriptionTests {
                 Self.harness(.turnDone(isError: false, message: nil)),
             ], [
                 user,
-                Row(role: .assistant, text: "Let me list it.", isComplete: true),
-                Row(role: .notice, text: "[run ls Sources…]", isComplete: true),
-                Row(role: .notice, text: "[Bash — allowed automatically]", isComplete: true),
-                Row(role: .assistant, text: "Two files.", isComplete: true),
+                row(role: .assistant, text: "Let me list it.", isComplete: true),
+                row(role: .notice, text: "[run ls Sources…]", isComplete: true),
+                row(role: .notice, text: "[Bash — allowed automatically]", isComplete: true),
+                row(role: .assistant, text: "Two files.", isComplete: true),
             ]),
             ("barge-in after a seal", [], opening + [
                 Self.harness(.delta("Let me look.")),
@@ -331,20 +341,20 @@ struct SubscriptionTests {
                 bargeIn,
             ], [
                 user,
-                Row(role: .assistant, text: "Let me look.", isComplete: true),
-                Row(role: .notice, text: "[read notes.md…]", isComplete: true),
-                Row(role: .notice, text: "[interrupted]", isComplete: true),
+                row(role: .assistant, text: "Let me look.", isComplete: true),
+                row(role: .notice, text: "[read notes.md…]", isComplete: true),
+                row(role: .notice, text: "[interrupted]", isComplete: true),
             ]),
             ("continuation after a seal", [], Self.continuationAfterASeal(exchangeID: exchangeID), [
-                Row(role: .notice, text: "[read notes.md…]", isComplete: true),
+                row(role: .notice, text: "[read notes.md…]", isComplete: true),
             ]),
             ("error mid-block", [], opening + [
                 Self.harness(.delta("Let me")),
                 Self.harness(.turnDone(isError: true, message: "boom")),
             ], [
                 user,
-                Row(role: .assistant, text: "Let me", isComplete: true),
-                Row(role: .notice, text: "claude error: boom", isComplete: true),
+                row(role: .assistant, text: "Let me", isComplete: true),
+                row(role: .notice, text: "claude error: boom", isComplete: true),
             ]),
             ("stop between blocks", [], opening + [
                 Self.harness(.delta("Let me look.")),
@@ -352,7 +362,7 @@ struct SubscriptionTests {
                 stop,
             ], [
                 user,
-                Row(role: .assistant, text: "Let me look.", isComplete: true),
+                row(role: .assistant, text: "Let me look.", isComplete: true),
             ]),
             // natter#167: the line is the approval describer's, computed by the
             // reducer and carried on `toolActivity` — the fold never derives it,
@@ -366,7 +376,7 @@ struct SubscriptionTests {
                 Self.harness(.turnDone(isError: false, message: nil)),
             ], [
                 user,
-                Row(role: .notice,
+                row(role: .notice,
                     text: "[use GitHub to issue write: update issue 126, owner hevi-public, repo natter, with labels…]",
                     isComplete: true),
             ]),

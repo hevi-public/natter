@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191); ADR 0021 part B note and test list added and restamped 2026-10-10 over 1587d79 by Claude (`ReplySpeechNeverAnswersTests`; this module's own source is unchanged)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191); ADR 0021 part B note and test list added and restamped 2026-10-10 over 1587d79 by Claude (`ReplySpeechNeverAnswersTests`; this module's own source is unchanged); reply-filter notes added 2026-10-09 over 72a1d02 by Claude (ADR 0021, part A), run against the final code and suites 2026-10-10; natter#243/#245 notes added and restamped 2026-10-09 over 72a1d02 by Claude (`ClientProjection` carries `origin` and `createdAt`; the divergence report knows both)
 
 ## Purpose
 
@@ -50,6 +50,14 @@ announcements are queued as before. Exercised through `VoiceSession` by
 `NatterCompositionTests/VoiceSessionPresentationTests`, not by a
 NatterClient test of its own.
 
+*As implemented 2026-10-09 (ADR 0021, part A):* `VoiceClient.replyText` feeds each reply delta to a
+`NatterSpeech.SpokenReplyFilter` and appends what it lets through to `replyBuffer`, in front of the
+chunker; `replyFlush` ends the filter's block first and cuts what it released into sentences before it
+speaks the remainder; `replyDiscard`, `interruptPlayback` and `reset` clear the filter with the buffer, so a
+fence left open by a reply that was cut off cannot swallow the next one. `speak` is untouched and the filter
+is not reachable from it (ADR 0021 decision 5): an approval announcement or a `present` step is queued as
+written. `VoiceSessionReplyFilterTests` (NatterCompositionTests) shows both against the real pipeline.
+
 *As implemented 2026-10-10 (ADR 0021, part B):* nothing in this module changed;
 what changed is what the agent can say. A `<say>` is spoken and not shown, so the
 agent can now speak words the chat bubble does not, "allow it" among them, while an
@@ -85,6 +93,8 @@ cancellation ever leaves enough for that was not measured. A reply sentence has
 always behaved this way and `<say>` does not change it; what `<say>` changes is
 that the words are not in the bubble.
 
+*As implemented 2026-10-09 (natter#243, natter#245):* `ClientProjection.turns` builds each `ChatTurn` with the `origin` and `createdAt` the fold stamped on its entry, so they reach `ClientViewState`, `ConversationViewModel.transcript`, the app's store record and `EngineFinalState.transcript` with no other change (H7 holds: both are `let`, there is no observer, and no revision counter moves for them). `ClientProjection(restored:)` seeds from the stored turns as they are; rows saved before these fields stay nil, and the snapshot that replays them is still recognised as those rows (`Projection.apply(.snapshot)`, which compares the fields too). `divergence` compares the two fields as well, and its `kind` gained `origin` and `created` (it labelled any difference after role and text `complete`); `describe` prints ` origin=…` and ` at=…` on a row that has them and nothing on one that does not, so an old row reads as before. The check stays strict, with no tolerance for the time: both sides hold a whole second (`NatterProtocol/README.md`, "A row's time is a whole second").
+
 ## Public surface
 
 `VoiceClient`, `ClientEffect`, `TurnFacts`, `ConversationViewModel`,
@@ -117,18 +127,28 @@ for `.headless`, whose synthesizer invents its latency.
 `Tests/NatterClientTests`: `ClientBackendsTimingTests` (only `.live` records
 speech timing, natter#191), `ConversationViewModelApplyTests` (H4),
 `ClientProjectionTests` (H7's revision counters, the strict divergence
-report), `ClientStatusCompositionTests`, `ViewStatePublisherTests`
+report), `ClientProjectionProvenanceTests` (natter#243, natter#245: the turns and
+the view model carry each row's origin and time, later frames leave them, a
+restored conversation keeps its stored values, and the divergence report names an
+origin or time difference with both sides), `ClientStatusCompositionTests`, `ViewStatePublisherTests`
 (emit-only-when-dirty, monotone `seq`), `InProcessLinkTests`,
 `EngineLifecycle*Tests` (six suites, all in
 `EngineLifecycleCoordinatorTests.swift`: accepted-delta, carried-speech,
 run-intent, serialization, termination, and `EngineLifecycleStopPhaseTests`
 for natter#43 — synchronous `.stopping`, ignored repeat taps, the timeout
-path against a hand-fired deadline). `VoiceClient` has one test of its own,
-`ReplySpeechNeverAnswersTests` (`.security`, 2026-10-10: a spoken reply sentence
-cannot answer a parked ask; seven one-line breakages of `VoiceClient` and
-`MicGatePolicy` each fail it). Its interception order is otherwise exercised end
-to end by `NatterReplayTests/ReplayScenarioTests` (`backchannelIgnored`,
-`speechBargeIn` and the rest of that suite).
+path against a hand-fired deadline). `VoiceClient`'s interception order has one
+test of its own, `ReplySpeechNeverAnswersTests` (`.security`, 2026-10-10: a spoken
+reply sentence cannot answer a parked ask; seven one-line breakages of `VoiceClient`
+and `MicGatePolicy` each fail it). It is otherwise exercised end to end by
+`NatterReplayTests/ReplayScenarioTests` (`backchannelIgnored`, `speechBargeIn` and
+the rest of that suite).
+
+*Added 2026-10-09 (ADR 0021, part A):* `VoiceClientReplyFilterTests` builds a `VoiceClient` over a
+recording cue player and no devices and reads how many sentences its reply path queues: a fenced block or a
+table queues none, narration queues one, an unclosed fence at the block end none, an unclosed `<say>` one,
+what the filter held back is cut into sentences before the remainder, and `replyDiscard`,
+`interruptPlayback` and `reset` each forget an open fence. Mutation-checked 2026-10-10 with the filter's
+suite (see `Sources/NatterSpeech/README.md`).
 
 ## Open hazards
 

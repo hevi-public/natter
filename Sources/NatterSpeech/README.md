@@ -1,6 +1,6 @@
 # NatterSpeech
 
-> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191); pipeline-signal notes added 2026-09-28 over cf07dcc by Claude (natter#204 phase A); `SpeechPipeline` sections re-verified 2026-10-03 at the merge of main (0719562) into natter#204's branch by Claude; child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); `ReplySay` moved here and its notes added 2026-10-11 over 5b7e827 by Claude (natter#251; the type's code unchanged but for `public`, its tests unchanged but for an import)
+> Verified against source: 2026-09-26, commit da55fa4, by Claude (natter#191); pipeline-signal notes added 2026-09-28 over cf07dcc by Claude (natter#204 phase A); `SpeechPipeline` sections re-verified 2026-10-03 at the merge of main (0719562) into natter#204's branch by Claude; child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); `SpokenReplyFilter` notes added 2026-10-09 over 72a1d02 by Claude (ADR 0021, part A), run against the final code and suites 2026-10-10; `ReplySay` moved here and its notes added 2026-10-11 over 5b7e827 by Claude (natter#251; the type's code unchanged but for `public`, its tests unchanged but for an import)
 
 ## Purpose
 
@@ -11,7 +11,8 @@ the current one plays; moved from `ChatEngine.startPipeline` in PR 4.2),
 `Synthesizer` implementations (`LocalTTS`'s Kokoro/Qwen backends via a venv,
 `AppleSynthesizer`, `NullSynthesizer` for headless runs), `SpeechSource`
 implementations (`SpeechAnalyzerSource`, `NullSpeechSource`), `TTSWorker`
-(concurrency around the local-model process), and `SentenceChunker`. Since
+(concurrency around the local-model process), `SentenceChunker`, and `SpokenReplyFilter`, which decides
+what of a reply is spoken at all (ADR 0021). Since
 natter#191 the pipeline also times every sentence it synthesizes and plays
 (`SpeechTiming`: generation seconds and outcome; the audio's length and how
 long it played), measured on the `EngineClock` it is handed. The voice a
@@ -30,6 +31,25 @@ silently dropped. If the worker died before the call, its termination handler
 has already drained the queue, so a dropped request's waiter would never be
 resumed, and `SpeechPipeline`'s serial synthesis stage would wait on it for
 good. The pipeline skips a sentence whose synthesis throws.
+
+*As implemented 2026-10-09 (ADR 0021, part A):* `SpokenReplyFilter` decides what of a reply is spoken:
+prose as written, minus Markdown syntax that has no spoken form; fenced code and tables not at all;
+`<say>…</say>` as the narration it is. `VoiceClient.replyText` / `replyFlush` / `replyDiscard` run every reply
+delta through it in front of `SentenceChunker`, and nothing else does: `speak`, and with it approval
+announcements and `present` steps, never sees it (decision 5). It is a struct, `feed(_:)` per delta at any
+split, `flush()` when a content block ends, `discard()` on a new send or a barge-in. It returns
+`SpokenPiece`s: the text, the UTF-16 range of the reply row's text it came from, and a `source` that is
+`.prose` or `.say(narrates:)`, the raw range of the fence or table the narration follows. The spoken
+text is a subsequence of the raw text (every rewrite is a deletion), apart from a newline added at each
+edge of a `<say>` with an empty range, so a piece's text is exactly the raw text at its range; that is what
+the read-along highlight (natter#135) takes its ranges from. What it reads, what it holds back and for how
+long are in the type's doc comment, and the decisions behind them under "Details fixed while implementing"
+in the ADR. A reply with none of it in it comes out byte for byte as it went in, and so does anything it
+does not read (reference-style links, raw HTML, backslash escapes, `~~strikethrough~~`).
+`SentenceChunker` and `cleanForSpeech` are unchanged.
+
+Verified 2026-10-10 on this branch (over `72a1d02`) by running the suites below: none of the 18 replay goldens changes (the
+scripted replies are plain sentences, and the two field traces never logged reply text).
 
 *As implemented 2026-10-11 (natter#251):* `ReplySay` (`ReplySay.swift`) moved
 here from NatterApp. It is the pure function that takes `<say>…</say>` out of
@@ -73,7 +93,7 @@ changed nothing.
 `SpeechPipeline`, `SpeechTiming`, `Synthesizer`, `LocalTTS`, `AppleSynthesizer`,
 `NullSynthesizer`, `SpeechSource`, `SpeechResult`, `SpeechAnalyzerSource`,
 `NullSpeechSource`, `TTSEngine`, `TTSWorker`, `SpeechRequest`,
-`SentenceChunker`, `LocalVoiceProvisioner`, `VenvSetup`, `NatterSpeechModule`,
+`SentenceChunker`, `SpokenReplyFilter`, `SpokenPiece`, `LocalVoiceProvisioner`, `VenvSetup`, `NatterSpeechModule`,
 `ReplySay` (since natter#251), and the free functions `bestVoice`, `bestFemaleVoice`, `renderToFile`
 (Apple TTS) and `ensureMicrophoneAuthorization`, `makeTranscriber` (STT).
 
@@ -129,6 +149,26 @@ natter#191 and natter#204 each added a direct test of the double-check
 independently; since the two met (2026-10-03) both stand, and the card's
 `verified_by` names `SpeechPipelineEpochTests`.
 
+*Added 2026-10-09 (ADR 0021, part A):* `SpokenReplyFilter*Tests`, every case also run at every cut of the
+text into deltas (by Unicode scalar, since a real delta can end between a ZWJ and its emoji or a `\r` and its
+`\n`), a scalar at a time, and at seeded random cuts: `…IdentityTests` (a corpus of plain replies and 40 seeded
+generated ones come out byte for byte as written, and make the same sentences through `SentenceChunker` as
+before the filter; and the pin of the `cleanForSpeech` gap), `…FenceTests`, `…TableTests`, `…SayTests`,
+`…LinkTests`, `…URLTests`, `…EmphasisTests`, `…InlineCodeTests`, `…LineMarkerTests`,
+`…KnownLossTests` (the inline losses, pinned), `…HoldBackTests` (what is held back, and that a newline
+never is), `…BlockEndTests` (decision 6, `flush`, `discard`),
+`…RangeTests` (every piece is the raw text at its range, `narrates`, UTF-16 units), and `…FuzzTests` (250
+seeded replies built from parts whose spoken form is known, and 600 seeded strings of Markdown's own
+characters). Mutation-checked 2026-10-10: 116 one-change breaks of the filter, `VoiceClient`'s reply path and
+`cleanForSpeech` (a fence closer's length, the info-string rule, a table's delimiter row, `<say>` mid-line, a
+dropped separator, `narrates`, the UTF-16 count, a link's tail, a URL's host, port, credentials and
+trailing punctuation, flanking, a held newline, each hold released too early, the three resets, the filter
+moved into `speak`, `</say>` inside a code span or a link, an image's `!`, and so on). 115 are caught, and
+every one of the 118 tests in these suites and in the client and composition suites below fails under at
+least one of them. The one that is not drops only the first mark of an emphasis run and changes nothing
+observable: the rest of the run goes one mark at a time under the same rule. The list, with how many tests
+fail under each, is in the commit messages of the tests.
+
 *Added 2026-10-11 (natter#251):* `ReplySay` is covered from
 `Tests/NatterCompositionTests`, not from here: `ReplySayTests.swift`,
 `ReplySayAgreementTests.swift` and `SystemPromptCompositionTests`'s two tag
@@ -136,6 +176,21 @@ tests. The reason is in the Purpose note above. NatterComposition's README
 lists the suites.
 
 ## Open hazards
+
+*Known gaps, 2026-10-09 (ADR 0021):* `cleanForSpeech` still runs after the filter on every sentence and strips
+every `#`, `*` and backtick, so "issue #135" is spoken as "issue 135" (pinned by `…IdentityTests`, and not
+the filter's to fix: `speak` serves announcements and `present` steps too). Emphasis marks are dropped by
+flanking rules without a partner, so an unpaired `_private` loses its underscore. A table written without
+leading pipes is spoken. `1984. A good year` at the start of a line is a list item. Indented code is spoken:
+telling it from a nested list takes the list's context, which the filter does not track. A `<say>` not at the
+start of a line is text.
+A row sealed in the middle of a content block by a tool notice (ADR 0014 says the CLI does not produce one)
+would start counting offsets again from the seal. Inline losses, found in review and pinned by
+`…KnownLossTests`: `5*3` is spoken `53`, `all *.swift files` is `all .swift files`, a line starting `>=` loses
+its `>`, `[r][ref]` and `~~strike~~` are spoken as written, and an unpaired backtick leaves the rest of its
+line unprocessed; `cleanForSpeech` strips `*` anyway. A hold ends with its line (a table header's, with the
+next one) but is not short: a `[` can hold back up to 1,600 characters (label 400, destination 1,200: several
+sentences), a URL 2,048, and a line that starts with three backticks or tildes waits for its newline.
 
 Carded in `docs/invariants/`: `INV-EPOCH-double-check`
 (`SpeechPipeline`'s `Stages.playBack` since natter#191; `start` before), now
