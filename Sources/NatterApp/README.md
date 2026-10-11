@@ -1260,7 +1260,10 @@ README says why that module. Nothing about the bubble changed.
 `ReplyMarkdown.swift` imports NatterSpeech and calls `ReplySay(reply).shown` as
 before. The type's code is the same apart from `public` on the four names a
 caller uses, and the grammar above still describes it. Its tests stayed in
-`Tests/NatterCompositionTests`, with one added import each.
+`Tests/NatterCompositionTests`, with one added import each. Since this was
+integrated with natter#242 (2026-10-11), `TranscriptCopy.swift` and
+`TranscriptCopyTests.swift` import NatterSpeech too, for a reply's copy, which is
+`ReplySay(turn.text).shown`.
 
 ## What it must never depend on
 

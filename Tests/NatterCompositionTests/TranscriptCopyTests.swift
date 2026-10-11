@@ -1,5 +1,6 @@
 import Foundation
 import NatterProtocol
+import NatterSpeech
 import Testing
 @testable import NatterApp
 
