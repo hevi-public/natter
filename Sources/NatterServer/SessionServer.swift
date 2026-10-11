@@ -236,7 +236,13 @@ public final class SessionServer {
     /// case is blocked until someone adds it.
     public enum HostEvent: Sendable {
         case harness(HarnessEvent, speech: SpeechFacts)
-        case send(utterance: String, exchangeID: ExchangeID, speech: SpeechFacts)
+        /// `origin` has no default here, nor has `ConversationEvent.send`'s: a
+        /// caller that forgot to say where the utterance came from would mark the
+        /// turn as unknown without anything noticing (natter#243), and this is the
+        /// one way a send reaches the reducer in production. It is optional only
+        /// so a caller that genuinely does not know can say `nil`.
+        case send(utterance: String, exchangeID: ExchangeID, speech: SpeechFacts,
+                  origin: TurnOrigin?)
         case bargeIn(cause: String, speech: SpeechFacts)
         case continuation(cause: String, restoringSegments: Int)
         case narrated(requestID: String, phrase: String?)
@@ -245,8 +251,9 @@ public final class SessionServer {
             switch self {
             case .harness(let event, let speech):
                 return .harness(event, speech: speech)
-            case .send(let utterance, let exchangeID, let speech):
-                return .send(utterance: utterance, exchangeID: exchangeID, speech: speech)
+            case .send(let utterance, let exchangeID, let speech, let origin):
+                return .send(
+                    utterance: utterance, exchangeID: exchangeID, speech: speech, origin: origin)
             case .bargeIn(let cause, let speech):
                 return .bargeIn(cause: cause, speech: speech)
             case .continuation(let cause, let restoringSegments):
@@ -468,7 +475,7 @@ public final class SessionServer {
                 ack: accepted,
                 effects: handle(.send(
                     utterance: utterance.text, exchangeID: utterance.exchangeID,
-                    speech: speech), now: now))
+                    speech: speech, origin: utterance.source.origin), now: now))
 
         case .interrupt(let interrupt):
             switch interrupt.reason {
@@ -687,9 +694,11 @@ public final class SessionServer {
     /// assistant row above it (found by the strict comparison the cutover enabled,
     /// not by reasoning). Since #103 the append seals the open assistant row first
     /// (`ConversationState.appendNotice`), and the `notice` broadcast is that seal's
-    /// wire form too.
+    /// wire form too. `now` is both the row's `createdAt` and the envelope's `at`
+    /// (natter#245): the client's fold stamps the row it appends from the envelope,
+    /// so one reading here is what keeps the two copies' times equal.
     public func postNotice(_ text: String, now: Date) {
-        state.appendNotice(text)
+        state.appendNotice(text, now: now)
         broadcast(.notice(Notice(exchangeID: state.currentExchangeID, kind: .info, text: text)),
                   now: now)
     }

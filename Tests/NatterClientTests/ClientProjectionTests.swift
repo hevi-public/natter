@@ -27,7 +27,7 @@ struct ClientProjectionTests {
     private func oneTurn(_ view: ClientProjection) {
         view.apply(envelope(1, .exchangeAccepted(ExchangeAccepted(
             exchangeID: Self.exchangeID, input: "what time is it",
-            queuePosition: 0, acceptedAt: Self.t0))))
+            queuePosition: 0, acceptedAt: Self.t0, origin: .typed))))
         view.apply(envelope(2, .turnState(TurnStateChange(
             exchangeID: Self.exchangeID, state: .sent, at: Self.t0))))
         view.apply(envelope(3, .turnState(TurnStateChange(
@@ -43,11 +43,16 @@ struct ClientProjectionTests {
             exchangeID: Self.exchangeID, state: .done(.ok), at: Self.t0))))
     }
 
+    /// The server's rows for `oneTurn`: every envelope there is stamped `t0`, and the
+    /// user row was accepted as typed.
     private func legacyTurn() -> [ChatTurn] {
         [
-            ChatTurn(id: UUID(), role: .user, text: "what time is it", isComplete: true),
-            ChatTurn(id: UUID(), role: .assistant, text: "It is half past four.", isComplete: true),
-            ChatTurn(id: UUID(), role: .notice, text: "[run ls Sources…]", isComplete: true),
+            ChatTurn(id: UUID(), role: .user, text: "what time is it", isComplete: true,
+                     origin: .typed, createdAt: Self.t0),
+            ChatTurn(id: UUID(), role: .assistant, text: "It is half past four.", isComplete: true,
+                     createdAt: Self.t0),
+            ChatTurn(id: UUID(), role: .notice, text: "[run ls Sources…]", isComplete: true,
+                     createdAt: Self.t0),
         ]
     }
 

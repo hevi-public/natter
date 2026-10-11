@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`); natter#214 note added and restamped 2026-10-03 over 3a7f0e3 by Claude (`CanvasTemplateName.diff`, `isAgentSelectable`); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`ReadScope`, `showFile`, `step`, `code`); natter#215 notes added and restamped 2026-10-03 over 208e9d8 by Claude (`CanvasTemplateName` gains `graph`, `chart`, `timeline`; `CanvasDataLimits`); natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (`ReadScope.DenyList`)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`); natter#214 note added and restamped 2026-10-03 over 3a7f0e3 by Claude (`CanvasTemplateName.diff`, `isAgentSelectable`); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`ReadScope`, `showFile`, `step`, `code`); natter#215 notes added and restamped 2026-10-03 over 208e9d8 by Claude (`CanvasTemplateName` gains `graph`, `chart`, `timeline`; `CanvasDataLimits`); natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (`ReadScope.DenyList`); natter#243/#245 notes added and restamped 2026-10-09 over 72a1d02 by Claude (`TurnOrigin`, `ChatTurn.origin`/`createdAt`, the same two fields on `TranscriptEntry`, `ExchangeAccepted.origin`)
 
 ## Purpose
 
@@ -141,6 +141,12 @@ description, the shape check and the templates' own JavaScript state them, and
 with these. No older message changes: a `show` for a new template is the same
 `DisplayCommand.show`, with the template's name as its wire form.
 
+*As implemented 2026-10-09 (natter#243, natter#245):* a turn now says where it came from and when it was made. `TurnOrigin` (`typed`, `spoken`) and `ChatTurn.origin` mark a user turn; `ChatTurn.createdAt` is every turn's creation time. Both are optional `let`s, so nothing that grows or seals a row can change them, and both are absent from the encoding when nil. `TranscriptEntry` (the row a snapshot carries and the fold keeps) has the same two fields, and `ExchangeAccepted` gains `origin`, the one new field on a message. `Utterance.Source.origin` is the mapping (`voice` is `spoken`), exhaustive; a turn made of recognised speech plus a typed line is `.typed`, because the client sends it as a typed utterance. `Projection.apply(_:at:)` takes the envelope's `at`: a row the fold appends is stamped with it, and `apply(_ envelope:)` passes it. That is the whole of the wire change for `createdAt`: every row the server appends is appended with the same `now` it broadcasts the row's message with (`reduce` → `publish` → `broadcast`; `SessionServer.postNotice`), so `replyDelta`, `toolActivity` and `notice` carry nothing new.
+
+*Compatibility, natter#243/#245:* there is no version to negotiate (`NatterProtocolModule.version` has no reader; verified with `grep`, 2026-10-09), so the rule is the one every field since `ToolActivity.fileEdit` has followed: optional, absent when nil, and an old message decodes with nil. Every existing fixture keeps its bytes (`ConversationMessagesCodableTests` is unchanged, as are the wire goldens and the persistence goldens); the new forms are pinned in `TurnProvenanceCodableTests`. A value of `origin` this build does not know decodes as nil rather than throwing: `ChatStore.load()` answers a file that does not decode with an empty list, and the next save writes that list over the file, so a newer build's third origin must cost the label and nothing else (`ConversationConfig.init(from:)` does the same for `capability`). It is one overload of `decodeIfPresent` for `TurnOrigin`, picked by the synthesized decoder of each type that holds the field; `TurnProvenanceCodableTests` has a case for each of the three. A wrongly typed value still throws.
+
+*A row's time is a whole second, rounded down.* This is the one place the reading is not kept as it was: `ChatTurn.init` and `TranscriptEntry.init` cut `createdAt` to whole seconds since 1970. Measured 2026-10-09 on this machine (Swift 6.4): 9,952 of 20,000 `Date()` readings came back from the wire's `secondsSince1970` 1.19e-7 s different (a `Date` keeps a finer-grained reference-date value than the 1970-based number the codec writes, and a reading that is an odd multiple of it cannot be written back); the store's `.iso8601` drops the fraction altogether; a whole second survives both, and the server's cut of `now` and the fold's cut of the decoded envelope time agreed on all of 100,000 readings (real-clock and non-dyadic `ManualClock`). Kept exactly, a row's time would have differed between the server's copy and the client's by the codec, and between memory and disk by the store, which breaks three equality checks: `Projection.apply(.snapshot)`'s recognition of the rows it already holds (it would re-identify them, and the app would rewrite the stored conversation and bump `updatedAt`), the DEBUG `app projection mismatch` comparison, and the replay scenarios' assertion that it is silent. The cost is that `createdAt` equals the injected clock only to the second; a hover needs no more. Rejected: keeping the exact reading and comparing within a tolerance (two places to remember it, and memory would still differ from disk); carrying a time on every message (`replyDelta`, `notice` and `toolActivity` would each change a pinned fixture).
+
 ## Public surface
 
 Wire envelopes/transport: `ClientEnvelope`, `ServerEnvelope`, `Ack`,
@@ -148,7 +154,7 @@ Wire envelopes/transport: `ClientEnvelope`, `ServerEnvelope`, `Ack`,
 `WireCodec`.
 Identity newtypes: `ClientID`, `ConversationID`, `ExchangeID`,
 `MessageID`, `Seq`/`SessionSeq`, `ApprovalID`, `LeaseToken`.
-Domain types: `ConversationConfig`, `ChatTurn`, `ChatStatus`/`ConversationPhase`,
+Domain types: `ConversationConfig`, `ChatTurn`, `TurnOrigin`, `ChatStatus`/`ConversationPhase`,
 `ConversationSnapshot`/`TranscriptEntry`, `Projection`, `PermissionAsk`,
 `PermissionDecision`/`DecisionVia`, `ApprovalRequest`/`ApprovalDecision`/
 `ApprovalResolved`, `EngineFailure`/`FailureReason`, `CapabilityLevel`,
@@ -219,6 +225,18 @@ mid-reply and failed snapshots, and a withdrawal after `.done` removing
 nothing), plus the wire-golden
 tests in `NatterServerTests`/`NatterClientTests` that round-trip every
 envelope through `SynchronousInProcessLink`.
+
+*Added 2026-10-09 (natter#243, natter#245):* `TurnProvenanceCodableTests.swift` —
+`TurnOriginCodableTests` (the raw values, and `Utterance.Source.origin`),
+`ChatTurnProvenanceCodableTests` (a literal pre-change record decodes with both nil
+and re-encodes as its four keys, the pinned new form, an unknown origin is nil, a
+wrongly typed one still throws), `TranscriptEntryProvenanceCodableTests`,
+`ExchangeAcceptedOriginCodableTests` (both directions of the one new message
+field) and `TurnTimestampTests` (the whole second, with a control showing the raw
+readings are unstable on the wire). `ProjectionProvenanceTests.swift` — the fold
+stamps a row once, from the envelope, and nothing later moves it; a restored
+conversation is still recognised when the snapshot that replays it crosses
+`SynchronousInProcessLink` with real-clock readings.
 
 *Added 2026-09-28 (natter#204):* `DisplayCommandLinesTests.swift` —
 `LineRangeParseTests` (the strict forms) and

@@ -16,6 +16,12 @@ import Foundation
 /// supply would be a field that is always nil, and the `Projection ==
 /// Projection` equivalence §2 asks for would have to ignore it. It gains the key
 /// when the server's transcript becomes entry-keyed.
+///
+/// `origin` and `createdAt` (natter#243, natter#245) are the two fields a row
+/// carries beyond its words. Both are optional and absent from the encoding when
+/// nil, so a snapshot from a server that does not record them is what it was.
+/// Both are `let`: set when the row is appended, and a streaming delta or the
+/// seal (the only things that change an entry) cannot touch them.
 public struct TranscriptEntry: Codable, Sendable, Equatable {
     public enum Role: String, Codable, Sendable, Equatable, CaseIterable {
         case user, assistant, notice
@@ -24,23 +30,37 @@ public struct TranscriptEntry: Codable, Sendable, Equatable {
     public var role: Role
     public var text: String
     public var isComplete: Bool
+    /// Where a user row came from; nil for any other row and for one whose origin
+    /// was not recorded.
+    public let origin: TurnOrigin?
+    /// When the row was appended, in whole seconds (`ChatTurn.createdAt`). The
+    /// fold takes it from the envelope that made the row; the server takes it
+    /// from the `now` it appended with, and the two are the same reading.
+    public let createdAt: Date?
 
-    public init(role: Role, text: String, isComplete: Bool) {
+    public init(
+        role: Role, text: String, isComplete: Bool,
+        origin: TurnOrigin? = nil, createdAt: Date? = nil
+    ) {
         self.role = role
         self.text = text
         self.isComplete = isComplete
+        self.origin = origin
+        self.createdAt = createdAt?.wholeSecond
     }
 
     /// The server's own transcript row, as a client sees it. A straight mapping:
     /// the three roles are the same three.
     public init(_ turn: ChatTurn) {
+        let role: Role
         switch turn.role {
         case .user: role = .user
         case .assistant: role = .assistant
         case .notice: role = .notice
         }
-        text = turn.text
-        isComplete = turn.isComplete
+        self.init(
+            role: role, text: turn.text, isComplete: turn.isComplete,
+            origin: turn.origin, createdAt: turn.createdAt)
     }
 }
 

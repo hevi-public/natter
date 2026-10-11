@@ -50,10 +50,12 @@ struct ServerFixture {
         ClientEnvelope(messageID: messageID, clientID: client, sentAt: now, body: body)
     }
 
-    func utterance(_ text: String, exchangeID: ExchangeID = ExchangeID()) -> ClientMessage {
+    func utterance(
+        _ text: String, exchangeID: ExchangeID = ExchangeID(), source: Utterance.Source = .typed
+    ) -> ClientMessage {
         .utterance(Utterance(
             conversationID: Self.conversationID, exchangeID: exchangeID, text: text,
-            source: .typed, capturedAt: Self.t0))
+            source: source, capturedAt: Self.t0))
     }
 
     /// Nothing is speaking and the epoch is 0 — the in-process facts for a test
