@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched); natter#147 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the multi-line message field; build and full `scripts/swift-test-checked.sh` run on macOS 27.0.1, the field driven in a scratch harness, the app not launched); natter#240 notes added and restamped 2026-10-09 over 03ebdc7 by Claude (the Up/Down recall; `swift build` with no warnings in the touched files, the full `scripts/swift-test-checked.sh` run at 19 of 19 targets, and a mutation check of its 16 tests; no key event sent, the app not launched); natter#247 notes added and restamped 2026-10-09 over 4feec59 by Claude (the empty-transcript placeholder, `EmptyTranscriptView.swift`; how it looks was not seen live); natter#247 review changes restamped 2026-10-09 over the review-fix commit on top of ee9d008 by Claude (partial text now hides the placeholder; the sub-bullet in the As-implemented note lists the rest); natter#245 note added and restamped 2026-10-09 over 72a1d02 by Claude (`appendUnsentSpeechNotices` stamps its row; nothing else here changed)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched); natter#147 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the multi-line message field; build and full `scripts/swift-test-checked.sh` run on macOS 27.0.1, the field driven in a scratch harness, the app not launched); natter#240 notes added and restamped 2026-10-09 over 03ebdc7 by Claude (the Up/Down recall; `swift build` with no warnings in the touched files, the full `scripts/swift-test-checked.sh` run at 19 of 19 targets, and a mutation check of its 16 tests; no key event sent, the app not launched); natter#247 notes added and restamped 2026-10-09 over 4feec59 by Claude (the empty-transcript placeholder, `EmptyTranscriptView.swift`; how it looks was not seen live); natter#247 review changes restamped 2026-10-09 over the review-fix commit on top of ee9d008 by Claude (partial text now hides the placeholder; the sub-bullet in the As-implemented note lists the rest); natter#245 note added and restamped 2026-10-09 over 72a1d02 by Claude (`appendUnsentSpeechNotices` stamps its row; nothing else here changed); restamped 2026-10-10 over 72a1d02 by Claude (natter#246, #187: the controls row's arrangement, the window floor's width budget and the chat column's declared minimum, measured and rendered in scratch harnesses and held by two new suites; not seen in the running app)
 
 ## Purpose
 
@@ -887,6 +887,86 @@ the message the field shows.
 - **For a person to check live.** (1) Start adds notices only on the local-voice path. `VoiceSession.ensureLocalVoicesInstalled` appends "Setting up the local voices" when the TTS engine is not `.apple` and no usable venv exists, then "Local voices are ready." when that finishes, and the install failure's notice if it fails. The default engine in `ClientAudioConfig` is `.kokoro`. On a first run that needs the download, the placeholder goes at Start, so the running wording is not seen; with voices installed, Start adds no notice. (2) The placeholder hides as soon as partial text appears, so it never sits over live speech. `partialText` is the joined finals and volatile tail, recomputed only while no turn is in flight (`UtteranceAssembler.accumulate`), so it normally stays non-empty from the first words to the send. If it goes empty again before the first turn, the placeholder comes back for a moment, with no animation to soften it. (3) A restored chat with pending speech hides the placeholder too, because `seedSnapshot` puts that text into `partialText`. A person should watch the start of a first utterance for the flicker in (2).
 - *Changed after review 2026-10-09:* (1) `workspaceName` in `QuickConfigBar.swift` now calls `EmptyTranscriptView.folderName(workspaceDirectory:)`, with `?? "No Folder"`, so the folder rule lives in one place; the picker's behaviour is unchanged. No test reaches `workspaceName` (it is private, in a View), so its wiring is checked by reading: breaking the wiring passes the suite, and breaking the shared helper fails `EmptyTranscriptFolderNameTests`. (2) The placeholder also hides while `viewModel.partialText` is non-empty, through the pure `isShown(transcriptIsEmpty:partialText:)`, tested in `EmptyTranscriptIsShownTests`. The overlay is still a plain `if`, with no animation. (3) The symbol is `accessibilityHidden`, so VoiceOver does not read its name. (4) `StatusCapsule.swift` has a pointer comment: its gated phrases are repeated in `howToTalk`, copied rather than shared, so a change to one should change both. (5) The three statics are `nonisolated` because `View` is `@MainActor`: without it they are inferred main-actor-isolated, the build warns, and the synchronous tests crash at run time (checked by removing the keyword: the test process exited with signal 5).
 
+*As implemented 2026-10-10 (natter#246, #187):* the controls row fits the
+window, and the window floor is now checked against what the chat needs.
+Measured and rendered over 72a1d02 on macOS 27 in scratch harnesses; the app
+itself was not launched.
+
+- **The defect.** Asked for its size at an offered width (`sizeThatFits`, the
+  call a layout makes), `ChatView` reported 1196 pt for any width under 1200 in
+  open mic, 1235 in toggle mode, up to 1322 in push-to-talk, and 1379 in
+  push-to-talk with a long folder name and an approval pending. The window
+  floor is 900 and the sidebar's own minimum 240, so the chat has 660 pt
+  at the floor. In a scratch SwiftUI scene of the same shape (`WindowGroup`,
+  `NavigationSplitView`, `.windowResizability(.contentSize)`, stand-in detail
+  content; not this app) a detail whose minimum is 1086 got a column 1326 wide
+  in a 900 window, so what did not fit lay past the window's right edge (read
+  from the frame sizes, not seen), and the window's own minimum stayed 900:
+  `.contentSize` never saw the chat's width.
+- **The arrangement** is `ControlsRowLayout.swift`: a `Layout` over three
+  subviews, the action buttons (`ControlsBar.actionButtons`), the quick-config
+  pickers (`quickConfigControls`) and the folder chip (`folderChip`). One row
+  exactly when the three fit side by side at their ideal widths
+  (`ControlsRowArrangement.choose`, pure): the layout as before, pickers and
+  chip trailing. Otherwise the buttons and the chip keep the first row (all
+  glass) and the pickers take a second (all menus). On their own row the
+  pickers keep their words while that fits (`ViewThatFits`), then show only
+  their icons, the word moving to the tooltip, and below that shrink until a
+  long value truncates ("Ask for everyth…"). Measured: the buttons are 300 to
+  430 pt wide (more with a Talk button), the labelled pickers 869, the icon-only
+  ones 663 and the "No Folder" chip 111. So a pane of 1330 pt or more gets one
+  row (open mic; push-to-talk 1456); from 901 pt the pickers keep their words;
+  from 695 they keep their values; under that they shrink. Barge-in is on a
+  visible row in every case (issue #18).
+- **Why a `Layout` and not a `ViewThatFits` over whole rows** (the first plan):
+  each `ViewThatFits` child is its own subtree, so a switch rebuilds the Talk
+  button, and a hold-to-talk press under way would never get its `onEnded`
+  (`talkButtonPressed` stays true, `micRelease()` never runs, the next press hits
+  the `!talkButtonPressed` guard). The label narrows by 19 pt when pressed, which
+  can itself push the row over a threshold. This was argued from SwiftUI's
+  behaviour, not reproduced: no gesture could be synthesized in a harness. Here
+  the buttons are the same views in either arrangement. `ViewThatFits` is kept
+  inside the pickers only, where rebuilding a menu costs nothing.
+- **Placement uses the measuring proposal.** An `HStack` offered exactly its own
+  reported ideal width can come back narrower and squeeze its labels: the
+  buttons' row did, and the idle Talk label rendered as "Hold to T…" until each
+  child was placed with the proposal it was measured with (found in a render,
+  2026-10-10; measured on a copy of that row: 394 pt, not its 426 ideal, for
+  offers of 400 to 430).
+- **`fittingSize` no longer tells the story.** It reports the IDEAL size, which
+  is the one-row width on purpose (1330 pt open mic, from 1346 before), so it
+  cannot show the fix. What shows it: the width the chat reports when offered
+  560 to 1700 pt, in six states (open mic, hold to talk, tap to talk, a long
+  folder name, an approval pending, all of those at once), is exactly the width
+  offered. Its fully squeezed minimum is about 340 pt. `ChatViewWidthTests`
+  holds this at 660 and at 560.
+- **The window floor stays 900**, now `WindowLayout.minWidth` so the test reads
+  the app's own number. The chat gets 660 pt at the floor (the sidebar at its
+  own minimum, 240), and is tested down to `WindowLayout.chatMinWidth`, 560.
+- **The chat column declares that 560** (`NatterApp.swift`:
+  `.navigationSplitViewColumnWidth(min:ideal:)` on the detail), added in a
+  second commit the same day after the first version left it out. In the scratch
+  scene, without it the sidebar could be dragged to 800 in a 900 pt window and
+  the detail column was then 1126 wide, past the window's edge. With it AppKit
+  stops the divider at 340 pt in a 900 pt window and at 740 in a 1300 pt one,
+  shrinks a 600 pt sidebar to 340 when the window is brought down to 900, and
+  does not raise the window's own minimum (still 900). `ideal` is required by
+  the API; 560, 660 and 1330 gave the same geometry. Rendered through the real
+  `ChatView` (900 pt window, divider dragged to its maximum): columns 340|900
+  with the declaration, 800|1078 without, and the chat's controls cut off at the
+  window's edge. The declaration is scene code and has no test (it needs a
+  window); `ChatViewWidthTests` holds the numbers it promises (the floor leaves
+  at least 560, and the chat fits 560).
+- **Small decisions.** Mic and Capability gained tooltips naming them (the
+  word is gone in the icon-only form); Barge-in's and Model's are unchanged.
+  The folder chip's full path is its tooltip, and a name that has to give way
+  is shortened in the middle. A cap on the chip's width was tried and dropped:
+  the layout only ever offers it what the buttons leave, and a cap changed the
+  full-width look for long names. The chip left the pickers' `HStack` for the
+  first row because it is a glass button like the others, and because with the
+  chip there the icon-only pickers are about 5% short at the default window
+  (663 pt wanted of 628) instead of 20%.
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -1083,6 +1163,24 @@ is view code and has no test here.
 
 *Added 2026-10-09 (natter#247):* `EmptyTranscriptViewTests` (in `Tests/NatterCompositionTests`; the functions are pure, so no `AppModel` is built), four suites over the placeholder's sentences and its visibility rule. `EmptyTranscriptHowToTalkTests` is one parameterized test with six cases: each mic mode, with and without a running session, gives its own sentence, and "Press Start" appears only where the session is not running. `EmptyTranscriptSummaryTests` pins the model, folder and mic mode in that order, and a missing or empty model or folder left out with no stray separator. `EmptyTranscriptFolderNameTests` pins the folder as the last path component, and no folder, or an empty path, as nothing rather than the current directory. `EmptyTranscriptIsShownTests` pins the show/hide rule: shown only while the transcript is empty and no partial text is showing. Each test was mutation-checked: the first set is in the commit message of 4feec59, and the visibility and folder-sharing checks are in the commit message of the review-fix commit on top of ee9d008. No test reaches `workspaceName`. The overlay wiring in `ChatView` (the plain `if`, the hit-testing, the placement) has no test and was checked by reading, and the look was not seen live.
 
+*Added 2026-10-10 (natter#246, #187):* `ControlsRowArrangementTests` (the
+one-row-or-two rule, pure) and `ChatViewWidthTests` (the chat reports no more
+than the width it is offered, at the 660 pt the window floor leaves it and at
+the 560 its column declares, in six states; the floor leaves at least 560; and
+a control that the probe does see overflow), both in
+`Tests/NatterCompositionTests`, both over `TempAppSupport`. Mutation-checked the
+same day: `<=` to `<`, a gap dropped, the folder's or the pickers' width
+ignored, the outcomes swapped, no width meaning one row each fail the first
+suite; the old controls row put back, the rule forced to one row and the icon-only
+pickers removed each fail all twelve scenario cases of the second ("needs 1194 to
+1398 pt of 660", "1328 to 1756", "901"); a probe that always reports zero fails
+the control; a floor lowered to 780 (540 left) and a declared minimum lowered to
+300 (the chat needs 338 to 345) each fail the second suite. The arrangement's
+look is view code, checked only by renders
+(`NSHostingController` plus `CGWindowListCreateImage`, light and dark, at 1700,
+1200, 1000 and 900 pt, before and after) in a scratch harness. A truncated
+label such as "Hold to T…" is invisible to the width test.
+
 ## Open hazards
 
 *Added 2026-10-03 (natter#206 phase B):* carded,
@@ -1118,6 +1216,34 @@ read against the source, not observed. *Resolved 2026-10-05:* Hevi checked the
 Display window in the installed app, light and dark, and confirmed it looks
 right ("Checked. looks good"): the panel list reads well, and the empty band
 and the square control are gone.
+
+*Added 2026-10-10 (natter#246, #187):* none of the controls row's new behaviour
+has been seen in the running app.
+- **A mouse hold-to-talk press can move the pickers.** The Talk label is 19 pt
+  narrower while the mic is open (118 pt idle, 99 pressed), so in the 19 pt band
+  above each threshold, the one-row one included, pressing it flips the
+  arrangement under the pointer; Stop turning into "Stopping…" (36 pt wider) does
+  the same. The press itself is not lost: the buttons are the same views in
+  either arrangement, so the `DragGesture` still reaches `onEnded` (argued from
+  how `Layout` places subviews, not synthesized). Not fixed: reserving the idle
+  width in `talkLabel` would, but touches the view that carries the gesture, and
+  this could not be tested here.
+- **The sidebar has no maximum.** Dragged wider than the window minus about
+  340 pt it pushed the chat past the window's edge (800 pt in the scratch scene
+  at a 900 pt window). *Resolved 2026-10-10:* the detail column now declares
+  `WindowLayout.chatMinWidth` (see the window-floor notes above); in a 900 pt
+  window the divider stops at 340 pt. Not yet seen in the app: a sidebar width
+  saved by an earlier launch, restored into a smaller window, is expected to be
+  shrunk the same way (the scratch scene did so for a live resize, not for a
+  restore).
+- **Not checked live:** natter#187 itself (the sidebar opening at an ordinary
+  window width), resizing across each threshold while a reply streams, a mouse
+  hold-to-talk near a threshold, toggling the sidebar at 900 pt, and dragging
+  the sidebar to its widest (expected: it stops at 340 pt in a 900 pt window)
+  or launching with a wide sidebar saved by an earlier run. The
+  layout-loop probe (`scripts/verify-layout-loop.sh`) mirrors the transcript's
+  siblings in `ChatView`'s `VStack`, not the controls row, so it does not cover
+  this change; the layout reads and writes no state.
 
 None carded yet against this module specifically before natter#206; several ledger rows
 tagged `(app)` in `docs/invariants/INDEX.md`'s "to be carded" table

@@ -60,6 +60,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// The main window's size floor, and the narrowest the chat may be made inside
+/// it. `ChatView` has to lay out in the width the floor leaves beside the
+/// sidebar at its own minimum, whatever widens the controls row, and in
+/// `chatMinWidth` (`ChatViewWidthTests`). The detail column declares
+/// `chatMinWidth`, so the split view stops the sidebar's divider before the chat
+/// is squeezed past it. Measurements: this module's README, "As implemented
+/// 2026-10-10" (natter#246, #187).
+enum WindowLayout {
+    static let minWidth: CGFloat = 900
+    static let minHeight: CGFloat = 520
+    static let chatMinWidth: CGFloat = 560
+}
+
 @main
 struct NatterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -103,8 +116,14 @@ struct NatterApp: App {
                     }
                 }
                 .environmentObject(model)
+                // Declared so the split view stops the sidebar's divider where
+                // the chat would get less than this; without it the sidebar
+                // drags as wide as the window and the chat spills past its edge
+                // (natter#246, README). `ideal` is required by the API and was
+                // measured to change nothing.
+                .navigationSplitViewColumnWidth(min: WindowLayout.chatMinWidth, ideal: WindowLayout.chatMinWidth)
             }
-            .frame(minWidth: 900, minHeight: 520)
+            .frame(minWidth: WindowLayout.minWidth, minHeight: WindowLayout.minHeight)
             .onAppear {
                 NSApplication.shared.activate()
                 appDelegate.model = model
