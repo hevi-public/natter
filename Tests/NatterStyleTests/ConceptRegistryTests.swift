@@ -7,29 +7,43 @@ import Testing
 // barge-in-off icon) is not an SF Symbol on macOS 27.0.1, and renders as an empty icon
 // slot. `glyphsExist` is why such a name cannot be registered.
 
-/// The glyphs the reference surfaces draw today, as literals, read at 72a1d02 (2026-10-10).
+/// The glyph and the kind of every concept a surface draws today, as literals. Read at 72a1d02
+/// (2026-10-10), except `approvalPending`: a waiting approval is a live state, and filled means
+/// acting now (ADR 0022, Decided 1), so since iteration 2 it is the filled lock, on both
+/// surfaces that draw it through the registry (the status capsule and the approval card).
 /// Where a surface draws two glyphs for one concept (the hold-to-talk label shows `mic` for
 /// "muted", the tap button `mic.slash`), the one the registry keeps is the one listed here.
-let glyphsDrawnToday: [(Concept, String)] = [
-    (.start, "play.fill"), (.stop, "stop.fill"), (.interrupt, "hand.raised.fill"),
-    (.sendNow, "arrow.up.circle"), (.send, "arrow.up"),
-    (.micOpen, "mic.fill"), (.micMuted, "mic.slash"),
-    (.statusIdle, "moon.zzz"), (.statusListening, "waveform"),
-    (.statusSpeaking, "waveform.circle.fill"), (.statusFailed, "exclamationmark.triangle.fill"),
-    (.approvalPending, "lock.badge.clock"),
-    (.micMode, "mic"), (.bargeIn, "ear"), (.model, "cpu"),
-    (.capability, "shield.lefthalf.filled"), (.workspaceFolder, "folder"),
+/// The approval card's three buttons draw `allowOnce`, `approvalAllowed` and `approvalDenied`
+/// since iteration 2 (the audit's F9, 2026-10-10); the two shields are idle states (outcomes),
+/// so they stay outlines even on a button.
+let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
+    (.start, "play.fill", .command), (.stop, "stop.fill", .command),
+    (.interrupt, "hand.raised.fill", .command), (.send, "arrow.up", .command),
+    (.allowOnce, "checkmark", .command),
+    (.micOpen, "mic.fill", .liveState), (.statusListening, "waveform", .liveState),
+    (.statusSpeaking, "waveform.circle.fill", .liveState),
+    (.statusFailed, "exclamationmark.triangle.fill", .liveState),
+    (.approvalPending, "lock.badge.clock.fill", .liveState),
+    (.micMuted, "mic.slash", .idleState), (.statusIdle, "moon.zzz", .idleState),
+    (.approvalAllowed, "checkmark.shield", .idleState), (.approvalDenied, "xmark.shield", .idleState),
+    (.micMode, "mic", .setting), (.bargeIn, "ear", .setting), (.model, "cpu", .setting),
+    (.capability, "shield.lefthalf.filled", .setting), (.workspaceFolder, "folder", .setting),
+]
+
+/// The concepts drawn with an overlay laid over their glyph: concept, glyph, overlay, kind.
+/// `ear.badge.xmark` and `ear.slash` do not exist and nothing else in the OS's ear family means
+/// "off" (checked 2026-10-10), hence the slash laid over `ear`. QuickConfigBar's barge-in picker
+/// draws it since iteration 2, through `Label(_:concept:)` and `ConceptIcon`.
+let glyphsOverlaid: [(Concept, String, Concept.Overlay, Concept.Kind)] = [
+    (.bargeInOff, "ear", .slash, .setting),
 ]
 
 /// The concepts decided on 2026-10-10 (ADR 0022, "Decided") and registered ahead of any view
-/// that draws them: concept, glyph, overlay. Kept apart from `glyphsDrawnToday` so the
-/// registry never claims to reproduce a glyph nobody draws yet. `ear.badge.xmark` and
-/// `ear.slash` do not exist and nothing else in the OS's ear family means "off", hence the
-/// slash laid over `ear`.
-let glyphsDecided: [(Concept, String, Concept.Overlay?)] = [
-    (.approvalAllowed, "checkmark.shield", nil),
-    (.approvalDenied, "xmark.shield", nil),
-    (.bargeInOff, "ear", .slash),
+/// that draws their registry glyph: concept, glyph, overlay, kind. Kept apart from
+/// `glyphsDrawnToday` so the registry never claims that a surface draws a glyph nobody draws
+/// yet. `sendNow` is the filled arrow, but ControlsBar still draws its own `arrow.up.circle`.
+let glyphsDecided: [(Concept, String, Concept.Overlay?, Concept.Kind)] = [
+    (.sendNow, "arrow.up.circle.fill", nil, .command),
 ]
 
 private func isSymbol(_ name: String) -> Bool {
@@ -59,23 +73,33 @@ struct ConceptRegistryTests {
         }
     }
 
-    @Test("the two tables, glyphs drawn today and concepts decided since, hold exactly one row per concept between them, so a new concept cannot go unchecked")
+    @Test("the three tables, glyphs drawn today, glyphs drawn with an overlay and concepts decided since, hold exactly one row per concept between them, so a new concept cannot go unchecked")
     func tablesCoverConcepts() {
-        let covered = glyphsDrawnToday.map(\.0) + glyphsDecided.map(\.0)
+        let covered = glyphsDrawnToday.map(\.0) + glyphsOverlaid.map(\.0) + glyphsDecided.map(\.0)
         #expect(covered.count == Concept.allCases.count)
         #expect(Set(covered) == Set(Concept.allCases))
     }
 
-    @Test("the registry keeps the glyph each reference surface draws today, with no overlay", arguments: glyphsDrawnToday)
-    func reproducesToday(concept: Concept, glyph: String) {
+    @Test("the registry keeps the glyph and the kind each surface draws today, with no overlay", arguments: glyphsDrawnToday)
+    func reproducesToday(concept: Concept, glyph: String, kind: Concept.Kind) {
         #expect(concept.glyph == glyph)
+        #expect(concept.kind == kind)
         #expect(concept.overlay == nil)
     }
 
-    @Test("the registry holds the glyph and overlay decided for each concept not yet drawn", arguments: glyphsDecided)
-    func reproducesDecided(concept: Concept, glyph: String, overlay: Concept.Overlay?) {
+    @Test("barge-in off is `ear` with a slash laid over it, and the only concept with an overlay", arguments: glyphsOverlaid)
+    func reproducesOverlaid(concept: Concept, glyph: String, overlay: Concept.Overlay, kind: Concept.Kind) {
         #expect(concept.glyph == glyph)
         #expect(concept.overlay == overlay)
+        #expect(concept.kind == kind)
+        #expect(Concept.allCases.filter { $0.overlay != nil } == glyphsOverlaid.map(\.0))
+    }
+
+    @Test("the registry holds the glyph, overlay and kind decided for each concept not yet drawn", arguments: glyphsDecided)
+    func reproducesDecided(concept: Concept, glyph: String, overlay: Concept.Overlay?, kind: Concept.Kind) {
+        #expect(concept.glyph == glyph)
+        #expect(concept.overlay == overlay)
+        #expect(concept.kind == kind)
     }
 
     @Test("the concepts marked not yet drawn are exactly the decided table")
@@ -83,7 +107,7 @@ struct ConceptRegistryTests {
         #expect(Concept.notYetDrawn == Set(glyphsDecided.map(\.0)))
     }
 
-    @Test("a command is filled where a filled form exists, a state or setting is an outline, and the exceptions are exactly the pinned ones",
+    @Test("filled means acting now: a command or a live state is filled where a filled form exists, an idle state or a setting is an outline, and the exceptions are exactly the pinned ones",
           .enabled(if: symbolSetAvailable, Comment(rawValue: needsSymbolSet)))
     func fillRule() {
         var violators: Set<Concept> = []
@@ -91,17 +115,22 @@ struct ConceptRegistryTests {
             let glyph = concept.glyph
             let isFilled = glyph.hasSuffix(".fill")
             switch concept.kind {
-            case .command:
+            case .command, .liveState:
                 if !isFilled, isSymbol(glyph + ".fill") { violators.insert(concept) }
-            case .state, .setting:
+            case .idleState, .setting:
                 if isFilled { violators.insert(concept) }
             }
         }
         #expect(violators == Concept.formDeviations)
     }
 
+    @Test("the fill rule has no exceptions: sendNow and approvalPending were the last two, and iteration 2 flipped them")
+    func noFormDeviations() {
+        #expect(Concept.formDeviations.isEmpty)
+    }
+
     @Test("every kind of concept is in use, so the fill rule has something to say about each")
     func everyKindIsUsed() {
-        #expect(Set(Concept.allCases.map(\.kind)) == [.command, .state, .setting])
+        #expect(Set(Concept.allCases.map(\.kind)) == [.command, .liveState, .idleState, .setting])
     }
 }

@@ -8,10 +8,12 @@ import SwiftUI
 //
 // Since ADR 0022 (2026-10-10) this file decides WHICH status the capsule shows
 // (`statusKind`, and the label text) and NatterStyle decides how that status
-// LOOKS: its glass tint, text colour, icon and effect, shape and padding. The
-// look is unchanged: the same modifier chain, with the same values, read from one
-// table instead of three `switch`es here (scratch before/after render in the PR
-// that moved it, light and dark, every status).
+// LOOKS: its glass tint, text colour, icon and effect, shape and padding. Moving
+// it there changed nothing visible: the same modifier chain, with the same values,
+// read from one table instead of three `switch`es here. Iteration 2 (2026-10-10)
+// then changed two looks on purpose: a failed capsule's text is primary with only
+// its icon red (audit F8: red on red glass was about 3.5:1), and thinking has a
+// purple tint of its own where starting and installing stay plain glass.
 extension ChatView {
     var statusRow: some View {
         HStack {
@@ -22,13 +24,18 @@ extension ChatView {
 
     private var statusCapsule: some View {
         HStack(spacing: 6) {
-            // One view per look: a change of look REPLACES the icon, as the old per-case
-            // branches did, and only the three busy statuses share one spinner. Without the
-            // id, speaking and waiting-for-approval (both `pulse`), and idle and failed (no
-            // effect), would update one view in place, and the icon would no longer cross-fade
-            // when an approval arrives while Claude speaks (ChatView animates on the approvals).
+            // One view per distinct icon: a change of look REPLACES the icon, as the old per-case
+            // branches did, and the looks that share an icon (starting, installing and
+            // thinking: one spinner) share one view. Without the id, speaking and
+            // waiting-for-approval (both `pulse`), and idle and failed (no effect), would update
+            // one view in place, and the icon would no longer cross-fade when an approval arrives
+            // while Claude speaks (ChatView animates on the approvals). Keyed on the icon and not
+            // on the kind, so a new kind that reuses an icon (thinking reuses the spinner) does
+            // not change which transitions cross-fade. The icon's own colour (a failed capsule's
+            // red) goes inside the id and never on the capsule, which must not be replaced.
             statusIcon
-                .id(statusKind)
+                .natterStatusIconStyle(statusKind)
+                .id(statusKind.icon)
             Text(statusLabel)
                 // TODO(style-roles): fonts are not tokenised yet (audit F15: status
                 // `.callout`, card title `.callout.semibold`, the rest `.caption`).
@@ -38,9 +45,6 @@ extension ChatView {
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
-        // TODO(style-roles): what is still inconsistent in this look is pinned where the table
-        // is, in NatterStyle, not here: a failed capsule is red text on red glass (audit F8),
-        // and caution is 0.35 on this chip but 0.22 on the approval card.
         .natterStyle(.status(statusKind))
     }
 
@@ -71,7 +75,8 @@ extension ChatView {
         if awaitingApproval { return .awaitingApproval }
         switch status {
         case .idle: return .idle
-        case .starting, .installing, .thinking: return .busy
+        case .starting, .installing: return .busy
+        case .thinking: return .thinking
         case .listening: return .listening
         case .speaking: return .speaking
         case .failed: return .failed

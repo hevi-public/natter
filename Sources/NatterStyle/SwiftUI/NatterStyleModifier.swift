@@ -16,6 +16,9 @@ import SwiftUI
 //    untinted control must carry no `.tint` modifier, exactly as before the migration. A call
 //    site that flips a control between a tinted and an untinted intent at runtime therefore
 //    replaces its Button; nothing migrated so far does.
+//    And one for a status ICON (`natterStatusIconStyle`): whether its look colours it apart
+//    from the text. That is a function of the icon (`StatusStyleTests` pins it), and the view
+//    keys the icon's identity on the icon, so the branch never flips inside one view.
 
 extension Hue {
     /// The colour, spelled as the call sites spelled it before (`.red`, `.orange`,
@@ -27,6 +30,7 @@ extension Hue {
         case .red: .red
         case .green: .green
         case .blue: .blue
+        case .purple: .purple
         }
     }
 }
@@ -37,12 +41,48 @@ extension Intent {
     public var color: Color { hue?.color ?? .primary }
 }
 
+extension Foreground {
+    /// The colour this foreground draws in for a surface of `intent`; `nil` for `inherited`,
+    /// which leaves the colour to the content.
+    func color(for intent: Intent) -> Color? {
+        switch self {
+        case .inherited: nil
+        case .primary: .primary
+        case .secondary: .secondary
+        case .intent: intent.color
+        }
+    }
+}
+
 extension Image {
-    /// The glyph the registry assigns to a concept. A concept with an `overlay` (only
-    /// `bargeInOff`) is drawn WITHOUT it for now: no view uses one yet, and the adapter learns
-    /// to draw overlays in iteration 2 (ADR 0022, Decided 4).
+    /// The glyph the registry assigns to a concept. An `Image` cannot carry an overlay, so a
+    /// concept that has one (only `bargeInOff`) must be drawn with `ConceptIcon` or
+    /// `Label(_:concept:)`: asking this initializer for it is a programming error, loud in a
+    /// debug build instead of a silently wrong icon.
     public init(concept: Concept) {
+        assert(concept.overlay == nil, "\(concept) has an overlay, which an Image cannot draw: use ConceptIcon or Label(_:concept:)")
         self.init(systemName: concept.glyph)
+    }
+}
+
+extension Label where Title == Text, Icon == ConceptIcon {
+    /// A label whose icon is the concept, overlay included:
+    /// `Label("Stop", concept: .stop)`, never `Label("Stop", systemImage: "stop.fill")`. The
+    /// same two spellings of the title as SwiftUI's own `Label(_:systemImage:)`.
+    public init(_ titleKey: LocalizedStringKey, concept: Concept) {
+        self.init {
+            Text(titleKey)
+        } icon: {
+            ConceptIcon(concept)
+        }
+    }
+
+    public init<S: StringProtocol>(_ title: S, concept: Concept) {
+        self.init {
+            Text(title)
+        } icon: {
+            ConceptIcon(concept)
+        }
     }
 }
 
@@ -56,6 +96,14 @@ extension View {
         modifier(NatterStyleModifier(spec: StyleSpec(role, traits: traits)))
     }
 
+    /// A status icon's own colour, where its look gives it one: red on a failed capsule, whose
+    /// text is primary. Nothing for every other look, so the icon inherits the capsule's. Apply
+    /// it to the icon INSIDE the `.id` that keys the icon's identity, never to the capsule:
+    /// the capsule must not be replaced when the look changes, or its tint stops animating.
+    public func natterStatusIconStyle(_ kind: StatusKind) -> some View {
+        modifier(NatterStatusIconModifier(spec: StyleSpec(.status(kind))))
+    }
+
     /// A status icon's animation. Both effects repeat, as they did in StatusCapsule.
     @ViewBuilder
     public func natterSymbolEffect(_ effect: SymbolEffect?) -> some View {
@@ -66,6 +114,19 @@ extension View {
             symbolEffect(.variableColor.iterative, options: .repeating)
         case nil:
             self
+        }
+    }
+}
+
+struct NatterStatusIconModifier: ViewModifier {
+    let spec: StyleSpec
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let color = spec.iconForeground.color(for: spec.intent) {
+            content.foregroundStyle(color)
+        } else {
+            content
         }
     }
 }
@@ -123,14 +184,7 @@ struct NatterStyleModifier: ViewModifier {
 
     // MARK: - A surface
 
-    private var foregroundColor: Color? {
-        switch spec.foreground {
-        case .inherited: nil
-        case .primary: .primary
-        case .secondary: .secondary
-        case .intent: spec.intent.color
-        }
-    }
+    private var foregroundColor: Color? { spec.foreground.color(for: spec.intent) }
 
     /// One `.foregroundStyle` whose colour is a value, or none at all. Which of the two a
     /// role gets never changes at runtime (a status always sets one, a card never does).

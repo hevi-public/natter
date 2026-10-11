@@ -13,6 +13,9 @@ public enum Role: Hashable, Sendable {
     case status(StatusKind)
     /// A pinned banner that fills the width: the approval card.
     case card
+    /// A small tag or count beside content: the approval card's "+N more". A capsule of glass
+    /// that hugs its text, tinted only when a trait gives it an intent.
+    case badge
 }
 
 /// The states the status capsule can show. NatterStyle has its own vocabulary on purpose:
@@ -21,8 +24,11 @@ public enum Role: Hashable, Sendable {
 /// which beats everything else): `StatusCapsule.swift`.
 public enum StatusKind: String, CaseIterable, Sendable {
     case idle
-    /// Starting, installing or thinking: something is in progress and a spinner says so.
+    /// Starting or installing: the app is getting ready, and a spinner says so on plain glass.
     case busy
+    /// Claude is working on a reply: a spinner too, but on tinted (purple) glass, where
+    /// starting and installing are plain (iteration 2, the audit's F8).
+    case thinking
     case listening
     case speaking
     case failed

@@ -34,6 +34,9 @@ public struct StyleSpec: Equatable, Sendable {
     public let foreground: Foreground
     /// A status's leading icon; `nil` for every other role.
     public let icon: Icon?
+    /// The colour of that icon when it is not the text's own: a failed capsule has primary
+    /// text and a red icon. `.inherited` for every other look and role.
+    public let iconForeground: Foreground
 
     /// Resolve `role` with `traits` (any order, any repeats).
     public init(_ role: Role, _ traits: StyleTrait...) {
@@ -56,6 +59,7 @@ public struct StyleSpec: Equatable, Sendable {
         self.fillsWidth = base.fillsWidth
         self.foreground = base.foreground
         self.icon = base.icon
+        self.iconForeground = base.iconForeground
     }
 
     private static func tint(role: Role, intent: Intent, emphasis: Emphasis) -> Tint? {
@@ -79,28 +83,22 @@ extension StyleTrait {
 }
 
 /// How hard a surface is tinted, per use. The only place the numbers live (ADR 0022):
-/// two canonical steps, and one off-scale entry kept so today's look does not move.
+/// two canonical steps. One entry per role, each in that role's own file under `Roles/`.
 enum TintScale {
     /// `nil` for a control: its button style decides how its `.tint` is mixed in.
     static func strength(role: Role, intent: Intent) -> TintStrength? {
         switch role {
-        case .action:
-            return nil
-        case .status:
-            // A chip that wants the person is strong; one that only informs is soft.
-            return intent == .caution || intent == .destructive ? .strong : .soft
-        case .card:
-            // TODO(style-roles): the card's caution is `.legacySoft` (0.22), the status chip's
-            // caution is `.strong` (0.35), and the controls row's Interrupt is a full-colour
-            // button tint: three strengths for one intent. The card takes `.soft` in iteration 2.
-            return intent == .caution ? .legacySoft : .soft
+        case .action: action(intent: intent)
+        case .status: status(intent: intent)
+        case .card: card(intent: intent)
+        case .badge: badge(intent: intent)
         }
     }
 }
 
 /// A role's defaults and fixed attributes, read off the code at 72a1d02 (`StatusCapsule`,
-/// `ApprovalCardView`, 2026-10-10).
-private struct RoleBase {
+/// `ApprovalCardView`, 2026-10-10). Each role's values are in its own file under `Roles/`.
+struct RoleBase {
     let intent: Intent
     let emphasis: Emphasis
     let shape: SurfaceShape
@@ -108,70 +106,17 @@ private struct RoleBase {
     let fillsWidth: Bool
     let foreground: Foreground
     let icon: Icon?
-
-    init(_ role: Role) {
-        switch role {
-        case .action:
-            intent = .neutral
-            emphasis = .glass
-            shape = .system
-            padding = .zero
-            fillsWidth = false
-            foreground = .inherited
-            icon = nil
-        case .status(let kind):
-            intent = kind.intent
-            emphasis = .glass
-            shape = .capsule
-            padding = Padding(horizontal: 12, vertical: 6)
-            fillsWidth = false
-            foreground = kind.foreground
-            icon = kind.icon
-        case .card:
-            intent = .neutral
-            emphasis = .glass
-            shape = .rounded(.surface)
-            padding = Padding(horizontal: 14, vertical: 14)
-            fillsWidth = true
-            foreground = .inherited
-            icon = nil
-        }
-    }
+    /// Only a status ever sets it, so every other role's values leave it out.
+    var iconForeground: Foreground = .inherited
 }
 
-extension StatusKind {
-    /// The colour family of the capsule. Idle and busy have none: plain glass.
-    var intent: Intent {
-        switch self {
-        case .idle, .busy: .neutral
-        case .listening: .positive
-        case .speaking: .info
-        case .failed: .destructive
-        case .awaitingApproval: .caution
-        }
-    }
-
-    /// TODO(style-roles): a failed capsule draws red text on red glass (about 3.5:1 in light,
-    /// audit F8). It stays so the migration changes nothing; iteration 2 takes `.primary`
-    /// text with a red icon.
-    var foreground: Foreground {
-        switch self {
-        case .failed: .intent
-        case .awaitingApproval: .primary
-        case .idle, .busy, .listening, .speaking: .secondary
-        }
-    }
-
-    /// What the capsule shows in front of its text. Public because the view builds the icon
-    /// itself: a spinner and a symbol are different views.
-    public var icon: Icon {
-        switch self {
-        case .idle: .symbol(.statusIdle, effect: nil)
-        case .busy: .progress
-        case .listening: .symbol(.statusListening, effect: .variableColorIterative)
-        case .speaking: .symbol(.statusSpeaking, effect: .pulse)
-        case .failed: .symbol(.statusFailed, effect: nil)
-        case .awaitingApproval: .symbol(.approvalPending, effect: .pulse)
+extension RoleBase {
+    init(_ role: Role) {
+        switch role {
+        case .action: self = .action
+        case .status(let kind): self = .status(kind)
+        case .card: self = .card
+        case .badge: self = .badge
         }
     }
 }

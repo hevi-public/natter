@@ -1,5 +1,6 @@
 import SwiftUI
 import NatterProtocol
+import NatterStyle
 
 // QuickConfigBar (plan §3 PR 7.3) — moved verbatim from ChatView.swift as an
 // extension: reads `model`/`viewModel` plus ChatView's own
@@ -31,7 +32,9 @@ extension ChatView {
                     Text(mode.displayName).tag(mode)
                 }
             } label: {
-                pickerLabel("Barge-in", systemImage: model.currentBargeIn == .off ? "ear.slash" : "ear",
+                // `ear.slash` is not an SF Symbol (an empty icon slot, found 2026-10-10): the
+                // registry draws barge-in off as `ear` with a slash laid over it (ADR 0022).
+                pickerLabel("Barge-in", concept: model.currentBargeIn == .off ? .bargeInOff : .bargeIn,
                             compact: compact)
             }
             .pickerStyle(.menu)
@@ -109,6 +112,17 @@ extension ChatView {
             Label(title, systemImage: systemImage).labelStyle(.iconOnly)
         } else {
             Label(title, systemImage: systemImage)
+        }
+    }
+
+    /// The same for a concept's icon (ADR 0022), for a look no `systemImage` names:
+    /// barge-in off is `ear` with a slash laid over it.
+    @ViewBuilder
+    private func pickerLabel(_ title: String, concept: Concept, compact: Bool) -> some View {
+        if compact {
+            Label(title, concept: concept).labelStyle(.iconOnly)
+        } else {
+            Label(title, concept: concept)
         }
     }
 

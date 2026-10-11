@@ -4,18 +4,14 @@
 /// How strongly a surface's tint is mixed into its glass. Looked up per USE (role and
 /// intent), never typed at a call site: `TintScale.strength(role:intent:)`.
 ///
-/// The canonical scale has two steps. The third case is the one off-scale value the code
-/// draws today and is pinned so the migration changes nothing visible.
+/// The scale has two steps and no others (ADR 0022). The approval card's 0.22, the one
+/// off-scale value the code once drew, was retired on 2026-10-10 (iteration 2, Decided 2): the
+/// card takes `soft`.
 public enum TintStrength: Double, CaseIterable, Sendable {
-    /// A calm surface or a chip that only informs: listening, speaking.
+    /// A calm surface or a chip that only informs: listening, speaking, the approval card.
     case soft = 0.25
     /// A chip that wants the person: awaiting approval, failed.
     case strong = 0.35
-    /// The approval card's tint as drawn at 72a1d02. TODO(style-roles): 0.03 below `soft`,
-    /// by accident rather than design (the audit lists caution orange at three strengths).
-    /// Iteration 2 deletes this case and the card takes `.soft`; that is a visible change
-    /// and gets its own before/after render.
-    case legacySoft = 0.22
 
     public var opacity: Double { rawValue }
 }
@@ -62,13 +58,15 @@ public enum Foreground: Equatable, Sendable {
 }
 
 /// A symbol animation. Both repeat; both are how StatusCapsule animates today.
-public enum SymbolEffect: Equatable, Sendable {
+public enum SymbolEffect: Hashable, Sendable {
     case pulse
     case variableColorIterative
 }
 
-/// What a status shows in front of its text.
-public enum Icon: Equatable, Sendable {
+/// What a status shows in front of its text. Hashable so a view can key its identity on the
+/// icon: two looks with the same icon (starting, installing and thinking share a spinner)
+/// share one view, as they did before there was a kind per look.
+public enum Icon: Hashable, Sendable {
     case symbol(Concept, effect: SymbolEffect?)
     /// A spinner. A `ProgressView` is not a glyph, so it is not a `Concept`.
     case progress
