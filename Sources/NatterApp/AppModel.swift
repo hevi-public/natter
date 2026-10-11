@@ -796,9 +796,13 @@ final class AppModel: ObservableObject {
         guard !texts.isEmpty else { return }
         updateConversation(conversationID) { convo in
             for text in texts {
+                // The one row appended outside the engine, so no injected clock
+                // reaches it: `Date()`, as this file reads `updatedAt` (natter#245).
+                // `ChatTurn` cuts it to the whole second the others carry.
                 convo.turns.append(ChatTurn(
                     id: UUID(), role: .notice,
-                    text: "[unsent speech: \(text)]", isComplete: true
+                    text: "[unsent speech: \(text)]", isComplete: true,
+                    createdAt: Date()
                 ))
             }
         }

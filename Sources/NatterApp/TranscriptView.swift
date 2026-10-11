@@ -31,23 +31,43 @@ extension ChatView {
         case .user:
             HStack {
                 Spacer(minLength: 32)
-                bubble(style: .user, mark: mark) { Text(turn.text) }
-                    .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
+                copyable(turn, maxWidth: maxBubbleWidth) { bubble(style: .user, mark: mark) { Text(turn.text) } }
             }
         case .assistant:
-            // The one bubble that reads Markdown (natter#188): a reply has
-            // links, lists and code in it; what the user said and what natter
-            // says about itself stay the text they were.
-            HStack {
-                bubble(style: .assistant, mark: mark) { AssistantReplyView(text: turn.text).equatable() }
-                    .frame(maxWidth: maxBubbleWidth, alignment: .leading)
-                Spacer(minLength: 32)
-            }
+            assistantRow(turn, maxBubbleWidth: maxBubbleWidth, mark: mark)
         case .notice:
             HStack {
                 Spacer()
                 noticeLabel(turn.text)
                 Spacer()
+            }
+        }
+    }
+
+    /// A message's bubble with its copy control (natter#242), sized to its row: a
+    /// user's hugs the trailing edge and an assistant's the leading one.
+    private func copyable<Content: View>(
+        _ turn: ChatTurn, maxWidth: CGFloat, @ViewBuilder content: () -> Content
+    ) -> some View {
+        CopyableBubble(turn: turn, onAccent: turn.role == .user, bubble: content)
+            .frame(maxWidth: maxWidth, alignment: turn.role == .user ? .trailing : .leading)
+    }
+
+    /// The one bubble that reads Markdown (natter#188): a reply has links, lists
+    /// and code in it; what the user said and what natter says about itself stay
+    /// the text they were. A reply with nothing to show, one that is only
+    /// `<say>…</say>` (spoken, never shown; ADR 0021) or has only begun one, has
+    /// no bubble, rather than an empty one.
+    @ViewBuilder
+    private func assistantRow(
+        _ turn: ChatTurn, maxBubbleWidth: CGFloat, mark: TranscriptSearch.Mark
+    ) -> some View {
+        if !ReplyMarkdownCache.shared.segments(for: turn.text).isEmpty {
+            HStack {
+                copyable(turn, maxWidth: maxBubbleWidth) {
+                    bubble(style: .assistant, mark: mark) { AssistantReplyView(text: turn.text).equatable() }
+                }
+                Spacer(minLength: 32)
             }
         }
     }

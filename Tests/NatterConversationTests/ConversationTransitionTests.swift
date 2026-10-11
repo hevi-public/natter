@@ -56,7 +56,7 @@ struct ConversationTransitionTests {
     }
 
     static let sent: [ConversationEvent] = [
-        .send(utterance: "what time is it", exchangeID: exchangeID, speech: live),
+        .send(utterance: "what time is it", exchangeID: exchangeID, speech: live, origin: nil),
     ]
     static let streaming: [ConversationEvent] = sent + [.harness(.delta("It is "), speech: live)]
 
@@ -78,7 +78,8 @@ struct ConversationTransitionTests {
 
     static let table: [Row] = [
         Row(description: "(none) --send--> sent: the SEND line, the reply buffer, .thinking, the harness write",
-            given: [], when: .send(utterance: "hello", exchangeID: exchangeID, speech: live),
+            given: [],
+            when: .send(utterance: "hello", exchangeID: exchangeID, speech: live, origin: nil),
             effects: [.log, .replyDiscard, .status, .harnessSend], inTurn: true),
         Row(description: "sent --textDelta--> streaming: the text is spoken",
             given: sent, when: .harness(.delta("Half past four."), speech: live),
@@ -183,7 +184,7 @@ struct ConversationTransitionTests {
         // The user speaks again and the merged thought is re-sent, so a turn is
         // live when the cancelled turn's ack finally arrives.
         _ = Self.reduce(&state, .send(utterance: "hello again", exchangeID: Self.exchangeID,
-                                      speech: Self.live))
+                                      speech: Self.live, origin: nil))
         let turnsBefore = state.transcript.turns.count
 
         let swallowed = Self.reduce(
@@ -208,7 +209,8 @@ struct ConversationTransitionTests {
     @Test("a continuation withdraws the user turn and the partial assistant turn")
     func continuationWithdrawsTheExchange() {
         var state = Self.state(after: [
-            .send(utterance: "Open the file", exchangeID: Self.exchangeID, speech: Self.live),
+            .send(utterance: "Open the file", exchangeID: Self.exchangeID, speech: Self.live,
+                  origin: nil),
         ])
         _ = Self.reduce(&state, .harness(.delta("Which file"), speech: Self.live))
         #expect(state.transcript.turns.map(\.role) == [.user, .assistant])
@@ -239,7 +241,7 @@ struct ConversationTransitionTests {
     @Test("a delta whose speech epoch has moved reaches the transcript but not the speakers")
     func staleEpochDropsTheAudioOnly() {
         var state = Self.state(after: [
-            .send(utterance: "go", exchangeID: Self.exchangeID, speech: Self.live),
+            .send(utterance: "go", exchangeID: Self.exchangeID, speech: Self.live, origin: nil),
         ])
         let moved = SpeechFacts(epoch: Self.live.epoch + 1, speaking: false)
         // `.emit` excluded: the text IS on the wire, and a second client that is
@@ -274,7 +276,8 @@ struct ConversationTransitionTests {
     func sendStampsTheEpoch() {
         var state = Self.state()
         _ = Self.reduce(&state, .send(utterance: "go", exchangeID: Self.exchangeID,
-                                      speech: SpeechFacts(epoch: 3, speaking: false)))
+                                      speech: SpeechFacts(epoch: 3, speaking: false),
+                                      origin: nil))
         #expect(state.currentExchangeID == Self.exchangeID)
         #expect(state.turnEpoch == 3)
         #expect(state.turnStartedAt == Self.t0)
@@ -350,14 +353,15 @@ struct ConversationTransitionTests {
     func traceLinesAreUnchanged() {
         var state = Self.state()
         #expect(Self.reduce(&state, .send(utterance: "tell me about the build",
-                                          exchangeID: Self.exchangeID, speech: Self.live))
+                                          exchangeID: Self.exchangeID, speech: Self.live,
+                                          origin: nil))
             .first == .log("SEND tell me about the build"))
         // 80 characters, and not one more: `scripts/diff-decisions.sh` compares
         // these against field traces.
         var long = Self.state()
         let utterance = String(repeating: "a", count: 100)
         #expect(Self.reduce(&long, .send(utterance: utterance, exchangeID: Self.exchangeID,
-                                         speech: Self.live)).first
+                                         speech: Self.live, origin: nil)).first
             == .log("SEND " + String(repeating: "a", count: 80)))
 
         var bargeIn = Self.state(after: Self.streaming)

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// An assistant reply laid out from its Markdown (natter#188). The text is read
+/// An assistant reply laid out from its Markdown (natter#188), without what it
+/// holds for the ear alone, `<say>…</say>` (`ReplySay`). The text is read
 /// by `ReplyMarkdownCache`, so SwiftUI drawing this again for an unrelated
 /// update costs a lookup; and it is `Equatable`, applied with `.equatable()`, so
 /// when the text has not changed SwiftUI does not even ask.

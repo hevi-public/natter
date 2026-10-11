@@ -1,6 +1,6 @@
 # NatterServer
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (canvas `show`, the replay ring's display budget); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`showDisplay` routes `showFile` and `step`); natter#211 note added and restamped 2026-10-03 over 99ca1f0 by Claude (`harnessSend(_:notes:)`)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (canvas `show`, the replay ring's display budget); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`showDisplay` routes `showFile` and `step`); natter#211 note added and restamped 2026-10-03 over 99ca1f0 by Claude (`harnessSend(_:notes:)`); natter#243/#245 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the utterance's source reaches the reducer, `postNotice` stamps its row)
 
 ## Purpose
 
@@ -102,6 +102,8 @@ nowhere else. The host fills them from its pending cut-off presentation
 note. The reducer has already built the transcript row, `exchangeAccepted`
 and the `SEND` line from the utterance alone, so no client sees a note.
 
+*As implemented 2026-10-09 (natter#243, natter#245):* `execute` no longer drops `Utterance.source`: it hands `utterance.source.origin` (`NatterProtocol`, `voice` is `spoken`) to the reducer as `HostEvent.send(…, origin:)`. Neither `HostEvent.send` nor `ConversationEvent.send` has a default for it, because a caller that forgot to say would mark the turn unknown without anything noticing, and `HostEvent.send` is the one route a send takes in production; the value is optional only so a caller that does not know can say `nil`. `postNotice(_:now:)` stamps its row with the `now` it broadcasts the row's message with, and that one reading is what makes the client's copy of the row (stamped from the envelope's `at`) equal the server's. Nothing else in this module changed, no golden moved, and no snapshot or fixture changed bytes.
+
 ## Public surface
 
 `SessionServer`, `LeaseTable`, `ReplayBuffer` (since natter#206 phase B with
@@ -149,6 +151,14 @@ ignores it; a show with none gets a fresh panel each time).
 *Added 2026-10-03 (natter#205):* `SessionServerDisplayTests
 .showFileAndStepPanels` (a `showFile` goes to the requested or a minted
 canvas panel; a `step` to the panel it names).
+
+*Added 2026-10-09 (natter#243, natter#245):* `SessionServerProvenanceTests` (an
+utterance's source becomes the origin of its row on the server, on the wire and
+in a snapshot; the fold equals the server after every step of a script whose clock
+moves seven seconds a step — user, reply, tool line, the host's auto-allow line,
+a typed turn, a barge-in; a snapshot client equals a replaying one; a posted notice
+is stamped with the reading it is posted at). `HostEventTests` also checks the
+origin reaches the reducer as given, `nil` included.
 
 ## Open hazards
 
