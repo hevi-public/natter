@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched); natter#147 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the multi-line message field; build and full `scripts/swift-test-checked.sh` run on macOS 27.0.1, the field driven in a scratch harness, the app not launched)
 
 ## Purpose
 
@@ -79,7 +79,8 @@ assistant's bubble is an `AssistantReplyView`, over the pure `ReplyMarkdown`,
 `CopyableBubble` (its copy control), and `TranscriptCopy` holds what a copy
 contains: `text(of:)`, `markdown(_:)`, `canCopy(_:)`, the one pasteboard writer
 `copyToPasteboard(_:)`. Edit ▸ Copy Conversation reads the `copyConversation`
-focused value (`CopyConversationTarget`, in `ChatView.swift`).
+focused value (`CopyConversationTarget`, in `ChatView.swift`). Since 2026-10-09
+(natter#147), `MessageDraft`, the message field's pure key and send rules.
 
 *Added 2026-09-27 (ADR 0017, natter#190):* `ChangesWindow.swift` adds the Changes
 window, a single `Window` scene with id `changes`. It lists the selected
@@ -763,6 +764,68 @@ disabled there, and that is intended, not a bug.
   window key. `LayoutLoopProbe` composes `TranscriptViewKit` with its
   own synthetic rows, so `verify-layout-loop.sh` never exercises this overlay.
 
+*As implemented 2026-10-09 (natter#147):* the message field in
+`ControlsBar.swift` is multi-line. Return sends; Shift-, Option- and
+Control-Return insert a newline (the owner's decision on the issue,
+2026-10-02). The field is `TextField(axis: .vertical)` with
+`.lineLimit(1...8)`. In the harness described below, the laid-out field was
+36 pt for one line, 68 pt for three, and 147 pt for twelve (eight lines, the
+cap). It went back to 36 pt when the draft was cleared. The look is unchanged:
+plain style, padding, glass rounded rectangle, and the status-dependent prompt.
+- **The decision is pure.** `MessageDraft.returnAction(modifiers:hasMarkedText:)`
+  decides what a Return does. `MessageDraft.outgoingText` decides what a draft
+  sends: it trims outer whitespace and turns every line ending, including
+  U+2028/U+2029 and carriage returns, into `\n`. Both are in `MessageDraft.swift`.
+- **Why the field handles modified Returns itself.** Measured in a scratch
+  harness on macOS 27.0.1, 2026-10-09, with key events sent in-process through
+  `NSWindow.sendEvent`. A vertical `TextField` with `.onSubmit` submits on
+  Shift-Return too. An `NSTextView` binds Return and Shift-Return to the same
+  `insertNewline:`, and Control-Return to `insertLineBreak:`, which inserts
+  U+2028. So `.onKeyPress` (Return and keypad Enter, key-down and repeat)
+  handles all of them. A newline goes in through the field editor's
+  `insertNewlineIgnoringFieldEditor:`, at the caret. The editor is the first
+  responder of the key event's own window (`NSApp.currentEvent?.window`, then
+  the key window). If none is found, the key does nothing: an earlier draft of
+  this change appended `"\n"` to the draft instead, which would have put it at
+  the end rather than at the caret (review finding, 2026-10-09; reasoned to be
+  near-unreachable, since `onKeyPress` only runs while the field editor is
+  first responder).
+- **No `.onSubmit`.** `onKeyPress` runs before an input method sees the key.
+  While text is marked (being composed), the handler leaves the key to the
+  system. Every send goes through the handler or the send button, so that
+  Return cannot send the draft another way.
+- **Not animated.** The height change is left un-animated, because the
+  transcript follows its container's height, and animated sibling resizes
+  drove crash #31.
+- **Unchanged.** `@FocusState draftFieldFocused`, `handleSpaceKey` and the
+  Send Now shortcut guard are not touched, because the field is still a
+  SwiftUI `TextField`. The harness checked this as well. When AppKit made the
+  field first responder, the binding went true and Space typed a space. A
+  copy of Send Now's shortcut guard did not fire. When the field resigned,
+  the binding went false and the shortcut fired again. A draft that is only
+  `"\n"` is not empty, so Space types into it rather than toggling the mic.
+  That draft sends nothing.
+- **Not verified.** These have not been tried:
+  - Real keystrokes in the running app.
+  - A real input method (Japanese or Chinese, for example) composing and
+    then pressing Return. The harness only set marked text by hand.
+  - `handleSpaceKey`'s own NSEvent monitor with the field focused.
+  - Focus after clicking the send button.
+  - Undo after an inserted newline.
+  - How a tall field looks next to the send button, which stays vertically
+    centred.
+  - Autocorrect or a spell-check suggestion that would apply on Return. The
+    handler takes Return before the text system, so the draft may be sent as
+    typed (reasoned in review, not tested).
+- **Known limitation, accepted.** A Return the handler passes to the system
+  (while text is marked) is not sent, and the vertical field selects the whole
+  draft instead, so the next keystroke replaces it. Measured in the reviewer's
+  harness with hand-set marked text, 2026-10-09; the old single-line field
+  sent the draft there. An input method that commits and then passes Return on
+  (Korean 2-Set; dead keys such as Option-u then Return) would hit it.
+  Japanese and Chinese input methods are believed to keep their commit Return,
+  untested. The owner chose not to support the Korean case (2026-10-09).
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -935,6 +998,15 @@ nothing, and that a user's `<say>` is copied as typed. Mutation-checked the same
 day: copying a reply's raw `ChatTurn.text` again fails three of its four tests,
 and leaving out only a reply whose shown text is empty, not blank, fails the
 spoken-only one.
+
+*Added 2026-10-09 (natter#147):* `MessageDraftTests.swift` —
+`MessageDraftReturnKeyTests` (bare Return sends; Shift-, Option- and
+Control-Return insert a newline; Command-Return, keypad Enter and Caps Lock
+send; marked text passes to the system) and `MessageDraftOutgoingTextTests`
+(U+2028/U+2029 and carriage returns become `\n`; outer whitespace is trimmed and
+inner newlines are kept; a newline-only draft sends nothing). Each test was
+mutation-checked on 2026-10-09; the commit message lists the mutations. The
+field itself is view code and has no test here.
 
 ## Open hazards
 
