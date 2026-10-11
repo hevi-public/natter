@@ -26,6 +26,9 @@ struct ChatView: View {
     let engine: VoiceSession
 
     @State var draftText = ""
+    /// The message Up or Down last recalled into the field (natter#240), by index
+    /// among the chat's user messages; nil when not browsing.
+    @State var recallBrowsing: Int?
     @State var showingSettings = false
     @State var showingFolderPicker = false
     @State var keyMonitor: Any?

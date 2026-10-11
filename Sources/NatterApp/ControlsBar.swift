@@ -6,6 +6,7 @@ import SwiftUI
 // `micMode` plus ChatView's own `draftText`/`draftFieldFocused`/
 // `talkButtonPressed`, and calls into `quickConfigControls` (QuickConfigBar.swift).
 // Changed since the move: the message field is multi-line (natter#147,
+// 2026-10-09), and Up and Down recall this chat's messages (natter#240,
 // 2026-10-09). Its key handling is `MessageDraft` (MessageDraft.swift).
 extension ChatView {
     /// Running as far as the controls are concerned: the mirror says so AND no Stop
@@ -96,6 +97,9 @@ extension ChatView {
                         .onKeyPress(keys: [.return, Self.keypadEnter], phases: [.down, .repeat]) { press in
                             handleDraftReturn(press)
                         }
+                        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                            handleDraftRecall(press)
+                        }
 
                     Button {
                         sendTyped()
@@ -167,13 +171,19 @@ extension ChatView {
     /// otherwise ignore it.
     private static let keypadEnter = KeyEquivalent("\u{3}")
 
+    /// The field editor the key event went to. Return and Up/Down both need its
+    /// marked-text state, so both read it here.
+    private var draftEditor: NSTextView? {
+        let window = NSApp.currentEvent?.window ?? NSApp.keyWindow
+        return window?.firstResponder as? NSTextView
+    }
+
     /// Performs `MessageDraft.returnAction`. A newline goes in through the
     /// field editor, so it lands at the caret, replaces a selection and is
     /// undoable. With no field editor found, the key does nothing: appending
     /// to `draftText` would put the newline at the end, not at the caret.
     private func handleDraftReturn(_ press: KeyPress) -> KeyPress.Result {
-        let window = NSApp.currentEvent?.window ?? NSApp.keyWindow
-        let editor = window?.firstResponder as? NSTextView
+        let editor = draftEditor
         switch MessageDraft.returnAction(
             modifiers: press.modifiers, hasMarkedText: editor?.hasMarkedText() ?? false
         ) {
@@ -188,10 +198,24 @@ extension ChatView {
         }
     }
 
+    /// Performs `MessageDraft.recall`: Up and Down walk this chat's messages while
+    /// the field is empty or shows one of them unedited (natter#240).
+    private func handleDraftRecall(_ press: KeyPress) -> KeyPress.Result {
+        let direction: MessageDraft.RecallDirection = press.key == .upArrow ? .older : .newer
+        guard let recall = MessageDraft.recall(
+            direction, modifiers: press.modifiers, hasMarkedText: draftEditor?.hasMarkedText() ?? false,
+            draft: draftText, transcript: viewModel.transcript, browsing: recallBrowsing
+        ) else { return .ignored }
+        draftText = recall.draft
+        recallBrowsing = recall.browsing
+        return .handled
+    }
+
     private func sendTyped() {
         let text = MessageDraft.outgoingText(draftText)
         guard !text.isEmpty else { return }
         engine.sendText(text)
         draftText = ""
+        recallBrowsing = nil
     }
 }
