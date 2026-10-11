@@ -55,7 +55,16 @@ public enum ConversationEvent: Sendable {
     /// `segments` is deliberately absent: the finalized segments are restored by
     /// the client's assembler on a continuation and the conversation never reads
     /// them.
-    case send(utterance: String, exchangeID: ExchangeID, speech: SpeechFacts)
+    ///
+    /// `origin` is where the utterance came from (natter#243): it marks the user
+    /// row this makes and rides on `exchangeAccepted`. It has no default, so a
+    /// caller cannot leave it out by accident and mark the turn unknown without
+    /// anything noticing: a send that really does not know says `origin: nil`,
+    /// which marks neither the row nor the message and leaves both as they were
+    /// before there was an origin. The one production route to this event,
+    /// `SessionServer.HostEvent.send`, always passes the utterance's source.
+    case send(utterance: String, exchangeID: ExchangeID, speech: SpeechFacts,
+              origin: TurnOrigin?)
 
     /// The user cut the assistant off. `cause` is the trace's `via=` text, built
     /// by whoever detected it (energy, speech, a key, a mic press).
@@ -170,9 +179,9 @@ public enum ConversationReducer {
         case .harness(let harnessEvent, let speech):
             return harness(&state, harnessEvent, speech: speech, now: now)
 
-        case .send(let utterance, let exchangeID, let speech):
+        case .send(let utterance, let exchangeID, let speech, let origin):
             return send(&state, utterance: utterance, exchangeID: exchangeID,
-                        speech: speech, now: now)
+                        speech: speech, origin: origin, now: now)
 
         case .bargeIn(let cause, let speech):
             return bargeIn(&state, cause: cause, speaking: speech.speaking, now: now)
@@ -224,7 +233,7 @@ public enum ConversationReducer {
             guard state.inTurn else { return [] }
             var effects = markReplyStarted(&state, now: now)
             // The single producer of assistant rows; opens one only for non-empty text.
-            state.appendReplyText(text)
+            state.appendReplyText(text, now: now)
             if let exchangeID = state.currentExchangeID {
                 // BEFORE the epoch guard: the text was really produced, and
                 // whether to SPEAK it is the client's call, taken with its own
@@ -266,7 +275,7 @@ public enum ConversationReducer {
             let summary = PermissionAsk.writtenDescription(
                 toolName: name, rawArgument: rawArgument,
                 rawArgumentIsStructured: rawArgumentIsStructured)
-            state.appendNotice(ToolActivity.transcriptText(summary: summary))
+            state.appendNotice(ToolActivity.transcriptText(summary: summary), now: now)
             if let exchangeID = state.currentExchangeID {
                 effects.append(.emit(.toolActivity(ToolActivity(
                     exchangeID: exchangeID, toolName: name, friendlyName: name,
@@ -323,7 +332,7 @@ public enum ConversationReducer {
             if isError {
                 effects += markReplyStarted(&state, now: now)   // wire-identical `.streaming`; no row
                 notice = "claude error: \(message ?? "(turn aborted)")"
-                state.appendNotice(notice!)                      // seals, then appends
+                state.appendNotice(notice!, now: now)            // seals, then appends
             } else {
                 if speech.epoch == state.turnEpoch { effects.append(.replyFlush) }
                 state.markAssistantTurnComplete()
@@ -469,7 +478,7 @@ public enum ConversationReducer {
 
     private static func send(
         _ state: inout ConversationState, utterance: String, exchangeID: ExchangeID,
-        speech: SpeechFacts, now: Date
+        speech: SpeechFacts, origin: TurnOrigin?, now: Date
     ) -> [ConversationEffect] {
         state.inTurn = true
         state.currentExchangeID = exchangeID
@@ -488,11 +497,14 @@ public enum ConversationReducer {
         // that cancels this send removes it again.
         let userID = UUID()
         state.currentUserTurnID = userID
-        state.transcript.append(ChatTurn(id: userID, role: .user, text: utterance, isComplete: true))
+        state.transcript.append(ChatTurn(
+            id: userID, role: .user, text: utterance, isComplete: true,
+            origin: origin, createdAt: now))
         return [
             .log("SEND \(String(utterance.prefix(80)))"),
             .emit(.exchangeAccepted(ExchangeAccepted(
-                exchangeID: exchangeID, input: utterance, queuePosition: 0, acceptedAt: now))),
+                exchangeID: exchangeID, input: utterance, queuePosition: 0, acceptedAt: now,
+                origin: origin))),
             .emit(.turnState(TurnStateChange(exchangeID: exchangeID, state: .sent, at: now))),
             .emit(.stateCore(state.stateCore())),
             .replyDiscard,
@@ -521,7 +533,7 @@ public enum ConversationReducer {
         state.currentExchangeID = nil
         state.replyTurnIDs.removeAll()
         // `appendNotice` seals the open row before the line lands (#103).
-        state.appendNotice("[interrupted]")
+        state.appendNotice("[interrupted]", now: now)
         if let exchangeID {
             effects.append(.emit(.turnState(TurnStateChange(
                 exchangeID: exchangeID, state: .done(.interrupted), at: now))))
