@@ -656,5 +656,19 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        // The CLI's own tests (natter#251, 2026-10-11): the pure parts of `natter
+        // chat`'s terminal — what it prints of a streaming reply
+        // (`ShownReplyStream`) and, with line mode, what a key does. They live in
+        // the executable because nothing else uses them, and a test target may
+        // depend on the target it is named for (check-architecture.py rule 4).
+        // NatterSpeech for `ReplySay`, which the tests compare against; listed in
+        // modules.json testExtra. Swift 6, though `natter` itself is still v5.
+        .testTarget(
+            name: "natterTests",
+            dependencies: ["natter", "NatterSpeech"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
     ]
 )

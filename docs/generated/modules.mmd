@@ -45,6 +45,7 @@ graph LR
     TranscriptViewKit["TranscriptViewKit"]
     natter["natter"]
     natter-display-mcp["natter-display-mcp"]
+    natterTests["natterTests"]
 
     DiffViewKitTests -.-> DiffViewKit
     LayoutLoopProbe --> TranscriptViewKit
@@ -219,6 +220,8 @@ graph LR
     natter-display-mcp --> NatterDisplay
     natter-display-mcp --> NatterSupport
     natter-display-mcp --> NatterProtocol
+    natterTests -.-> natter
+    natterTests -.-> NatterSpeech
 
     classDef v6 fill:#cdeccd,stroke:#2f6b2f,color:#1a3d1a;
     classDef v5 fill:#dcdcdc,stroke:#5a5a5a,color:#2a2a2a;
@@ -265,3 +268,4 @@ graph LR
     style NatterTraceTests stroke-dasharray: 5 5
     style NatterUtteranceTests stroke-dasharray: 5 5
     style NatterVoiceGateTests stroke-dasharray: 5 5
+    style natterTests stroke-dasharray: 5 5

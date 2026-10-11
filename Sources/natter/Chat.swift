@@ -275,11 +275,13 @@ private func approvalDecision(forKey key: String) -> PermissionDecision? {
 /// call is several bubbles: a `you:` line and a streaming `claude:` line per
 /// assistant bubble, `[tool…]` markers on their own line between the bubbles
 /// they split, `[interrupted]`/`[continuing]` notices on their own lines, and
-/// a \r-rewritten partial line while listening.
+/// a \r-rewritten partial line while listening. Since natter#251 a reply is
+/// printed as the app's bubble shows it, without its `<say>…</say>`
+/// (`ShownReplyStream`).
 @MainActor
 private final class TerminalChatRenderer {
     private var knownTurns: Set<UUID> = []
-    private var printedChars: [UUID: Int] = [:]
+    private var replies: [UUID: ShownReplyStream] = [:]
     private var completedTurns: Set<UUID> = []
     private var printedUserTurns: Set<UUID> = []
     /// True while the cursor sits at the end of an unterminated line
@@ -339,10 +341,12 @@ private final class TerminalChatRenderer {
             break
         case .assistant:
             flushPendingUser(before: index, in: turns)
-            print("claude: \(turn.text)", terminator: "")
+            // The prefix is printed even when nothing is shown yet (a reply that
+            // opens with a `<say>`): verify-typed.sh looks for `^claude: `.
+            print("claude: ", terminator: "")
             fflush(stdout)
-            printedChars[turn.id] = turn.text.count
             midLine = true
+            renderGrowth(turn)
         case .notice:
             flushPendingUser(before: index, in: turns)
             endLine()
@@ -366,11 +370,18 @@ private final class TerminalChatRenderer {
     }
 
     private func renderGrowth(_ turn: ChatTurn) {
-        let printed = printedChars[turn.id] ?? 0
-        guard turn.text.count > printed else { return }
-        print(String(turn.text.dropFirst(printed)), terminator: "")
+        var reply = replies[turn.id] ?? ShownReplyStream()
+        let output = reply.update(turn.text)
+        replies[turn.id] = reply
+        switch output {
+        case .append(let added):
+            guard !added.isEmpty else { return }
+            print(added, terminator: "")
+        case .restart(let shown):
+            endLine()
+            print("claude: \(shown)", terminator: "")
+        }
         fflush(stdout)
-        printedChars[turn.id] = turn.text.count
         midLine = true
     }
 

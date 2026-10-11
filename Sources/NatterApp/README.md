@@ -683,7 +683,9 @@ own: no agent writes the tag until the prompt asks for it.
   (no `NSPasteboard` in `Sources`, 2026-10-09); natter#242 should copy
   `ReplySay(turn.text).shown`, not `ChatTurn.text`. `natter chat`
   (`Sources/natter/Chat.swift`) prints `turn.text` as it is, so a `<say>` shows in
-  that terminal's output; not changed here.
+  that terminal's output; not changed here. (Since natter#251, 2026-10-11, it
+  prints `ReplySay(turn.text).shown` through `ShownReplyStream`, so a `<say>` is
+  not printed there either; `Sources/natter/README.md`.)
 - **Not observed.** The app was not launched with an agent that writes `<say>`,
   and the bubble was not looked at with one. The empty-bubble rule and the
   layout under a reply that grows from nothing were not watched.
