@@ -78,12 +78,15 @@ public final class ClientProjection {
     // MARK: - what a frame is built from
 
     /// The transcript as the app spells it. Rebuilt only when something changed.
+    /// Each turn carries the `origin` and `createdAt` the fold stamped it with
+    /// (natter#243, natter#245), which is what the app persists.
     public var turns: [ChatTurn] {
         if cachedTurnsVersion != version || cachedTurns.count != projection.rowIDs.count {
             cachedTurns = zip(projection.rowIDs, projection.state.transcript).map { id, entry in
                 ChatTurn(
                     id: id, role: Self.role(entry.role), text: entry.text,
-                    isComplete: entry.isComplete)
+                    isComplete: entry.isComplete, origin: entry.origin,
+                    createdAt: entry.createdAt)
             }
             cachedTurnsVersion = version
         }
@@ -187,7 +190,9 @@ public final class ClientProjection {
             if left == nil { kind = "missing" } else if right == nil { kind = "extra" }
             else if left!.role != right!.role { kind = "role" }
             else if left!.text != right!.text { kind = "text" }
-            else { kind = "complete" }
+            else if left!.isComplete != right!.isComplete { kind = "complete" }
+            else if left!.origin != right!.origin { kind = "origin" }
+            else { kind = "created" }
             return (
                 "transcript[\(index)]:\(kind)",
                 "app projection mismatch transcript[\(index)] \(kind)"
@@ -196,10 +201,17 @@ public final class ClientProjection {
         return ("transcript:count", "app projection mismatch transcript \(counts)")
     }
 
+    /// `role/done|open/"text"`, then ` origin=…` and ` at=…` only when the row has
+    /// them, so a row that predates both reads as it always did.
     private func describe(_ entry: TranscriptEntry?) -> String {
         guard let entry else { return "-" }
-        return "\(entry.role.rawValue)/\(entry.isComplete ? "done" : "open")"
+        var line = "\(entry.role.rawValue)/\(entry.isComplete ? "done" : "open")"
             + "/\"\(String(entry.text.prefix(30)))\""
+        if let origin = entry.origin { line += " origin=\(origin.rawValue)" }
+        // `%.0f`, not `Int(_:)`: this prints what a peer sent, and a time that is not
+        // a sane number must not be what stops a diagnostic.
+        if let at = entry.createdAt { line += String(format: " at=%.0f", at.timeIntervalSince1970) }
+        return line
     }
 
     private func approvalDivergence(

@@ -31,14 +31,18 @@ struct HostEventTests {
         }
 
         let exchange = ExchangeID()
-        if case .send(let utterance, let exchangeID, let speech) =
-            SessionServer.HostEvent.send(
-                utterance: "tidy up", exchangeID: exchange, speech: facts).conversationEvent {
-            #expect(utterance == "tidy up")
-            #expect(exchangeID == exchange)
-            #expect(speech == facts)
-        } else {
-            Issue.record(".send did not map to .send")
+        for origin: TurnOrigin? in [nil, .typed, .spoken] {
+            if case .send(let utterance, let exchangeID, let speech, let mapped) =
+                SessionServer.HostEvent.send(
+                    utterance: "tidy up", exchangeID: exchange, speech: facts,
+                    origin: origin).conversationEvent {
+                #expect(utterance == "tidy up")
+                #expect(exchangeID == exchange)
+                #expect(speech == facts)
+                #expect(mapped == origin, "the origin reaches the reducer as it was given")
+            } else {
+                Issue.record(".send did not map to .send")
+            }
         }
 
         if case .bargeIn(let cause, let speech) =
