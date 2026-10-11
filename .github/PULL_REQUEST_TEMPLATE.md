@@ -40,6 +40,7 @@ diff already says what changed. Bots @-mention the owner in every PR body.
 
 - `swift build`:
 - `swift test`:
+- `scripts/check-warnings.sh <base>` (new warnings, which a green build does not show; CONVENTIONS §4):
 - `scripts/check-architecture.py`:
 - Probes run (which, by whom, on which machine):
 - Probes a human still needs to run:
