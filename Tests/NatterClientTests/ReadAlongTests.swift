@@ -147,3 +147,30 @@ struct ReadAlongTests {
         #expect(readAlong.current == nil)
     }
 }
+
+/// The chunk reaches the app the way every device fact does: on the frame, into
+/// the view model, published only when it moves.
+@MainActor
+struct ConversationViewModelSpeakingChunkTests {
+    private func frame(seq: UInt64, _ chunk: SpeakingChunk?) -> ClientViewState {
+        ClientViewState(
+            status: .speaking, transcript: [], transcriptRevision: 0, structureRevision: 0,
+            partialText: "", micOpen: true, bargeIn: .full, claudeSessionID: nil, activeModel: nil,
+            pendingApprovals: [], pendingSpeechText: nil, speakingChunk: chunk,
+            seq: seq, emittedAt: Date(timeIntervalSince1970: 1_000_000))
+    }
+
+    @Test("the view model publishes the chunk a frame carries, and only when it moves")
+    func publishesTheChunk() {
+        let viewModel = ConversationViewModel(seed: frame(seq: 0, nil))
+        var published: [SpeakingChunk?] = []
+        let token = viewModel.$speakingChunk.dropFirst().sink { published.append($0) }
+        let lit = SpeakingChunk(turnID: UUID(), range: 3..<9)
+        viewModel.apply(frame(seq: 1, lit), via: .pump)
+        viewModel.apply(frame(seq: 2, lit), via: .pump)
+        viewModel.apply(frame(seq: 3, nil), via: .pump)
+        #expect(published == [lit, nil])
+        #expect(viewModel.speakingChunk == nil)
+        token.cancel()
+    }
+}

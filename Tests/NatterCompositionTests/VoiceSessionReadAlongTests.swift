@@ -119,6 +119,42 @@ struct VoiceSessionReadAlongTests {
         _ = await rig.engine.stop()
     }
 
+    @Test("the rest a block ends with, spoken at its end, lights too")
+    func restOfABlock() async throws {
+        let synthesizer = ScriptedSynthesizer(gated: true)
+        let rig = Rig(synthesizer: synthesizer, reply: { _, _ in
+            [.delta("Done. And no "), .delta("full stop at the end"), .blockDone]
+        })
+        try await rig.startTurn()
+        defer { synthesizer.releaseAll() }
+
+        try await play(1, synthesizer, rig)
+        await rig.finishPlaying()
+        try await play(2, synthesizer, rig)
+        #expect(synthesizer.generated.last?.text == "And no full stop at the end")
+        #expect(lit(rig)?.text == "And no full stop at the end")
+        _ = await rig.engine.stop()
+    }
+
+    @Test("a sentence the pipeline drops leaves the queue, so a finished reply's highlight still goes")
+    func droppedSentence() async throws {
+        let synthesizer = VoiceSessionPresentationTests.FailingSynthesizer()
+        let rig = Rig(synthesizer: synthesizer, reply: { _, _ in
+            [.delta("The first is fine. This one cannot be spoken.\n"), .blockDone,
+             .turnDone(isError: false, message: nil)]
+        })
+        try await rig.startTurn()
+        try await rig.waitForPlaying("the first sentence to play")
+        #expect(lit(rig)?.text == "The first is fine.")
+        // The second fails synthesis while the first plays, and is dropped.
+        try await Task.sleep(for: .milliseconds(50))
+        await rig.engine.drain()
+        #expect(lit(rig)?.text == "The first is fine.")
+        await rig.finishPlaying()
+        try await rig.waitUntil("a finished reply's highlight to go", timeout: 2) { speakingChunk(rig) == nil }
+        _ = await rig.engine.stop()
+    }
+
     @Test("a present step is not in the transcript and lights nothing")
     func presentStepLightsNothing() async throws {
         let synthesizer = ScriptedSynthesizer(gated: true)

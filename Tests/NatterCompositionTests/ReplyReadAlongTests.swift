@@ -103,6 +103,10 @@ struct ReplyReadAlongTests {
     @Test("offsets are the raw reply's: after a <say> the bubble leaves out, and across an emoji")
     func rawOffsets() {
         expectLit("<say>Said, not shown.</say>\nShown text. More.", "Shown text.", ["Shown text."])
+        // The same words said and then shown: what is shown is found where it is shown.
+        let twice = "<say>Same words.</say>\nSame words. More."
+        let shownAt = ReadAlongLighting.range(of: "</say>\nSame words.", in: twice)
+        #expect(ReadAlongLighting.litText(twice, (shownAt.lowerBound + 7)..<shownAt.upperBound) == ["Same words."])
         expectLit("\u{1F600} one. two \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} three.", "two \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} three.",
                   ["two \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} three."])
     }
