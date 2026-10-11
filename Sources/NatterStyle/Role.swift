@@ -16,6 +16,11 @@ public enum Role: Hashable, Sendable {
     /// A small tag or count beside content: the approval card's "+N more". A capsule of glass
     /// that hugs its text, tinted only when a trait gives it an intent.
     case badge
+    /// A label that titles a group of settings, the settings sheet's section headers. It has no
+    /// material and leaves the title to the system (a grouped form draws its own headers); what it
+    /// styles is the SYMBOL, drawn light: hierarchical and secondary. Meant for a
+    /// `Label(_:concept:)` (iteration 2b, 2026-10-11).
+    case sectionHeader
 }
 
 /// The states the status capsule can show. NatterStyle has its own vocabulary on purpose:

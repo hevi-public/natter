@@ -8,9 +8,9 @@
 ///
 /// The registry holds the glyphs the reference surfaces draw (`ControlsBar`, `QuickConfigBar`,
 /// `StatusCapsule`, `ApprovalCardView`, read 2026-10-10 at 72a1d02, and changed since only where
-/// a decision in ADR 0022 says so), and the concepts registered ahead of any view that draws
-/// them: `notYetDrawn`. Other suggestions from the UI audit are not in it; they join with the
-/// change that adopts them.
+/// a decision in ADR 0022 says so), the section headers of `SettingsSheet` (since iteration 2b,
+/// 2026-10-11), and the concepts registered ahead of any view that draws them: `notYetDrawn`.
+/// Other suggestions from the UI audit are not in it; they join with the change that adopts them.
 ///
 /// **Fill and outline: filled means acting now** (ADR 0022, Decided 1, implemented 2026-10-10).
 /// A `command` is something pressing acts on right now, and a `liveState` is something going on
@@ -64,6 +64,33 @@ public enum Concept: String, CaseIterable, Sendable {
     case capability
     case workspaceFolder
 
+    // Added with iteration 2b (2026-10-11), appended here and not filed into the groups above: the
+    // settings sheet's section headers, all settings. Each one's kind is in `kind`, in an arm of its
+    // own at the end of that switch. The headers that name an idea the quick-config row already
+    // draws reuse its concept (Microphone is `micMode`, Barge-in is `bargeIn`, Model is `model`) and
+    // are not repeated below.
+
+    /// The Voice section: the TTS engine and the voice. `waveform` is the listening status's glyph and
+    /// two concepts may not share one drawing, so this is the circled form, the outline of
+    /// `statusSpeaking`'s `waveform.circle.fill`: filled while a reply is being spoken, an outline
+    /// where it is only a setting, which is the fill rule.
+    case voice
+    /// The Timing section: the pause before a send and the new-thought window.
+    case timing
+    /// The Feedback section: the short sounds for session state, each turn and tool approvals.
+    case auditoryCues
+    /// The Claude's reach section: the workspace folder, the capability level and the private folders.
+    /// Its own concept and not `capability` (a level of reach, the shield) or `workspaceFolder` (the
+    /// folder alone), because the section holds both and the private folders besides: a folder that
+    /// is configured.
+    case reach
+    /// The Tool permissions section: the standing allowances that Always allow creates, and the recent
+    /// decisions, allowed and denied. Its own concept and not `approvalAllowed`: that is an outcome (an
+    /// idle state, `checkmark.shield`), a header names a category of settings, and a header that shared
+    /// the outcome shield would turn filled with it if the approval buttons ever do (ADR 0022, Open
+    /// hazards). The lock and shield say permission without saying allowed.
+    case toolPermissions
+
     /// What the concept is, which decides whether it is filled (ADR 0022, Decided 1).
     public enum Kind: Sendable {
         /// Pressing it acts now. Filled where a filled form exists.
@@ -86,6 +113,9 @@ public enum Concept: String, CaseIterable, Sendable {
         case .micMuted, .statusIdle, .approvalAllowed, .approvalDenied:
             .idleState
         case .micMode, .bargeIn, .bargeInOff, .model, .capability, .workspaceFolder:
+            .setting
+        // Iteration 2b: an arm of its own, appended.
+        case .voice, .timing, .auditoryCues, .reach, .toolPermissions:
             .setting
         }
     }
@@ -115,6 +145,12 @@ public enum Concept: String, CaseIterable, Sendable {
         case .model: "cpu"
         case .capability: "shield.lefthalf.filled"
         case .workspaceFolder: "folder"
+        // Iteration 2b, appended.
+        case .voice: "waveform.circle"
+        case .timing: "timer"
+        case .auditoryCues: "speaker.wave.2"
+        case .reach: "folder.badge.gearshape"
+        case .toolPermissions: "lock.shield"
         }
     }
 

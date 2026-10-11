@@ -139,7 +139,7 @@ struct NatterStyleModifier: ViewModifier {
         if spec.role.isControl {
             control(content)
         } else {
-            glassed(padded(foregrounded(content)))
+            glassed(padded(foregrounded(symbolled(content))))
         }
     }
 
@@ -194,6 +194,21 @@ struct NatterStyleModifier: ViewModifier {
             view.foregroundStyle(color)
         } else {
             view
+        }
+    }
+
+    /// A role that styles the symbol of a label (the section header) puts a label style on it; a
+    /// role that leaves symbols to the system adds NOTHING, so a status, a card and a badge draw
+    /// exactly the chain they drew before this branch existed. Which of the two a role gets never
+    /// changes at runtime.
+    @ViewBuilder
+    private func symbolled<V: View>(_ view: V) -> some View {
+        switch spec.symbolRendering {
+        case .inherited:
+            view
+        case .hierarchical:
+            view.labelStyle(NatterSymbolLabelStyle(
+                color: spec.iconForeground.color(for: spec.intent), slot: spec.symbolSlot.map { CGFloat($0) }))
         }
     }
 

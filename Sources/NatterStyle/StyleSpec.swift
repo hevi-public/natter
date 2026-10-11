@@ -35,8 +35,16 @@ public struct StyleSpec: Equatable, Sendable {
     /// A status's leading icon; `nil` for every other role.
     public let icon: Icon?
     /// The colour of that icon when it is not the text's own: a failed capsule has primary
-    /// text and a red icon. `.inherited` for every other look and role.
+    /// text and a red icon, and a section header a secondary symbol beside the title the system
+    /// draws. `.inherited` for every other look and role.
     public let iconForeground: Foreground
+    /// How the symbols inside the element are drawn: `.inherited` (the system's one colour) for
+    /// every role but a section header, whose symbol is hierarchical.
+    public let symbolRendering: SymbolRendering
+    /// The width, in points, of the slot a label's symbol is centred in, so that the titles of a
+    /// column of labels start at one x whatever glyph precedes them. `nil` leaves a symbol its own
+    /// width, as for every role but a section header.
+    public let symbolSlot: Double?
 
     /// Resolve `role` with `traits` (any order, any repeats).
     public init(_ role: Role, _ traits: StyleTrait...) {
@@ -60,6 +68,8 @@ public struct StyleSpec: Equatable, Sendable {
         self.foreground = base.foreground
         self.icon = base.icon
         self.iconForeground = base.iconForeground
+        self.symbolRendering = base.symbolRendering
+        self.symbolSlot = base.symbolSlot
     }
 
     private static func tint(role: Role, intent: Intent, emphasis: Emphasis) -> Tint? {
@@ -92,6 +102,7 @@ enum TintScale {
         case .status: status(intent: intent)
         case .card: card(intent: intent)
         case .badge: badge(intent: intent)
+        case .sectionHeader: sectionHeader(intent: intent)
         }
     }
 }
@@ -106,8 +117,12 @@ struct RoleBase {
     let fillsWidth: Bool
     let foreground: Foreground
     let icon: Icon?
-    /// Only a status ever sets it, so every other role's values leave it out.
+    /// Only a status and a section header set it, so every other role's values leave it out.
     var iconForeground: Foreground = .inherited
+    /// Only a section header sets it, so every other role's values leave it out.
+    var symbolRendering: SymbolRendering = .inherited
+    /// Only a section header sets it, so every other role's values leave it out.
+    var symbolSlot: Double? = nil
 }
 
 extension RoleBase {
@@ -117,6 +132,7 @@ extension RoleBase {
         case .status(let kind): self = .status(kind)
         case .card: self = .card
         case .badge: self = .badge
+        case .sectionHeader: self = .sectionHeader
         }
     }
 }
