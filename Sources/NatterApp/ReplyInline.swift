@@ -11,6 +11,8 @@ struct ReplyInlineRun: Equatable {
     var link: URL?
     /// The table cell the run came from, so a row can show its cells apart.
     var cell: Int?
+    /// Text the rendering adds, which the reply does not hold (natter#135).
+    var added = false
 }
 
 /// Builds the `AttributedString` a reply's `Text` shows from a block's inline
@@ -64,6 +66,7 @@ enum ReplyInline {
         // Its own run, with no link: the note is not part of what is clickable.
         var suffix = AttributedString(" (\(note))")
         suffix.foregroundColor = .secondary
+        suffix[ReplyAddedText.self] = true
         if let font { suffix.font = font }
         output += suffix
     }
@@ -75,6 +78,7 @@ enum ReplyInline {
         let intent = run.intent.intersection(kept)
         if !intent.isEmpty { piece.inlinePresentationIntent = intent }
         if let font { piece.font = intent.contains(.code) ? font.monospaced() : font }
+        if run.added { piece[ReplyAddedText.self] = true }
         return piece
     }
 
@@ -84,7 +88,7 @@ enum ReplyInline {
         var lastCell: Int?
         for run in runs {
             if let cell = run.cell, let lastCell, cell != lastCell {
-                result.append(ReplyInlineRun(text: " | ", intent: [], link: nil, cell: nil))
+                result.append(ReplyInlineRun(text: " | ", intent: [], link: nil, cell: nil, added: true))
             }
             if run.cell != nil { lastCell = run.cell }
             result.append(run)

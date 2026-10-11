@@ -49,6 +49,10 @@ struct ReplySay: Equatable, Sendable {
         self.spans = spans
     }
 
+    /// `removed` as UTF-8 offsets into the text given, for a walk over its
+    /// scalars (the read-along map, natter#135).
+    var removedUTF8: [Range<Int>] { spans }
+
     /// Ranges of the text given that `shown` lacks: in order and apart. Worked
     /// out when asked, not when a reply is read.
     var removed: [Range<String.Index>] {

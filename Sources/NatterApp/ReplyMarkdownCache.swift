@@ -14,12 +14,12 @@ final class ReplyMarkdownCache {
     static let shared = ReplyMarkdownCache()
 
     private final class Entry {
-        let segments: [ReplySegment]
+        let rendering: ReplyRendering
         let cost: Int
         var lastUsed: Int
 
-        init(segments: [ReplySegment], cost: Int, lastUsed: Int) {
-            self.segments = segments
+        init(rendering: ReplyRendering, cost: Int, lastUsed: Int) {
+            self.rendering = rendering
             self.cost = cost
             self.lastUsed = lastUsed
         }
@@ -30,7 +30,7 @@ final class ReplyMarkdownCache {
     private var cost = 0
     private let capacity: Int
     private let costLimit: Int
-    private let parse: (String) -> [ReplySegment]
+    private let parse: (String) -> ReplyRendering
 
     /// - Parameters:
     ///   - capacity: most entries kept.
@@ -39,7 +39,7 @@ final class ReplyMarkdownCache {
     init(
         capacity: Int = 64,
         costLimit: Int = 4_000_000,
-        parse: @escaping (String) -> [ReplySegment] = ReplyMarkdown.segments(for:)
+        parse: @escaping (String) -> ReplyRendering = ReplyMarkdown.rendering(for:)
     ) {
         self.capacity = capacity
         self.costLimit = costLimit
@@ -47,16 +47,22 @@ final class ReplyMarkdownCache {
     }
 
     func segments(for text: String) -> [ReplySegment] {
+        rendering(for: text).segments
+    }
+
+    /// The segments with the map the read-along highlight lights them by
+    /// (natter#135). Kept with them, so moving the highlight reads nothing again.
+    func rendering(for text: String) -> ReplyRendering {
         clock += 1
         if let entry = entries[text] {
             entry.lastUsed = clock
-            return entry.segments
+            return entry.rendering
         }
-        let entry = Entry(segments: parse(text), cost: text.utf8.count, lastUsed: clock)
+        let entry = Entry(rendering: parse(text), cost: text.utf8.count, lastUsed: clock)
         entries[text] = entry
         cost += entry.cost
         evictOldest()
-        return entry.segments
+        return entry.rendering
     }
 
     /// Never the entry just made: it has the latest `lastUsed`, so with two or

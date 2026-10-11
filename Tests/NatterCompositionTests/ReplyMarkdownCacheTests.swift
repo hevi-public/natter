@@ -12,7 +12,7 @@ private func makeCache(capacity: Int = 64, costLimit: Int = 4_000_000) -> (cache
     let log = ParseLog()
     let cache = ReplyMarkdownCache(capacity: capacity, costLimit: costLimit) { text in
         log.texts.append(text)
-        return ReplyMarkdown.segments(for: text)
+        return ReplyMarkdown.rendering(for: text)
     }
     return (cache, log)
 }
