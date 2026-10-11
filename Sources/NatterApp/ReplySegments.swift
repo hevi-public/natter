@@ -14,8 +14,8 @@ enum ReplySegment: Equatable, Sendable {
 }
 
 extension ReplyMarkdown {
-    static func segments(for text: String) -> [ReplySegment] {
-        rendering(for: text).segments
+    static func segments(for text: String, isComplete: Bool = false) -> [ReplySegment] {
+        rendering(for: text, isComplete: isComplete).segments
     }
 
     static func segments(from blocks: [ReplyBlock]) -> [ReplySegment] {

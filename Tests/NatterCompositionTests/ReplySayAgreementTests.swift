@@ -19,7 +19,10 @@ import Testing
 /// `SpokenReplyFilterRangeTests` (branch `claude/spoken-reply-filter`, commit
 /// 9befddc, read 2026-10-10), each with what the bubble must show where the
 /// filter's tests have what is spoken. When the two sides are one function (the
-/// follow-up the coordinator named), these go with it.
+/// follow-up the coordinator named), these go with it. (Since natter#269, 2026-10-11,
+/// they are: `ReplySay` is the reply less the elements the filter narrates. The corpus
+/// stays, unchanged, as the regression test of both readings' cases, beside the
+/// random-reply fuzz in NatterSpeechTests' `ReplySayReferenceFuzzTests`.)
 ///
 /// 9befddc is the filter's final commit for part A. Since b32887e, which this
 /// corpus first cited, the filter ends a link's or an image's label or destination

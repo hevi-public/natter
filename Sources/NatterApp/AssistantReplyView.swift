@@ -19,9 +19,17 @@ struct AssistantReplyView: View, Equatable {
     let text: String
     /// The raw range of `text` being spoken, in UTF-16 units, or nil.
     var speaking: Range<Int>? = nil
+    /// The reply has ended (`ChatTurn.isComplete`): a tag begun at its very end is
+    /// shown, not held back (natter#269). A plain value, like `text`.
+    var isComplete = false
+
+    /// What is drawn: the cached reading of `text`, complete or still arriving.
+    var rendering: ReplyRendering {
+        ReplyMarkdownCache.shared.rendering(for: text, isComplete: isComplete)
+    }
 
     var body: some View {
-        let rendering = ReplyMarkdownCache.shared.rendering(for: text)
+        let rendering = rendering
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(rendering.segments.enumerated()), id: \.offset) { index, segment in
                 switch segment {

@@ -44,8 +44,10 @@ struct ReplyBlock: Equatable, Sendable {
 /// ear alone, `<say>…</say>`, is left out first (`ReplySay`), so everything below,
 /// the fallbacks included, reads the text the bubble shows.
 enum ReplyMarkdown {
-    static func blocks(for reply: String) -> [ReplyBlock] {
-        markedBlocks(shown: ReplySay(reply).shown).map(\.withoutMarks)
+    /// `isComplete`: the reply has ended, so a tag begun at its very end is text
+    /// (`ReplySay`, natter#269).
+    static func blocks(for reply: String, isComplete: Bool = false) -> [ReplyBlock] {
+        markedBlocks(shown: ReplySay(reply, isComplete: isComplete).shown).map(\.withoutMarks)
     }
 
     /// The blocks of `text`, the reply without its `<say>`s, with what the
