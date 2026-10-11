@@ -23,15 +23,10 @@ extension ChatView {
         case .user:
             HStack {
                 Spacer(minLength: 32)
-                bubble(turn.text, style: .user)
-                    .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
+                copyable(turn, maxWidth: maxBubbleWidth) { bubble(style: .user) { Text(turn.text) } }
             }
         case .assistant:
-            HStack {
-                bubble(turn.text, style: .assistant)
-                    .frame(maxWidth: maxBubbleWidth, alignment: .leading)
-                Spacer(minLength: 32)
-            }
+            assistantRow(turn, maxBubbleWidth: maxBubbleWidth)
         case .notice:
             HStack {
                 Spacer()
@@ -41,10 +36,36 @@ extension ChatView {
         }
     }
 
+    /// A message's bubble with its copy control (natter#242), sized to its row: a
+    /// user's hugs the trailing edge and an assistant's the leading one.
+    private func copyable<Content: View>(
+        _ turn: ChatTurn, maxWidth: CGFloat, @ViewBuilder content: () -> Content
+    ) -> some View {
+        CopyableBubble(turn: turn, onAccent: turn.role == .user, bubble: content)
+            .frame(maxWidth: maxWidth, alignment: turn.role == .user ? .trailing : .leading)
+    }
+
+    /// The one bubble that reads Markdown (natter#188): a reply has links, lists
+    /// and code in it; what the user said and what natter says about itself stay
+    /// the text they were. A reply with nothing to show, one that is only
+    /// `<say>…</say>` (spoken, never shown; ADR 0021) or has only begun one, has
+    /// no bubble, rather than an empty one.
+    @ViewBuilder
+    private func assistantRow(_ turn: ChatTurn, maxBubbleWidth: CGFloat) -> some View {
+        if !ReplyMarkdownCache.shared.segments(for: turn.text).isEmpty {
+            HStack {
+                copyable(turn, maxWidth: maxBubbleWidth) {
+                    bubble(style: .assistant) { AssistantReplyView(text: turn.text).equatable() }
+                }
+                Spacer(minLength: 32)
+            }
+        }
+    }
+
     private enum BubbleStyle { case user, assistant }
 
-    private func bubble(_ text: String, style: BubbleStyle) -> some View {
-        Text(text)
+    private func bubble<Content: View>(style: BubbleStyle, @ViewBuilder content: () -> Content) -> some View {
+        content()
             .font(.body)
             .foregroundStyle(style == .user ? .white : .primary)
             .padding(.horizontal, 14)

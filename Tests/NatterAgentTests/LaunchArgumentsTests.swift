@@ -113,7 +113,7 @@ struct LaunchArgumentsTests {
         #expect(voiceCodingAddendum.hasPrefix(" "))
         #expect(!voiceSystemPrompt.hasSuffix(" "))
         #expect((voiceSystemPrompt + voiceCodingAddendum)
-            .contains("emoji. You may use your tools"))
+            .contains("what it does. You may use your tools"))
     }
 
     // MARK: the display channel (ADR 0018, natter#202)

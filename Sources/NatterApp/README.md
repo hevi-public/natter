@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#245 note added and restamped 2026-10-09 over 72a1d02 by Claude (`appendUnsentSpeechNotices` stamps its row; nothing else here changed)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched); natter#147 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the multi-line message field; build and full `scripts/swift-test-checked.sh` run on macOS 27.0.1, the field driven in a scratch harness, the app not launched); natter#240 notes added and restamped 2026-10-09 over 03ebdc7 by Claude (the Up/Down recall; `swift build` with no warnings in the touched files, the full `scripts/swift-test-checked.sh` run at 19 of 19 targets, and a mutation check of its 16 tests; no key event sent, the app not launched); natter#247 notes added and restamped 2026-10-09 over 4feec59 by Claude (the empty-transcript placeholder, `EmptyTranscriptView.swift`; how it looks was not seen live); natter#247 review changes restamped 2026-10-09 over the review-fix commit on top of ee9d008 by Claude (partial text now hides the placeholder; the sub-bullet in the As-implemented note lists the rest); natter#245 note added and restamped 2026-10-09 over 72a1d02 by Claude (`appendUnsentSpeechNotices` stamps its row; nothing else here changed)
 
 ## Purpose
 
@@ -74,7 +74,17 @@ Not a library — nothing here is `public`. The internally-significant types:
 (`ChatView`, `TranscriptView` — composing `TranscriptViewKit`'s shared
 modifier stack since PR 7.3 — `ApprovalCardView`, `ConversationSidebarView`,
 `SettingsSheet`, `ControlsBar`, `QuickConfigBar`, `StatusCapsule`,
-`StemControl`, `ChatTitleHeader`, `EmptyConversationView`).
+`StemControl`, `ChatTitleHeader`, `EmptyConversationView`, `EmptyTranscriptView`).
+Since natter#188 an
+assistant's bubble is an `AssistantReplyView`, over the pure `ReplyMarkdown`,
+`ReplyBlock`, `ReplySegment`, `ReplyInline`, `ReplyLink`, `ReplyUnderscores`,
+`ReplySay` (ADR 0021) and `ReplyMarkdownCache`. Since natter#242 a bubble is wrapped in
+`CopyableBubble` (its copy control), and `TranscriptCopy` holds what a copy
+contains: `text(of:)`, `markdown(_:)`, `canCopy(_:)`, the one pasteboard writer
+`copyToPasteboard(_:)`. Edit ▸ Copy Conversation reads the `copyConversation`
+focused value (`CopyConversationTarget`, in `ChatView.swift`). Since 2026-10-09
+(natter#147), `MessageDraft`, the message field's pure key, send and recall
+rules (the recall is natter#240).
 
 *Added 2026-09-27 (ADR 0017, natter#190):* `ChangesWindow.swift` adds the Changes
 window, a single `Window` scene with id `changes`. It lists the selected
@@ -300,6 +310,583 @@ item 4), has the reasoning, the evidence and the mutation list.
   private folder matches. That is why git does the matching and `shown` is only
   a second line. Not fixed here (DiffViewKit).
 
+*As implemented 2026-10-09 (natter#188):* an assistant's reply is read as
+Markdown, so a link in it is clickable and says where it goes. Only the
+assistant bubble changed: `TranscriptView.turnRow`'s `.assistant` case draws
+`AssistantReplyView`, and the user's bubble, the notices and the partial-text
+line stay `Text` of the string they were. `ChatTurn.text` is the source of
+truth and is never rewritten; everything below is derived from it, per text,
+and cached by it.
+
+- **The pieces.** All pure, in NatterApp, away from the view:
+  `ReplyMarkdown.blocks(for:)` parses with `AttributedString(markdown:)` in
+  `.full` syntax and reads Foundation's flat output back into `ReplyBlock`s
+  (paragraph, heading with its level, list item with its marker and depth,
+  quote, table row, code, rule) through `PresentationIntent` (`ReplyFlattener`);
+  `ReplyInline` builds each block's text fresh, so the only attributes on it are
+  the styles kept, the links `ReplyLink` allows and the note beside each;
+  `ReplyMarkdown.segments(for:)` joins the text blocks into `ReplySegment`s;
+  `ReplyMarkdownCache` keeps them by the reply's text; `ReplyUnderscores` keeps
+  an underscore out of the parser's emphasis rules.
+- **Why Foundation's full parse, and not inline-only plus a line splitter.**
+  What is a list, how items nest, what a fence may contain and what continues a
+  paragraph are CommonMark's, and a splitter would be a second, smaller and
+  wrong copy of it. Probed 2026-10-09 (macOS 27.0.1, Swift 6.4): a list that a
+  code block interrupts carries on its numbering (`2.`, not `1.`), and the
+  numbers after a list's first are its own count, as CommonMark has it (`1.`
+  `2.` `10.` read 1, 2, 3); a fence that is never closed runs to the end; bare
+  `https://` URLs, `www.` addresses and e-mail addresses are autolinked, also
+  when they hold `_`, `*` or `~`, and file names (`README.md`, `main.py`,
+  `lib.rs`) are not. What it costs, each handled below: some text parses to
+  nothing, tables come as cells with no separator, every scheme gets a `link`,
+  and the markup inside a link's label is dropped by the parser (`[**x**](url)`
+  reads `x`). Not autolinked either: an address without a scheme
+  (`github.com/hevi-public/natter`). `NSDataDetector` links that, and also turns
+  `lib.rs` into a link to `http://lib.rs` (verified 2026-10-09), which is why it
+  was not used.
+- **What a reply is in practice.** *Corrected 2026-10-09 (ADR 0021, part B):*
+  until then `ClaudeCLIHarness` told the agent to answer in one to three
+  sentences of plain text, "No markdown, no lists, no code blocks", so that most
+  replies were plain text with at most a bare URL in them and the block
+  rendering was for the replies that did not obey. The prompt now says a reply is
+  shown and spoken, light Markdown is fine, and code, commands, SQL and output go
+  in a fenced block (tabular data in a table) kept to a short snippet, so a fence
+  or a table is a reply working as asked. Prose is still one to three short
+  sentences, so the usual reply is as short as the cost figures below assume; one
+  with a snippet in it is longer, and was not measured. An underscore is never
+  emphasis, so `__init__`, `snake_case` and `_private` stay as typed (next
+  bullet). Other plain text that holds Markdown punctuation reads differently
+  (verified 2026-10-09): `a*b*c` has an italic `b`, a backslash before other
+  punctuation is dropped (`\*` reads `*`), and a line that starts with `#`, `-`,
+  `1.` or `>` is a heading, a bullet, a number or a quote.
+- **Underscores are text.** A coding agent writes `__init__`, `snake_case` and
+  `_private` in its prose (when this was written it was told to write plain
+  text; since 2026-10-09 it is told Markdown is fine), and Markdown reads them as
+  bold `init` and italic `private`; so no underscore starts emphasis, anywhere,
+  and `*` still does. `ReplyUnderscores` swaps each `_` for an 11-letter token
+  before the parse and swaps it back in every run's text and every link's URL
+  after it, so a code span or a fence needs no case of its own and nothing is
+  lost: `ReplyUnderscoreTests` pins every underscore at every prefix of a sample
+  with prose, emphasis, a heading, lists, a quote, table cells, a code span and a
+  fence. A backslash in front of an underscore is no longer an escape, so
+  `snake\_case` shows both characters, and a line of `___` is text, not a rule.
+  Why not a backslash in front of each underscore: an escape is not read in
+  code, in a `<…>` autolink, in raw HTML or in a bare URL (probed 2026-10-09: it
+  leaves `a%5C_b` in the URL of a link), and a reply's own `\_` would turn into a
+  backslash and a live underscore. Why letters, and not a character such as
+  U+E000: the address and URL rules read only letters, digits and a few marks as
+  part of a word, so `first_last@example.com` linked as `last@example.com` and
+  `https://my_bucket.s3.example.com` not at all (probed 2026-10-09), where with
+  letters both link whole. A token is used only if swapping it back in the text it
+  was swapped into gives the reply again, so a reply that holds one takes the
+  next (four are tried), and a reply that holds all four is shown as written.
+- **Links** (`ReplyLink`, `ReplyInline`; `ReplyLinkSchemeTests` and
+  `ReplyLinkHostNoteTests` guard link honesty, natter#188's explicit requirement;
+  they are not `.security`, a tag CONVENTIONS section 6 keeps for the approval
+  path and its kin). Clickable means http or https with
+  a host, or mailto with an address, and nothing else: `file:`, `javascript:`,
+  `ftp:`, custom schemes, relative paths and a URL with no host read as their
+  label in plain text, and so does a URL whose host is more than a name or an
+  address (letters, digits, `.`, `-` and `_`, or IPv6 hex digits, `:` and `.`).
+  `URL.host` hands a host back with its percent-escapes undone (verified
+  2026-10-09), so `[apple.com](https://%D0%B0pple.com/)` showed `apple.com`
+  beside a note that read `аpple.com`, a Cyrillic host that no `xn--` rule saw,
+  and `%0A`, `%2F` and `%E2%80%AE` came back as a line break, a slash and a
+  bidirectional override. A host written in Unicode is already `xn--` by then,
+  so it passes. The price: an IPv6 zone (`%en0`) and the sub-delimiters RFC 3986
+  allows in a name (`$`, `+`, `!`) are not linked. A reply is text the agent
+  wrote and the agent can be
+  steered by what it read, so the rule fails towards showing more. After a
+  link's label comes ` (host)` in the secondary colour, a run of its own that is
+  not clickable, unless the label is one word that names the same host as the
+  destination (case, a leading `www.` and a trailing dot ignored) and has no
+  format character in it (Unicode category Cf: zero-width and bidirectional
+  controls, the soft hyphen; other marks that do not show, a variation selector
+  such as U+FE0F among them, are not looked for): a bare URL,
+  `[https://a.com/x](https://a.com/y)` and `[a.com](https://a.com)` are left as
+  they are, `[the issue](…)` gets
+  `(github.com)`, and a label that reads like another address
+  (`[https://apple.com/support](https://evil.example/login)`, or
+  `[apple.com](https://apple.com@evil.example)`) gets the real host. A host
+  written outside ASCII always gets its `xn--` form, because a Cyrillic `а` in
+  the label and in the destination would otherwise agree. A mail link shows its
+  address, and in visible ASCII (U+0021 to U+007E) for the same reason: the
+  domain as `xn--` labels, and any other character of the address, in its local
+  part or its domain, written `%XX` per UTF-8 byte as the URL writes it. So
+  `[x@exаmple.com]` over `mailto:x@exаmple.com`, with a Cyrillic `а`, reads
+  `(x@xn--exmple-4nf.com)`, and so does an ASCII label over it. An address with
+  line breaks or spaces in it, as many as its author likes
+  (`mailto:x@apple.com%0A%0A%0A.evil.example`), reads `%0A` or `%20` for each
+  and stays on one line, where the raw characters would wrap into lines of
+  nothing and push `.evil.example` away from `x@apple.com`: three line breaks
+  put it three lines down (probed 2026-10-09 before this), and 2,000 spaces
+  about fourteen (rendered 2026-10-09). The space is written too for that
+  reason, though it is printable. A long run is still long, but a wall of `%20`
+  that a reader can see and not a gap (rendered 2026-10-09); the length of a note
+  is not capped. (A mailto's `URL.path` is the address with its
+  percent-encoding undone, verified 2026-10-09, so a character outside ASCII or a
+  control character is in it as itself, and the `xn--` test a host gets finds
+  nothing in it unless the domain is put through `URL` first.) A domain outside
+  ASCII that is more
+  than a host is no address, and the link is not clickable: `URL` sets a path, a
+  port or a query aside from the host, and the note would show less than the
+  link says (`%2F`, `%3A` and `%3F` read as `/`, `:` and `?` once decoded). A
+  mail link that pre-fills anything always gets the note, which names what it
+  pre-fills and not the values: `mailto:a@b.com?bcc=evil@x.com` reads
+  `(a@b.com, +bcc)`. The names are lower-cased, each shows once, four show at
+  most and `+…` stands for the rest, and a name of more than 16 characters, or
+  with any but `a-z`, `0-9`, `-` and `_`, reads `?`, so that no name carries a
+  line break or a bidirectional control into the note. The URL is rebuilt from
+  its text before it is vetted (the parser's
+  mailto URLs have an empty `path`), and the rebuilt one is what becomes
+  clickable. An image is its alt text and its URL is not shown: the issue
+  excludes images, and a link to one would be a bigger decision than dropping it.
+- **A reply that is still arriving.** `blocks(for:)` does not throw, and returns
+  nothing only for text that is blank: when the parse leaves nothing visible (a
+  lone fence, a long run of `>`) the reply is one paragraph, as written. So is a
+  reply with a line that starts like a link reference definition (`[1]: …`): the
+  parser consumes the definition, and its URL shows nowhere unless a link refers
+  to it (probed 2026-10-09), which for a reply about links would lose the link.
+  The price is that a reference-style link is not clickable, and neither is
+  anything else in such a reply. An unclosed fence makes the rest code; an
+  unclosed `**`, backtick or `[label](` stays as typed; a fence marker that
+  follows text is hidden until the code under it starts. Pinned over every
+  prefix of a sample with every block and inline kind in it, and over 2,000
+  random replies (`ReplyStreamingTests`). A reply that streams in is plain text,
+  styles and links included, from the moment a line like `[1]:` is complete
+  until it ends, whatever it showed before: a deliberate fail-safe, a few styles
+  lost against a URL shown nowhere. Probed 2026-10-09 one character at a time;
+  no test pins it.
+- **Cost.** A reply is read when its text changes, not when it is drawn:
+  `ReplyMarkdownCache` keeps the result by the text (64 entries and 4 MB of text,
+  least recently asked for first out), and `AssistantReplyView` is `Equatable` on
+  the text and applied with `.equatable()`. Measured 2026-10-09 (Apple silicon,
+  macOS 27.0.1, scratch harness): the whole pipeline costs about 1 ms per KB of
+  reply per change (0.9 ms at 1 KB, 5.4 ms at 5 KB, 20 ms at 20 KB optimised,
+  1.1, 6.7 and 26 ms unoptimised, Foundation's parse being two thirds of it), and
+  a streamed delta all in, layout included, 4.5, 7.4 and 23.5 ms against 2.3, 4.5
+  and 2.7 ms for a plain `Text` at 1, 5 and 20 KB. The usual reply is a few
+  short sentences (above), so it costs about 1 ms. A reply of tens of KB is where
+  it shows. The way out would be to read the reply in pieces split at blank lines
+  outside fences and keep the unchanged ones; it was not done.
+- **Layout.** Consecutive paragraphs, headings, list items, quotes and table
+  rows are one `Text` (`ReplySegment.text`); a code block and a rule stand apart.
+  SwiftUI selects within one `Text` (not verified here), so this keeps a drag
+  across the reply selecting across the reply, as the single `Text` did. Its
+  price is no hanging indent: `Text` ignores paragraph styles (rendered
+  2026-10-09), so a wrapped list item returns to the left edge. The code box
+  wraps its lines and has no scroll view of its own, which might take the scroll
+  gestures the transcript's follow and unpin rules read (not tried). Nothing
+  animates.
+  Headings are `.title3` semibold, `.headline`, and semibold body from level 3.
+  Rendered offscreen, light and dark, in a scratch harness: a heading, bold,
+  italic, code, a link with its note, bullets, numbers, a code box, a quote, a
+  rule and a table's rows looked as intended.
+- **The layout-loop probe** (#31). A scratch copy of `LayoutLoopProbe`, with
+  these rows and replies of lists, code and links streaming in word by word, ran
+  on 2026-10-09: three runs of 10 s in each of three configurations (classic with
+  approval churn, classic with none, blocks with the unpin guard forced open).
+  The most writes in one pass were 10 (follow) and 6 (unpin), against 12 and 6
+  for the shipped one-line replies in plain rows, and 8 and 3 for the same long
+  replies as plain `Text`: no runaway. With the guard forced open the transcript
+  ended scrolled away from the bottom in 3 of 3 runs with these rows, in 1 of 3
+  with the shipped plain rows and in 3 of 3 with the same long replies as plain
+  `Text`, so that comes from the length of the replies and not from the rows.
+  Whether that guard is open in the app is not settled by the repo's own notes
+  (the probe's header says it stays true for the session once the user has
+  scrolled; `TranscriptView`'s comment says it is inert while the app scrolls),
+  and three runs of a stochastic probe say little, so a human who scrolls once
+  and then watches a long reply stream in should look at it.
+- **Raw text and the rendered text** (for the read-along highlight, natter#135).
+  The rendering is a function of the raw text and keeps nothing of it, so a raw
+  range maps onto it as follows, and what is dropped or added on the way is
+  recorded here rather than silent:
+  - *Order is kept.* Blocks, runs and segments are in source order. For a text
+    with no link destination and no fence language (the parser consumes those)
+    every letter of the raw text is in the rendering once, in order, which
+    `ReplyStreamingTests` pins over every prefix of a sample, and
+    `ReplyUnderscoreTests` pins the same for underscores (none is dropped).
+  - *Taken out first (ADR 0021, part B):* every `<say>…</say>` that opens a line,
+    a `<say>` that opens a line and has no end yet (to the end of the reply), and
+    the start of a tag at the very end, before anything above begins
+    (`ReplySay`). Every raw offset after one is shifted by what went, and a raw
+    range inside one has no rendering at all: the read-along highlight has no
+    text to light for a `<say>`, which ADR decision 7 handles by lighting the
+    block it narrates. `ReplySay.removed` holds the ranges of the raw text, in
+    order, so a map is a walk over them; nothing uses it yet. Positions Foundation
+    gives are positions in the reply minus these ranges (and plus the underscore
+    tokens, below).
+  - *Raw, not rendered:* the markers of emphasis, strikethrough and code spans,
+    a heading's `#`s, list markers, the language after an opening fence and the
+    fence lines, a table's pipes and delimiter row, backslash escapes, a link's
+    brackets and destination, blank lines beyond one, the whitespace around a
+    block. Entities and escapes are decoded, so a run can be shorter than its
+    source. (A reply with a link reference definition is shown as written.)
+  - *Rendered, not raw:* bullets and the em space per level of nesting, the
+    number a list gives an item, ` | ` between a table's cells, ` (host)` after a
+    link, and `\n` or `\n\n` between blocks. (A quote's `> ` is in both.)
+  - *Positions.* None are kept. Foundation can attach one to every run
+    (`MarkdownParsingOptions.appliesSourcePositionAttributes`, macOS 13+, read
+    back with `Range<String.Index>(position, in: text)`). Probed 2026-10-09: for
+    text, emphasis, code-span, link-label, heading, list-item, quote and
+    table-cell runs it is the content without its markers, with columns in UTF-8
+    bytes; a soft or hard break has none; a code block's is the whole fenced
+    block, fences included. It is wrong near autolinks (the run before a bare URL
+    ends inside it, the URL starts a character early, a URL at the start of a
+    paragraph has none, an e-mail address has none and the text after it is at
+    line 0) and for the line after a soft break that is indented. A follow-up
+    should check `text[range]` against the run's text before using one, and
+    allow for the underscores: what the parser reads is the reply with each `_`
+    swapped for an 11-letter token (`ReplyUnderscores`), so a position it gives
+    counts 10 extra UTF-8 bytes for every underscore before it. They were not
+    taken here: they are wrong in the places above, and asking for them
+    costs the parse +8% at 1 KB, +23% at 5 KB and +31% at 20 KB (measured
+    2026-10-09).
+  - *Where it would go.* `ReplyFlattener.leaves(of:)` reads each run (add the
+    position to `ReplyInlineRun`); `ReplyInline.piece` builds each rendered run
+    (carry it as an `AttributedStringKey`); `ReplySegments`' `TextRun.append`
+    joins runs in order and adds only unmarked text; `ReplySegment.code` would
+    carry a range. A raw range then maps to the rendered runs it overlaps, and
+    inside a run whose text equals its source slice, offset for offset.
+  - *The highlight.* Set `backgroundColor` or `foregroundColor` on the rendered
+    range of a copy of `ReplySegment.text`, at the view; the cache stays keyed by
+    the text alone. Measured 2026-10-09 in a scratch harness: either, or both,
+    on a range across plain, bold, code, link and list text leaves the laid-out
+    size unchanged at widths 240, 320 and 480, so a highlight cannot change a
+    row's height. Font and weight are never touched.
+- **Not observed.** The app was not launched. A link was not clicked inside a
+  selectable bubble, and a drag was not made across segments: synthetic
+  `NSEvent`s sent to a key window (`sendEvent`, and `postEvent` with the queue
+  drained) reached neither SwiftUI's link nor its selection (tried 2026-10-09;
+  `LayoutLoopProbe` found the same for a synthetic scroll on 2026-09-01). How a
+  reply streams in, and how a long one feels, were not watched.
+
+*As implemented 2026-10-09 (ADR 0021, part B):* a reply can say things for the ear
+alone, and the bubble leaves them out. The ADR is Hevi's direction of that day:
+"the written and spoken text should be exact same, except for when it's something
+weird". A reply is shown and spoken as the same text, except that a fenced block
+or a table is only shown and `<say>…</say>` is only spoken. This is the bubble's
+half of decision 3. The speech filter that never speaks a fence is part A, a
+separate change; the prompt that asks the agent to write the tag is decisions 8
+and 9 (NatterAgent's and NatterComposition's READMEs). The bubble is safe on its
+own: no agent writes the tag until the prompt asks for it.
+
+- **`ReplySay`** (`ReplySay.swift`, pure) takes every `<say>…</say>` that opens a
+  line out of the reply before `ReplyMarkdown` reads it, so the fallbacks (a
+  reply shown as written, text the parser reads to nothing) read the same text
+  and a `<say>` cannot come back through one. `ChatTurn.text` is not touched, and
+  `ReplyMarkdownCache` is keyed by it, so a streamed reply is read again on each
+  delta as before. Its `removed` ranges name the parts of the raw text that went.
+- **What goes**, from the text as it stands: each element that opens a line, tags
+  included; from a `<say>` that opens a line and has no `</say>` yet to the end,
+  because the rest of the reply is going to be spoken and not shown (a final reply
+  that never closes one stays hidden, as ADR decision 6 has it spoken); and at the
+  very end a `<`, `<s`, `<sa` or `<say` that opens a line, held back so the tag is
+  never on screen for a token. Nothing else is touched: the blank line an element
+  leaves is left, and so is what follows its closing tag on that line. The tags
+  are exactly `<say>` and `</say>`, lower case, no attributes: another spelling
+  and a `</say>` with nothing open are text. Inside a `<say>` only `</say>` is
+  looked for, so markup, fences and blank lines in it go with it, and a `<say>` in
+  a `<say>` ends at the first `</say>`.
+- **Where a `<say>` opens a line.** It is the first thing in a line's content,
+  behind an indent and any quote or list markers (`>`, `-`, `*`, `+`, `1.`, `1)`):
+  in v1 it is block-level (ADR 0021 decision 3), and that is how part A's
+  `SpokenReplyFilter` reads it (its `classifyLineStart` and `sayOrText`, on the
+  branch `claude/spoken-reply-filter` while it was still work in progress, read
+  2026-10-09). Anywhere else it is text and is shown: in the middle
+  of a sentence, after a heading's `#`s, after a closing tag on the same line,
+  behind a backtick. The two readings must agree. A `<say>` hidden here that the
+  filter takes for text is heard as noise and never seen; one the filter narrates
+  that is shown here is seen as a tag and heard once. "In the middle of a
+  paragraph" therefore means a line of its own inside one, with no blank line
+  around it, which is where a model puts one; in the middle of a sentence the tag
+  is shown, and since 2026-10-10 the prompt tells the agent never to put it there
+  (NatterAgent's README; `SystemPromptCompositionTests.aTagInsideASentenceIsText`
+  pins this half). `startsAnElement` in `ReplySayScan` is the one condition to
+  change if inline `<say>` becomes a v2 (ADR 0021, consequences), in both places,
+  and the prompt's rule with it.
+- **The two implementations must agree.** There are two, because NatterApp does
+  not import NatterSpeech; one shared function is a follow-up. `ReplySayAgreementTests`
+  pins them to one corpus: the inputs of NatterSpeechTests'
+  `SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases,
+  `SpokenReplyFilterHoldBackTests` (whole) and the sample replies of
+  `SpokenReplyFilterRangeTests` (`claude/spoken-reply-filter` at 9befddc, part A's
+  final commit, read 2026-10-10), 53 replies and 18 fence templates, each with what
+  the bubble must show. It includes two rules the filter gained after its review.
+  A `</say>` closes an open `<say>` even inside an inline code span, which it ends
+  (`` <say>Use the `foo</say> then more. ``). And, since 9befddc, a `</say>` ends the
+  narration inside a link's or an image's label or destination too, and the link it
+  cuts is no link: what is before the tag is narration as written and what is after
+  it is prose as written, so `<say>[a </say> b](c) d` speaks and shows ` b](c) d`.
+  The bubble never read links and ends a `<say>` at its first `</say>` wherever that
+  stands, so it already read both as the filter does now. `ReplySayLinkTests` says
+  what it then shows (the rest of the line as written, brackets and all, and no link;
+  the reading trims the blank in front), and the every-prefix test has a say that
+  ends in a label. Checked too by a differential fuzz that was not kept (2026-10-10):
+  the two compiled into one scratch package (the filter's five files at 9befddc,
+  unedited, and `ReplySay.swift`), a marker word in each part of random replies,
+  half made of characters and half of lines, asking of every word whether the filter
+  narrates it and the bubble hides it, speaks it as prose and the bubble shows it, or
+  drops it (a fence, a table, markup) and the bubble shows it. Against 9befddc: four
+  seeds (7, 23, 101, 20261010) of 100,000 replies each, about 392,000 words a seed
+  (1,570,544 in all), no disagreement; and again with 12 more line templates that put
+  a `</say>` in a link's or an image's label or destination, about 435,000 words a seed
+  (1,739,099 in all), none. The same fuzz against the filter at b32887e, before the
+  rule, found for seed 7 5,684 disagreements in the line-oriented half (254 distinct
+  minimal ones), and 11,281 with the added templates (495), the 40 shortest of each
+  all a `</say>` inside a link or an image, where the filter went on narrating past
+  the tag; so the fuzz can see this rule's boundary. What it cannot see is what a cut link's text
+  becomes, because that text is brackets and a destination and carries no marker
+  word; that is why the cases are listed. Where they still differ, none of it
+  pinned: a reply that ends in `<`, `<s`, `<sa` or `<say` where a line's content
+  starts is spoken by the filter as text once its block ends, and held back by the
+  bubble for as long as that is the end of the text it has, finished or not
+  (`ChatTurn.isComplete` could say, through the view and the cache's key; not
+  done).
+- **What stays: code.** A `<say>` in a fenced block is code and is shown. A fence is
+  three or more backticks or tildes where a line's content starts (a list item or
+  a quote holds one: `1. ` and three backticks opens it); the info string of a
+  backtick fence holds no backtick, or the line is a code span; it closes on a line
+  of the same mark, at least as long, with nothing but blanks after it (blanks and
+  a quote's `>` in front are skipped), or at the end of the text. A code span is
+  not read at all: a `<say>` in one is in the middle of a line, so text, and a span
+  is taken to end with its line, as the speech filter takes it, so a `<say>` that
+  opens a line is an element even after an unclosed backtick on the line above. A
+  line ends at a line feed; a carriage return is a blank. This is a small second
+  copy of the part of CommonMark that decides it, which this README argues against
+  above for lists; the cost of being wrong is bounded (a `<say>` that is code is
+  hidden, or one that is not is shown).
+- **What it does not read.** An indented code block (four spaces): a `<say>` in
+  one opens a line and goes, as the filter has it. A multi-line code span (above).
+  Raw HTML. No reply from an agent running the new prompt has been read: all of
+  this is from the spec, part A's code and the tests.
+- **Streaming.** `ReplySayStreamingTests` pins a sample (prose, two fences, a
+  `<say>` after each, one between two lines of a paragraph, one over several lines,
+  one in a list item and one in a quote, and, since 2026-10-10, one that ends
+  inside a link's label, each with a word that occurs nowhere else)
+  at every prefix: no spoken word, no `<` and no `say` is on screen, every letter
+  written outside a `<say>` is, in order, and what is shown only grows. A fence is
+  code from its opening line, so a `<say>` in one is on screen from its first
+  token. `ReplySayGeneratedTests` builds replies from words and says, and checks
+  the strip against how they were built, at every prefix of the first sixty.
+- **Cost.** One pass over the reply's UTF-8 bytes, with no allocation per byte.
+  Measured 2026-10-10, a debug build under `swift test` on an Apple-silicon Mac
+  whose load average was 18 to 33, so an upper bound: 0.25 ms for a reply of 1 KB,
+  1.2 ms at 5 KB, 3.5 ms at 20 KB and 16 ms at 100 KB, where the reading it feeds
+  costs about 1 ms per KB optimised (above). The worst shapes tried took 0.02 to
+  0.2 s: a 140 KB line of 20,000 candidate tags, 20,000 list lines ending in
+  `<sa`, a fence of 20,000 lines that is never closed. A release build was not
+  measured.
+- **No bubble for nothing to show.** `TranscriptView.assistantRow` draws no bubble
+  when `ReplyMarkdownCache` has no segments for a reply: one that is only
+  `<say>…</say>`, or has only begun one (`<`, `<sa`), would otherwise be a padded,
+  empty pill. View code, untested; the layout-loop probe (#31) was not run with a
+  row that appears when its first visible character arrives.
+- **Copy, and where else a reply's text goes.** Selecting in the bubble copies
+  what is drawn, so `<say>` is not in it. No "copy message" exists on this base
+  (no `NSPasteboard` in `Sources`, 2026-10-09); natter#242 should copy
+  `ReplySay(turn.text).shown`, not `ChatTurn.text`. Since the two were integrated
+  (2026-10-11) it does: `TranscriptCopy.text(of:)` copies a reply as
+  `ReplySay(turn.text).shown` (natter#242's note below). `natter chat`
+  (`Sources/natter/Chat.swift`) prints `turn.text` as it is, so a `<say>` shows in
+  that terminal's output; not changed here.
+- **Not observed.** The app was not launched with an agent that writes `<say>`,
+  and the bubble was not looked at with one. The empty-bubble rule and the
+  layout under a reply that grows from nothing were not watched.
+
+*As implemented 2026-10-09 (natter#242):* a message can be copied. Hovering a
+user's or an assistant's bubble shows a copy button at its top-trailing corner
+(`CopyableBubble.swift`), and right-click offers Copy Message. Both copy the
+turn's text as plain text, through `TranscriptCopy.copyToPasteboard`, the one
+writer: a user's `ChatTurn.text` as typed, and a reply as its bubble shows it, its
+Markdown source without its `<say>…</say>` sections (`ReplySay(turn.text).shown`,
+ADR 0021; since 2026-10-11, when this was integrated with part B). The icon becomes a checkmark
+for 1.5 s after a copy. Notices get neither. Edit ▸ Copy Conversation (⌥⌘C,
+`CopyConversationButton` in `NatterApp.swift`) copies the conversation as
+Markdown: each user turn under `**You:**`, each assistant turn under
+`**Natter:**`, one blank line between turns, notices left out
+(`TranscriptCopy.markdown(_:)`). Every copy goes through
+`TranscriptCopy.text(of:)`, and that is where a reply's `<say>…</say>` sections
+are dropped, so Copy Conversation leaves them out too. A reply with nothing but
+blanks left once they are out (one that was only spoken) is left out of every
+copy, like a turn with no text, and leaves no `**Natter:**` label behind.
+
+The menu item reads the focused window through `ChatView`'s
+`.focusedSceneValue(\.copyConversation, …)`, a `CopyConversationTarget`: the
+conversation itself, which the menu reads only when the item is used, and whether
+it has anything to copy (`TranscriptCopy.canCopy(_:)`), which the item's
+enablement follows. The item is disabled when no conversation is shown, when there
+is nothing to copy, and while the Display window is the key window, which is a
+different scene. The PM accepted that last case on 2026-10-09: the item is
+disabled there, and that is intended, not a bug.
+
+- **Why an overlay.** The control is an overlay on the bubble, not part of its
+  layout, so hovering changes no size. The transcript's follow rule reads the
+  rows' heights (`TranscriptViewKit`), and a row that grew under the pointer would
+  move the scroll position. Only the control's opacity changes, over 0.12 s; the
+  row does not animate.
+- **Why the menu gets the conversation, not its transcript.** A focused value is
+  handed to the menu again whenever it changes, and the transcript changes on every
+  streamed token. The value names the conversation and carries only the
+  enablement, which changes when the conversation first gains or loses text to
+  copy; the menu reads the transcript when the item is used. Whether SwiftUI skips
+  an update for an equal value was not measured; the design does not depend on it
+  beyond cost.
+- **Why the icon is light on a user's bubble.** The user's bubble sits on the
+  accent gradient, where a secondary tint is grey on blue, so
+  `CopyableBubble(onAccent: true)` draws the icon white at 0.9. An assistant's
+  icon is `.secondary`. The PM kept the white icon on 2026-10-09, a deviation
+  from the design's secondary tint, since secondary is grey on blue.
+- **Turns with no text.** A turn with no text is left out of every copy, as the
+  PM ruled on 2026-10-09. `TranscriptCopy.text(of:)` returns nil for it, so it has
+  no control and no context-menu item, and Copy Conversation leaves it out, so a
+  reply that has not started yet leaves no `**Natter:**` label behind.
+  `copyToPasteboard` also refuses an empty string, so a copy of nothing never
+  wipes the clipboard.
+- **VoiceOver.** While the control is invisible it is `.accessibilityHidden`, so
+  VoiceOver cannot land on a control it cannot see. The context-menu item, named
+  Copy Message, is the accessible route, as the PM ruled. Whether VoiceOver reaches the context menu
+  was not checked.
+- **Rendered offscreen, not in the app (2026-10-09).** A scratch harness drew
+  both bubble styles with `ImageRenderer`, light and dark, with the control
+  absent, hidden and forced visible. It ran before the empty-turn rule, the VoiceOver
+  hiding, the focused value and the rename were added; none of them changes a
+  layout. The three renders are
+  the same size (840 ×
+  531 px at 2×), so the overlay changes no layout; the icon sits at the
+  top-trailing corner, white on the user's bubble and grey on the reply's. The
+  harness drew the control with `.plain` in place of `.borderless`, because
+  `ImageRenderer` draws AppKit-backed borderless buttons as a placeholder. The
+  app's control is `.borderless`, as the design asked.
+- **Not verified in the running app.** The hover look on either bubble; the
+  checkmark's timing; whether the right-click Copy Message appears over selectable text, and which of
+  it and the system's Copy comes first (keep asking a human which one appears); whether the control covers the
+  last letters of a first line that runs to the text's trailing edge (its box
+  reaches 8 pt into that edge, and the sampled first lines wrapped short of it, so
+  this was not seen); VoiceOver's reading of the control and of the context
+  menu; and the Edit item's enablement with the sidebar focused or the Display
+  window key. `LayoutLoopProbe` composes `TranscriptViewKit` with its
+  own synthetic rows, so `verify-layout-loop.sh` never exercises this overlay.
+
+*As implemented 2026-10-09 (natter#147):* the message field in
+`ControlsBar.swift` is multi-line. Return sends; Shift-, Option- and
+Control-Return insert a newline (the owner's decision on the issue,
+2026-10-02). The field is `TextField(axis: .vertical)` with
+`.lineLimit(1...8)`. In the harness described below, the laid-out field was
+36 pt for one line, 68 pt for three, and 147 pt for twelve (eight lines, the
+cap). It went back to 36 pt when the draft was cleared. The look is unchanged:
+plain style, padding, glass rounded rectangle, and the status-dependent prompt.
+- **The decision is pure.** `MessageDraft.returnAction(modifiers:hasMarkedText:)`
+  decides what a Return does. `MessageDraft.outgoingText` decides what a draft
+  sends: it trims outer whitespace and turns every line ending, including
+  U+2028/U+2029 and carriage returns, into `\n`. Both are in `MessageDraft.swift`.
+- **Why the field handles modified Returns itself.** Measured in a scratch
+  harness on macOS 27.0.1, 2026-10-09, with key events sent in-process through
+  `NSWindow.sendEvent`. A vertical `TextField` with `.onSubmit` submits on
+  Shift-Return too. An `NSTextView` binds Return and Shift-Return to the same
+  `insertNewline:`, and Control-Return to `insertLineBreak:`, which inserts
+  U+2028. So `.onKeyPress` (Return and keypad Enter, key-down and repeat)
+  handles all of them. A newline goes in through the field editor's
+  `insertNewlineIgnoringFieldEditor:`, at the caret. The editor is the first
+  responder of the key event's own window (`NSApp.currentEvent?.window`, then
+  the key window). If none is found, the key does nothing: an earlier draft of
+  this change appended `"\n"` to the draft instead, which would have put it at
+  the end rather than at the caret (review finding, 2026-10-09; reasoned to be
+  near-unreachable, since `onKeyPress` only runs while the field editor is
+  first responder).
+- **No `.onSubmit`.** `onKeyPress` runs before an input method sees the key.
+  While text is marked (being composed), the handler leaves the key to the
+  system. Every send goes through the handler or the send button, so that
+  Return cannot send the draft another way.
+- **Not animated.** The height change is left un-animated, because the
+  transcript follows its container's height, and animated sibling resizes
+  drove crash #31.
+- **Unchanged.** `@FocusState draftFieldFocused`, `handleSpaceKey` and the
+  Send Now shortcut guard are not touched, because the field is still a
+  SwiftUI `TextField`. The harness checked this as well. When AppKit made the
+  field first responder, the binding went true and Space typed a space. A
+  copy of Send Now's shortcut guard did not fire. When the field resigned,
+  the binding went false and the shortcut fired again. A draft that is only
+  `"\n"` is not empty, so Space types into it rather than toggling the mic.
+  That draft sends nothing.
+- **Not verified.** These have not been tried:
+  - Real keystrokes in the running app.
+  - A real input method (Japanese or Chinese, for example) composing and
+    then pressing Return. The harness only set marked text by hand.
+  - `handleSpaceKey`'s own NSEvent monitor with the field focused.
+  - Focus after clicking the send button.
+  - Undo after an inserted newline.
+  - How a tall field looks next to the send button, which stays vertically
+    centred.
+  - Autocorrect or a spell-check suggestion that would apply on Return. The
+    handler takes Return before the text system, so the draft may be sent as
+    typed (reasoned in review, not tested).
+- **Known limitation, accepted.** A Return the handler passes to the system
+  (while text is marked) is not sent, and the vertical field selects the whole
+  draft instead, so the next keystroke replaces it. Measured in the reviewer's
+  harness with hand-set marked text, 2026-10-09; the old single-line field
+  sent the draft there. An input method that commits and then passes Return on
+  (Korean 2-Set; dead keys such as Option-u then Return) would hit it.
+  Japanese and Chinese input methods are believed to keep their commit Return,
+  untested. The owner chose not to support the Korean case (2026-10-09).
+
+*As implemented 2026-10-09 (natter#240):* Up and Down in the message field
+recall this chat's own messages, as a shell's history does. The rule is
+`MessageDraft.recall` in `MessageDraft.swift`, pure. `ControlsBar.swift` only
+performs it: `handleDraftRecall`, an `.onKeyPress` for `.upArrow` and
+`.downArrow` (key-down and repeat, as Return is) beside the Return handler.
+`ChatView` keeps `recallBrowsing`, the index among the chat's user messages of
+the message the field shows.
+- **The history is the transcript.** It is the `.user` turns of
+  `viewModel.transcript`, oldest first. Spoken messages count, and the list
+  comes back with the transcript after a relaunch (not tested here). There is no
+  separate store.
+- **What the keys do.** Up in an empty field recalls the newest message. Up
+  while the field shows a recalled message unedited goes one older. At the
+  oldest it does nothing, and the key is still taken, so the caret does not
+  move; this is the reading taken of "does nothing". Down while browsing goes one
+  newer, and past the newest it clears the field and stops browsing. Any other
+  Up or Down passes to the text system.
+- **Browsing is judged by the text.** The field shows a message when its text
+  equals that message. An edit therefore ends browsing, and so does an index the
+  chat no longer has (a continuation can cancel a send and remove its turn). A
+  reverted edit, the text back to exactly the message, browses again. That
+  follows from comparing text; the spec did not raise it.
+- **Modifiers and marked text pass through.** Only Shift, Option, Command and
+  Control pass a key by modifier. Other flags do not, so an arrow key carrying
+  `.numericPad` still recalls. Marked text is checked the way Return checks it,
+  with the field editor's `hasMarkedText()`. Both handlers read the editor from
+  `draftEditor`.
+- **Resets.** Sending resets the position. A chat switch recreates `ChatView`
+  (`.id` in `NatterApp.swift`), so its `@State` starts again. Both are read from
+  the source, not observed.
+- **Not done.** The caret is not moved to the end of a recalled message. That
+  would need a `TextSelection` binding, which writes view state on every caret
+  move, or an editor call after SwiftUI has pushed the text. Neither was tried.
+- **Verified.** `swift build` with no warnings in the touched files; the full
+  `scripts/swift-test-checked.sh` run, 19 of 19 targets; and a mutation check of
+  the rule's 16 tests in `MessageDraftHistoryTests`, each failing under a
+  deliberate break of its own rule (2026-10-09). No key event was sent, and the
+  app was not launched.
+- **Not verified.** Real arrow keys reaching `onKeyPress` before NSTextView's
+  `moveUp:`; Up and Down moving the caret in an edited multi-line draft; Shift-
+  and Option-arrows still selecting; a real input method's marked text leaving
+  Up and Down to the system; where the caret lands after a recall; and whether
+  SwiftUI's `KeyPress.modifiers` carries `.numericPad` for arrows (the rule
+  ignores it either way). That AppKit sets `.numericPad` on arrow keys is
+  believed, not measured.
+
+*As implemented 2026-10-09 (natter#247):* an empty chat now says what to do.
+
+- **What shows.** `EmptyTranscriptView.swift`'s `EmptyTranscriptView` is a centred placeholder over the transcript while `viewModel.transcript` is empty: the SF Symbol `waveform.and.mic`, "Start talking, or type a message", one line on how to talk in the current mic mode, and a compact line of model · folder · mic mode. It disappears with the first turn, and as soon as partial text (live speech) appears. No example prompts, as the PM decided.
+- **Where it sits.** `ChatView.swift` puts `emptyTranscriptOverlay` on `transcriptScrollView` as an `.overlay`, never inside the scroll view. The overlay is a plain `if`, with no transition and no animation, and `.allowsHitTesting(false)`. An overlay does not change the content or container heights that the FOLLOW rule watches (#31), so the transcript's scroll rules are untouched. TranscriptView's own jump-to-bottom button shows only when the transcript is non-empty, so the two never appear together.
+- **The sentences** come from the pure statics `howToTalk(micMode:isRunning:)`, `summary(model:folder:micMode:)` and `folderName(workspaceDirectory:)`, tested in `EmptyTranscriptViewTests` (NatterCompositionTests). The gated phrases are copied from `StatusCapsule.statusLabel`, not shared, so the capsule is unchanged. A wording change has to be made in both places.
+- **Decisions the spec left open.** Open mic while running says "Natter is listening, so just start talking", because "Natter listens once you press Start" would be wrong once Start has been pressed. Open mic not running uses the spec's sentence without a "Press Start, then" prefix, which would say Start twice. The model shown is the configured one (`ModelCatalog.name(for:)` of `effectiveConfig.model`, falling back to the default), not `viewModel.activeModel`, so it does not change when the session starts. There is no glass container: the placeholder is text over the transcript, and glass is for the controls and the status capsule.
+- **Verified:** `swift build` exits 0 with no warnings in the touched files. `scripts/swift-test-checked.sh` reports OK for all 19 test targets (exit 0). The new tests pass (`swift test --filter EmptyTranscript`: nine test functions in four suites, one of them parameterized over six cases). Each change was mutation-checked against the committed code: the first set is in the commit message of 4feec59, and the review changes' set is in the commit message of the review-fix commit on top of ee9d008. An offscreen `ImageRenderer` render of four variants, light and dark, was looked at (a scratch test, not committed).
+- **Not verified:** how it looks in the running app. It has not been seen live, so the spacing, the weight and whether it reads as quiet need a person to look.
+- **For a person to check live.** (1) Start adds notices only on the local-voice path. `VoiceSession.ensureLocalVoicesInstalled` appends "Setting up the local voices" when the TTS engine is not `.apple` and no usable venv exists, then "Local voices are ready." when that finishes, and the install failure's notice if it fails. The default engine in `ClientAudioConfig` is `.kokoro`. On a first run that needs the download, the placeholder goes at Start, so the running wording is not seen; with voices installed, Start adds no notice. (2) The placeholder hides as soon as partial text appears, so it never sits over live speech. `partialText` is the joined finals and volatile tail, recomputed only while no turn is in flight (`UtteranceAssembler.accumulate`), so it normally stays non-empty from the first words to the send. If it goes empty again before the first turn, the placeholder comes back for a moment, with no animation to soften it. (3) A restored chat with pending speech hides the placeholder too, because `seedSnapshot` puts that text into `partialText`. A person should watch the start of a first utterance for the flicker in (2).
+- *Changed after review 2026-10-09:* (1) `workspaceName` in `QuickConfigBar.swift` now calls `EmptyTranscriptView.folderName(workspaceDirectory:)`, with `?? "No Folder"`, so the folder rule lives in one place; the picker's behaviour is unchanged. No test reaches `workspaceName` (it is private, in a View), so its wiring is checked by reading: breaking the wiring passes the suite, and breaking the shared helper fails `EmptyTranscriptFolderNameTests`. (2) The placeholder also hides while `viewModel.partialText` is non-empty, through the pure `isShown(transcriptIsEmpty:partialText:)`, tested in `EmptyTranscriptIsShownTests`. The overlay is still a plain `if`, with no animation. (3) The symbol is `accessibilityHidden`, so VoiceOver does not read its name. (4) `StatusCapsule.swift` has a pointer comment: its gated phrases are repeated in `howToTalk`, copied rather than shared, so a change to one should change both. (5) The three statics are `nonisolated` because `View` is `@MainActor`: without it they are inferred main-actor-isolated, the build warns, and the synchronous tests crash at run time (checked by removing the keyword: the test process exited with signal 5).
+
 ## What it must never depend on
 
 `NatterComposition`, `NatterProtocol`, `NatterClient`, `NatterApprovals`,
@@ -430,6 +1017,71 @@ paths `DenyList` does not cover), `shown` on hand-built entries,
 and rebinding the folders with the page's own payload checked.
 `GitWorkspaceTests` pass `privateFolders: []`. The Display window itself was not
 looked at.
+
+*Added 2026-10-09 (natter#188):* the `Reply*` suites and `AssistantReplyViewTests`
+in `Tests/NatterCompositionTests` (NatterComposition's README has the list): 68
+tests, `ReplyLinkSchemeTests` and `ReplyLinkHostNoteTests` among them, which
+guard link honesty and are deliberately not `.security`. They ran and passed on
+macOS on 2026-10-09 and again on 2026-10-10 (`scripts/swift-test-checked.sh`,
+19 of 19 test targets), and each was mutation-checked again overnight,
+2026-10-09 into 2026-10-10: 63 one-line breakages of the
+reading, the link rules, the underscore swap, the cache and the view's equality,
+each failing at least one test (the list is in NatterComposition's README). The
+bubble, the code box and the note's look are view code and untested; they were
+rendered offscreen in a scratch harness, light and dark. The app was not
+launched, a link was not clicked and a selection was not made.
+
+*Added 2026-10-09 (ADR 0021, part B):* `ReplySayTests.swift` and
+`ReplySayAgreementTests.swift` in `Tests/NatterCompositionTests`
+(NatterComposition's README has the list): 39 tests in 7 suites, a parameterised
+test counting once (the agreement tests are two tests of 52 cases); 42 tests in 8
+suites since later the same day, when `ReplySayLinkTests` was added and the
+agreement corpus moved to part A's final commit (two tests of 71 cases). They ran and
+passed on macOS on 2026-10-10 (`scripts/swift-test-checked.sh`, 19 of 19 test targets, 1,298 tests, on the branch rebased onto bd718b4; 1,304 over df1fd89 with the later change), and each was mutation-checked the
+same night: 38 one-line breakages of the strip, its line and fence rules, the
+ranges it reports and the places the bubble's reading calls it, each failing at
+least one test (the list is in NatterComposition's README). One earlier test
+changed: `ReplyStreamingTests.anyText` asserted that any reply with a non-blank
+character shows something, which is no longer true of a reply that is only a `<`
+at its end (held back as the start of a tag). It now reads off the reply itself,
+not off the strip, whether there is something to show (the reply without a final
+`<`), and runs seven replies of that kind before its 2,000 random ones. The
+empty-bubble row and the view are untested.
+
+*Added 2026-10-09 (natter#242):* `TranscriptCopyTests` in
+`Tests/NatterCompositionTests` (NatterComposition's README has the list) pins
+`TranscriptCopy`: a message's copy, the conversation's Markdown and the Copy
+Conversation enablement. The copy control, the context-menu item and the Edit
+menu item are view code and untested. *Added 2026-10-11 (natter#242 with ADR 0021
+part B):* `TranscriptCopySayTests` pins that a reply's copy and Copy Conversation
+leave its `<say>…</say>` sections out, that a reply that was only spoken copies
+nothing, and that a user's `<say>` is copied as typed. Mutation-checked the same
+day: copying a reply's raw `ChatTurn.text` again fails three of its four tests,
+and leaving out only a reply whose shown text is empty, not blank, fails the
+spoken-only one.
+
+*Added 2026-10-09 (natter#147):* `MessageDraftTests.swift` —
+`MessageDraftReturnKeyTests` (bare Return sends; Shift-, Option- and
+Control-Return insert a newline; Command-Return, keypad Enter and Caps Lock
+send; marked text passes to the system) and `MessageDraftOutgoingTextTests`
+(U+2028/U+2029 and carriage returns become `\n`; outer whitespace is trimmed and
+inner newlines are kept; a newline-only draft sends nothing). Each test was
+mutation-checked on 2026-10-09; the commit message lists the mutations. The
+field itself is view code and has no test here.
+
+*Added 2026-10-09 (natter#240):* `MessageDraftTests.swift` —
+`MessageDraftHistoryTests` (Up in an empty field recalls the newest message;
+Up again goes one older, and at the oldest does nothing but keeps the key; Down
+while browsing goes one newer, and past the newest clears the field; Down while
+not browsing, an edited recall, a non-empty unrelated field, a chat with no
+messages, a newline-only field, a stale position and marked text all pass
+through; Shift, Option, Command or Control pass through, while keypad and Caps
+Lock flags still recall; Up walks past an empty message; only the chat's own
+user messages are recalled). Each test was mutation-checked on 2026-10-09, one
+rule broken per test; the commit message lists the mutations. The field itself
+is view code and has no test here.
+
+*Added 2026-10-09 (natter#247):* `EmptyTranscriptViewTests` (in `Tests/NatterCompositionTests`; the functions are pure, so no `AppModel` is built), four suites over the placeholder's sentences and its visibility rule. `EmptyTranscriptHowToTalkTests` is one parameterized test with six cases: each mic mode, with and without a running session, gives its own sentence, and "Press Start" appears only where the session is not running. `EmptyTranscriptSummaryTests` pins the model, folder and mic mode in that order, and a missing or empty model or folder left out with no stray separator. `EmptyTranscriptFolderNameTests` pins the folder as the last path component, and no folder, or an empty path, as nothing rather than the current directory. `EmptyTranscriptIsShownTests` pins the show/hide rule: shown only while the transcript is empty and no partial text is showing. Each test was mutation-checked: the first set is in the commit message of 4feec59, and the visibility and folder-sharing checks are in the commit message of the review-fix commit on top of ee9d008. No test reaches `workspaceName`. The overlay wiring in `ChatView` (the plain `if`, the hit-testing, the placement) has no test and was checked by reading, and the look was not seen live.
 
 ## Open hazards
 
