@@ -37,9 +37,12 @@ struct ReplyBlock: Equatable, Sendable {
 /// does not: reads the parser's flat output back into blocks, and decides what a
 /// link may do (`ReplyInline`, `ReplyLink`). A reply nothing can be made of is
 /// shown as the plain text it is. An underscore is never emphasis, and always
-/// shown (`ReplyUnderscores`); `*` still emphasises.
+/// shown (`ReplyUnderscores`); `*` still emphasises. What the reply holds for the
+/// ear alone, `<say>…</say>`, is left out first (`ReplySay`), so everything below,
+/// the fallbacks included, reads the text the bubble shows.
 enum ReplyMarkdown {
-    static func blocks(for text: String) -> [ReplyBlock] {
+    static func blocks(for reply: String) -> [ReplyBlock] {
+        let text = ReplySay(reply).shown
         if hasLinkDefinition(text) { return plain(text) }
         guard let underscores = ReplyUnderscores(of: text) else { return plain(text) }
         let blocks = parse(underscores.parsed).map { ReplyFlattener.blocks(from: $0, restoring: underscores) } ?? []

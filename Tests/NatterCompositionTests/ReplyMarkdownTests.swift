@@ -214,7 +214,7 @@ struct ReplyStreamingTests {
         #expect(ReplyReading.shown(reply) == reply, "\(reply.debugDescription)")
     }
 
-    @Test("any text at all renders, and renders something when it is not blank")
+    @Test("any text at all renders, and renders something when it has something to show")
     func anyText() {
         var generator = SeededGenerator(seed: 2026_10_09)
         let tokens = [
@@ -222,13 +222,21 @@ struct ReplyStreamingTests {
             "1.", "2)", "\n", "\n\n", " ", "    ", "\t", "\r\n", "http://", "https://a.b/c", "www.", "@", ":", "\\", "&amp;", "&#x41;",
             "a", "Z", "é", "日本", "😀", "\u{0}", "\u{202E}", "\u{200B}", "[a](b)", "[a][b]", "[b]: c", "<a>", "</a>", "<!--", "-->",
         ]
+        // A "<" at the very end may be the start of a `<say>` and is held back (`ReplySay`), so a
+        // reply that is nothing else has nothing to show: these are the edge of that, then 2,000 random ones.
+        var replies = ["<", " <", "\n<", "<<", "a<", "<\n", "<a"]
         for _ in 0..<2000 {
             var reply = ""
             for _ in 0..<Int.random(in: 1...60, using: &generator) {
                 reply += tokens.randomElement(using: &generator) ?? ""
             }
+            replies.append(reply)
+        }
+        for reply in replies {
             let segments = ReplyMarkdown.segments(for: reply)
-            if reply.contains(where: { !$0.isWhitespace }) {
+            // What has something to show is read off the reply here, not off the strip under test.
+            let body = reply.hasSuffix("<") ? String(reply.dropLast()) : reply
+            if body.contains(where: { !$0.isWhitespace }) {
                 let nothingShown = ReplyReading.shown(reply).allSatisfy { $0.isWhitespace }
                 #expect(!segments.isEmpty, "\(reply.debugDescription)")
                 #expect(!nothingShown, "\(reply.debugDescription)")
