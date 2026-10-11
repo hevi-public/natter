@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched)
 
 ## Purpose
 
@@ -680,7 +680,9 @@ own: no agent writes the tag until the prompt asks for it.
 - **Copy, and where else a reply's text goes.** Selecting in the bubble copies
   what is drawn, so `<say>` is not in it. No "copy message" exists on this base
   (no `NSPasteboard` in `Sources`, 2026-10-09); natter#242 should copy
-  `ReplySay(turn.text).shown`, not `ChatTurn.text`. `natter chat`
+  `ReplySay(turn.text).shown`, not `ChatTurn.text`. Since the two were integrated
+  (2026-10-11) it does: `TranscriptCopy.text(of:)` copies a reply as
+  `ReplySay(turn.text).shown` (natter#242's note below). `natter chat`
   (`Sources/natter/Chat.swift`) prints `turn.text` as it is, so a `<say>` shows in
   that terminal's output; not changed here.
 - **Not observed.** The app was not launched with an agent that writes `<say>`,
@@ -690,16 +692,19 @@ own: no agent writes the tag until the prompt asks for it.
 *As implemented 2026-10-09 (natter#242):* a message can be copied. Hovering a
 user's or an assistant's bubble shows a copy button at its top-trailing corner
 (`CopyableBubble.swift`), and right-click offers Copy Message. Both copy the
-turn's raw
-`ChatTurn.text` (for a reply, its Markdown source) as plain text, through
-`TranscriptCopy.copyToPasteboard`, the one writer. The icon becomes a checkmark
+turn's text as plain text, through `TranscriptCopy.copyToPasteboard`, the one
+writer: a user's `ChatTurn.text` as typed, and a reply as its bubble shows it, its
+Markdown source without its `<say>…</say>` sections (`ReplySay(turn.text).shown`,
+ADR 0021; since 2026-10-11, when this was integrated with part B). The icon becomes a checkmark
 for 1.5 s after a copy. Notices get neither. Edit ▸ Copy Conversation (⌥⌘C,
 `CopyConversationButton` in `NatterApp.swift`) copies the conversation as
 Markdown: each user turn under `**You:**`, each assistant turn under
 `**Natter:**`, one blank line between turns, notices left out
 (`TranscriptCopy.markdown(_:)`). Every copy goes through
-`TranscriptCopy.text(of:)`, so a later change that drops `<say>…</say>`
-sections from copies is one edit there.
+`TranscriptCopy.text(of:)`, and that is where a reply's `<say>…</say>` sections
+are dropped, so Copy Conversation leaves them out too. A reply with nothing but
+blanks left once they are out (one that was only spoken) is left out of every
+copy, like a turn with no text, and leaves no `**Natter:**` label behind.
 
 The menu item reads the focused window through `ChatView`'s
 `.focusedSceneValue(\.copyConversation, …)`, a `CopyConversationTarget`: the
@@ -923,7 +928,13 @@ empty-bubble row and the view are untested.
 `Tests/NatterCompositionTests` (NatterComposition's README has the list) pins
 `TranscriptCopy`: a message's copy, the conversation's Markdown and the Copy
 Conversation enablement. The copy control, the context-menu item and the Edit
-menu item are view code and untested.
+menu item are view code and untested. *Added 2026-10-11 (natter#242 with ADR 0021
+part B):* `TranscriptCopySayTests` pins that a reply's copy and Copy Conversation
+leave its `<say>…</say>` sections out, that a reply that was only spoken copies
+nothing, and that a user's `<say>` is copied as typed. Mutation-checked the same
+day: copying a reply's raw `ChatTurn.text` again fails three of its four tests,
+and leaving out only a reply whose shown text is empty, not blank, fails the
+spoken-only one.
 
 ## Open hazards
 

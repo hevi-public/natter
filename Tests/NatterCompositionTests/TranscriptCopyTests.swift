@@ -110,6 +110,39 @@ struct TranscriptCopyEnablementTests {
     }
 }
 
+/// A reply's `<say>…</say>` is spoken and never shown (ADR 0021, part B), so a
+/// copy leaves it out the way the bubble does: a copy is what was on screen.
+struct TranscriptCopySayTests {
+    private let reply = "Here it is.\n<say>Spoken only, never shown.</say>\nMore text."
+
+    @Test("a reply copies as its bubble shows it, without its spoken-only <say> sections")
+    func messageLeavesSayOut() {
+        let copied = TranscriptCopy.text(of: turn(.assistant, reply))
+        #expect(copied == "Here it is.\n\nMore text.")
+        #expect(copied == ReplySay(reply).shown)
+    }
+
+    @Test("Copy Conversation leaves a reply's <say> sections out too")
+    func conversationLeavesSayOut() {
+        let turns = [turn(.user, "q"), turn(.assistant, reply)]
+        #expect(TranscriptCopy.markdown(turns) == "**You:** q\n\n**Natter:** Here it is.\n\nMore text.")
+    }
+
+    @Test("a reply that was only spoken has nothing to copy and leaves no label behind")
+    func spokenOnlyReplyLeftOut() {
+        let spoken = turn(.assistant, "<say>Only spoken.</say>\n")
+        #expect(TranscriptCopy.text(of: spoken) == nil)
+        #expect(TranscriptCopy.markdown([turn(.user, "hi"), spoken]) == "**You:** hi")
+        #expect(TranscriptCopy.canCopy([spoken]) == false)
+    }
+
+    @Test("a user's message copies a <say> as typed: only a reply's is spoken")
+    func userKeepsSay() {
+        let typed = "<say>not a tag here</say>"
+        #expect(TranscriptCopy.text(of: turn(.user, typed)) == typed)
+    }
+}
+
 private func turn(_ role: ChatTurn.Role, _ text: String) -> ChatTurn {
     ChatTurn(id: UUID(), role: role, text: text, isComplete: true)
 }

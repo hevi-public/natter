@@ -5,20 +5,25 @@ import NatterProtocol
 /// (natter#242).
 ///
 /// Every copy goes through `text(of:)`: a message's copy button uses it directly,
-/// and Copy Conversation builds `markdown(_:)` on it. So a later change that drops
-/// `<say>…</say>` spoken-only sections from copies is one edit here, and nowhere
-/// else.
+/// and Copy Conversation builds `markdown(_:)` on it. That is where a reply's
+/// `<say>…</say>` spoken-only sections are dropped (ADR 0021), and nowhere else.
 enum TranscriptCopy {
     /// The text a turn copies as, or nil when it has nothing to copy. A notice is
     /// natter's own status line, not something the conversation said. A turn with
     /// no text is a reply that has not started yet: left out here, it cannot leave
-    /// a label with nothing after it in a copy. A user's and an assistant's turn
-    /// otherwise copy as they are, Markdown included, so a reply pasted elsewhere
-    /// keeps its links and lists.
+    /// a label with nothing after it in a copy. A user's turn otherwise copies as
+    /// it is. An assistant's copies as its bubble shows it, `ReplySay(_:).shown`:
+    /// its Markdown, so a reply pasted elsewhere keeps its links and lists, but not
+    /// its `<say>…</say>` sections, which are spoken and never shown (ADR 0021). A
+    /// reply with nothing but blanks left once they are out is left out like one
+    /// with no text, so a reply that was only spoken leaves no label behind.
     static func text(of turn: ChatTurn) -> String? {
         switch turn.role {
-        case .user, .assistant:
+        case .user:
             return turn.text.isEmpty ? nil : turn.text
+        case .assistant:
+            let shown = ReplySay(turn.text).shown
+            return shown.allSatisfy(\.isWhitespace) ? nil : shown
         case .notice:
             return nil
         }
