@@ -64,8 +64,9 @@ enum MessageDraft {
     struct Recall: Equatable {
         /// The field's text after the key.
         let draft: String
-        /// Which of the chat's user messages, oldest first, the field shows;
-        /// nil when it is not browsing.
+        /// Which of the messages recall offers, oldest first, the field shows;
+        /// nil when it is not browsing. With spoken messages left out, it
+        /// indexes the typed ones only.
         let browsing: Int?
     }
 
@@ -74,13 +75,21 @@ enum MessageDraft {
     /// and Control pass a key by modifier (arrow keys may carry other flags:
     /// see the NatterApp README). Browsing is judged by the text: an edit, or a
     /// position the chat no longer has, ends it.
+    ///
+    /// `includeSpoken` is `AppPreferences.recallIncludesSpoken` (owner,
+    /// 2026-10-11). When false, a turn whose `origin` is `.spoken` is skipped.
+    /// A turn with no origin (saved before natter#250 recorded one, or an origin
+    /// this build does not know) counts as typed and stays: nothing says it was
+    /// spoken, and dropping it would hide typed history too.
     nonisolated static func recall(
         _ direction: RecallDirection, modifiers: EventModifiers, hasMarkedText: Bool,
-        draft: String, transcript: [ChatTurn], browsing: Int?
+        draft: String, transcript: [ChatTurn], browsing: Int?, includeSpoken: Bool
     ) -> Recall? {
         if hasMarkedText { return nil }
         if !modifiers.isDisjoint(with: [.shift, .option, .command, .control]) { return nil }
-        let messages = transcript.filter { $0.role == .user }.map(\.text)
+        let messages = transcript
+            .filter { $0.role == .user && (includeSpoken || $0.origin != .spoken) }
+            .map(\.text)
         let shown: Int? = browsing.flatMap { index in
             guard messages.indices.contains(index), messages[index] == draft else { return nil }
             return index

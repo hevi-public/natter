@@ -21,6 +21,10 @@ struct SettingsSheet: View {
     /// preference, not a property of this conversation's engine. It still
     /// travels with Apply like the rest of the form.
     @State private var draftDefaultModel: String
+    /// Not part of `draft` either, for the same reason: whether Up/Down recall
+    /// offers spoken messages is `AppPreferences.recallIncludesSpoken`. It
+    /// travels with Apply, so Cancel discards it like everything else.
+    @State private var draftRecallIncludesSpoken: Bool
     /// Tool-permission rules are NOT part of the ChatConfig draft: they are
     /// global and take effect immediately, with no Apply and no engine swap.
     @ObservedObject var permissions: PermissionRuleStore
@@ -29,19 +33,21 @@ struct SettingsSheet: View {
     /// read-only, and nil until that chat has started one.
     private let activeModel: String?
 
-    private let onApply: (ChatConfig, String) -> Void
+    private let onApply: (ChatConfig, String, Bool) -> Void
     private let onRevoke: (String) -> Void
 
     init(
         config: ChatConfig,
         defaultModel: String,
+        recallIncludesSpoken: Bool,
         activeModel: String?,
         permissions: PermissionRuleStore,
         onRevoke: @escaping (String) -> Void,
-        onApply: @escaping (ChatConfig, String) -> Void
+        onApply: @escaping (ChatConfig, String, Bool) -> Void
     ) {
         _draft = State(initialValue: config)
         _draftDefaultModel = State(initialValue: defaultModel)
+        _draftRecallIncludesSpoken = State(initialValue: recallIncludesSpoken)
         self.activeModel = activeModel
         self.permissions = permissions
         self.onRevoke = onRevoke
@@ -71,13 +77,16 @@ struct SettingsSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    // Here because it is the one section about what you say; a section of its
+                    // own would need a header symbol the registry does not have (2026-10-11).
+                    Toggle("Recall spoken messages", isOn: $draftRecallIncludesSpoken)
                 } header: {
                     Label("Microphone", concept: .micMode).natterStyle(.sectionHeader)
                 } footer: {
                     // TODO(style-roles): every footer below is a `.footnote` literal (the audit's
                     // F15 bumped them from `.caption`); fonts and the text hierarchy are not
                     // tokenised yet.
-                    Text(micModeFootnote)
+                    Text(micModeFootnote + "\n\n" + recallFootnote)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -227,7 +236,7 @@ struct SettingsSheet: View {
                         .natterStyle(.action, .glass)
                         .keyboardShortcut(.cancelAction)
                     Button("Apply") {
-                        onApply(draft, draftDefaultModel)
+                        onApply(draft, draftDefaultModel, draftRecallIncludesSpoken)
                         dismiss()
                     }
                     .natterStyle(.action, .primary, .prominent)
@@ -343,6 +352,12 @@ struct SettingsSheet: View {
         case .toggle:
             return "Press Space, the talk button, or the AirPods stem to unmute; while unmuted it listens and sends on pauses like open mic. Press again to mute (anything pending is sent). Space types instead only once you've started writing in the message field."
         }
+    }
+
+    private var recallFootnote: String {
+        draftRecallIncludesSpoken
+            ? "Up and Down in an empty message field step back through what you've sent in this chat, spoken or typed."
+            : "Up and Down in an empty message field step back through what you've typed in this chat; spoken messages are skipped."
     }
 
     private var bargeInFootnote: String {
