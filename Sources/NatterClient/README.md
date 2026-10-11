@@ -1,6 +1,6 @@
 # NatterClient
 
-> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191)
+> Verified against source: 2026-09-24, commit 7594ea4, by Claude (natter#43); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); events section re-verified 2026-09-26 against da55fa4 by Claude (natter#191); reply-filter notes added 2026-10-09 over 72a1d02 by Claude (ADR 0021, part A), run against the final code and suites 2026-10-10
 
 ## Purpose
 
@@ -47,6 +47,14 @@ announcements are queued as before. Exercised through `VoiceSession` by
 `NatterCompositionTests/VoiceSessionPresentationTests`, not by a
 NatterClient test of its own.
 
+*As implemented 2026-10-09 (ADR 0021, part A):* `VoiceClient.replyText` feeds each reply delta to a
+`NatterSpeech.SpokenReplyFilter` and appends what it lets through to `replyBuffer`, in front of the
+chunker; `replyFlush` ends the filter's block first and cuts what it released into sentences before it
+speaks the remainder; `replyDiscard`, `interruptPlayback` and `reset` clear the filter with the buffer, so a
+fence left open by a reply that was cut off cannot swallow the next one. `speak` is untouched and the filter
+is not reachable from it (ADR 0021 decision 5): an approval announcement or a `present` step is queued as
+written. `VoiceSessionReplyFilterTests` (NatterCompositionTests) shows both against the real pipeline.
+
 ## Public surface
 
 `VoiceClient`, `ClientEffect`, `TurnFacts`, `ConversationViewModel`,
@@ -85,10 +93,16 @@ report), `ClientStatusCompositionTests`, `ViewStatePublisherTests`
 `EngineLifecycleCoordinatorTests.swift`: accepted-delta, carried-speech,
 run-intent, serialization, termination, and `EngineLifecycleStopPhaseTests`
 for natter#43 — synchronous `.stopping`, ignored repeat taps, the timeout
-path against a hand-fired deadline). `VoiceClient` itself has no test
-target of its own — its interception order is exercised end to end by
+path against a hand-fired deadline). `VoiceClient`'s interception order has no tests of its own — it is exercised end to end by
 `NatterReplayTests/ReplayScenarioTests` (`backchannelIgnored`, `speechBargeIn`
 and the rest of that suite).
+
+*Added 2026-10-09 (ADR 0021, part A):* `VoiceClientReplyFilterTests` builds a `VoiceClient` over a
+recording cue player and no devices and reads how many sentences its reply path queues: a fenced block or a
+table queues none, narration queues one, an unclosed fence at the block end none, an unclosed `<say>` one,
+what the filter held back is cut into sentences before the remainder, and `replyDiscard`,
+`interruptPlayback` and `reset` each forget an open fence. Mutation-checked 2026-10-10 with the filter's
+suite (see `Sources/NatterSpeech/README.md`).
 
 ## Open hazards
 
