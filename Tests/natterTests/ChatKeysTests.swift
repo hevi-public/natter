@@ -171,8 +171,7 @@ struct ChatKeysLineIsNeverAnApprovalTests {
             }
             #expect(terminal.controls == [])
             #expect(terminal.keys.mode == .line)
-            #expect(String(validatingUTF8: terminal.keys.line.map { CChar(bitPattern: $0) } + [0]) != nil,
-                    "the line is always whole UTF-8")
+            #expect(String(validating: terminal.keys.line, as: UTF8.self) != nil, "the line is always whole UTF-8")
         }
     }
 
@@ -260,8 +259,11 @@ struct ChatKeysLineEditingTests {
         terminal.bytes([0xFF, 0x80, 0xC3])  // not a lead, a stray continuation, a lead cut short…
         terminal.type("x")  // …by an ASCII byte, which starts again
         #expect(String(decoding: terminal.keys.line, as: UTF8.self) == "😀x")
-        terminal.bytes([0xC0, 0xAF])  // an overlong '/'
+        terminal.bytes([0xC0, 0xAF])  // an overlong '/', two bytes
+        terminal.bytes([0xE0, 0x80, 0xAF])  // the same in three
+        terminal.bytes([0xED, 0xA0, 0x80])  // a surrogate
         #expect(String(decoding: terminal.keys.line, as: UTF8.self) == "😀x")
+        #expect(terminal.keys.line == Array("😀x".utf8))
     }
 
     @Test("control bytes other than the editing keys are ignored")

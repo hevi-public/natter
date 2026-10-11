@@ -105,16 +105,23 @@ struct RawTerminalTests {
                 let path = environment["NATTER_TEST_PTY"] ?? ""
                 let signal = Int32(environment["NATTER_TEST_SIGNAL"] ?? "") ?? 0
                 let fd = open(path, O_RDWR | O_NOCTTY)
-                guard fd >= 0, RawTerminal.enter(fd: fd) else { exit(3) }
-                // The test runner starts this child with these signals blocked
+                guard fd >= 0, RawTerminal.enter(fd: fd) else { _exit(3) }
+                // This body runs on a thread with the four signals blocked
                 // (seen 2026-10-11: sigprocmask reported all four, and a raise
-                // was left pending), which natter's own process does not.
+                // was left pending), which natter's main thread does not have.
+                // So the signal goes to the process, and is taken by whichever
+                // thread does not block it. The child waits for it and then
+                // leaves through `_exit`, which skips `atexit`, so only the
+                // signal handler can have put the terminal back. (With `raise`
+                // and `exit`, the atexit restore ran first and the test could
+                // not see a missing handler.)
                 var unblocked = sigset_t()
                 sigemptyset(&unblocked)
                 sigaddset(&unblocked, signal)
                 sigprocmask(SIG_UNBLOCK, &unblocked, nil)
-                raise(signal)
-                exit(4)
+                kill(getpid(), signal)
+                for _ in 0..<500 { usleep(10_000) }
+                _exit(4)
             }
             #expect(Self.same(terminal.settings(), before), "signal \(signal)")
         }
