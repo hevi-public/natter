@@ -90,6 +90,16 @@ public final class ClientProjection {
         return cachedTurns
     }
 
+    /// The assistant row reply deltas are landing in, or nil when none is open
+    /// (natter#135: the row a reply sentence lights). An open assistant row is
+    /// always the last row (`ConversationState.markAssistantTurnComplete`), so it
+    /// is read off the end rather than kept.
+    public var openReplyRowID: UUID? {
+        guard let last = projection.state.transcript.last, last.role == .assistant, !last.isComplete
+        else { return nil }
+        return projection.rowIDs.last
+    }
+
     /// The parked asks as the card and the CLI spell them.
     ///
     /// `PermissionAsk.displayName` is filled with `friendlyName`, which is what the

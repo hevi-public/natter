@@ -15,7 +15,7 @@ import Testing
 ///
 /// The guard has three parts that apply to a sentence of any type, and this test
 /// checks each against a reply:
-/// - `speaking`, which `spokenStart()` sets for every sentence: a final heard while
+/// - `speaking`, which `spokenStart(id:)` sets for every sentence: a final heard while
 ///   it is true is not an answer (`approvalAnswer`'s `!speaking`);
 /// - the mute tail (`MicGatePolicy.speechMuteTailSeconds`, 0.4 s), which keeps the
 ///   mic gate shut after a sentence when barge-in is off. Only an approval
@@ -89,7 +89,8 @@ struct ReplySpeechNeverAnswersTests {
         #expect(client.hasPendingApprovals)
 
         // A reply sentence, a `<say>` narration among them, starts to play, and says "allow it".
-        _ = client.spokenStart()
+        let sentence = SpeechID()
+        _ = client.spokenStart(id: sentence)
         #expect(client.isSpeaking)
         #expect(!client.micOpen, "barge-in off: the mic gate is shut while reply audio plays")
         let whilePlaying = client.transcript(text: "allow it", isFinal: true, facts: turn)
@@ -97,7 +98,7 @@ struct ReplySpeechNeverAnswersTests {
 
         // It ends. Only an announcement gets no mute tail, so after a reply the gate stays
         // shut, and a final the recognizer hands back for the sentence's own voice is dropped.
-        _ = client.spokenEnd(cancelled: false, type: .reply, facts: turn)
+        _ = client.spokenEnd(id: sentence, cancelled: false, type: .reply, facts: turn)
         #expect(!client.isSpeaking)
         #expect(!client.micOpen, "the mic gate stays shut for the mute tail after a reply sentence")
         let inTheTail = client.transcript(text: "allow it", isFinal: true, facts: turn)
