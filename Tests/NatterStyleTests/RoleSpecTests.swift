@@ -95,14 +95,71 @@ struct StatusStyleTests {
         #expect(StyleSpec(.action).icon == nil)
         #expect(StyleSpec(.card).icon == nil)
         #expect(StyleSpec(.badge).icon == nil)
+        #expect(StyleSpec(.sectionHeader).icon == nil)
         #expect(StyleSpec(.status(.busy)).icon == .progress)
     }
 
-    @Test("no role but a status colours an icon apart from its text")
-    func iconColourBelongsToStatus() {
+    @Test("no role but a status or a section header colours an icon apart from its text")
+    func iconColourBelongsToStatusAndHeader() {
         #expect(StyleSpec(.action, .destructive).iconForeground == .inherited)
         #expect(StyleSpec(.card, .caution).iconForeground == .inherited)
         #expect(StyleSpec(.badge, .info).iconForeground == .inherited)
+        #expect(StyleSpec(.sectionHeader).iconForeground == .secondary)
+        #expect(StyleSpec(.status(.failed)).iconForeground == .intent)
+    }
+}
+
+struct SectionHeaderStyleTests {
+    @Test("a section header has no material, no tint and no padding, and leaves its title to the system")
+    func sectionHeader() {
+        let spec = StyleSpec(.sectionHeader)
+        #expect(spec.intent == .neutral)
+        #expect(spec.emphasis == .plain)
+        #expect(spec.tint == nil)
+        #expect(spec.shape == .system)
+        #expect(spec.padding == .zero)
+        #expect(spec.fillsWidth == false)
+        // The title is the system's: a header painted secondary all through came out grey and hard to
+        // read beside the bold primary headers a grouped form draws (scratch render, 2026-10-11).
+        #expect(spec.foreground == .inherited)
+        #expect(spec.icon == nil)
+    }
+
+    @Test("a section header's symbol is drawn hierarchical and secondary: a light mark beside the title, not a second heading")
+    func symbolIsLight() {
+        let spec = StyleSpec(.sectionHeader)
+        #expect(spec.symbolRendering == .hierarchical)
+        #expect(spec.iconForeground == .secondary)
+    }
+
+    @Test("a section header's symbols share one 18 pt slot, the width of the widest of them, so every title starts at the same x")
+    func symbolsShareASlot() {
+        #expect(StyleSpec(.sectionHeader).symbolSlot == 18)
+    }
+
+    @Test("an intent named on a header changes neither its symbol nor its lack of a tint: it has no material to tint",
+          arguments: Intent.allCases)
+    func intentLeavesItAlone(intent: Intent) {
+        let spec = StyleSpec(.sectionHeader, .intent(intent))
+        #expect(spec.symbolRendering == .hierarchical)
+        #expect(spec.iconForeground == .secondary)
+        #expect(spec.emphasis == .plain)
+        #expect(spec.tint == nil)
+    }
+
+    @Test("a header given glass anyway is a calm surface, tinted soft like a card: the strength comes from the scale and never from the call site",
+          arguments: Intent.allCases.filter { $0.hue != nil })
+    func glassedHeaderIsSoft(intent: Intent) throws {
+        let hue = try #require(intent.hue)
+        #expect(StyleSpec(.sectionHeader, .intent(intent), .glass).tint == Tint(hue: hue, strength: .soft))
+    }
+
+    @Test("no other role asks for hierarchical symbols or gives them a slot: every one leaves them to the system", arguments: [
+        Role.action, .card, .badge,
+    ] + StatusKind.allCases.map { Role.status($0) })
+    func onlyAHeaderStylesSymbols(role: Role) {
+        #expect(StyleSpec(role).symbolRendering == .inherited)
+        #expect(StyleSpec(role).symbolSlot == nil)
     }
 }
 
@@ -158,7 +215,7 @@ struct BadgeStyleTests {
 struct TintScaleTests {
     /// Every (role, intent) pair the scale is asked about.
     static let uses: [(Role, Intent)] = {
-        let roles: [Role] = [.action, .card, .badge] + StatusKind.allCases.map { Role.status($0) }
+        let roles: [Role] = [.action, .card, .badge, .sectionHeader] + StatusKind.allCases.map { Role.status($0) }
         return roles.flatMap { role in Intent.allCases.map { (role, $0) } }
     }()
 

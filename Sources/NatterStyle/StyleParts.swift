@@ -63,6 +63,18 @@ public enum SymbolEffect: Hashable, Sendable {
     case variableColorIterative
 }
 
+/// How a role draws the symbols inside it. The system draws a symbol in one colour, and every
+/// role but a section header leaves it so (ADR 0022 kept symbol rendering "monochrome
+/// throughout"; the section header, iteration 2b, is the first role to ask for more).
+public enum SymbolRendering: Equatable, Sendable {
+    /// Leave it to the system: one colour.
+    case inherited
+    /// Hierarchical: a symbol's layers in descending opacity of one colour, so a symbol that has a
+    /// badge or a second layer (a folder with a gear, a shield with a lock) reads with depth in a
+    /// muted colour.
+    case hierarchical
+}
+
 /// What a status shows in front of its text. Hashable so a view can key its identity on the
 /// icon: two looks with the same icon (starting, installing and thinking share a spinner)
 /// share one view, as they did before there was a kind per look.

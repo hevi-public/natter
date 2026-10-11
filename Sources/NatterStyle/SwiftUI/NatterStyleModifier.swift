@@ -19,6 +19,9 @@ import SwiftUI
 //    And one for a status ICON (`natterStatusIconStyle`): whether its look colours it apart
 //    from the text. That is a function of the icon (`StatusStyleTests` pins it), and the view
 //    keys the icon's identity on the icon, so the branch never flips inside one view.
+//    And one for the SYMBOL of a label (`symbolled`, iteration 2b): whether the role's resolved
+//    `symbolRendering` is `.inherited`. That is a function of the role (`SectionHeaderStyleTests`
+//    pins it), so a status, a card or a badge never takes the other branch.
 
 extension Hue {
     /// The colour, spelled as the call sites spelled it before (`.red`, `.orange`,
@@ -139,7 +142,7 @@ struct NatterStyleModifier: ViewModifier {
         if spec.role.isControl {
             control(content)
         } else {
-            glassed(padded(foregrounded(content)))
+            glassed(padded(foregrounded(symbolled(content))))
         }
     }
 
@@ -194,6 +197,22 @@ struct NatterStyleModifier: ViewModifier {
             view.foregroundStyle(color)
         } else {
             view
+        }
+    }
+
+    /// A role that styles the symbol of a label (the section header) puts a label style on it; a
+    /// role that leaves symbols to the system adds NO modifier, so a status, a card and a badge get
+    /// the modifiers they got before this branch existed (what the branch adds to them is a
+    /// conditional wrapper that always takes its first case, like `tinted` and `foregrounded`). Which
+    /// of the two a role gets never changes at runtime.
+    @ViewBuilder
+    private func symbolled<V: View>(_ view: V) -> some View {
+        switch spec.symbolRendering {
+        case .inherited:
+            view
+        case .hierarchical:
+            view.labelStyle(NatterSymbolLabelStyle(
+                color: spec.iconForeground.color(for: spec.intent), slot: spec.symbolSlot.map { CGFloat($0) }))
         }
     }
 

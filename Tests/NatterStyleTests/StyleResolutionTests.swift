@@ -157,7 +157,7 @@ struct StyleOrderTests {
         [.info, .prominent, .plain, .positive, .glass],
     ])
     func anyOrder(traits: [StyleTrait]) {
-        let roles: [Role] = [.action, .card, .badge, .status(.listening), .status(.failed)]
+        let roles: [Role] = [.action, .card, .badge, .sectionHeader, .status(.listening), .status(.failed)]
         for role in roles {
             let expected = StyleSpec(role, traits: traits)
             for ordering in permutations(traits) {
@@ -201,7 +201,7 @@ struct StyleConflictTests {
 
 struct StyleDowngradeTests {
     @Test("prominent on a surface resolves to glass: only a control has a prominent form", arguments: [
-        Role.card, .badge, .status(.idle), .status(.awaitingApproval),
+        Role.card, .badge, .sectionHeader, .status(.idle), .status(.awaitingApproval),
     ])
     func prominentSurface(role: Role) {
         #expect(StyleSpec(role, .prominent).emphasis == .glass)
@@ -230,7 +230,7 @@ struct StyleDowngradeTests {
         #expect(StyleSpec(role, .neutral).tint == nil)
     }
 
-    @Test("a surface with no material has no tint to draw", arguments: [Role.card, .badge, .status(.failed)])
+    @Test("a surface with no material has no tint to draw", arguments: [Role.card, .badge, .sectionHeader, .status(.failed)])
     func plainSurfaceUntinted(role: Role) {
         let spec = StyleSpec(role, .caution, .plain)
         #expect(spec.emphasis == .plain)

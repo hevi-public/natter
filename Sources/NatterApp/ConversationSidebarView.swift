@@ -1,8 +1,14 @@
 import SwiftUI
 import NatterProtocol
+import NatterStyle
 
 // ConversationSidebarView + ConversationRow (plan §3 PR 7.3 — moved verbatim
 // from ChatView.swift: both were already their own independent views).
+//
+// Since ADR 0022, iteration 2b (2026-10-11): the context menu's symbols are
+// registry concepts, New Chat has a tooltip, and a row has no icon of its own
+// (the same glyph on every row said nothing and cost the title about 40 pt of
+// a 240 pt column). The list's selection pill and material are the system's.
 
 /// The `NavigationSplitView` sidebar: list of conversations, newest-updated
 /// first, with a toolbar button to start a new chat and a context menu to
@@ -51,15 +57,21 @@ struct ConversationSidebarView: View {
                 )
                     .tag(conversation.id)
                     .contextMenu {
-                        Button("Rename") { beginRename(conversation) }
+                        Button { beginRename(conversation) } label: {
+                            Label("Rename", concept: .rename)
+                        }
                         // force: this is the one gesture allowed to replace a
                         // name the user typed — they just asked for it.
-                        Button("Name Automatically") {
+                        Button {
                             model.regenerateTitle(conversation.id, force: true)
+                        } label: {
+                            Label("Name Automatically", concept: .nameAutomatically)
                         }
                         .disabled(conversation.titlingSlice == nil)
-                        Button("Delete", role: .destructive) {
+                        Button(role: .destructive) {
                             pendingDeletion = conversation
+                        } label: {
+                            Label("Delete", concept: .delete)
                         }
                     }
             }
@@ -94,6 +106,7 @@ struct ConversationSidebarView: View {
                     Label("New Chat", systemImage: "square.and.pencil")
                 }
                 .buttonStyle(.glassProminent)
+                .help("New chat")
             }
         }
         .frame(minWidth: 240)
@@ -173,33 +186,27 @@ private struct ConversationRow: View {
     let onCancel: () -> Void
 
     var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                if isRenaming {
-                    TextField("Chat name", text: $draftName)
-                        .textFieldStyle(.plain)
-                        .font(.body)
-                        .focused($focused)
-                        .onSubmit(onCommit)
-                        .onKeyPress(.escape) { onCancel(); return .handled }
-                } else if isTitling {
-                    Text("Naming…")
-                        .font(.body)
-                        .italic()
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text(conversation.displayTitle)
-                        .font(.body)
-                        .lineLimit(1)
-                }
-                Text(conversation.updatedAt, format: .relative(presentation: .named))
-                    .font(.caption)
+        VStack(alignment: .leading, spacing: 2) {
+            if isRenaming {
+                TextField("Chat name", text: $draftName)
+                    .textFieldStyle(.plain)
+                    .font(.body)
+                    .focused($focused)
+                    .onSubmit(onCommit)
+                    .onKeyPress(.escape) { onCancel(); return .handled }
+            } else if isTitling {
+                Text("Naming…")
+                    .font(.body)
+                    .italic()
                     .foregroundStyle(.secondary)
+            } else {
+                Text(conversation.displayTitle)
+                    .font(.body)
+                    .lineLimit(1)
             }
-        } icon: {
-            Image(systemName: "bubble.left.and.bubble.right.fill")
+            Text(conversation.updatedAt, format: .relative(presentation: .named))
+                .font(.caption)
                 .foregroundStyle(.secondary)
-                .imageScale(.medium)
         }
         .padding(.vertical, 3)
     }

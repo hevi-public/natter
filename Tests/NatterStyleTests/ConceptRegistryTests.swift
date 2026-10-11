@@ -16,6 +16,11 @@ import Testing
 /// The approval card's three buttons draw `allowOnce`, `approvalAllowed` and `approvalDenied`
 /// since iteration 2 (the audit's F9, 2026-10-10); the two shields are idle states (outcomes),
 /// so they stay outlines even on a button.
+/// Since iteration 2b (2026-10-11) the settings sheet's section headers draw `voice`, `timing`,
+/// `auditoryCues`, `reach` and `toolPermissions`, and the sidebar's context menu draws `rename`,
+/// `nameAutomatically` and `delete` (rows at the end). Microphone, Barge-in and Model reuse `micMode`,
+/// `bargeIn` and `model` above. The headers are settings, so outlines; the menu's items are commands,
+/// so filled where a filled form exists: `trash.fill` is, `pencil` and `sparkles` have none.
 let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
     (.start, "play.fill", .command), (.stop, "stop.fill", .command),
     (.interrupt, "hand.raised.fill", .command), (.send, "arrow.up", .command),
@@ -28,6 +33,11 @@ let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
     (.approvalAllowed, "checkmark.shield", .idleState), (.approvalDenied, "xmark.shield", .idleState),
     (.micMode, "mic", .setting), (.bargeIn, "ear", .setting), (.model, "cpu", .setting),
     (.capability, "shield.lefthalf.filled", .setting), (.workspaceFolder, "folder", .setting),
+    (.voice, "waveform.circle", .setting), (.timing, "timer", .setting),
+    (.auditoryCues, "speaker.wave.2", .setting), (.reach, "folder.badge.gearshape", .setting),
+    (.toolPermissions, "lock.shield", .setting),
+    (.rename, "pencil", .command), (.nameAutomatically, "sparkles", .command),
+    (.delete, "trash.fill", .command),
 ]
 
 /// The concepts drawn with an overlay laid over their glyph: concept, glyph, overlay, kind.
@@ -132,5 +142,12 @@ struct ConceptRegistryTests {
     @Test("every kind of concept is in use, so the fill rule has something to say about each")
     func everyKindIsUsed() {
         #expect(Set(Concept.allCases.map(\.kind)) == [.command, .liveState, .idleState, .setting])
+    }
+
+    @Test("the Voice setting is the outline of the speaking status's glyph: filled while a reply is spoken, an outline where it is only a setting")
+    func voiceIsTheOutlineOfSpeaking() {
+        #expect(Concept.statusSpeaking.glyph == Concept.voice.glyph + ".fill")
+        #expect(Concept.statusSpeaking.kind == .liveState)
+        #expect(Concept.voice.kind == .setting)
     }
 }
