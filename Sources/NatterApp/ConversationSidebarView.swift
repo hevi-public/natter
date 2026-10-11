@@ -103,7 +103,7 @@ struct ConversationSidebarView: View {
                 Button {
                     model.newConversation()
                 } label: {
-                    Label("New Chat", systemImage: "square.and.pencil")
+                    Label("New Chat", concept: .newChat)
                 }
                 .buttonStyle(.glassProminent)
                 .help("New chat")
