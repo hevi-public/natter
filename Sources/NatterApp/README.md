@@ -739,8 +739,9 @@ NatterClient's (its README); this module draws it.
   bubble is 0.65 of the window's width, and the highlight is the same tint on the same text at
   any size, wrapping with it. Nothing was added for it.
 - **The layout-loop probe** (#31). `scripts/verify-layout-loop.sh` itself was not run: its probe is a SwiftUI
-  `App` whose window would come up on the screen, and on this machine an unbundled probe app
-  became active (below), which takes the owner's keyboard focus. An offscreen copy was run
+  `App` whose window would come up on the screen, and on this machine a scratch host with the
+  `.accessory` policy became active (below), which takes the owner's keyboard focus; that the
+  shipped probe would too is an inference, not observed, and was not risked. An offscreen copy was run
   instead on 2026-10-11 (a scratch package: `LayoutLoopProbe`'s instrumentation, drivers,
   siblings and pre-#32 control verbatim, the shared `TranscriptView` and this module's `Reply*`
   files and `AssistantReplyView` copied from the branch; a borderless window at -20000,-20000
