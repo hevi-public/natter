@@ -9,6 +9,11 @@ import Foundation
 /// old one again, so those entries are dead on arrival: the cache is bounded in
 /// entries and in the bytes of text it holds, and drops the least recently
 /// asked for first. Rows on screen are asked for on every pass and stay.
+///
+/// An entry is kept by the text and by whether the reply is complete: a finished
+/// reply that ends in a begun tag (`<`, `<sa`) shows it, a growing one holds it back
+/// (`ReplySay`, natter#269). So a reply is read once more when it completes, the one
+/// pass its text does not change.
 @MainActor
 final class ReplyMarkdownCache {
     static let shared = ReplyMarkdownCache()
@@ -25,41 +30,54 @@ final class ReplyMarkdownCache {
         }
     }
 
-    private var entries: [String: Entry] = [:]
+    private struct Key: Hashable {
+        let text: String
+        let isComplete: Bool
+    }
+
+    private var entries: [Key: Entry] = [:]
     private var clock = 0
     private var cost = 0
     private let capacity: Int
     private let costLimit: Int
-    private let parse: (String) -> ReplyRendering
+    private let parse: (String, Bool) -> ReplyRendering
 
     /// - Parameters:
     ///   - capacity: most entries kept.
     ///   - costLimit: most UTF-8 bytes of reply text kept, over all entries.
-    ///   - parse: what is cached; tests count its calls.
+    ///   - parse: what is cached, given the text and whether the reply is
+    ///     complete; tests count its calls.
     init(
         capacity: Int = 64,
         costLimit: Int = 4_000_000,
-        parse: @escaping (String) -> ReplyRendering = ReplyMarkdown.rendering(for:)
+        parse: @escaping (String, Bool) -> ReplyRendering = ReplyMarkdown.rendering(for:isComplete:)
     ) {
         self.capacity = capacity
         self.costLimit = costLimit
         self.parse = parse
     }
 
-    func segments(for text: String) -> [ReplySegment] {
-        rendering(for: text).segments
+    /// A cache whose `parse` is not told whether a reply is complete, for the
+    /// tests that count reads by text (natter#188).
+    convenience init(capacity: Int = 64, costLimit: Int = 4_000_000, parse: @escaping (String) -> ReplyRendering) {
+        self.init(capacity: capacity, costLimit: costLimit) { text, _ in parse(text) }
+    }
+
+    func segments(for text: String, isComplete: Bool = false) -> [ReplySegment] {
+        rendering(for: text, isComplete: isComplete).segments
     }
 
     /// The segments with the map the read-along highlight lights them by
     /// (natter#135). Kept with them, so moving the highlight reads nothing again.
-    func rendering(for text: String) -> ReplyRendering {
+    func rendering(for text: String, isComplete: Bool = false) -> ReplyRendering {
         clock += 1
-        if let entry = entries[text] {
+        let key = Key(text: text, isComplete: isComplete)
+        if let entry = entries[key] {
             entry.lastUsed = clock
             return entry.rendering
         }
-        let entry = Entry(rendering: parse(text), cost: text.utf8.count, lastUsed: clock)
-        entries[text] = entry
+        let entry = Entry(rendering: parse(text, isComplete), cost: text.utf8.count, lastUsed: clock)
+        entries[key] = entry
         cost += entry.cost
         evictOldest()
         return entry.rendering

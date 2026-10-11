@@ -41,8 +41,9 @@ extension SpokenReplyFilter {
             mode = .table(table)
         case .sayOpener(let cells):
             separate(as: .prose)
+            let start = buffer[buffer.blanks(from: 0)].offset
             buffer.advance(cells)
-            say = Say(narrates: lastBlock)
+            say = Say(narrates: lastBlock, start: start)
             mode = .lineBody
         }
         return true

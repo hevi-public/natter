@@ -86,6 +86,7 @@ extension SpokenReplyFilter {
         switch buffer.literal("</say>", at: 0).settled(final: final) {
         case .found(let end):
             separate(as: currentSource)
+            if let open = say { elements.append(open.start..<buffer[end - 1].end) }
             buffer.advance(end)
             say = nil
             codeSpan = nil

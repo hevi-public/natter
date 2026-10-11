@@ -133,6 +133,9 @@ public struct SpokenReplyFilter: Sendable {
     /// Set between `<say>` and `</say>`.
     struct Say: Equatable, Sendable {
         var narrates: Range<Int>?
+        /// Offset of the `<` of the `<say>` that opened it, behind any indent: where
+        /// the element the bubble leaves out begins (`ReplySay`, natter#269).
+        var start: Int
     }
 
     var buffer = ReplyBuffer()
@@ -145,6 +148,14 @@ public struct SpokenReplyFilter: Sendable {
     /// Nothing has been spoken yet, or the last thing spoken was a newline.
     var endsClean = true
     var pieces: [SpokenPiece] = []
+    /// Every `<say>` element closed in this block, from the `<` of `<say>` to just
+    /// past the `>` of `</say>`. Nothing spoken depends on it: it is what
+    /// `ReplySay` takes out of the bubble (natter#269), so the two read one grammar.
+    var elements: [Range<Int>] = []
+    /// False only in `sayElements`, which wants the elements and not the speech:
+    /// what is decided is consumed without being made into pieces, the most of
+    /// the filter's cost (natter#269, measured in NatterSpeech's README).
+    private var speaks = true
 
     public init() {}
 
@@ -167,6 +178,53 @@ public struct SpokenReplyFilter: Sendable {
     /// Drops everything held and starts over: a new send, a barge-in.
     public mutating func discard() {
         self = SpokenReplyFilter()
+    }
+
+    // MARK: what is not shown
+
+    /// The `<say>` elements of `text`, read as one content block, as UTF-16 ranges:
+    /// what the bubble leaves out (`ReplySay`, ADR 0021 part B, natter#269). Each
+    /// closed element runs from the `<` of its `<say>` to just past its `</say>`.
+    /// After them, from the `<` to the end, either a `<say>` with no `</say>` yet, or,
+    /// while the reply is still arriving (`isComplete` false), a `<`, `<s`, `<sa` or
+    /// `<say` that opens a line and may yet be a tag. Once the reply is complete that
+    /// last is text, spoken and shown.
+    static func sayElements(in text: String, isComplete: Bool) -> [Range<Int>] {
+        var filter = SpokenReplyFilter()
+        filter.speaks = false
+        // A line at a time, so the buffer is compacted at every line: one delta of a
+        // long reply made a link's removal shift the rest of the reply each time. The
+        // result is the same at any split (`FilterHarness.splitProblems`).
+        let scalars = text.unicodeScalars
+        var lineStart = scalars.startIndex
+        while let newline = scalars[lineStart...].firstIndex(of: "\n") {
+            let next = scalars.index(after: newline)
+            filter.absorb(String(scalars[lineStart..<next]))
+            lineStart = next
+        }
+        filter.absorb(String(scalars[lineStart...]))
+        // Complete: read the end as `flush` does, so nothing is held back any more.
+        if isComplete { filter.drain(final: true) }
+        let end = filter.buffer.nextOffset
+        if let open = filter.say { return filter.elements + [open.start..<end] }
+        if let start = filter.heldOpenerStart { return filter.elements + [start..<end] }
+        return filter.elements
+    }
+
+    /// Takes a delta and decides what it can, as `feed` does, keeping no pieces.
+    private mutating func absorb(_ delta: String) {
+        buffer.append(delta)
+        drain(final: false)
+        pieces.removeAll(keepingCapacity: true)
+    }
+
+    /// Where a line's content starts with what may be the start of `<say>`, held
+    /// back to learn whether it is: the offset of its `<`.
+    private var heldOpenerStart: Int? {
+        guard mode == .lineStart, say == nil else { return nil }
+        let indent = buffer.blanks(from: 0)
+        guard indent < buffer.count, case .needMore = buffer.literal("<say>", at: indent) else { return nil }
+        return buffer[indent].offset
     }
 
     // MARK: the loop
@@ -217,6 +275,10 @@ public struct SpokenReplyFilter: Sendable {
 
     /// Speaks the next `n` cells.
     mutating func emit(_ n: Int) {
+        guard speaks else {
+            buffer.advance(n)
+            return
+        }
         let source = currentSource
         for k in 0..<n { put(buffer[k], as: source) }
         buffer.advance(n)

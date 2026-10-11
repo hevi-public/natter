@@ -63,11 +63,11 @@ extension ChatView {
     private func assistantRow(
         _ turn: ChatTurn, maxBubbleWidth: CGFloat, mark: TranscriptSearch.Mark
     ) -> some View {
-        if !ReplyMarkdownCache.shared.segments(for: turn.text).isEmpty {
+        if !ReplyMarkdownCache.shared.segments(for: turn.text, isComplete: turn.isComplete).isEmpty {
             HStack {
                 copyable(turn, maxWidth: maxBubbleWidth) {
                     bubble(style: .assistant, mark: mark) {
-                        AssistantReplyView(text: turn.text, speaking: speaking(in: turn)).equatable()
+                        AssistantReplyView(text: turn.text, speaking: speaking(in: turn), isComplete: turn.isComplete).equatable()
                     }
                 }
                 Spacer(minLength: 32)
