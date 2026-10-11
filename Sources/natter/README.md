@@ -1,6 +1,6 @@
 # natter (the CLI)
 
-> Verified against source: 2026-10-11, commit 50e87c0, by Claude (natter#251: written with the role statement; the commands, the scripts that call them and the chat's limits read from `Main.swift`, `Chat.swift` and `scripts/` at that commit); reply-printing notes added 2026-10-11 over 71a0712 by Claude (natter#251: `ShownReplyStream`, `Tests/natterTests`)
+> Verified against source: 2026-10-11, commit 50e87c0, by Claude (natter#251: written with the role statement; the commands, the scripts that call them and the chat's limits read from `Main.swift`, `Chat.swift` and `scripts/` at that commit); reply-printing notes added 2026-10-11 over 71a0712 by Claude (natter#251: `ShownReplyStream`, `Tests/natterTests`); line-mode and terminal notes added 2026-10-11 over bc2f129 by Claude (natter#251: `ChatKeys`, `RawTerminal`, their tests, and a pseudo-terminal run of the built binary)
 
 ## Purpose
 
@@ -62,7 +62,8 @@ The commands, from `Main.swift`'s `printUsage`:
   script depends on this exactly.
 - **A terminal** is read a key at a time, in raw mode (no echo, no line
   editing): Space is the mic gesture, `b` cycles barge-in, `y`/`a`/`n` answer
-  a parked ask, and Return or `q` quits.
+  a parked ask, and Return or `q` quits. Since natter#251, `t` opens line
+  mode (below).
 
 *As implemented 2026-10-11 (natter#251):* a reply is printed as the app's
 bubble shows it, without its `<say>…</say>` (ADR 0021, part B). It goes
@@ -93,6 +94,63 @@ Markdown is still printed as written.
   A reply whose raw text has not changed since the last publish is not read
   again, so each publish reads only the reply that is streaming.
 
+*As implemented 2026-10-11 (natter#251):* in a terminal, `t` opens **line
+mode**, for typing a message without a microphone. The piped path above is
+unchanged: its code was not edited (the `approvalDecision(forKey:)` it calls
+moved to `ChatKeys.swift` with its body as it was), and the probes drive only
+that path.
+
+- **The gesture.** `t` at the keys opens a `> ` prompt on a line of its own.
+  - What is typed is echoed. Backspace takes off a character, all of its
+    bytes. Ctrl-U clears the line.
+  - Return sends the line, trimmed, through `engine.sendText`, as the app's
+    text field does. The prompt then stays open for the next line. It comes
+    back with the next character typed, so the reply prints on a line of
+    its own.
+  - A blank Return sends nothing.
+  - **Esc**, or Ctrl-D on an empty line, goes back to the keys and drops an
+    unsent line.
+
+  Why a key that opens a prompt rather than another scheme:
+  - Every printable key the keys mode reads keeps its meaning.
+  - Return still quits at the keys, as the usage text says.
+  - `t` was free, and it reads as "type".
+- **Why the prompt stays open after a send.** A pasted block is several lines.
+  If line mode closed after the first, the rest of the paste would be read as
+  keys. Any `y`, `a` or `n` in it would answer a parked ask, and any newline
+  or `q` would quit. Kept open, a paste is only ever more lines. Only Esc and
+  Ctrl-D leave line mode. A terminal sends Esc alone for the Esc key and Esc
+  followed at once by more bytes for an arrow or an Alt chord, so after an Esc
+  the loop waits 50 ms (`ChatKeys.escapeQuiet`) for a following byte. An Esc
+  with something after it is swallowed with that something and does not leave.
+- **A typed line is never an approval answer.** At the keys, `y`, `a` and `n`
+  answer a parked ask. They are approval input (`DecisionSource.ui`).
+  Line mode keeps typed text away from that input in two ways:
+  - In line mode every byte goes to the line. No byte reaches the keys'
+    answer check, so `ChatKeys.feed` in line mode has no path to
+    `.approval`.
+  - A line is not sent while an ask is parked. Return then keeps the line
+    and prints how to answer: Esc, then `y`, `a` or `n`. This matters
+    because the engine's typed channel (`VoiceClient.typed`) takes a short
+    "yes" or "no" as an answer `via: .typed`, as it does from the app's
+    text field and from the piped path.
+
+  The check reads `viewModel.pendingApprovals`, the main-actor mirror. An ask
+  that the engine parks after that read and before it reads the line can
+  still be answered by a line that is a short yes or no. That is the engine's
+  typed rule, recorded as typed, and not the keys. Closing that window needs
+  a `sendText` that is never an answer, in `VoiceSession`/`VoiceClient`,
+  which are on the security path. It is left for an issue.
+- **The terminal is put back on every way out** (`RawTerminal`):
+  - the chat's own return, and an error thrown out of it (a `defer`);
+  - `exit` (`atexit`);
+  - SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT. A handler restores the
+    settings, puts the default action back and raises the signal again, so
+    the process still dies of it as before.
+
+  ISIG is left on, so Ctrl-C is still a signal and Ctrl-Z still stops the
+  process. Before, Ctrl-C left the shell with no echo.
+
 ## What it must never depend on
 
 `NatterApp`: it is an executable, and a second `@main` cannot be linked in. The
@@ -122,7 +180,33 @@ Most of what it runs is tested where it lives: the engine in
 check is the probes above, run by hand (`scripts/verify-typed.sh --headless`
 needs `claude` auth).
 
-*Added 2026-10-11 (natter#251):* `Tests/natterTests` is the CLI's own test
+*Added 2026-10-11 (natter#251):* `ChatKeysTests.swift` and `RawTerminalTests.swift`
+are in `Tests/natterTests`:
+
+- **`ChatKeysKeyModeTests`.** Every byte but `t` does at the keys exactly
+  what the old key loop did; the old switch is restated in the test as the
+  reference. `t` opens the prompt. A quiet changes nothing at the keys.
+- **`ChatKeysLineIsNeverAnApprovalTests`** (five of them `.security`):
+  - in line mode no byte is a control;
+  - a line is not sent while an ask is parked, whatever it says, and is sent
+    once nothing is;
+  - a pasted block is only lines;
+  - escape sequences and Alt chords are swallowed without leaving;
+  - 2,000 random byte runs, with an ask parked at random, never yield a
+    control, and the line is always whole UTF-8;
+  - the two ways out work, and after them the keys are the keys.
+- **`ChatKeysLineEditingTests`.** Echo and send, a blank line, the prompt
+  after a send, Backspace over multi-byte characters, Ctrl-U, UTF-8 arriving
+  a byte at a time, invalid bytes dropped, other control bytes ignored.
+- **`RawTerminalTests`**, on a pseudo-terminal the test opens:
+  - raw mode clears ECHO and ICANON and keeps ISIG;
+  - restore puts back exactly what it found, once;
+  - a pipe is left alone;
+  - exit tests: a child in raw mode killed by each of the four signals dies
+    of it and leaves the terminal restored, and so does one that calls
+    `exit`.
+
+`Tests/natterTests` is the CLI's own test
 target. It depends on this executable (check-architecture.py rule 4 allows a
 `<X>Tests` to depend on `X`) and on NatterSpeech for `ReplySay`.
 `ShownReplyStreamTests` covers several things. Every prefix of a sample reply
@@ -136,5 +220,25 @@ that no longer extends what was printed is printed again whole.
 ## Open hazards
 
 - `natter chat`'s terminal handling (raw mode, key reading) is untested.
+  (Since natter#251, 2026-10-11: the key and line logic is the pure `ChatKeys`
+  and raw mode is `RawTerminal`, and both are tested in `Tests/natterTests`.
+  The loop that reads stdin and hands bytes over, `readKeys` in `Chat.swift`,
+  is not unit-tested. It was driven under a pseudo-terminal by a scratch
+  script, not kept, which checked the prompt, the echo, Backspace, the answer
+  keys as text, Esc, a sent line, and the terminal after Ctrl-C, SIGTERM and
+  `q`.)
 - Ctrl-C in a terminal kills the process with raw mode still on, so the shell
-  is left with no echo until `stty sane`.
+  is left with no echo until `stty sane`. (Fixed 2026-10-11, natter#251:
+  `RawTerminal` restores the terminal on SIGINT, SIGTERM, SIGHUP, SIGQUIT,
+  `exit` and the normal return.)
+- *Added 2026-10-11 (natter#251):* Ctrl-Z stops the process with raw mode on,
+  and `fg` resumes it in raw mode, but the shell in between gets no echo. A
+  crash or SIGKILL also leaves the terminal raw. Neither is handled.
+- *Added 2026-10-11 (natter#251):* output that arrives while a line is being
+  typed lands on the line being typed: a streaming reply, an `[approval]`
+  line, the `you:` line, which erases the line it is printed over. The line
+  itself is unaffected, and Return sends what was typed. A chat client would
+  redraw the prompt under the output; this one does not, because it is not a
+  chat client.
+- *Added 2026-10-11 (natter#251):* the window between the CLI's view of a
+  parked ask and the engine's, described under line mode above.

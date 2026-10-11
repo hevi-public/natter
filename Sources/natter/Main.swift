@@ -82,6 +82,8 @@ struct SpeechTest {
               --barge-in says whether the MIC may interrupt: full (energy +
               speech), speech (words only, noise can't), off (nothing does —
               the mic is paused while Claude speaks). `b` cycles it live.
+              In a terminal, `t` opens a prompt for typed messages: Return
+              sends each line, Esc goes back to the single keys.
 
           natter narrate <tool> <input-json>
               Print the approval line a tool-permission ask would be announced
