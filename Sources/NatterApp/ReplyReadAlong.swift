@@ -64,8 +64,8 @@ struct ReplyRendering: Sendable {
 }
 
 extension ReplyMarkdown {
-    static func rendering(for reply: String) -> ReplyRendering {
-        let say = ReplySay(reply)
+    static func rendering(for reply: String, isComplete: Bool = false) -> ReplyRendering {
+        let say = ReplySay(reply, isComplete: isComplete)
         let marked = markedSegments(from: markedBlocks(shown: say.shown))
         return ReplyRendering(
             segments: marked.map(\.withoutMarks),

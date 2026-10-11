@@ -1,6 +1,6 @@
 # NatterApp
 
-> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched); natter#147 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the multi-line message field; build and full `scripts/swift-test-checked.sh` run on macOS 27.0.1, the field driven in a scratch harness, the app not launched); natter#240 notes added and restamped 2026-10-09 over 03ebdc7 by Claude (the Up/Down recall; `swift build` with no warnings in the touched files, the full `scripts/swift-test-checked.sh` run at 19 of 19 targets, and a mutation check of its 16 tests; no key event sent, the app not launched); natter#247 notes added and restamped 2026-10-09 over 4feec59 by Claude (the empty-transcript placeholder, `EmptyTranscriptView.swift`; how it looks was not seen live); natter#247 review changes restamped 2026-10-09 over the review-fix commit on top of ee9d008 by Claude (partial text now hides the placeholder; the sub-bullet in the As-implemented note lists the rest); natter#245 note added and restamped 2026-10-09 over 72a1d02 by Claude (`appendUnsentSpeechNotices` stamps its row; nothing else here changed); restamped 2026-10-10 over 72a1d02 by Claude (natter#246, #187: the controls row's arrangement, the window floor's width budget and the chat column's declared minimum, measured and rendered in scratch harnesses and held by two new suites; not seen in the running app); natter#244 notes added and restamped 2026-10-10 over bd718b4 by Claude (⌘F searches the open conversation; the bar, the keys and the Edit items were driven with synthetic key events in scratch harnesses, the app was not launched and nothing was typed on a real keyboard); ADR 0022 notes added and restamped 2026-10-10 over 32babd0 by Claude (`StatusCapsule` and `ApprovalCardView` take their look from `NatterStyle`; `swift build`, the new tests and the architecture check ran on macOS 27.0.1, and the two views were rendered before and after in a scratch harness, on a2489b7; 0d8240f adds one `.id` and was not re-rendered, its effect on view identity was checked by a scratch probe; the app itself was not launched); ADR 0022 iteration 2 notes added and restamped 2026-10-10 over 218b52e by Claude (`ApprovalCardView`, `StatusCapsule` and `QuickConfigBar`: `swift build`, a full `scripts/swift-test-checked.sh` (20 of 20 targets) and `scripts/check-architecture.py` ran on macOS 27.0.1 / Swift 6.4; the view identity of the capsule and the card was checked by a scratch probe on the real view code with no window shown, and the barge-in picker was drawn offscreen before and after; glass cannot be drawn offscreen, so no tint was seen, and the app itself was not launched); ADR 0022 iteration 2b notes added and restamped 2026-10-11 over ae2d365 by Claude (`SettingsSheet` and `ConversationSidebarView`: a clean `swift build` whose warnings are those of a clean build of 868abd4, a full `scripts/swift-test-checked.sh` (20 of 20 targets), `scripts/check-architecture.py`, `scripts/check-invariant-refs.sh` and `scripts/gen-views.sh --check` ran on macOS 27.0.1 / Swift 6.4; the real sheet and the real sidebar row were drawn offscreen before and after, and the real context-menu block was read as the `NSMenu` SwiftUI builds from it, with no window ever shown; glass cannot be drawn offscreen, so none of the new glass was seen, and the app itself was not launched); ADR 0022's F4 and F11 notes added and restamped 2026-10-11 over 005d644 by Claude, restacked onto iteration 2b at 4c8d842 (`ChatView`'s Display toolbar item is `Label("Display", concept: .display)`; `EmptyConversationView` has a New Chat button, `Label("New Chat", concept: .newChat)`, that calls `AppModel.newConversation()`; `ConversationSidebarView`'s New Chat button draws `newChat` too; a fresh `swift build` and `scripts/swift-test-checked.sh` (20 of 20 targets) ran on macOS 27.0.1 / Swift 6.4; nothing was rendered and the app itself was not launched); `ReplySay` moved to NatterSpeech and restamped 2026-10-11 over 5b7e827 by Claude (natter#251; `ReplyMarkdown.swift` gained the import, the README's claim that NatterApp does not import NatterSpeech corrected in place); natter#135 notes added and restamped 2026-10-11 over efd403f by Claude (the read-along highlight: `ReplySourceMap`, `ReplyRendering`, `AssistantReplyView`'s `speaking`; rendered offscreen, light and dark, and measured in an offscreen copy of the layout-loop probe; the app was not launched)
+> Verified against source: 2026-09-26, commit ac67319, by Claude (PR #180 over natter#43: every test that builds an `AppModel`, `AppModelStopPhaseTests` included, goes through `TempAppSupport`; natter#22's `ChatModelPersistsTests` added over e4bdad0, 2026-09-26); dependency section re-verified 2026-09-26 against eca8356 by Claude (direct-imports follow-up to natter#160); Changes window (ADR 0017) added 2026-09-27 over b009cdf by Claude; display-channel note added 2026-09-28 over bac1aae by Claude (natter#202 phase B, ADR 0018); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over e77d0c2 by Claude (the Display window and its canvas tabs); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (both diff tabs render through the canvas `diff` template); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`show_file`, `WorkspaceFile`, panel steps); natter#215 note added and restamped 2026-10-03 over 21ca1c0 by Claude (`AppModelPresentStepTests`); natter#228 notes added and restamped 2026-10-04 over db48282 by Claude, after a rebase onto `claude/canvas-d3-215`, a build and a full `scripts/swift-test-checked.sh` run on macOS (the panel list, close and archive, and archiving while a `show` is loading); how the window looks was not observed; natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (the Workspace tab reads under the private folders); restamped 2026-10-05 over e2e5fa1 by Claude (natter#232: the Display window's look confirmed by Hevi, dated in place); natter#188 notes added and restamped 2026-10-09 over 72a1d02 by Claude (assistant replies are read as Markdown, with honest links; rendered offscreen in a scratch harness, light and dark, but the app was not launched and a link was not clicked); natter#188 link rules revised and restamped 2026-10-10 over 3c22fa6 by Claude (a mail address in visible ASCII, a web host with a percent-escape not linked; probed and rendered in scratch harnesses, the app not launched); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`ReplySay`: the bubble leaves out `<say>…</say>`; the prompt now lets a reply carry Markdown, so the "plain text" notes below are corrected in place; the app was not launched and no agent has written a `<say>` yet); the prompt's never-inside-a-sentence rule cross-referenced and restamped 2026-10-10 over 1587d79 by Claude (this module's own source is unchanged); the agreement corpus moved to part A's final commit and the cut-link cases added, restamped 2026-10-10 over df1fd89 by Claude (a differential fuzz against 9befddc: no disagreement; this module's own source is unchanged); natter#242 notes added and restamped 2026-10-09 over 9d65cd8 by Claude (copy per message and Copy Conversation, with the empty-turn rule, the VoiceOver hiding, the focused value that names the conversation and the Copy Message name: built, tested and rendered offscreen, but the app was not launched and nothing was hovered); natter#242 copy of a reply's shown text added and restamped 2026-10-11 over c27b898 by Claude (`TranscriptCopy.text(of:)` copies `ReplySay(turn.text).shown`, `TranscriptCopySayTests`; tests run, the app not launched); natter#147 notes added and restamped 2026-10-09 over 72a1d02 by Claude (the multi-line message field; build and full `scripts/swift-test-checked.sh` run on macOS 27.0.1, the field driven in a scratch harness, the app not launched); natter#240 notes added and restamped 2026-10-09 over 03ebdc7 by Claude (the Up/Down recall; `swift build` with no warnings in the touched files, the full `scripts/swift-test-checked.sh` run at 19 of 19 targets, and a mutation check of its 16 tests; no key event sent, the app not launched); natter#247 notes added and restamped 2026-10-09 over 4feec59 by Claude (the empty-transcript placeholder, `EmptyTranscriptView.swift`; how it looks was not seen live); natter#247 review changes restamped 2026-10-09 over the review-fix commit on top of ee9d008 by Claude (partial text now hides the placeholder; the sub-bullet in the As-implemented note lists the rest); natter#245 note added and restamped 2026-10-09 over 72a1d02 by Claude (`appendUnsentSpeechNotices` stamps its row; nothing else here changed); restamped 2026-10-10 over 72a1d02 by Claude (natter#246, #187: the controls row's arrangement, the window floor's width budget and the chat column's declared minimum, measured and rendered in scratch harnesses and held by two new suites; not seen in the running app); natter#244 notes added and restamped 2026-10-10 over bd718b4 by Claude (⌘F searches the open conversation; the bar, the keys and the Edit items were driven with synthetic key events in scratch harnesses, the app was not launched and nothing was typed on a real keyboard); ADR 0022 notes added and restamped 2026-10-10 over 32babd0 by Claude (`StatusCapsule` and `ApprovalCardView` take their look from `NatterStyle`; `swift build`, the new tests and the architecture check ran on macOS 27.0.1, and the two views were rendered before and after in a scratch harness, on a2489b7; 0d8240f adds one `.id` and was not re-rendered, its effect on view identity was checked by a scratch probe; the app itself was not launched); ADR 0022 iteration 2 notes added and restamped 2026-10-10 over 218b52e by Claude (`ApprovalCardView`, `StatusCapsule` and `QuickConfigBar`: `swift build`, a full `scripts/swift-test-checked.sh` (20 of 20 targets) and `scripts/check-architecture.py` ran on macOS 27.0.1 / Swift 6.4; the view identity of the capsule and the card was checked by a scratch probe on the real view code with no window shown, and the barge-in picker was drawn offscreen before and after; glass cannot be drawn offscreen, so no tint was seen, and the app itself was not launched); ADR 0022 iteration 2b notes added and restamped 2026-10-11 over ae2d365 by Claude (`SettingsSheet` and `ConversationSidebarView`: a clean `swift build` whose warnings are those of a clean build of 868abd4, a full `scripts/swift-test-checked.sh` (20 of 20 targets), `scripts/check-architecture.py`, `scripts/check-invariant-refs.sh` and `scripts/gen-views.sh --check` ran on macOS 27.0.1 / Swift 6.4; the real sheet and the real sidebar row were drawn offscreen before and after, and the real context-menu block was read as the `NSMenu` SwiftUI builds from it, with no window ever shown; glass cannot be drawn offscreen, so none of the new glass was seen, and the app itself was not launched); ADR 0022's F4 and F11 notes added and restamped 2026-10-11 over 005d644 by Claude, restacked onto iteration 2b at 4c8d842 (`ChatView`'s Display toolbar item is `Label("Display", concept: .display)`; `EmptyConversationView` has a New Chat button, `Label("New Chat", concept: .newChat)`, that calls `AppModel.newConversation()`; `ConversationSidebarView`'s New Chat button draws `newChat` too; a fresh `swift build` and `scripts/swift-test-checked.sh` (20 of 20 targets) ran on macOS 27.0.1 / Swift 6.4; nothing was rendered and the app itself was not launched); `ReplySay` moved to NatterSpeech and restamped 2026-10-11 over 5b7e827 by Claude (natter#251; `ReplyMarkdown.swift` gained the import, the README's claim that NatterApp does not import NatterSpeech corrected in place); natter#135 notes added and restamped 2026-10-11 over efd403f by Claude (the read-along highlight: `ReplySourceMap`, `ReplyRendering`, `AssistantReplyView`'s `speaking`; rendered offscreen, light and dark, and measured in an offscreen copy of the layout-loop probe; the app was not launched); natter#269 notes added and restamped 2026-10-11 over 32901b8 by Claude (`ReplySay` derived from the speech filter; `ChatTurn.isComplete` through `assistantRow`, `AssistantReplyView`, `ReplyMarkdownCache` and `TranscriptCopy`; build and tests run, nothing rendered, the app not launched)
 
 ## Purpose
 
@@ -462,7 +462,8 @@ and cached by it.
   lost against a URL shown nowhere. Probed 2026-10-09 one character at a time;
   no test pins it.
 - **Cost.** A reply is read when its text changes, not when it is drawn:
-  `ReplyMarkdownCache` keeps the result by the text (64 entries and 4 MB of text,
+  `ReplyMarkdownCache` keeps the result by the text (*and, since natter#269, by
+  whether the reply is complete*) (64 entries and 4 MB of text,
   least recently asked for first out), and `AssistantReplyView` is `Equatable` on
   the text and applied with `.equatable()`. Measured 2026-10-09 (Apple silicon,
   macOS 27.0.1, scratch harness): the whole pipeline costs about 1 ms per KB of
@@ -582,13 +583,15 @@ own: no agent writes the tag until the prompt asks for it.
   reply shown as written, text the parser reads to nothing) read the same text
   and a `<say>` cannot come back through one. `ChatTurn.text` is not touched, and
   `ReplyMarkdownCache` is keyed by it, so a streamed reply is read again on each
-  delta as before. Its `removed` ranges name the parts of the raw text that went.
+  delta as before (*since natter#269 the key is the text and `ChatTurn.isComplete`,
+  so a reply is read once more when it completes*). Its `removed` ranges name the parts of the raw text that went.
 - **What goes**, from the text as it stands: each element that opens a line, tags
   included; from a `<say>` that opens a line and has no `</say>` yet to the end,
   because the rest of the reply is going to be spoken and not shown (a final reply
   that never closes one stays hidden, as ADR decision 6 has it spoken); and at the
   very end a `<`, `<s`, `<sa` or `<say` that opens a line, held back so the tag is
-  never on screen for a token. Nothing else is touched: the blank line an element
+  never on screen for a token (*since natter#269, only while the reply may still
+  grow: a complete one shows it, as the filter speaks it*). Nothing else is touched: the blank line an element
   leaves is left, and so is what follows its closing tag on that line. The tags
   are exactly `<say>` and `</say>`, lower case, no attributes: another spelling
   and a `</say>` with nothing open are text. Inside a `<say>` only `</say>` is
@@ -616,7 +619,10 @@ own: no agent writes the tag until the prompt asks for it.
   2026-10-11, natter#251: NatterApp does import NatterSpeech, in
   `ChatStore.swift` and `SettingsSheet.swift`, and it did before part B. The
   reason there are two is that part A's filter is not on this base. `ReplySay`
-  now lives in NatterSpeech beside where the filter goes; see the note below.) `ReplySayAgreementTests`
+  now lives in NatterSpeech beside where the filter goes; see the note below.)
+  (*Since natter#269, 2026-10-11, there is one: `ReplySay` takes out the elements
+  the filter narrates, and the scan described here is a frozen test oracle; the
+  natter#269 note below.*) `ReplySayAgreementTests`
   pins them to one corpus: the inputs of NatterSpeechTests'
   `SpokenReplyFilterSayTests`, `SpokenReplyFilterFenceTests`, its table cases,
   `SpokenReplyFilterHoldBackTests` (whole) and the sample replies of
@@ -652,7 +658,10 @@ own: no agent writes the tag until the prompt asks for it.
   starts is spoken by the filter as text once its block ends, and held back by the
   bubble for as long as that is the end of the text it has, finished or not
   (`ChatTurn.isComplete` could say, through the view and the cache's key; not
-  done).
+  done). *Done 2026-10-11, natter#269: the row passes `ChatTurn.isComplete` to the
+  cache and the view, and a complete reply shows its last begun tag
+  (`ReplySayCompletenessTests`).* The fuzz is now a test too (natter#269's note
+  below).
 - **What stays: code.** A `<say>` in a fenced block is code and is shown. A fence is
   three or more backticks or tildes where a line's content starts (a list item or
   a quote holds one: `1. ` and three backticks opens it); the info string of a
@@ -665,7 +674,8 @@ own: no agent writes the tag until the prompt asks for it.
   line ends at a line feed; a carriage return is a blank. This is a small second
   copy of the part of CommonMark that decides it, which this README argues against
   above for lists; the cost of being wrong is bounded (a `<say>` that is code is
-  hidden, or one that is not is shown).
+  hidden, or one that is not is shown). (*Since natter#269 it is no copy: the
+  fences are the filter's, whose rules these are.*)
 - **What it does not read.** An indented code block (four spaces): a `<say>` in
   one opens a line and goes, as the filter has it. A multi-line code span (above).
   Raw HTML. No reply from an agent running the new prompt has been read: all of
@@ -686,12 +696,20 @@ own: no agent writes the tag until the prompt asks for it.
   costs about 1 ms per KB optimised (above). The worst shapes tried took 0.02 to
   0.2 s: a 140 KB line of 20,000 candidate tags, 20,000 list lines ending in
   `<sa`, a fence of 20,000 lines that is never closed. A release build was not
-  measured.
+  measured. (*Corrected 2026-10-11, natter#269: `ReplySay` is now read
+  through the speech filter, so this is no longer one pass over bytes. In a release build under
+  a load average of 33 to 78 it costs 0.06 to 0.14 ms at 1 KB, 1.3 to 2.5 ms at 20 KB and 6 to
+  11 ms at 100 KB, and 5 to 24 ms for the worst shapes above. That is about 8% of the reading
+  it feeds. The breakdown is in NatterSpeech's README. The bubble now reads a reply once more
+  when it completes, because the cache's key includes completeness.*)
 - **No bubble for nothing to show.** `TranscriptView.assistantRow` draws no bubble
   when `ReplyMarkdownCache` has no segments for a reply: one that is only
   `<say>…</say>`, or has only begun one (`<`, `<sa`), would otherwise be a padded,
   empty pill. View code, untested; the layout-loop probe (#31) was not run with a
-  row that appears when its first visible character arrives.
+  row that appears when its first visible character arrives. (*Since natter#269 the
+  check asks with the turn's completeness, as the view does, so a complete reply
+  that is only `<sa` has a bubble with `<sa` in it, and a row can appear at the
+  moment a reply completes; not observed either.*)
 - **Copy, and where else a reply's text goes.** Selecting in the bubble copies
   what is drawn, so `<say>` is not in it. No "copy message" exists on this base
   (no `NSPasteboard` in `Sources`, 2026-10-09); natter#242 should copy
@@ -1347,6 +1365,34 @@ NatterClient's (its README); this module draws it.
 - **Not observed.** The app was not launched, so the highlight was not seen moving under a real
   voice, and how it reads from a sofa was not judged. The tint was rendered offscreen with
   `ImageRenderer` on a plain background, not on the bubble's material in a key window.
+
+*As implemented 2026-10-11 (natter#269):* the bubble reads `<say>` with the speech filter's
+grammar, not a copy of it.
+
+- **What changed under `ReplySay`.** It is now the reply less the elements `SpokenReplyFilter`
+  narrates (NatterSpeech's README, which also says why this shape and not a shared line
+  classifier). The part B scan described above is a frozen oracle in NatterSpeech's tests.
+  A random-reply fuzz holds the new `ReplySay` to it byte for byte while a reply arrives
+  (`ReplySayReferenceFuzzTests`). Every `ReplySay*` suite here ran unchanged, and so did the
+  agreement corpus.
+- **Completeness.** The one known difference is closed. `TranscriptView.assistantRow` hands
+  `ChatTurn.isComplete` to the cache's empty-bubble check and to `AssistantReplyView`
+  (`isComplete`, a stored value that is part of its equality). `ReplyMarkdownCache` keys an
+  entry by the text and completeness. So a finished reply that ends in `<`, `<s`, `<sa` or
+  `<say` where a line's content starts shows it, as it is spoken. A growing one still holds it
+  back.
+- **Two lines in the row.** The edit to `TranscriptView.swift` is two lines in `assistantRow`,
+  each a parameter. Nothing writes state and nothing reads geometry (issue #31). The bubble's
+  background was not touched.
+- **Copy and the read-along.** Copy follows the bubble: `TranscriptCopy.text(of:)` reads with
+  the turn's completeness, so a finished reply's last begun tag is copied. The read-along map
+  reads through `rendering(for:isComplete:)`, so its shown text and its removed spans come from
+  the same `ReplySay`. For a reply still arriving, both are the bytes they were before (the fuzz
+  above).
+- **Search did not change.** ⌘F still searches `ChatTurn.text`, hidden `<say>` included.
+  Whether it should search the shown text is the owner's open decision (natter#269).
+- **Not observed.** The app was not launched. No view was rendered for this change. A row
+  that first appears at the moment a reply completes was not watched.
 
 ## What it must never depend on
 

@@ -13,7 +13,7 @@ enum TranscriptCopy {
     /// natter's own status line, not something the conversation said. A turn with
     /// no text is a reply that has not started yet: left out here, it cannot leave
     /// a label with nothing after it in a copy. A user's turn otherwise copies as
-    /// it is. An assistant's copies as its bubble shows it, `ReplySay(_:).shown`:
+    /// it is. An assistant's copies as its bubble shows it, `ReplySay(_:isComplete:).shown`:
     /// its Markdown, so a reply pasted elsewhere keeps its links and lists, but not
     /// its `<say>…</say>` sections, which are spoken and never shown (ADR 0021). A
     /// reply with nothing but blanks left once they are out is left out like one
@@ -23,7 +23,7 @@ enum TranscriptCopy {
         case .user:
             return turn.text.isEmpty ? nil : turn.text
         case .assistant:
-            let shown = ReplySay(turn.text).shown
+            let shown = ReplySay(turn.text, isComplete: turn.isComplete).shown
             return shown.allSatisfy(\.isWhitespace) ? nil : shown
         case .notice:
             return nil
