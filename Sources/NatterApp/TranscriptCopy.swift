@@ -1,5 +1,6 @@
 import AppKit
 import NatterProtocol
+import NatterSpeech
 
 /// What copying a message, or a whole conversation, puts on the pasteboard
 /// (natter#242).

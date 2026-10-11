@@ -1,6 +1,7 @@
 import Foundation
 import NatterAgent
 import NatterProtocol
+import NatterSpeech
 import Testing
 @testable import NatterApp
 @testable import NatterComposition
@@ -124,8 +125,8 @@ struct SystemPromptCompositionTests {
     }
 
     /// The prompt names the tag in one place and the bubble leaves it out in
-    /// another (`ReplySay`, NatterApp), in two modules that cannot import each
-    /// other. This is the one place they meet.
+    /// another (`ReplySay`, NatterSpeech since natter#251), in two modules that
+    /// cannot import each other. This is the one place they meet.
     @Test("the tag the prompt asks the agent to write is the one the bubble leaves out")
     func theTagTheBubbleLeavesOut() throws {
         let example = try #require(voiceSystemPrompt.range(of: "<say>…</say>"), "the prompt shows the tag")

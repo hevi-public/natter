@@ -9,7 +9,7 @@ import NatterSupport
 ///
 /// A reply is shown and spoken (ADR 0021, 2026-10-09): its prose is both, word
 /// for word; a fenced block or a table is only shown; `<say>…</say>` is only
-/// spoken, and the chat bubble leaves it out (NatterApp's `ReplySay`). Before
+/// spoken, and the chat bubble leaves it out (`ReplySay`, NatterSpeech). Before
 /// that date the prompt banned markdown, lists and code blocks outright.
 ///
 /// The tag is never put inside a sentence (added 2026-10-10, from the independent
