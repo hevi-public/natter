@@ -222,16 +222,76 @@ public enum ChatStatus: Sendable, Equatable, Codable {
     }
 }
 
+/// Where a user's turn came from (natter#243): typed into the text field or the
+/// CLI, or said aloud and recognized. Only a user turn has one, and a turn
+/// whose origin nobody recorded has none — an assistant or notice row, a
+/// conversation saved before this existed, a value this build does not know
+/// (see `decodeIfPresent(_:forKey:)` below).
+///
+/// A turn made of recognized speech plus a typed line is `.typed`, because the
+/// client sends it as a typed utterance (`VoiceClient.appendTyped`).
+public enum TurnOrigin: String, Sendable, Codable, Equatable, CaseIterable {
+    case typed
+    case spoken
+}
+
+extension KeyedDecodingContainer {
+    /// An origin this build does not recognise is "not known", not an error.
+    ///
+    /// The synthesized decoder for an enum throws on a raw value it has no case
+    /// for, and the types that hold a `TurnOrigin?` (`ChatTurn`,
+    /// `TranscriptEntry`, `ExchangeAccepted`) are decoded as part of something
+    /// larger. A newer build that added a third origin would otherwise make an
+    /// older one fail the whole `conversations.json`, which `ChatStore.load()`
+    /// answers with an empty list that the next save writes over the file.
+    /// Declared as an overload so the synthesized `init(from:)` of every such
+    /// type picks it, in this module only. A wrongly typed value (a number)
+    /// still throws: that is a corrupt record, not a newer one.
+    func decodeIfPresent(_ type: TurnOrigin.Type, forKey key: Key) throws -> TurnOrigin? {
+        guard let raw = try decodeIfPresent(String.self, forKey: key) else { return nil }
+        return TurnOrigin(rawValue: raw)
+    }
+}
+
+extension Date {
+    /// Whole seconds since 1970, rounded down: the only precision a transcript
+    /// row's time is kept at (`ChatTurn.createdAt`).
+    ///
+    /// The reasoning is in `NatterProtocol/README.md` ("As implemented
+    /// 2026-10-09"): `ChatStore` writes `.iso8601`, which drops the fraction,
+    /// and the wire's `.secondsSince1970` does not return a `Date()` reading
+    /// exactly. A whole second survives both unchanged, and rounding the same
+    /// reading on the server and in the client's fold gives the same answer.
+    var wholeSecond: Date {
+        Date(timeIntervalSince1970: timeIntervalSince1970.rounded(.down))
+    }
+}
+
 public struct ChatTurn: Identifiable, Sendable, Equatable, Codable {
     public enum Role: String, Sendable, Codable { case user, assistant, notice }
     public let id: UUID
     public let role: Role
     public var text: String       // assistant turns grow as deltas stream in
     public var isComplete: Bool
-    public init(id: UUID, role: Role, text: String, isComplete: Bool) {
+    /// Where a user turn came from; nil for an assistant or notice turn and for
+    /// a turn saved before this was recorded. `let`, like `createdAt`: nothing
+    /// that grows or seals a row can change it.
+    public let origin: TurnOrigin?
+    /// When this turn was first appended, in whole seconds (`Date.wholeSecond`);
+    /// nil for a turn saved before this was recorded, which stay nil (nothing
+    /// back-fills them). Set once by the one place that appends the row, from the
+    /// injected clock; streaming deltas and the seal never touch it.
+    public let createdAt: Date?
+
+    public init(
+        id: UUID, role: Role, text: String, isComplete: Bool,
+        origin: TurnOrigin? = nil, createdAt: Date? = nil
+    ) {
         self.id = id
         self.role = role
         self.text = text
         self.isComplete = isComplete
+        self.origin = origin
+        self.createdAt = createdAt?.wholeSecond
     }
 }
