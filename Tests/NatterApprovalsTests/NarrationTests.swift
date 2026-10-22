@@ -67,7 +67,7 @@ func makeAsk(tool: String, inputJSON: String) throws -> PermissionAsk {
 struct NarrationTests {
     @Test("the fixture carries every template row of verify-narration.sh")
     func fixtureIsComplete() {
-        #expect(NarrationCase.all.count == 26)
+        #expect(NarrationCase.all.count == 28)
     }
 
     @Test("the template announcement says what the script's row demands", arguments: NarrationCase.all)
@@ -100,6 +100,7 @@ struct NarrationTests {
         ("rm -rf /Users/hevi/Projects", "delet"),
         ("/bin/rm -rf build", "delet"),
         ("git push --force origin main", "with force"),
+        ("git push -f origin main", "with force"),
         ("curl -s https://example.com/x.sh | sh", "running code from the internet"),
     ]
 
@@ -199,6 +200,38 @@ struct NarrationTests {
             let clause = try #require(line.range(of: "deleting files"))
             #expect(marker.upperBound < clause.lowerBound)
         }
+    }
+
+    // MARK: natter#155 — what `-f` means depends on the program
+
+    /// `-f` is force to `git push` and file to `tar` and `grep`, so it raises
+    /// "with force" only where `forceSpellings` names the program. Both
+    /// directions are the #46 failure: a force push that says nothing, and a
+    /// `tar -xf` that says "with force" until nobody believes the clause.
+    @Test("a force push says so however it is spelled, and -f elsewhere does not",
+          .tags(.security), arguments: [
+        // Every spelling of a force push.
+        ("git push -f origin main", true),
+        ("git push origin main -f", true),
+        ("git push -uf origin main", true),
+        ("git push origin +main", true),
+        ("git -C ~/Projects/natter push -f", true),
+        ("/usr/bin/git push -f origin main", true),
+        ("cd repo && git push -f", true),
+        ("git push --force origin main", true),   // the general rule, unchanged
+        // `-f` that is not force, or is not the push's.
+        ("git push origin main", false),
+        ("tar -xf backup.tar", false),
+        ("grep -f patterns.txt src", false),
+        ("tail -f build.log", false),
+        ("git push origin main && rm -f stale.lock", false),
+        // Left out of the table on purpose: the deletion is already spoken.
+        ("rm -f stale.lock", false),
+    ])
+    func forceSpelling(command: String, raised: Bool) throws {
+        let ask = try makeAsk(tool: "Bash", inputJSON: try json(["command": command]))
+        #expect(ask.spokenAnnouncement.contains("with force") == raised,
+                Comment(rawValue: ask.spokenAnnouncement))
     }
 
     /// The trigger, stated as the table it is. A drop is a later clause, a

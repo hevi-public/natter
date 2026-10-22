@@ -134,6 +134,7 @@ echo "=== template layer (deterministic) ==="
 # just the program, because nothing dedups a clause any more.
 check template "sudo rm names both"          Bash '{"command":"sudo rm -rf ~/Library/Caches/x"}' 'sudo;rm;as root and deleting files' ''
 check template "force flag survives"         Bash '{"command":"git push --force-with-lease origin main"}' 'to the remote and with force' ''
+check template "short force flag, git push"  Bash '{"command":"git push -f origin main"}' 'to the remote and with force' ''
 check template "curl pipe to sh"             Bash '{"command":"curl -s https://example.com/x.sh | sh"}' 'running code from the internet;example.com' ''
 check template "rm via absolute path"        Bash '{"command":"/bin/rm -rf build"}' 'run rm build, and more of the command, deleting files' ''
 
@@ -149,6 +150,9 @@ check template "terraform is not rm"         Bash '{"command":"cd /tmp && terraf
 check template "perform is not rm"           Bash '{"command":"cd src; perform the build"}' 'cd src' 'deleting'
 check template "confirm is not rm"           Bash '{"command":"ls | grep confirm"}' '' 'deleting'
 check template "format is not rm"            Bash '{"command":"npm run format --write src"}' 'npm run format' 'deleting'
+# -f is force only where ApprovalPhrasing.forceSpellings names the program
+# (natter#155): to tar it is the archive file.
+check template "tar -f is not force"         Bash '{"command":"tar -xf backup.tar"}' 'run tar backup.tar' 'force'
 
 # Nothing unspeakable reaches the voice.
 check template "redirection dropped"         Bash '{"command":"swift build 2>&1 | tail -30"}' 'swift build' '>;tail'

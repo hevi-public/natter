@@ -1,6 +1,6 @@
 # NatterApprovals
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167)
+> Verified against source: 2026-09-26, commit c1d9ee9, by Claude (natter#155)
 
 ## Purpose
 
@@ -27,6 +27,16 @@ a clause, a flag or a word past the cap says *", and more of the command"*
 of this and it raised nothing" and nothing else. The marker is a comprehension
 bit computed from the tokeniser's own bookkeeping; it is not a warning, cannot
 be steered by argument content, and gates no clause.
+
+*As implemented 2026-09-26 (natter#155):* `git push -f` announces "with
+force", as `git push --force` always did. A bare `-f` means force to some
+programs and file to others (`tar -xf`, `grep -f`), so the general rule still
+does not read it. `ApprovalPhrasing.forceSpellings` names the programs where it
+does, and it has one entry: `git push`, where `-f` alone or bundled (`-uf`) and
+a `+` refspec (`git push origin +main`) all force. This is the first
+per-program knowledge in the clause layer. The doc comment on `ForceSpelling`
+says what was left out (`rm -f`, `cp`/`mv`/`ln -f`, other git subcommands) and
+why. `NarrationTests.forceSpelling` pins both directions.
 
 Classifying an utterance is NOT here. `ApprovalVoiceAnswer.parse` and the
 own-announcement echo window are `NatterSupport`'s (PR 6.3) and the guard that
@@ -65,10 +75,11 @@ the host as `.raw` (`NatterComposition/VoiceSession.swift`).
 
 `Tests/NatterApprovalsTests`: `ApprovalQueueTests` (18 tests, 9 `.security`
 — the #81 properties, the deny-all rules, always-allow persistence across all
-three channels), `NarrationTests` (all 26 `template` rows of
-`scripts/verify-narration.sh`'s table — the script has 35 rows in all:
-those 26 plus 9 `invariant` rows, 2 of which need the on-device narrator — plus the #46 risk-clause and anchor
-security tests and the partial-marker ones added with it), `StructuredOperandTests` (the MCP operand of natter#136: no
+three channels), `NarrationTests` (all 28 `template` rows of
+`scripts/verify-narration.sh`'s table — the script has 37 rows in all:
+those 28 plus 9 `invariant` rows, 2 of which need the on-device narrator — plus the #46 risk-clause and anchor
+security tests, the partial-marker ones added with it, and natter#155's
+`forceSpelling`), `StructuredOperandTests` (the MCP operand of natter#136: no
 free-form value is spoken, a field name can never drop a raised clause, a
 genuine MCP command still raises one, the twelve-word cap, and nothing
 unspeakable or answer-shaped escapes — five of them `.security`),

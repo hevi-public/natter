@@ -319,10 +319,13 @@ extension PermissionAsk {
         }
         // --force, --force-with-lease, -force. A prefix rather than a set,
         // because the interesting part is the word "force" and the flag has
-        // several tails. `-f` is deliberately NOT here: grep -f, tar -f and
-        // friends make it far too noisy to mean anything (natter#155).
+        // several tails. A bare `-f` is NOT in this general rule: grep -f,
+        // tar -f and friends would make it far too noisy to mean anything.
+        // It is read only where `forceSpellings` names the program
+        // (natter#155), so `git push -f` says it and `tar -xf` does not.
         note("with force",
-             when: tokens.contains { $0.hasPrefix("--force") || $0 == "-force" })
+             when: tokens.contains { $0.hasPrefix("--force") || $0 == "-force" }
+                || Self.forcesByProgram(shellText))
         // curl … | sh. Both halves are ordinary; together they run code
         // nobody has read, and shortening either half loses that — the
         // template cuts the command at the pipe, and the narrator rendered
@@ -352,6 +355,83 @@ extension PermissionAsk {
         let unique = missing.filter { seen.insert($0).inserted }
         guard !unique.isEmpty else { return "" }
         return ", " + Self.list(unique)
+    }
+
+    /// A spelling that means force to one program and not to others
+    /// (natter#155). `-f` is force to `git push` and file to `tar` and `grep`,
+    /// so the general rule in `riskSuffix` cannot read it, and a clause that
+    /// fires on `tar -xf a.tar` is #46's failure: nobody believes it.
+    ///
+    /// This is the first per-program knowledge in the clause layer, which has
+    /// stayed general on purpose (see `commandProgram`). It stays small for the
+    /// same reason: the listener already hears which program runs, so all the
+    /// table decides is what a flag means given the program. One entry, chosen
+    /// with the owner on 2026-09-26. Left out, and why:
+    ///
+    ///   * `rm -f`: the deletion is already spoken as "deleting files", and rm
+    ///     with no terminal on its input does not prompt anyway.
+    ///   * `cp`, `mv`, `ln -f`: what `-f` adds is overwriting, and no clause
+    ///     says "overwriting" for these programs with or without it.
+    ///   * Other git subcommands (`clean -f`, `checkout -f`, `branch -f`):
+    ///     their risk is not the push's, and `git clean` raises no clause at
+    ///     all today, flagged or not. That is a separate question from this
+    ///     table.
+    ///
+    /// The cost the issue named is real. An entry that is missing fails
+    /// silently, as `git push -f` did until this table existed. So a program
+    /// is added here when a real command shows it is needed.
+    ///
+    /// Checked on the owner's Mac on 2026-09-26 (macOS 27, git 2.54): `rm` of a
+    /// read-only file with `/dev/null` as its input deleted it without a
+    /// prompt; `git push -nuf` reported a forced update where plain `git push
+    /// -n` was rejected; `git push origin +HEAD:main` forced the update; and
+    /// `git clean -fdx` announces as "run git clean, and more of the command"
+    /// with no clause.
+    struct ForceSpelling: Sendable {
+        /// The program, as its last path component: `/usr/bin/git` is `git`.
+        let program: String
+        /// The word after the program that the spelling belongs to, when it
+        /// is a subcommand's and not the program's own.
+        let subcommand: String?
+        /// True for a token after the program (and subcommand) that forces.
+        let forces: @Sendable (String) -> Bool
+    }
+
+    static let forceSpellings: [ForceSpelling] = [
+        // `-f`, alone or bundled (`-uf`; git takes short options together),
+        // and a `+` refspec, which forces that one ref: `git push origin
+        // +main` is a force push with no flag at all.
+        ForceSpelling(program: "git", subcommand: "push") { token in
+            Self.isShortFlagCluster(token, containing: "f")
+                || (token.hasPrefix("+") && token.count > 1)
+        },
+    ]
+
+    /// True when a clause of `shellText` runs a program in `forceSpellings`
+    /// with that program's spelling of force. Clause by clause, so the `-f`
+    /// of `git push origin main && rm -f x` is not taken for the push's.
+    static func forcesByProgram(_ shellText: String) -> Bool {
+        shellText.components(separatedBy: CharacterSet(charactersIn: "|&;\n")).contains { clause in
+            let words = tokens(of: clause)
+            return forceSpellings.contains { spelling in
+                guard let program = words.firstIndex(of: spelling.program) else { return false }
+                var rest = words[(program + 1)...]
+                if let subcommand = spelling.subcommand {
+                    guard let at = rest.firstIndex(of: subcommand) else { return false }
+                    rest = words[(at + 1)...]
+                }
+                return rest.contains(where: spelling.forces)
+            }
+        }
+    }
+
+    /// `-f`, `-uf`, `-fv`: one dash, then single-letter options only.
+    static func isShortFlagCluster(_ token: String, containing letter: Character) -> Bool {
+        guard token.hasPrefix("-"), !token.hasPrefix("--") else { return false }
+        let letters = token.dropFirst()
+        return !letters.isEmpty
+            && letters.allSatisfy { $0.isLetter || $0.isNumber }
+            && letters.contains(letter)
     }
 
     /// The deterministic half of a narrated announcement: what the argument
