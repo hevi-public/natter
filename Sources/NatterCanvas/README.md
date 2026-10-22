@@ -649,9 +649,12 @@ The suites:
   panel made 0 connections and the plain web view 24. The policy has no
   `media-src`, so media falls back to `default-src 'none'` and even kit
   media is CSP-blocked (`error` 4); which layer blocks the listener request
-  was not isolated, and the shipped panel with its containment off was not
+  was not isolated. ~~The shipped panel with its containment off was not
   run as a control (that needs an internal initialiser the check cannot
-  reach; the plain web view stands in for it). ADR 0019 item 2(a) has the
+  reach; the plain web view stands in for it).~~ *Corrected 2026-10-23:* it
+  was run once, as a mutation: `CanvasPanel.make` was temporarily given
+  `layers: []`, and the check recorded 24 connections from the panel and
+  failed, then passed again once the change was reverted. ADR 0019 item 2(a) has the
   result and item 3's ship condition (e) asks for a run on the `show_html`
   variant too.
 
