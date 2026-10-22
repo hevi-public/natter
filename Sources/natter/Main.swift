@@ -94,9 +94,10 @@ struct SpeechTest {
               Inspect a JSONL flight-recorder trace. `natter trace help` for
               the subcommands.
 
-          natter canvas-check [listener|runaway|all]
+          natter canvas-check [listener|runaway|media|all] [--offscreen]
               Containment checks for the display canvas (ADR 0019) that need
-              a real 127.0.0.1 listener or a runaway page. Run through
+              a real 127.0.0.1 listener, a runaway page or (media) a real
+              window; --offscreen moves that window off every display. Run through
               scripts/verify-canvas.sh. Exits 1 if a check fails.
 
         EXAMPLES:
