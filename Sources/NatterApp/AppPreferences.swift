@@ -32,6 +32,14 @@ struct AppPreferences: Codable, Equatable, Sendable {
     /// it takes focus, which is unwelcome while typing.
     var openChangesAutomatically: Bool = false
 
+    /// Whether Up and Down in the message field recall the messages you spoke
+    /// as well as the ones you typed (`MessageDraft.recall`, natter#240).
+    /// Default `true`, the behaviour recall shipped with, so nothing changes
+    /// until the owner turns it off (owner, 2026-10-11, asked whether recall
+    /// should skip spoken messages: "Make it configurable."). A file written
+    /// before this field existed decodes as `true` for the same reason.
+    var recallIncludesSpoken: Bool = true
+
     /// Tolerant field by field, not value by value: a corrupt or
     /// future-shaped `audio` block must not cost the user their default model,
     /// and an unreadable `defaultModel` must not cost them their voice. A single
@@ -44,6 +52,8 @@ struct AppPreferences: Codable, Equatable, Sendable {
         audio = try? container.decodeIfPresent(ClientAudioConfig.self, forKey: .audio)
         openChangesAutomatically = (try? container.decodeIfPresent(
             Bool.self, forKey: .openChangesAutomatically)).flatMap { $0 } ?? false
+        recallIncludesSpoken = (try? container.decodeIfPresent(
+            Bool.self, forKey: .recallIncludesSpoken)).flatMap { $0 } ?? true
     }
 
     init(defaultModel: String = ModelCatalog.fallbackDefault, audio: ClientAudioConfig? = nil) {

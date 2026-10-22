@@ -18,12 +18,20 @@ import SwiftUI
 // specific app's model, which is what makes sharing this safe: the bug this
 // view exists to avoid reproducing (issue #31) is a property of the
 // modifier arrangement, not of what a row looks like.
-public struct TranscriptView<Row: Identifiable & Equatable, RowContent: View>: View {
+//
+// Amended 2026-10-09 (natter#244): "no rule changed" above describes the move
+// from ChatView and still holds for the FOLLOW and UNPIN rules. One input and
+// one rule were ADDED, both marked JUMP: a caller can ask for a row to be
+// scrolled into view (`TranscriptScrollRequest`), which also unpins the
+// follow. `Row.ID` is now `Sendable`, because `ScrollPosition.scrollTo(id:)`
+// takes `Hashable & Sendable`; both callers' ids are `UUID`s.
+public struct TranscriptView<Row: Identifiable & Equatable, RowContent: View>: View where Row.ID: Sendable {
     private let transcript: [Row]
     private let rowContent: (Row, CGFloat) -> RowContent
     private let onRenderPass: () -> Void
     private let diagnostics: TranscriptDiagnostics
     private let forceUnpinGuard: Bool
+    private let scrollRequest: TranscriptScrollRequest<Row.ID>?
 
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     @State private var isPinnedToBottom = true
@@ -48,6 +56,11 @@ public struct TranscriptView<Row: Identifiable & Equatable, RowContent: View>: V
     ///     synthetic scroll-wheel event. `false` (the default) makes this
     ///     term vacuous — `x || false` is `x` — so `ChatView`, which never
     ///     passes it, sees the exact guard it always had.
+    ///   - scrollRequest: asks for one row to be scrolled into view, and
+    ///     unpins the follow as a user's scroll does (the JUMP rule below). It
+    ///     acts when the value CHANGES — hence the request's `token` — and not
+    ///     on first appearance. `nil`, the default, asks for nothing, so a
+    ///     caller with no use for it (`LayoutLoopProbe`) is unchanged.
     ///   - rowContent: builds one row's view, given the row and the max
     ///     bubble width available (the container's width times 0.65, the
     ///     same fraction `ChatView` always used).
@@ -56,12 +69,14 @@ public struct TranscriptView<Row: Identifiable & Equatable, RowContent: View>: V
         onRenderPass: @escaping () -> Void = {},
         diagnostics: TranscriptDiagnostics = TranscriptDiagnostics(),
         forceUnpinGuard: Bool = false,
+        scrollRequest: TranscriptScrollRequest<Row.ID>? = nil,
         @ViewBuilder rowContent: @escaping (Row, CGFloat) -> RowContent
     ) {
         self.transcript = transcript
         self.onRenderPass = onRenderPass
         self.diagnostics = diagnostics
         self.forceUnpinGuard = forceUnpinGuard
+        self.scrollRequest = scrollRequest
         self.rowContent = rowContent
     }
 
@@ -207,6 +222,58 @@ public struct TranscriptView<Row: Identifiable & Equatable, RowContent: View>: V
                 // shared with the scroll, which the FOLLOW rule above owns.
                 onRenderPass()
             }
+            // JUMP (natter#244). A caller asked for a row to be shown — a search
+            // match — and a jump is a scroll the user chose, so it unpins the
+            // follow exactly as a user's scroll does: otherwise the next streamed
+            // delta runs the FOLLOW rule and puts the transcript back at the
+            // bottom. The jump-to-bottom button re-pins, as after any unpin.
+            //
+            // Why this is not #31 again. FOLLOW and UNPIN looped because they
+            // wrote from an `onScrollGeometryChange` action, which runs inside
+            // NSHostingView.layout(), and what they wrote moved the geometry they
+            // were observing. This rule does neither:
+            //  - It writes from the action of `onChange(of: scrollRequest)`.
+            //    Measured 2026-10-09 by dumping the stack from inside it (a
+            //    scratch harness, four jumps): it runs from SwiftUI's own run-loop
+            //    observer (UpdateGroup.end -> dispatchActions), with no
+            //    NSHostingView.layout() frame above it. There is no layout pass
+            //    for the write to dirty, so no hop — and none is wanted: a hop
+            //    would leave a turn in which a FOLLOW hop already queued still
+            //    sees the pin and scrolls to the bottom first.
+            //  - The value it observes is the caller's request, which changes when
+            //    the caller asks and never because of a scroll. The scroll it
+            //    performs moves the offset; FOLLOW does not observe the offset
+            //    (`TranscriptMetrics` holds the two heights only), and UNPIN, when
+            //    its guard is open, answers with the write any user scroll gets:
+            //    pinned if the jump ended within a bubble of the bottom, unpinned
+            //    otherwise. Neither writes anything this rule watches.
+            //
+            // INSTANT. The `.animation(_, value: isPinnedToBottom)` at the end of
+            // this chain animates whatever else changes in the same update as the
+            // pin, and the scroll is one: measured on 2026-10-10 (the same
+            // scratch harness, three runs), a jump from the pinned state without
+            // the transaction below walked the offset in 27-30 steps and was
+            // still moving 460 ms later; with it, the offset is at its target
+            // inside one frame. Only the scroll is taken out of the animation:
+            // the pin is written outside the transaction, so the jump-to-bottom
+            // overlay keeps the animation its own modifier gives it (not
+            // observed, unlike the scroll). An animated scroll is also the kind
+            // this file keeps clear of; see the jump-to-bottom button.
+            //
+            // A row that is not in the transcript is ignored. Without the guard,
+            // asking for an absent id while pinned unpinned the follow for a
+            // scroll that never happened: five rows appended after it left the
+            // transcript 238-243 pt behind, against 35-44 pt, the ordinary lag,
+            // with it (the same harness, 2026-10-10).
+            .onChange(of: scrollRequest) { _, request in
+                guard let request, transcript.contains(where: { $0.id == request.id }) else { return }
+                isPinnedToBottom = false
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) {
+                    scrollPosition.scrollTo(id: request.id, anchor: request.anchor)
+                }
+            }
             .onAppear { scrollPosition.scrollTo(edge: .bottom) }
             .overlay(alignment: .bottomTrailing) {
                 if !isPinnedToBottom && !transcript.isEmpty {
@@ -238,6 +305,25 @@ public struct TranscriptView<Row: Identifiable & Equatable, RowContent: View>: V
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+    }
+}
+
+/// A request, from outside `TranscriptView`, to scroll one row into view
+/// (natter#244: stepping through search matches). The view acts when the
+/// request CHANGES, so `token` is what makes a second request for the same row
+/// a new one: scrolling back to the only match, after scrolling away from it,
+/// must scroll. A caller bumps it on every request and never reuses a value.
+public struct TranscriptScrollRequest<ID: Hashable & Sendable>: Equatable, Sendable {
+    public var id: ID
+    /// Where in the viewport the row is put: `.center` puts its middle in the
+    /// middle, `.top` its top edge at the top.
+    public var anchor: UnitPoint
+    public var token: Int
+
+    public init(id: ID, anchor: UnitPoint = .center, token: Int) {
+        self.id = id
+        self.anchor = anchor
+        self.token = token
     }
 }
 

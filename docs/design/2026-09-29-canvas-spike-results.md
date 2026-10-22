@@ -293,7 +293,7 @@ It does so with no exception, in 4 ms. `document`, `window`, `fetch`, `XMLHttpRe
 | `WKWebViewConfiguration._setLoadsFromNetwork:` NO (KVC `loadsFromNetwork`) | **private** | optional defence in depth, guarded | check 2 |
 | `WKWebViewConfiguration._setAllowedNetworkHosts:` empty | **private** | no (it does what `loadsFromNetwork` does) | check 2 |
 | `WKPreferences._setPeerConnectionEnabled:` NO (KVC `peerConnectionEnabled`) | **private** | **yes**, guarded. It is cheap, removes an API no template needs, and leaves natter#220 a smaller surface. | check 3 |
-| `WKWebpagePreferences.isLockdownModeEnabled` | public | **no** for v1. It does not block plain requests, and its wider effects on templates (JIT and so on) were not measured. | checks 2, 3 |
+| `WKWebpagePreferences.isLockdownModeEnabled` | public | **no** for v1. It does not block plain requests, and its wider effects on templates (JIT and so on) were not measured. *Updated 2026-10-09 (natter#220):* measured since, and adopted for `show_html` panels only; ADR 0019 items 3 and 9. | checks 2, 3 |
 | `_killWebContentProcessAndResetState` | **private** | **yes**, item 2(j) recovery | check 5 |
 | `_webProcessIdentifier` + SIGKILL | **private** getter | fallback for item 2(j) | check 5 |
 | `_killWebContentProcess` | **private** | **no**: broken on macOS 27.0 | check 5 |
@@ -317,7 +317,7 @@ It does so with no exception, in 4 ms. `document`, `window`, `fetch`, `XMLHttpRe
 - **`swift test` without Xcode (the Neo): not obtained.** Every check-6 result is from a machine with Xcode 27.0.
 - **Separate processes per WKWebView** is observed behaviour, measured through a private getter. WebKit does not document it, and the harness did not try to make WebKit share a process.
 - **The cause of the `_killWebContentProcess` failure is unknown.** It reproduced in three separate harness processes, idle and spinning, on macOS 27.0 / WebKit 22625.1.29.11.27, but other builds may behave differently.
-- **Lockdown Mode's wider effects on templates** (performance, fonts, JIT) were not measured.
+- **Lockdown Mode's wider effects on templates** (performance, fonts, JIT) were not measured. *Measured 2026-10-09 (natter#220):* the templates and d3 behave the same, fonts are unchanged, the JIT is off; ADR 0019 item 9 has the numbers.
 - **The protections were mostly measured one at a time**, except that the bridge check ran under the full CSP. A combined arm (rule list + CSP + `loadsFromNetwork` + `peerConnectionEnabled` off) was not run separately. Nothing here suggests the layers interfere.
-- **Only the two plain request kinds** named in the brief were tried. Every other request kind, and whether the off-switches hold against deliberate attempts, is natter#220's.
+- **Only the two plain request kinds** named in the brief were tried. Every other request kind, and whether the off-switches hold against deliberate attempts, is natter#220's. *Run 2026-10-09:* results in ADR 0019 item 2(a).
 - **The private unresponsive callbacks** are declared by selector name (`_webViewWebProcessDidBecomeUnresponsive:`). They are evidence only, not a recommendation.

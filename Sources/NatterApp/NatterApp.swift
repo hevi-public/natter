@@ -60,6 +60,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// The main window's size floor, and the narrowest the chat may be made inside
+/// it. `ChatView` has to lay out in the width the floor leaves beside the
+/// sidebar at its own minimum, whatever widens the controls row, and in
+/// `chatMinWidth` (`ChatViewWidthTests`). The detail column declares
+/// `chatMinWidth`, so the split view stops the sidebar's divider before the chat
+/// is squeezed past it. Measurements: this module's README, "As implemented
+/// 2026-10-10" (natter#246, #187).
+enum WindowLayout {
+    static let minWidth: CGFloat = 900
+    static let minHeight: CGFloat = 520
+    static let chatMinWidth: CGFloat = 560
+}
+
 @main
 struct NatterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -103,8 +116,14 @@ struct NatterApp: App {
                     }
                 }
                 .environmentObject(model)
+                // Declared so the split view stops the sidebar's divider where
+                // the chat would get less than this; without it the sidebar
+                // drags as wide as the window and the chat spills past its edge
+                // (natter#246, README). `ideal` is required by the API and was
+                // measured to change nothing.
+                .navigationSplitViewColumnWidth(min: WindowLayout.chatMinWidth, ideal: WindowLayout.chatMinWidth)
             }
-            .frame(minWidth: 900, minHeight: 520)
+            .frame(minWidth: WindowLayout.minWidth, minHeight: WindowLayout.minHeight)
             .onAppear {
                 NSApplication.shared.activate()
                 appDelegate.model = model
@@ -125,6 +144,28 @@ struct NatterApp: App {
                 Toggle("Open Changes Automatically", isOn: Binding(
                     get: { model.preferences.openChangesAutomatically },
                     set: { model.setOpenChangesAutomatically($0) }))
+            }
+            // Edit ▸ Copy Conversation (natter#242), after the standard pasteboard items.
+            CommandGroup(after: .pasteboard) {
+                CopyConversationButton()
+            }
+            // Edit ▸ Find… (natter#244). Never disabled, and acting through the
+            // model: SwiftUI refreshes a menu item only when the menu is opened,
+            // so a command that waits to be enabled by the state of the chat
+            // does nothing on its first use — see `AppModel.chatFinds`.
+            CommandGroup(after: .textEditing) {
+                Button("Find…") { model.keyChatFind?.open() }
+                    .keyboardShortcut("f", modifiers: [.command])
+                // AppKit hands ⇧⌘G to the first item on the letter G, which is
+                // this one, whatever Shift says (reproduced with a plain NSMenu
+                // and synthetic events in a scratch harness; not with a key
+                // press), so this item reads Shift itself.
+                Button("Find Next") {
+                    model.keyChatFind?.step(NSEvent.modifierFlags.contains(.shift) ? .previous : .next)
+                }
+                .keyboardShortcut("g", modifiers: [.command])
+                Button("Find Previous") { model.keyChatFind?.step(.previous) }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
             }
         }
 
@@ -159,5 +200,21 @@ private struct ShowChangesButton: View {
     var body: some View {
         Button("Show Display") { openWindow(id: ChangesWindow.id) }
             .keyboardShortcut("d", modifiers: [.command, .shift])
+    }
+}
+
+/// Edit ▸ Copy Conversation (natter#242). Its own view because it reads the focused
+/// window's conversation (`ChatView` sets it), which a `Commands` builder cannot.
+private struct CopyConversationButton: View {
+    @FocusedValue(\.copyConversation) private var target: CopyConversationTarget?
+
+    var body: some View {
+        Button("Copy Conversation") {
+            // Read now, not when the menu was drawn: the transcript has moved on since.
+            guard let conversation = target?.conversation else { return }
+            TranscriptCopy.copyToPasteboard(TranscriptCopy.markdown(conversation.transcript))
+        }
+        .keyboardShortcut("c", modifiers: [.command, .option])
+        .disabled(!(target?.canCopy ?? false))
     }
 }

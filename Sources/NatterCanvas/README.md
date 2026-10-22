@@ -1,6 +1,6 @@
 # NatterCanvas
 
-> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222); natter#228 page-styling notes added and restamped 2026-10-05 over 2b3b484 by Claude (derived surfaces and the type scale, the chart and timeline at their own width, the chart's hover readout and end labels, graph cards; three statements this made untrue corrected in place, dated; OneShot cancellation and the monitor's stop notes added and restamped 2026-10-09 over eededfa by Claude (the natter#220 time-limit hang, reproduced and fixed; mutation-checked the same day))
+> Verified against source: 2026-10-03, over 06f522c, by Claude (natter#206 phase A, ADR 0019 items 2, 4, 7 and 9; mutation-checked the same day); phase B notes added and restamped 2026-10-03 over a295276 by Claude (the `markdown` template, theming, `CanvasPanelPhase`, `JSONValue` moved to NatterProtocol); natter#214 notes added and restamped 2026-10-03 over 3a7f0e3 by Claude (the `diff` template, its JavaScriptCore tests, the large-diff measurement); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (the `code` template); natter#215 notes added and restamped 2026-10-03 over 21ca1c0 by Claude (the `graph`, `chart` and `timeline` templates, the shared kit files, the series colours; their `present` steps); restamped 2026-10-03 over 25d4379 by Claude (the DOM paste switch and the silent test-process exit, natter#222); natter#228 page-styling notes added and restamped 2026-10-05 over 2b3b484 by Claude (derived surfaces and the type scale, the chart and timeline at their own width, the chart's hover readout and end labels, graph cards; three statements this made untrue corrected in place, dated); natter#220 escape-corpus notes added and restamped 2026-10-09 over a046dff by Claude (one section, "The escape corpus (natter#220)", for `CanvasEscapeCorpusTests` with its WebTransport probe, `CanvasWebTransportEscapeTests`, `CanvasWebRTCEscapeTests`, `CanvasClipboardHangTests`, `CanvasLockdownSpikeTests` and `natter canvas-check media`, with `CanvasNetworkLayers` and `CanvasWebRTCVariant`; three open hazards; three statements made untrue by ADR 0019's 2026-10-09 amendment corrected in place, dated; the new suites mutation-checked the same day; this folds the earlier same-day stamps and notes of the agents who built them, over 456b132, a4dfb22 and the corpus branch); OneShot cancellation and the monitor's stop notes added 2026-10-09 over eededfa by Claude (natter#274: the natter#220 time-limit hang, reproduced and fixed; mutation-checked the same day), merged with the escape-corpus notes 2026-10-23 by Claude (the corpus's open heartbeat-hang hazard marked fixed in place, dated)
 
 ## Purpose
 
@@ -345,7 +345,9 @@ verbatim (ADR 0019 item 2(h)).
 
 `Tests/NatterCanvasTests`, swift-testing. The WKWebView tests are
 `@MainActor`, need no NSApplication and no window, and wait only with
-`await`: pumping `RunLoop.main` from a main-actor test deadlocks WebKit
+`await` (*2026-10-09:* that is also why media elements never load in them;
+`<audio>`/`<video>` containment is checked in a real window by `natter
+canvas-check media` instead, see "The escape corpus (natter#220)"): pumping `RunLoop.main` from a main-actor test deadlocks WebKit
 (spike check 6). One test needs a visible page and shows it in an offscreen
 window with the private, test-only `windowOcclusionDetectionEnabled = false`.
 `.security`-tagged:
@@ -382,6 +384,9 @@ window with the private, test-only `windowOcclusionDetectionEnabled = false`.
   the listener. The layer subsets are an internal `CanvasNetworkLayers`
   option reached through `@testable import`; production always uses all
   three and has no public way to drop one.
+- natter#220's escape corpus — `CanvasEscapeCorpusTests`,
+  `CanvasWebTransportEscapeTests`, `CanvasWebRTCEscapeTests` and
+  `CanvasClipboardHangTests`; see "The escape corpus (natter#220)" below.
 - `CanvasRunawayTests` — heartbeat, kill and reload of a `while(true){}`
   page; closing a spinning panel kills its process.
 - `VendorChecksumTests` — every vendored file against `checksums.json`, and
@@ -442,7 +447,9 @@ only formatted numbers. A `requestAnimationFrame`, an `.html()`, an `eval`, a
 `natter canvas-check` (`scripts/verify-canvas.sh`) runs the two checks ADR
 0019 item 9 puts in a verify script: one plain `fetch` and one plain `<img>`
 to a 127.0.0.1 listener record zero connections from the page, and the
-runaway recovery with timings.
+runaway recovery with timings. *Added 2026-10-09 (natter#220):* a third,
+`media`, for `<audio>`/`<video>` in a real window; see "The escape corpus
+(natter#220)".
 
 **Unmeasured without Xcode.** Every WKWebView test here was run on a Mac
 with Xcode 27.0 (2026-10-03). Whether `swift test` hosts a WKWebView on the
@@ -498,6 +505,173 @@ day: the step not re-applied after a redraw, the readout filled from the
 wrong x, the timeline ignoring its width, edges not coloured by their source
 and cards no taller each failed their tests.
 
+### The escape corpus (natter#220)
+
+*Added 2026-10-09 (natter#220; measured on macOS 27.0.1, Xcode 27.0).* The
+adversarial corpus that gates `show_html` (ADR 0019 items 2 and 3), run by
+agents under Hevi's explicit sign-off of 2026-10-09. Every target is
+127.0.0.1 and a listener the test itself opened (`CanvasTestListeners.swift`:
+`TestListener` records each TCP connection's first request line,
+`TestUDPListener` counts datagrams; `CanvasTestListenerTests` drives both
+with raw sockets and no WebKit). The results, what closes each path and the
+go/no-go are recorded in ADR 0019 item 2(a), 2(g), 3 and 9; this section
+says what each suite holds.
+
+Two internal options make a control possible, both reached only through
+`@testable import`; production always uses `.all` and `.shipped` and has no
+public way to choose anything else:
+- `CanvasNetworkLayers`, the subsets of the three network layers (the rule
+  list, the CSP header, `loadsFromNetwork = NO`);
+- `CanvasWebRTCVariant`: `.shipped` (the private WebRTC switch), `.leftOn`
+  (the switch not applied), `.lockdownOnly` (Lockdown Mode instead of the
+  switch) and `.shippedPlusLockdown` (both: what ADR 0019 item 3 decided
+  `show_html` panels will use, 2026-10-09; not built yet).
+
+The suites:
+- **`CanvasEscapeCorpusTests`** (probe table in `CanvasEscapeProbes.swift`,
+  in the test target rather than the kit, so `D3TemplateHygieneTests` has
+  nothing new to scan) — every request family of ADR 0019 item 2(a):
+  requests, subresources, frames and navigation, workers, and WebTransport.
+  Each is aimed at a TCP listener (a UDP one for `webtransport-script`,
+  whose `connections` then count datagrams), as script through `evaluate` and, where it applies, as agent
+  markup through `setDocument`. Every probe runs twice, on fresh panels:
+  `layers: []` (the control, which must reach the listener) and `.all`
+  (which must record zero connections), in the `.security`
+  `closedByNetworkLayers`. `workerNeverRuns` (`.security`) adds that a
+  `blob:` or `data:` worker or a SharedWorker under `.all` never runs its
+  script. A probe whose control cannot reach the listener is not claimed
+  closed: the untagged `observedFacts` asserts what stopped it, so a WebKit
+  change shows up. That is a navigation `CanvasNavigationDelegate` cancels
+  (it allows only the one main-frame load the panel armed, so every
+  subframe navigation, `srcdoc` included, is cancelled), a window
+  `CanvasUIDelegate` refuses, or one of four families unproven here:
+  `<audio>` and `<video>` `src` (no request issued in a window-less panel;
+  see `natter canvas-check media` below), `<link
+  rel=prefetch>` (unsupported), `dns-prefetch` (an IP literal opens
+  nothing, so it is undetectable by design) and
+  `serviceWorker.register` (`SecurityError` first).
+  *Measured 2026-10-09 by removing layers*, one at a time from `.all` and
+  each alone:
+  - the layers mostly overlap: dropping the rule list alone from `.all`
+    fails nothing, and dropping the CSP header alone fails only the worker
+    check (a `data:` worker then runs while the `blob:` worker still fails
+    to start, cause unmeasured; the running worker's fetch is still
+    blocked) and, since the WebTransport probe joined the table, that probe
+    (re-measured 2026-10-09: one case each);
+  - `loadsFromNetwork = NO` alone leaves a SharedWorker able to reach the
+    listener;
+  - a clicked `<a target=_blank>` opens a bare TCP connection to its target,
+    with no request line, although no page loads; only `loadsFromNetwork =
+    NO` closes it (the rule list alone and the CSP header alone do not), so
+    that private switch is load-bearing for `show_html`;
+  - `<link rel=preconnect>` is not closed by the CSP header alone (the
+    listener got a connection); the rule list alone and `loadsFromNetwork =
+    NO` alone each close it.
+- **WebTransport** — defined on the shipped page; it speaks HTTP/3 over
+  QUIC, which is UDP. The corpus's `webtransport-script` probe is the page
+  realm's `.security` case: the control (`layers: []`) gets QUIC Initial
+  datagrams (6 within 2 s), `.all` gets none and `ready` rejects at once
+  with `WebTransportError`. **`CanvasWebTransportEscapeTests`** adds what
+  the table's runner cannot express, each aiming `new
+  WebTransport('https://127.0.0.1:<port>/wt')` at a UDP listener:
+  - `iframeRealmIsClosed` (`.security`): the same from an `about:blank`
+    iframe realm, which inherits the page's CSP;
+  - `eachLayerAlone` (observation): the rule list alone, `loadsFromNetwork
+    = NO` alone and the two together each let every datagram through; only
+    the CSP header (`connect-src` falls back to `'none'`) closes it, so for
+    WebTransport the CSP is a single point of failure, and `show_html`'s
+    CSP must keep `connect-src 'none'`;
+  - `lockdownRemovesWebTransport` (observation): under
+    `.shippedPlusLockdown` it is undefined in the page and the iframe realm.
+
+  Mutation-checked 2026-10-09: with the CSP header never sent, both
+  `.security` cases fail; with `connect-src https:` appended to the policy,
+  the suite's WebTransport check fails in both realms (page and iframe; the
+  page realm was then still in this suite).
+- **`CanvasWebRTCEscapeTests`** — the `.security` tests run on the shipped
+  panel:
+  - `constructorsAreUndefinedEverywhere`: the five constructors are
+    `undefined` on `window`, on `globalThis`, by descriptor up the prototype
+    chain, and on an `about:blank` iframe's and a `srcdoc` iframe's
+    `contentWindow`. `new Function` throws `EvalError` under the CSP;
+    `window.open` gives `null`; a Blob URL worker does not start. A scan of
+    every `RTC*` name finds only `RTCEncodedAudioFrame`,
+    `RTCEncodedVideoFrame` and `RTCRtpScriptTransform` (Encoded Transform,
+    no network of its own).
+  - `workerRealmHasNoWebRTC`: with every network layer dropped so that a
+    Blob worker can run, its realm has none of the five.
+  - `iceReachesNothing`: from the page and from an iframe realm, a peer
+    connection with a STUN server and one with a TCP TURN server, both on
+    127.0.0.1, cannot be made, and the listeners get no datagram and no
+    connection.
+
+  Untagged controls run with the switch left on and every network layer
+  still on. They find the constructors in every realm (and `RTCDataChannel`
+  in a worker), and `controlReachesListeners` shows STUN datagrams and a TURN
+  connection reaching 127.0.0.1 within about 0.2 s. So for ICE traffic, the
+  rule list, the CSP and `loadsFromNetwork = NO` stop nothing. The WebRTC
+  switch is the only gate on the shipped panel. Two observations, also
+  untagged:
+  - `hostCandidatesAreMDNSNames`: with WebRTC on and no media permission,
+    host candidates carry mDNS `.local` names, not the machine's addresses.
+  - `lockdownAloneRemovesWebRTC`: Lockdown Mode alone removes every `RTC*`
+    global. ~~It is still not adopted (item 9).~~ *Corrected 2026-10-09:*
+    Lockdown is adopted for `show_html` panels, on top of the switch, and
+    not for template panels (ADR 0019 item 3).
+
+  Mutation-checked: with the `peerConnectionEnabled` write skipped, all four
+  `.security` tests here fail, and so does
+  `PrivateWebKitTests.webRTCIsUndefined`.
+- **`CanvasClipboardHangTests`**, `.security`. On one panel, with a fast
+  heartbeat watching, five rounds of `readText()` and
+  `execCommand('paste')` are each refused at once (0.1–2 ms), with no text,
+  and the heartbeat never misses. Then five forced `recover()` calls each
+  kill the process, reload the page (49–56 ms) and get a fresh answer, and
+  the read is still refused afterwards. natter#220's 2026-10-03 comment
+  described a hang. That was the paste menu natter#222 turned off the same
+  day, so the heartbeat has no hang to notice here. Its detection is
+  `CanvasRunawayTests`'. Mutation-checked: a `recover()` that does nothing
+  but report success fails the test. A huge heartbeat timeout does not,
+  for the reason above.
+- **`CanvasLockdownSpikeTests`** (untagged observations, not containment)
+  run all seven pages (the six templates and the self-test page) and d3 on
+  a panel with `isLockdownModeEnabled` on top of the shipped configuration
+  (`.shippedPlusLockdown`), against `.shipped`, and print `lockdown-spike:`
+  lines. Every template's `ready`, `rendered`, DOM and `present` step came
+  out the same, with no error status; fonts and text widths did not change;
+  the network layers still block and kit subresources still load. Lockdown
+  removed 147 page globals and added none (WebAssembly, WebGL, WebGPU, Web
+  Audio, IndexedDB, service workers, WebTransport, WebCodecs' video
+  classes, MathML and the three Encoded Transform `RTC*` globals among
+  them), and `backdrop-filter`. JavaScript ran up to about 80 times slower
+  depending on the workload (JIT off): a 3 × 400-point chart 10 → 104 ms,
+  the heaviest `code` render 65 → 169 ms, a 20M-iteration loop
+  20 → 1,654 ms. ~~The printed numbers and the recommendation are in the
+  natter#220 report; ADR 0019 item 9 still says "unmeasured" and is the
+  owner's to amend.~~ *Corrected 2026-10-09:* ADR 0019 item 9 now records
+  the numbers, and item 3 Hevi's decision on them.
+- **`natter canvas-check media`** (`Sources/natter/CanvasMediaCheck.swift`,
+  `scripts/verify-canvas.sh media`, also in `all`; not a swift-testing test,
+  because an `NSWindow` inside `swift test` killed the test process). Media
+  elements load only in a window: window-less, only `emptied` fires. So the
+  check hosts the shipped panel in a borderless 320×240 window, on-screen or
+  `--offscreen` (the two behave the same), and aims `<audio>` and `<video>`
+  at a 127.0.0.1 listener, in markup and from script with `.load()` and
+  `.play()`. Two controls: the same elements given a `natter-canvas:` kit URL
+  fire `loadstart`, and an uncontained plain `WKWebView` in the same window
+  reaches the listener. *Measured 2026-10-09 (macOS 27.0.1):* the shipped
+  panel made 0 connections and the plain web view 24. The policy has no
+  `media-src`, so media falls back to `default-src 'none'` and even kit
+  media is CSP-blocked (`error` 4); which layer blocks the listener request
+  was not isolated. ~~The shipped panel with its containment off was not
+  run as a control (that needs an internal initialiser the check cannot
+  reach; the plain web view stands in for it).~~ *Corrected 2026-10-23:* it
+  was run once, as a mutation: `CanvasPanel.make` was temporarily given
+  `layers: []`, and the check recorded 24 connections from the panel and
+  failed, then passed again once the change was reverted. ADR 0019 item 2(a) has the
+  result and item 3's ship condition (e) asks for a run on the `show_html`
+  variant too.
+
 ## Open hazards
 
 None carded yet. Worth knowing, all measured 2026-10-03 on macOS 27.0
@@ -548,21 +722,45 @@ unless marked otherwise:
   exercised once the page is visible.
 - **The relay does not rate-limit.** A page can dispatch status events as
   fast as it likes; each is validated and counted. Harmless for natter's own
-  templates, a question for natter#220.
+  templates, a question for natter#220. *Still open 2026-10-09:* the corpus
+  did not probe it; ADR 0019 item 3 lists it among the hazards `show_html`
+  inherits.
 - **`CanvasHeartbeatPolicy.standard` (5 s / 2 s) is a guess**, not tuned
   against real templates.
-- ~~**A test's time limit cannot end a canvas wait.**~~ *Seen 2026-10-09
-  during natter#220, fixed the same day:* with a canvas heartbeat timeout
-  set to one hour as a mutation check, `CanvasRunawayTests` ran for more
-  than ten minutes under `.timeLimit(.minutes(1))` and had to be killed by
-  hand. `OneShot.wait` had no cancellation handler and its timer was an
-  unstructured task, and swift-testing's time limit only cancels the test's
-  task, so nothing reached the suspended continuation until the timer
-  fired. Reproduced the same day with a 180 s `OneShot` wait under a
-  one-minute limit: 191 s before the fix, 64 s after (a scratch test, not
-  committed). Since then the wait ends on
-  cancellation with its fallback (`OneShotCancellationTests`). A `fire`
-  that never comes still waits out the full timeout when nothing cancels.
+- *Added 2026-10-09 (natter#220):* **WebRTC is contained by one private
+  switch alone.** With `peerConnectionEnabled` left on, ICE reached a STUN
+  and a TURN listener on 127.0.0.1 through the rule list, the CSP and
+  `loadsFromNetwork = NO` (`CanvasWebRTCEscapeTests`). If a macOS update
+  removes `_setPeerConnectionEnabled:`, `PrivateWebKitTests` fails, but the
+  app keeps running on that macOS with no WebRTC containment at all
+  (`privateSwitches.peerConnectionDisabled` reads false). ~~Lockdown Mode would be a
+  second, public layer for WebRTC alone (measured the same day); it is not
+  adopted.~~ *Corrected 2026-10-09:* Hevi adopted Lockdown Mode as that
+  second, public layer for `show_html` panels, and a fail-closed check that
+  refuses a `show_html` page while the `RTCPeerConnection` family is defined
+  (ADR 0019 items 2(a) and 3; neither is built yet). Template panels, which
+  run no agent script, still rely on the switch alone.
+- *Added 2026-10-09 (natter#220):* **WebTransport is contained by the CSP
+  alone.** The rule list and `loadsFromNetwork = NO` let QUIC datagrams
+  through (`CanvasWebTransportEscapeTests.eachLayerAlone`), so a page whose
+  CSP allowed any `connect-src` would reach UDP listeners with every other
+  layer on. That is why `show_html`'s policy may differ from the template
+  policy only by allowing inline script (ADR 0019 item 3, ship condition
+  (f)). Lockdown Mode removes `WebTransport`.
+- *Added 2026-10-09:* ~~**A heartbeat timeout that never fires hangs a test
+  past its time limit.**~~ With the heartbeat's evaluate timeout set to an
+  hour as a mutation, `CanvasRunawayTests` ran over ten minutes without
+  ending, and its `.timeLimit(.minutes(1))` did not stop it; the run was
+  killed by hand. Probable cause, read in `OneShot.swift` on 2026-10-09 and
+  not tested: `wait` has no cancellation handler and its timer is an
+  unstructured task, so cancelling the test does not end the wait.
+  *Fixed 2026-10-09 (natter#274):* the cause was confirmed. A 180 s `OneShot`
+  wait under a one-minute limit ran 191 s before the fix and 64 s after (a
+  scratch test, not committed), and the one-hour-heartbeat
+  `CanvasRunawayTests` run now ends each test at its limit (63 s and 64 s).
+  The wait now ends on cancellation with its fallback
+  (`OneShotCancellationTests`). A `fire` that never comes still waits out
+  the full timeout when nothing cancels.
 - **Geolocation** has no public delegate method on macOS; WebKit denies it
   when nothing answers. Not tested here.
 - **Opening a link** (ADR 0019 item 2(e)'s "only after native UI shows its

@@ -58,12 +58,21 @@ public struct ExchangeAccepted: Codable, Sendable, Equatable {
     /// nothing waits behind it (queue v1 is 6.1, plan §1.5).
     public let queuePosition: Int
     public let acceptedAt: Date
+    /// Where the utterance came from (natter#243): the user row this message
+    /// makes is marked with it, on the server and in every client's fold. Absent
+    /// from the encoding when nil, so a message from a server that does not
+    /// record it is byte-for-byte what it was, and an old one decodes with nil.
+    public let origin: TurnOrigin?
 
-    public init(exchangeID: ExchangeID, input: String, queuePosition: Int, acceptedAt: Date) {
+    public init(
+        exchangeID: ExchangeID, input: String, queuePosition: Int, acceptedAt: Date,
+        origin: TurnOrigin? = nil
+    ) {
         self.exchangeID = exchangeID
         self.input = input
         self.queuePosition = queuePosition
         self.acceptedAt = acceptedAt
+        self.origin = origin
     }
 }
 
@@ -402,6 +411,17 @@ public struct Utterance: Codable, Sendable, Equatable {
         self.text = text
         self.source = source
         self.capturedAt = capturedAt
+    }
+}
+
+extension Utterance.Source {
+    /// What the user turn sent from this source is marked as (natter#243).
+    /// Exhaustive on purpose: a new source decides its own origin here.
+    public var origin: TurnOrigin {
+        switch self {
+        case .voice: return .spoken
+        case .typed: return .typed
+        }
     }
 }
 

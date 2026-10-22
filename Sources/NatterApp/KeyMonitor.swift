@@ -71,8 +71,12 @@ extension ChatView {
         // isRenamingChat first: a chat-name field (sidebar row or the title
         // header) is NOT draftFieldFocused, and this monitor sees events
         // bound for it too — without the check, typing "my chat" loses the
-        // space and toggles the microphone instead.
+        // space and toggles the microphone instead. The find field (natter#244)
+        // is the same: a search for "two words" must not toggle the mic, and
+        // unlike the draft it is empty when first focused, so it cannot be
+        // allowed the draft's empty-means-talk-key exception.
         guard !model.isRenamingChat,
+              !findFieldFocused,
               micMode.isGated, running,
               !draftFieldFocused || draftText.isEmpty,
               event.keyCode == 49 /* space */,
