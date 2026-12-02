@@ -328,6 +328,7 @@ struct CopilotACPSession {
         }
         let reading = CopilotToolCall.read(
             ask: toolCall, earlierTitle: (toolCall["toolCallId"] as? String).flatMap { toolCalls[$0]?.title })
+        // INV-COPILOT-private-folder-never-asked: see docs/invariants/INV-COPILOT-private-folder-never-asked.md
         // A private folder is refused here, before anyone is asked, at every
         // capability level: Copilot's `read(path)` deny rule covers its file
         // tools but not a shell command, whose path ask would otherwise reach

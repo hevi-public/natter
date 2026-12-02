@@ -1,6 +1,6 @@
 # natter (the CLI)
 
-> Verified against source: 2026-10-11, commit 50e87c0, by Claude (natter#251: written with the role statement; the commands, the scripts that call them and the chat's limits read from `Main.swift`, `Chat.swift` and `scripts/` at that commit); reply-printing notes added 2026-10-11 over 71a0712 by Claude (natter#251: `ShownReplyStream`, `Tests/natterTests`); line-mode and terminal notes added 2026-10-11 over bc2f129 by Claude (natter#251: `ChatKeys`, `RawTerminal`, their tests, and a pseudo-terminal run of the built binary)
+> Verified against source: 2026-10-11, commit 50e87c0, by Claude (natter#251: written with the role statement; the commands, the scripts that call them and the chat's limits read from `Main.swift`, `Chat.swift` and `scripts/` at that commit); reply-printing notes added 2026-10-11 over 71a0712 by Claude (natter#251: `ShownReplyStream`, `Tests/natterTests`); line-mode and terminal notes added 2026-10-11 over bc2f129 by Claude (natter#251: `ChatKeys`, `RawTerminal`, their tests, and a pseudo-terminal run of the built binary); ADR 0023 notes added and restamped 2026-12-02 over 1a10302 by Claude (GitHub Copilot CLI as a second harness)
 
 ## Purpose
 
@@ -34,6 +34,16 @@ app is a non-goal. A change that makes the CLI a better chat client is welcome
 only where it makes the harness or the playground better. Otherwise it is
 cost: every line here is one more thing the probes depend on.
 
+*As implemented 2026-12-02 (ADR 0023):* `natter chat` takes
+`--harness claude|copilot` (default `claude`). `--harness copilot` together
+with `--model` is an error, because the model names are Claude's. The reply
+line is still prefixed `claude:` under either harness;
+`scripts/verify-typed.sh` matches that prefix. Run on 2026-12-02 with
+Copilot CLI 1.0.119, headless: a plain reply; a shell approval answered `y`
+(allowed once, the file was written); one answered `n` (denied, the turn
+ended, no file); and at `--capability edit` a workspace file written through
+a shell redirection with no ask (ADR 0023 decision 5).
+
 ## Public surface
 
 The commands, from `Main.swift`'s `printUsage`:
@@ -43,7 +53,8 @@ The commands, from `Main.swift`'s `printUsage`:
 - `natter transcribe <audio-file> [--api classic|modern] [--locale en-US]`
 - `natter listen [--api classic|modern] [--locale en-US]`
 - `natter chat [--engine …] [--voice …] [--locale …] [--mic open|ptt|toggle]
-  [--barge-in full|speech|off] [--model …] [--capability read-only|edit|full]
+  [--barge-in full|speech|off] [--harness claude|copilot] [--model …]
+  [--capability read-only|edit|full]
   [--workspace <dir>] [--private-folders a,b|none] [--resume <session>]
   [--pause <s>] [--new-thought <s>] [--aec off] [--cues off] [--headless]`.
   `--headless` goes last, because the option parser takes the argument after a

@@ -165,8 +165,8 @@ public struct PanelID: Codable, Sendable, Hashable, RawRepresentable {
 /// `NatterDisplay` serves end to end. `present`, `showFile`, `showMarkdown`,
 /// `highlight` and `close` arrive with their own issues (natter#204/#205/#206)
 /// — an unused case here would be a claim about a tool that does not exist
-/// yet, the same rule `NatterAgent/README.md` states for
-/// `HarnessKind.copilotCLI`.
+/// yet. (This used to cite `HarnessKind.copilotCLI` as the same rule at
+/// work; that case gained its harness on 2026-12-02, ADR 0023.)
 ///
 /// natter#204 (2026-09-28) gave `showDiff` an optional `lines` range rather
 /// than adding a `highlight` case: `displayRequest` is latest-only on the
