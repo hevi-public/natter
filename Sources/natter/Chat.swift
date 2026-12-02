@@ -57,6 +57,21 @@ func runChat(_ args: [String]) async throws {
     }
     config.workspaceDirectory = opts.named["workspace"]
     config.model = opts.named["model"]  // opus | sonnet | haiku, nil = CLI default
+    // Which agent runs the conversation (ADR 0023): claude (the default) or
+    // copilot, GitHub Copilot CLI over ACP.
+    if let harness = opts.named["harness"] {
+        guard let kind = HarnessKind(argumentName: harness) else {
+            throw CLIError("unknown --harness '\(harness)' (claude | copilot)")
+        }
+        config.harness = kind
+        // Said here rather than dropped silently at launch: natter's model
+        // names are Claude's (`PipelineBackends.launchModel`).
+        if kind == .copilotCLI, config.model != nil {
+            throw CLIError(
+                "--model is not passed to Copilot: it runs the model Copilot itself is set to "
+                + "(its /model command, or COPILOT_MODEL)")
+        }
+    }
     config.auditoryCues = opts.named["cues"] != "off"
     if let capability = opts.named["capability"] {
         guard let level = CapabilityLevel(rawValue: capability) else {

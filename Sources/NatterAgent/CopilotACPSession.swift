@@ -1,6 +1,21 @@
 import Foundation
 import NatterProtocol
 
+/// What the system prompt opens with when it travels as the first block of a
+/// Copilot session's first prompt (ADR 0023 decision 3).
+///
+/// There it is a user message, not a system prompt, so it says whose
+/// instructions these are and how long they hold. The second sentence is from
+/// the first live run (2026-12-02): Copilot loads the user's own skills, one
+/// of this machine's speaks through a command, and the model answered a
+/// question by printing that command into the reply natter was already
+/// speaking.
+let copilotPromptPreface = """
+    These are instructions from natter, the voice app this conversation runs in, \
+    and they apply to every reply in it. natter speaks your replies itself, so \
+    never use a skill, a tool or a command to speak aloud.\n\n
+    """
+
 /// One `copilot --acp` session's side of the Agent Client Protocol, as a value:
 /// lines in, `HarnessEvent`s and lines out (ADR 0023).
 ///
@@ -387,7 +402,7 @@ struct CopilotACPSession {
             // Copilot's ACP mode takes no system prompt (ADR 0023 decision 3),
             // so the first prompt of a new session carries it as its own
             // block, ahead of natter's notes and the user's words.
-            texts.insert(systemPrompt + "\n", at: 0)
+            texts.insert(copilotPromptPreface + systemPrompt + "\n", at: 0)
             systemPromptToSend = nil
         }
         let id = nextRequestID

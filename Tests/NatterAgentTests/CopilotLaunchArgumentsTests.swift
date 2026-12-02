@@ -158,7 +158,7 @@ struct CopilotHarnessLifecycleTests {
         read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
         read -r line; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"stand-in"}}'
         read -r line
-        case "$line" in *'"SYSTEM\n"'*'"hello"'*) word=heard;; *) word=garbled;; esac
+        case "$line" in *'These are instructions from natter'*'SYSTEM\n"'*'"hello"'*) word=heard;; *) word=garbled;; esac
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"stand-in","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"'$word'"}}}}'
         echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
         cat > /dev/null

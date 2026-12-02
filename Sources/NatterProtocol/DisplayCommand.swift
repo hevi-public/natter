@@ -56,6 +56,20 @@ public enum DisplayMCP {
     public static func qualifiedName(_ tool: String) -> String {
         "mcp__\(serverName)__\(tool)"
     }
+
+    /// The name a harness's model is told a tool of this server by (ADR 0023).
+    /// Copilot's is `<server>-<tool>`: the title its `tool_call` carried for
+    /// the display stub's `show_diff` was `natter-display-show_diff` (captured
+    /// from CLI 1.0.119 on 2026-12-02, `mcp-ask.jsonl` in NatterAgentTests).
+    /// That the model is shown the tool under that same spelling is a
+    /// hypothesis: the capture's model found the tool from "the natter-display
+    /// show_diff tool", and was never given this form.
+    public static func qualifiedName(_ tool: String, for harness: HarnessKind) -> String {
+        switch harness {
+        case .claudeCLI: return qualifiedName(tool)
+        case .copilotCLI: return "\(serverName)-\(tool)"
+        }
+    }
 }
 
 /// A 1-based, inclusive range of NEW-file line numbers — the lines a

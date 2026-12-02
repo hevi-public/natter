@@ -155,8 +155,12 @@ struct CopilotACPSessionTests {
         let params = try #require(prompt["params"] as? [String: Any])
         #expect(params["sessionId"] as? String == "e399c5fe-5b10-4a27-a768-d6f929645a0c")
         let blocks = try #require(params["prompt"] as? [[String: String]])
-        #expect(blocks.map { $0["text"] } == ["SYSTEM PROMPT\n", "a note\n", "hello"])
+        #expect(blocks.map { $0["text"] } == [copilotPromptPreface + "SYSTEM PROMPT\n", "a note\n", "hello"])
         #expect(blocks.allSatisfy { $0["type"] == "text" })
+        // The preface says whose instructions follow, and ends clear of them.
+        #expect(copilotPromptPreface.hasPrefix("These are instructions from natter"))
+        #expect(copilotPromptPreface.contains("never use a skill, a tool or a command to speak aloud"))
+        #expect(copilotPromptPreface.hasSuffix(".\n\n"))
     }
 
     @Test("the system prompt rides the first prompt only, and a second prompt waits for the first to answer")
