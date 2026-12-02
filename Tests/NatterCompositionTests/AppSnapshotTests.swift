@@ -119,6 +119,8 @@ struct ConfigSplitTests {
         #expect(labels(ChatConfig()) == Set(["conversation", "audio"]).union(seed))
         #expect(conversation == [
             "model", "capability", "workspaceDirectory", "privateFolders", "promptOverrides",
+            // ADR 0023 (2026-12-02): which agent runs the conversation.
+            "harness",
         ])
         #expect(audio == [
             "ttsEngine", "ttsVoice", "localeID", "micMode", "pauseSeconds",

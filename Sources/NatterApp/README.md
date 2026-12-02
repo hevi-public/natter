@@ -73,8 +73,13 @@ id belongs to the agent that minted it, a chat that changes agent resumes
 nothing and has its stored id cleared (`AppModel.resumeSessionID`,
 `HarnessSelectionTests.switchingAgentsStartsANewSession`). The transcript
 stays on screen; the new agent has not seen it. The Model menu is disabled
-for a Copilot chat. Compiled and unit-tested; the row has not been looked at
-on screen with the fifth menu in it.
+for a Copilot chat. With five menus the labelled row no longer fits beside
+the sidebar at the window's floor (660 pt), so there the menus are icon-only
+and share the second row's width; `ChatViewWidthTests` measured that row
+reporting 560.0000000000001 pt of 560 (five equal shares), and
+`ControlsRowLayout` now treats a sum within `roundingSlack` of the width
+offered as fitting. The row has not been looked at on screen with the fifth
+menu in it.
 
 ## Public surface
 
