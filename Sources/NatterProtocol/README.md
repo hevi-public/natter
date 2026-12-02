@@ -1,6 +1,6 @@
 # NatterProtocol
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`); natter#214 note added and restamped 2026-10-03 over 3a7f0e3 by Claude (`CanvasTemplateName.diff`, `isAgentSelectable`); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`ReadScope`, `showFile`, `step`, `code`); natter#215 notes added and restamped 2026-10-03 over 208e9d8 by Claude (`CanvasTemplateName` gains `graph`, `chart`, `timeline`; `CanvasDataLimits`); natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (`ReadScope.DenyList`); natter#243/#245 notes added and restamped 2026-10-09 over 72a1d02 by Claude (`TurnOrigin`, `ChatTurn.origin`/`createdAt`, the same two fields on `TranscriptEntry`, `ExchangeAccepted.origin`); ADR 0023 notes added and restamped 2026-12-02 over 1a10302 by Claude (GitHub Copilot CLI as a second harness)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167; rebased 2026-09-26 onto natter#178's `Ack.Result.duplicate` removal); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); restamped 2026-09-28 over bac1aae by Claude (phase B: DisplayCommandResult, unused, removed; DisplayRequest is what ServerMessage.display actually carries); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#206 phase B notes added and restamped 2026-10-03 over a295276 by Claude (`JSONValue`, the canvas `show`); natter#214 note added and restamped 2026-10-03 over 3a7f0e3 by Claude (`CanvasTemplateName.diff`, `isAgentSelectable`); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`ReadScope`, `showFile`, `step`, `code`); natter#215 notes added and restamped 2026-10-03 over 208e9d8 by Claude (`CanvasTemplateName` gains `graph`, `chart`, `timeline`; `CanvasDataLimits`); natter#223 notes added and restamped 2026-10-03 over 864e000 by Claude (`ReadScope.DenyList`); natter#243/#245 notes added and restamped 2026-10-09 over 72a1d02 by Claude (`TurnOrigin`, `ChatTurn.origin`/`createdAt`, the same two fields on `TranscriptEntry`, `ExchangeAccepted.origin`); ADR 0023 notes added and restamped 2026-12-02 over 1a10302 by Claude (GitHub Copilot CLI as a second harness); per-agent rules, the `rm` refusal and no Full agent for Copilot added and restamped 2026-12-02 over 524d0fc by Claude (ADR 0023 decisions 5 and 8, owner decisions of that day)
 
 ## Purpose
 
@@ -157,6 +157,12 @@ harness a later build adds costs the field and not the conversation.
 gives a display tool's name as a harness's model is told it:
 `mcp__natter-display__<tool>` for Claude, `natter-display-<tool>` for Copilot
 (checked against Copilot CLI 1.0.119 with the real helper, 2026-12-02).
+
+*As implemented 2026-12-02, later the same day (owner decision):*
+`HarnessKind.capabilityLevels` says which levels an agent offers (Copilot:
+Ask for everything and Edit workspace, no Full agent) and `clamped(_:)`
+narrows a level the agent does not offer; it never widens.
+`HarnessSelectionTests.copilotHasNoFullAgent`.
 
 ## Public surface
 

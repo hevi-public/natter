@@ -224,6 +224,8 @@ public final class CopilotCLIHarness: AgentHarness, @unchecked Sendable {
     /// start (probed the same day). Until that is worked out, `.fullAgent`
     /// under Copilot is `.editWorkspace` plus what the user approves by voice:
     /// narrower than the name, never wider (ADR 0023 decision 5).
+    static let deniedShellRule = "shell(rm)"
+
     public static func restrictionArguments(
         capability: CapabilityLevel,
         privateFolders: [String],
@@ -251,6 +253,15 @@ public final class CopilotCLIHarness: AgentHarness, @unchecked Sendable {
             // not touch.
             arguments.append("--allow-tool=write")
         }
+        // `rm` is refused outright, at every level, where Claude is passed
+        // `Bash(rm -rf *)` (owner decision, 2026-12-02; ADR 0023 decision 5).
+        // Wider than Claude's rule because Copilot's shell rules match the
+        // program and not its arguments: probed against CLI 1.0.119 that day,
+        // `shell(rm -rf)` matched nothing (`rm -rf junk` was asked, and ran
+        // when allowed), while `shell(rm)` refused `rm single.txt` and
+        // `ls junk && rm -rf junk` alike, with no ask. Belt and braces, as
+        // for Claude: it does not stop `find -delete` or a file tool.
+        arguments.append("--deny-tool=\(deniedShellRule)")
         // Private folders: denied to Copilot's file tools at every level, the
         // exact path and its subtree, from the same list Claude's rules are
         // built from. A shell command is not covered by a `read(path)` rule;

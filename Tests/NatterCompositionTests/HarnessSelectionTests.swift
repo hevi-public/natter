@@ -81,6 +81,25 @@ struct HarnessSelectionTests {
         #expect(AppModel.resumeSessionID(harnessChanged: false, final: nil, stored: "old") == "old")
     }
 
+    /// Owner decision, 2026-12-02 (ADR 0023 decision 5).
+    @Test("Copilot offers no Full agent, and a level it does not offer is narrowed, never widened")
+    func copilotHasNoFullAgent() {
+        #expect(HarnessKind.claudeCLI.capabilityLevels == CapabilityLevel.allCases)
+        #expect(HarnessKind.copilotCLI.capabilityLevels == [.readOnly, .editWorkspace])
+        #expect(HarnessKind.copilotCLI.clamped(.fullAgent) == .editWorkspace)
+        for level in CapabilityLevel.allCases {
+            #expect(HarnessKind.claudeCLI.clamped(level) == level)
+            if level != .fullAgent { #expect(HarnessKind.copilotCLI.clamped(level) == level) }
+        }
+    }
+
+    @Test("the settings list shows every agent's rules, Claude Code's first, each under its own agent")
+    func standingRulesAreListedPerAgent() {
+        let rules = SettingsSheet.standingRules([.copilotCLI: ["Edit", "Bash"], .claudeCLI: ["Read"]])
+        #expect(rules.map(\.id) == ["claudeCLI/Read", "copilotCLI/Bash", "copilotCLI/Edit"])
+        #expect(SettingsSheet.standingRules([:]).isEmpty)
+    }
+
     @Test("the harness survives the stored record, and a record without one is Claude's")
     func storedRecord() throws {
         var conversation = ConversationConfig()

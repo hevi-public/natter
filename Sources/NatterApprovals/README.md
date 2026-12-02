@@ -1,6 +1,6 @@
 # NatterApprovals
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167); per-agent rules, the `rm` refusal and no Full agent for Copilot added and restamped 2026-12-02 over 524d0fc by Claude (ADR 0023 decisions 5 and 8, owner decisions of that day)
 
 ## Purpose
 
@@ -37,6 +37,21 @@ module's copy of that rule, callerless since 6.3 and deleted in PR #132 — thei
 `.security` tests went on passing with the live guard removed, which is why the
 property is now asserted against the live path in
 `NatterCompositionTests/AnnouncementEchoNeverAnswersTests`.
+
+*As implemented 2026-12-02 (ADR 0023 decision 8, owner decision):*
+`PermissionRuleStore` keeps "always allow" rules per agent.
+`alwaysAllowed(for:)` replaces the `alwaysAllowed` property, and
+`alwaysAllowedByAgent` is what the settings list binds to. `record(_:decision:harness:)`
+and `revoke(_:harness:)` take the agent with no default, so a caller cannot
+file Copilot's rule under Claude by leaving it out. The file keeps
+`alwaysAllowed` as Claude Code's rules (an existing file reads as before, and
+a Claude-only file is written as before) and adds `alwaysAllowedByAgent` for
+the rest, keyed by `HarnessKind.rawValue`; a `claudeCLI` entry under that key
+is ignored and an unknown agent's entry is dropped. A rule still keys on the
+tool name only, never on an argument. `ApprovalQueue` is unchanged: a session
+has one agent and is seeded with that agent's rules. Tests:
+`PermissionRuleStoreTests.rulesArePerAgent`, `revokeIsPerAgent`,
+`oldFileIsClaudes`, `perAgentKeyIsNotASecondDoorForClaude`.
 
 ## Public surface
 

@@ -29,6 +29,26 @@ public enum HarnessKind: String, Codable, Sendable, CaseIterable, Identifiable {
         }
     }
 
+    /// The capability levels a conversation with this agent offers.
+    ///
+    /// Copilot has no Full agent (owner decision, 2026-12-02; ADR 0023
+    /// decision 5): that level means a shell that runs unasked inside a
+    /// sandbox, and Copilot has no sandbox natter can use, so the level would
+    /// promise more than Edit and do exactly the same.
+    public var capabilityLevels: [CapabilityLevel] {
+        switch self {
+        case .claudeCLI: return CapabilityLevel.allCases
+        case .copilotCLI: return [.readOnly, .editWorkspace]
+        }
+    }
+
+    /// `level` if this agent offers it, else the widest level it does offer
+    /// that is no wider than `level`. Never widens.
+    public func clamped(_ level: CapabilityLevel) -> CapabilityLevel {
+        if capabilityLevels.contains(level) { return level }
+        return level == .fullAgent ? .editWorkspace : .readOnly
+    }
+
     public init?(argumentName: String) {
         guard let kind = Self.allCases.first(where: { $0.argumentName == argumentName }) else { return nil }
         self = kind

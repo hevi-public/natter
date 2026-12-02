@@ -31,9 +31,9 @@ struct CopilotRestrictionArgumentsTests {
             "--deny-tool=read(/nowhere/private/Documents)", "--deny-tool=read(/nowhere/private/Documents/**)",
             "--deny-tool=read(/nowhere/private/.ssh)", "--deny-tool=read(/nowhere/private/.ssh/**)",
         ]
-        #expect(arguments(.readOnly) == deny)
-        #expect(arguments(.editWorkspace) == ["--allow-tool=write"] + deny)
-        #expect(arguments(.fullAgent) == ["--allow-tool=write"] + deny)
+        #expect(arguments(.readOnly) == ["--deny-tool=shell(rm)"] + deny)
+        #expect(arguments(.editWorkspace) == ["--allow-tool=write", "--deny-tool=shell(rm)"] + deny)
+        #expect(arguments(.fullAgent) == ["--allow-tool=write", "--deny-tool=shell(rm)"] + deny)
     }
 
     @Test("read-only pre-grants nothing")
@@ -53,7 +53,19 @@ struct CopilotRestrictionArgumentsTests {
                           "--assisted-approval", "--add-dir"] {
             #expect(!args.contains(forbidden))
         }
-        #expect(!args.contains { $0.contains("shell") })
+        // The one mention of the shell is the rule that refuses `rm`.
+        #expect(args.filter { $0.contains("shell") } == ["--deny-tool=shell(rm)"])
+    }
+
+    /// Owner decision, 2026-12-02. Copilot's shell rules match the program,
+    /// not its arguments (probed against CLI 1.0.119 that day: `shell(rm -rf)`
+    /// matched nothing, `shell(rm)` refused every `rm` with no ask), so this
+    /// is wider than Claude's `Bash(rm -rf *)`.
+    @Test("rm is refused outright at every level, with or without private folders", arguments: CapabilityLevel.allCases)
+    func rmIsRefusedAtEveryLevel(level: CapabilityLevel) {
+        #expect(arguments(level).contains("--deny-tool=shell(rm)"))
+        #expect(arguments(level, privateFolders: []).contains("--deny-tool=shell(rm)"))
+        #expect(!arguments(level).contains { $0.hasPrefix("--allow") && $0.contains("rm") })
     }
 
     @Test("private folders are denied for reading at every level, the path and its subtree", arguments: CapabilityLevel.allCases)
@@ -78,9 +90,9 @@ struct CopilotRestrictionArgumentsTests {
         #expect(denied.count == 2)
     }
 
-    @Test("no private folders, no deny rule")
+    @Test("no private folders, no read rule")
     func noPrivateFolders() {
-        #expect(arguments(.readOnly, privateFolders: []).isEmpty)
+        #expect(arguments(.readOnly, privateFolders: []) == ["--deny-tool=shell(rm)"])
     }
 
     // INV-DISPLAY-no-approval-reach: see docs/invariants/INV-DISPLAY-no-approval-reach.md
@@ -109,7 +121,7 @@ struct CopilotLaunchArgumentsTests {
     @Test("the argv is --acp, the model, then the restriction flags")
     func argv() {
         #expect(CopilotCLIHarness.launchArguments(spec(model: "gpt-5.6-sol")) == [
-            "--acp", "--model", "gpt-5.6-sol", "--allow-tool=write",
+            "--acp", "--model", "gpt-5.6-sol", "--allow-tool=write", "--deny-tool=shell(rm)",
             "--deny-tool=read(/nowhere/private)", "--deny-tool=read(/nowhere/private/**)",
         ])
         #expect(CopilotCLIHarness.launchArguments(spec()).prefix(2) == ["--acp", "--allow-tool=write"])

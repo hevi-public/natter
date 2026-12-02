@@ -1,6 +1,6 @@
 # natter (the CLI)
 
-> Verified against source: 2026-10-11, commit 50e87c0, by Claude (natter#251: written with the role statement; the commands, the scripts that call them and the chat's limits read from `Main.swift`, `Chat.swift` and `scripts/` at that commit); reply-printing notes added 2026-10-11 over 71a0712 by Claude (natter#251: `ShownReplyStream`, `Tests/natterTests`); line-mode and terminal notes added 2026-10-11 over bc2f129 by Claude (natter#251: `ChatKeys`, `RawTerminal`, their tests, and a pseudo-terminal run of the built binary); ADR 0023 notes added and restamped 2026-12-02 over 1a10302 by Claude (GitHub Copilot CLI as a second harness)
+> Verified against source: 2026-10-11, commit 50e87c0, by Claude (natter#251: written with the role statement; the commands, the scripts that call them and the chat's limits read from `Main.swift`, `Chat.swift` and `scripts/` at that commit); reply-printing notes added 2026-10-11 over 71a0712 by Claude (natter#251: `ShownReplyStream`, `Tests/natterTests`); line-mode and terminal notes added 2026-10-11 over bc2f129 by Claude (natter#251: `ChatKeys`, `RawTerminal`, their tests, and a pseudo-terminal run of the built binary); ADR 0023 notes added and restamped 2026-12-02 over 1a10302 by Claude (GitHub Copilot CLI as a second harness); per-agent rules, the `rm` refusal and no Full agent for Copilot added and restamped 2026-12-02 over 524d0fc by Claude (ADR 0023 decisions 5 and 8, owner decisions of that day)
 
 ## Purpose
 
@@ -43,6 +43,12 @@ Copilot CLI 1.0.119, headless: a plain reply; a shell approval answered `y`
 (allowed once, the file was written); one answered `n` (denied, the turn
 ended, no file); and at `--capability edit` a workspace file written through
 a shell redirection with no ask (ADR 0023 decision 5).
+
+*As implemented 2026-12-02, later the same day:* `--harness copilot
+--capability full` is an error. The CLI reads and records "always allow"
+rules for the agent it was started with (`PermissionRuleStore`, per agent).
+Run that day with Copilot CLI 1.0.119, headless, `--capability edit`:
+"run rm victim.txt" was refused with no ask and the file stayed.
 
 ## Public surface
 

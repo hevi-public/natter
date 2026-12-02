@@ -78,6 +78,12 @@ func runChat(_ args: [String]) async throws {
             throw CLIError("unknown --capability '\(capability)' (read-only | edit | full)")
         }
         config.capability = level
+        // Said here rather than narrowed silently at launch.
+        if !config.harness.capabilityLevels.contains(level) {
+            throw CLIError(
+                "--capability \(capability) is not offered with --harness \(config.harness.argumentName): "
+                + "\(config.harness.displayName) has no sandbox to run an unasked shell in (read-only | edit)")
+        }
     }
     // Comma-separated override for the never-readable folders; "none" disables.
     if let privates = opts.named["private-folders"] {
@@ -100,7 +106,8 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
     // Same standing rules the app honors — a tool the user chose "always
     // allow" for does not re-prompt here either.
     let permissions = PermissionRuleStore()
-    config.alwaysAllowedTools = permissions.alwaysAllowed
+    let harness = config.harness
+    config.alwaysAllowedTools = permissions.alwaysAllowed(for: harness)
     // Every settled ask is recorded here, whichever channel answered it — a
     // spoken "always allow", a typed one, or the y/a/n keys below. Before PR
     // 5.2b only the keys recorded, so `verify-permission.sh voice` could not have
@@ -110,7 +117,7 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
         backends: headless ? .headless : .live,
         onApprovalResolved: { resolved in
             Task { @MainActor in
-                permissions.record(resolved.ask, decision: resolved.decision)
+                permissions.record(resolved.ask, decision: resolved.decision, harness: harness)
             }
         }
     )

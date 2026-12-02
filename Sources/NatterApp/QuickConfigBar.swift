@@ -82,7 +82,8 @@ extension ChatView {
             .help(runningModelHint)
 
             Picker(selection: capabilityBinding) {
-                ForEach(CapabilityLevel.allCases) { level in
+                // Copilot offers no Full agent (`HarnessKind.capabilityLevels`).
+                ForEach(model.effectiveConfig.harness.capabilityLevels) { level in
                     Text(level.displayName).tag(level)
                 }
             } label: {
@@ -190,6 +191,10 @@ extension ChatView {
                 var cfg = model.effectiveConfig
                 guard cfg.harness != newKind else { return }
                 cfg.harness = newKind
+                // A chat at Full agent that moves to Copilot drops to Edit,
+                // the widest level Copilot offers; it does not come back by
+                // itself when the chat returns to Claude.
+                cfg.capability = newKind.clamped(cfg.capability)
                 model.applyToSelectedChat(cfg)
             }
         )

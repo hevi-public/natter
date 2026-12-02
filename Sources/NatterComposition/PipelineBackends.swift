@@ -111,7 +111,7 @@ public struct PipelineBackends: Sendable {
                 model: launchModel(for: config),
                 resumeSessionID: config.resumeSessionID,
                 workspaceDirectory: config.workspaceDirectory,
-                capability: config.capability,
+                capability: config.harness.clamped(config.capability),
                 privateFolders: config.privateFolders,
                 systemPrompt: systemPrompt(for: config),
                 // ADR 0018, natter#202 phase B: nil unless `VoiceSession.startPipeline`
