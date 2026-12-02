@@ -74,14 +74,17 @@ struct SpeechTest {
 
           natter chat [--engine kokoro|qwen|apple] [--voice <name>] [--locale en-US]
                           [--mic open|ptt|toggle] [--barge-in full|speech|off]
-              A voice conversation with Claude, run by the same engine as the
-              app, for probing it. Speak, pause, and Claude answers aloud; talk
-              over it to interrupt. Return to quit. --headless runs it with no
+                          [--harness claude|copilot]
+              A voice conversation with an agent, run by the same engine as the
+              app, for probing it. Speak, pause, and the agent answers aloud; talk
+              over it to interrupt. --harness says which agent: claude (Claude
+              Code, the default) or copilot (GitHub Copilot CLI). Its replies
+              are printed as `claude: …` or `copilot: …`. Return to quit. --headless runs it with no
               microphone or speakers, reading typed lines from stdin (give it
               last).
               --barge-in says whether the MIC may interrupt: full (energy +
               speech), speech (words only, noise can't), off (nothing does —
-              the mic is paused while Claude speaks). `b` cycles it live.
+              the mic is paused while the agent speaks). `b` cycles it live.
               In a terminal, `t` opens a prompt for typed messages: Return
               sends each line, Esc goes back to the single keys.
 

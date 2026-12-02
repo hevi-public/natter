@@ -146,7 +146,7 @@ extension ChatView {
 
     private var workspaceHelp: String {
         guard let path = model.effectiveConfig.workspaceDirectory, !path.isEmpty else {
-            return "Choose the folder Claude works in"
+            return AgentWording.workspaceHelp(model.effectiveConfig.harness)
         }
         return path
     }
@@ -211,11 +211,7 @@ extension ChatView {
     }
 
     private var bargeInHint: String {
-        switch model.currentBargeIn {
-        case .full: return "Talking over Claude interrupts it (⌘B to turn off)"
-        case .speechOnly: return "Only recognized words interrupt, not noise (⌘B to turn off)"
-        case .off: return "Claude finishes its reply; the mic is paused while it speaks (⌘B to turn back on)"
-        }
+        AgentWording.bargeInHint(model.currentBargeIn, agent: model.effectiveConfig.harness)
     }
 
     /// Per-device since ADR 0011, so this picker now changes the mic mode for

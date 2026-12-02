@@ -700,9 +700,11 @@ let package = Package(
         // depend on the target it is named for (check-architecture.py rule 4).
         // NatterSpeech for `ReplySay`, which the tests compare against; listed in
         // modules.json testExtra. Swift 6, though `natter` itself is still v5.
+        // NatterProtocol (2026-12-02) for `HarnessKind`, which
+        // `ChatAgentLinesTests` names the agent by.
         .testTarget(
             name: "natterTests",
-            dependencies: ["natter", "NatterSpeech"],
+            dependencies: ["natter", "NatterSpeech", "NatterProtocol"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

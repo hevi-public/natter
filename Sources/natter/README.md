@@ -1,6 +1,6 @@
 # natter (the CLI)
 
-> Verified against source: 2026-10-11, commit 50e87c0, by Claude (natter#251: written with the role statement; the commands, the scripts that call them and the chat's limits read from `Main.swift`, `Chat.swift` and `scripts/` at that commit); reply-printing notes added 2026-10-11 over 71a0712 by Claude (natter#251: `ShownReplyStream`, `Tests/natterTests`); line-mode and terminal notes added 2026-10-11 over bc2f129 by Claude (natter#251: `ChatKeys`, `RawTerminal`, their tests, and a pseudo-terminal run of the built binary); ADR 0023 notes added and restamped 2026-12-02 over 1a10302 by Claude (GitHub Copilot CLI as a second harness); per-agent rules, the `rm` refusal and no Full agent for Copilot added and restamped 2026-12-02 over 524d0fc by Claude (ADR 0023 decisions 5 and 8, owner decisions of that day)
+> Verified against source: 2026-10-11, commit 50e87c0, by Claude (natter#251: written with the role statement; the commands, the scripts that call them and the chat's limits read from `Main.swift`, `Chat.swift` and `scripts/` at that commit); reply-printing notes added 2026-10-11 over 71a0712 by Claude (natter#251: `ShownReplyStream`, `Tests/natterTests`); line-mode and terminal notes added 2026-10-11 over bc2f129 by Claude (natter#251: `ChatKeys`, `RawTerminal`, their tests, and a pseudo-terminal run of the built binary); ADR 0023 notes added and restamped 2026-12-02 over 1a10302 by Claude (GitHub Copilot CLI as a second harness); per-agent rules, the `rm` refusal and no Full agent for Copilot added and restamped 2026-12-02 over 524d0fc by Claude (ADR 0023 decisions 5 and 8, owner decisions of that day); agent-wording notes added and restamped 2026-12-02 over e75a7ef by Claude (user-visible text names the agent that is answering; `swift build`, the new tests and a mutation check of them ran, nothing was rendered and the app was not launched)
 
 ## Purpose
 
@@ -38,7 +38,8 @@ cost: every line here is one more thing the probes depend on.
 `--harness claude|copilot` (default `claude`). `--harness copilot` together
 with `--model` is an error, because the model names are Claude's. The reply
 line is still prefixed `claude:` under either harness;
-`scripts/verify-typed.sh` matches that prefix. Run on 2026-12-02 with
+`scripts/verify-typed.sh` matches that prefix *(no longer so: see the
+agent-wording note of 2026-12-02 below)*. Run on 2026-12-02 with
 Copilot CLI 1.0.119, headless: a plain reply; a shell approval answered `y`
 (allowed once, the file was written); one answered `n` (denied, the turn
 ended, no file); and at `--capability edit` a workspace file written through
@@ -49,6 +50,18 @@ a shell redirection with no ask (ADR 0023 decision 5).
 rules for the agent it was started with (`PermissionRuleStore`, per agent).
 Run that day with Copilot CLI 1.0.119, headless, `--capability edit`:
 "run rm victim.txt" was refused with no ask and the file stayed.
+
+*As implemented 2026-12-02 (agent wording, stacked on natter#275):* the reply
+line is prefixed with the agent's `--harness` name: `claude: ` for a Claude
+chat, as before, and `copilot: ` for a Copilot chat. The ready line says
+`streaming claude session` or `streaming copilot session`. Both come from
+`ChatAgentLines` (`ChatAgentLinesTests`). The `--harness` name was chosen over
+`displayName` because it is one lower-case word, it is what the user typed to
+get that agent, and it leaves a Claude chat's output byte-identical.
+`scripts/verify-typed.sh` now looks for the prefix of the `--harness` it was
+passed (`claude: ` when none). `natter help` lists `--harness`. Not run: a
+live `verify-typed.sh` for either agent after this change; the prefix is
+unit-tested.
 
 ## Public surface
 
@@ -85,7 +98,8 @@ The commands, from `Main.swift`'s `printUsage`:
 *As implemented 2026-10-11 (natter#251):* a reply is printed as the app's
 bubble shows it, without its `<say>…</say>` (ADR 0021, part B). It goes
 through the same function, `ReplySay`, which moved to NatterSpeech for this,
-and not through a copy. The `claude: ` prefix is printed when a reply starts
+and not through a copy. The `claude: ` prefix (since 2026-12-02 the agent's own:
+`copilot: ` for a Copilot chat) is printed when a reply starts
 even if nothing of it is shown yet, since `verify-typed.sh` looks for it.
 Markdown is still printed as written.
 
@@ -185,7 +199,8 @@ one target still in Swift 5 (`legacyV5`; the reason is in `Package.swift`).
 None of its own. `natter chat` runs a `VoiceSession`, which records to the
 flight recorder (`NatterComposition`). The probes read that trace, not this
 tool's stdout, with three exceptions: `verify-typed.sh` checks that a line
-starting `claude: ` was printed, `verify-permission.sh` waits for the
+starting with the agent's prefix (`claude: `, or `copilot: ` under
+`--harness copilot`) was printed, `verify-permission.sh` waits for the
 `[approval] ` lines, and `verify-narration.sh` reads `natter narrate`'s
 `template: ` and `narrated: ` lines. Changing those prefixes is a probe change.
 

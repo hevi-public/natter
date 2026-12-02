@@ -89,7 +89,7 @@
     "NatterSpeechTests": ["NatterSupport", "NatterProtocol"],
     "NatterCuesTests": ["NatterSupport"],
     "NatterReplayTests": ["NatterComposition", "NatterSupport", "NatterTrace", "NatterProtocol", "NatterAgent", "NatterApprovals", "NatterCues", "NatterAudio", "NatterSpeech"],
-    "_comment_natterTests": "2026-10-11 (natter#251): the CLI's own test target, the second test target to depend on an executable (its own subject, which rule 4 allows any <X>Tests) after NatterCompositionTests → NatterApp. NatterSpeech for ReplySay, which ShownReplyStreamTests compares the CLI's printed reply against. `natter` imports NatterSpeech itself, so nothing here reaches anywhere new.",
-    "natterTests": ["NatterSpeech"]
+    "_comment_natterTests": "2026-10-11 (natter#251): the CLI's own test target, the second test target to depend on an executable (its own subject, which rule 4 allows any <X>Tests) after NatterCompositionTests → NatterApp. NatterSpeech for ReplySay, which ShownReplyStreamTests compares the CLI's printed reply against. `natter` imports NatterSpeech itself, so nothing here reaches anywhere new. 2026-12-02: NatterProtocol for HarnessKind, which ChatAgentLinesTests names the agent by when it checks the reply prefix; `natter` imports NatterProtocol itself too.",
+    "natterTests": ["NatterSpeech", "NatterProtocol"]
   }
 }

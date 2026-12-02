@@ -214,7 +214,7 @@ struct SettingsSheet: View {
                         .font(.caption)
                     }
                 } header: {
-                    Label("Claude's reach", concept: .reach).natterStyle(.sectionHeader)
+                    Label(AgentWording.reachHeader(draft.harness), concept: .reach).natterStyle(.sectionHeader)
                 } footer: {
                     Text(capabilityFootnote)
                         .font(.footnote)
@@ -311,12 +311,7 @@ struct SettingsSheet: View {
         } header: {
             Label("Tool permissions", concept: .toolPermissions).natterStyle(.sectionHeader)
         } footer: {
-            Text(
-                "Anything Claude isn't already allowed to use asks first, in the chat — "
-                + "answer with the buttons or by saying yes or no. \"Always allow\" applies to "
-                + "every conversation with the same agent and persists across launches; removing a rule here "
-                + "takes effect for conversations started afterwards."
-            )
+            Text(AgentWording.toolPermissionsFooter)
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
@@ -380,25 +375,11 @@ struct SettingsSheet: View {
     }
 
     private var bargeInFootnote: String {
-        switch draft.bargeIn {
-        case .full:
-            return "Talk over Claude to cut it off — a moment of sound is enough, so a reply stops almost as soon as you start. Best in a quiet room."
-        case .speechOnly:
-            return "Only recognized words interrupt, never noise alone. About a second and a half slower to react, but the TV and the dishwasher stop cutting Claude off."
-        case .off:
-            return "Nothing you say interrupts, and the mic is paused entirely while Claude speaks — so you also can't be misheard over its own voice. The Interrupt button, typing, and the talk key still cut in."
-        }
+        AgentWording.bargeInFootnote(draft.bargeIn, agent: draft.harness)
     }
 
     private var capabilityFootnote: String {
-        switch draft.capability {
-        case .readOnly:
-            return "Claude asks before every edit, shell command, or other action that needs permission — nothing is pre-approved."
-        case .editWorkspace:
-            return "Claude can edit files inside the workspace folder. Shell commands and everything outside stay blocked."
-        case .fullAgent:
-            return "Claude can edit files and run shell commands in the workspace. Use only in folders you trust it with."
-        }
+        AgentWording.capabilityFootnote(draft.capability, agent: draft.harness)
     }
 
     private func chooseWorkspace() {

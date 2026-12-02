@@ -138,7 +138,7 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
         engine.setBargeIn(bargeIn)
         print("\nbarge-in: \(bargeIn.rawValue)")
     }
-    let renderer = TerminalChatRenderer()
+    let renderer = TerminalChatRenderer(agent: config.harness)
     let (quitEvents, quitBuilder) = AsyncStream<Void>.makeStream()
 
     var cancellables: Set<AnyCancellable> = []
@@ -167,7 +167,7 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
         throw CLIError(failure.message)
     }
 
-    print("chat ready (tts: \(config.ttsEngine.rawValue), streaming claude session, echo cancellation: \(config.echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"), barge-in: \(config.bargeIn.rawValue))"
+    print("chat ready (tts: \(config.ttsEngine.rawValue), \(ChatAgentLines.session(config.harness)), echo cancellation: \(config.echoCancellation ? "on" : "OFF — barge-in disabled, use headphones"), barge-in: \(config.bargeIn.rawValue))"
         + (headless ? " [headless: no microphone, silent playback, typed input only]" : ""))
     if config.micMode == .open {
         print("speak when ready; pause \(String(format: "%.1f", config.pauseSeconds))s (or Space) to send — keep talking to continue your thought; talk over the bot to interrupt; Return to quit\n")
@@ -329,8 +329,14 @@ private final class TerminalChatRenderer {
     private var completedTurns: Set<UUID> = []
     private var printedUserTurns: Set<UUID> = []
     /// True while the cursor sits at the end of an unterminated line
-    /// (streaming claude text, or a partial transcript).
+    /// (streaming reply text, or a partial transcript).
     private var midLine = false
+    /// What a reply line starts with: the answering agent's `--harness` name.
+    private let replyPrefix: String
+
+    init(agent: HarnessKind) {
+        replyPrefix = ChatAgentLines.replyPrefix(agent)
+    }
 
     func render(_ turns: [ChatTurn]) {
         for (index, turn) in turns.enumerated() {
@@ -386,8 +392,8 @@ private final class TerminalChatRenderer {
         case .assistant:
             flushPendingUser(before: index, in: turns)
             // The prefix is printed even when nothing is shown yet (a reply that
-            // opens with a `<say>`): verify-typed.sh looks for `^claude: `.
-            print("claude: ", terminator: "")
+            // opens with a `<say>`): verify-typed.sh looks for the prefix.
+            print(replyPrefix, terminator: "")
             fflush(stdout)
             midLine = true
             renderGrowth(turn)
@@ -423,7 +429,7 @@ private final class TerminalChatRenderer {
             print(added, terminator: "")
         case .restart(let shown):
             endLine()
-            print("claude: \(shown)", terminator: "")
+            print("\(replyPrefix)\(shown)", terminator: "")
         }
         fflush(stdout)
         midLine = true

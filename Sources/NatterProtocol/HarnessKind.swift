@@ -21,6 +21,17 @@ public enum HarnessKind: String, Codable, Sendable, CaseIterable, Identifiable {
         }
     }
 
+    /// The agent's name as a sentence about it says it ("Talk over Copilot to
+    /// cut it off"): the one word people call it by, where `displayName` is
+    /// the product's name for a menu row. Added 2026-12-02 so that wording
+    /// names the agent that is answering instead of always Claude.
+    public var shortName: String {
+        switch self {
+        case .claudeCLI: return "Claude"
+        case .copilotCLI: return "Copilot"
+        }
+    }
+
     /// The spelling `natter chat --harness` takes.
     public var argumentName: String {
         switch self {

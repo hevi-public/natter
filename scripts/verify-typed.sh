@@ -77,7 +77,15 @@ for pat in 'EVENT LOOP STALL' 'tick consumer lag' 'FAILED'; do
   printf '%-22s %-4s%s\n' "$pat" "$n" "$([ "$n" -eq 0 ] && echo 'ok' || { echo 'PRESENT'; V=1; })"
 done
 
-if grep -q '^claude: ' "$OUT"; then echo "reply rendered        ok"; else echo "reply rendered        MISSING"; V=1; fi
+# The reply line starts with the agent's --harness name (`claude: `, or
+# `copilot: ` when the caller passed `--harness copilot`; 2026-12-02).
+AGENT=claude
+PREV=""
+for arg in "$@"; do
+  [ "$PREV" = "--harness" ] && AGENT=$arg
+  PREV=$arg
+done
+if grep -q "^$AGENT: " "$OUT"; then echo "reply rendered        ok"; else echo "reply rendered        MISSING"; V=1; fi
 
 [ "$V" -eq 0 ] && echo "TYPED LOOP OK" || echo "TYPED LOOP INCOMPLETE"
 echo "(stdout: $OUT   trace: $NATTER_EVENT_LOG   prose: $NATTER_DEBUG_LOG)"
