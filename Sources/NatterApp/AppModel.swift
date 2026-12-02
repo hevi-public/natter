@@ -544,6 +544,10 @@ final class AppModel: ObservableObject {
         waker.stop()
         stemControl.deactivate()
         let oldEngine = engine
+        // Read before the store below: a session id belongs to the agent that
+        // minted it, so a chat that changes agent starts a new session rather
+        // than handing Copilot a Claude id to load (ADR 0023 decision 7).
+        let harnessChanged = effectiveConfig.harness != newConfig.harness
         currentMicMode = newConfig.micMode
         // Store the config NOW so effectiveConfig (and the quick pickers bound to
         // it) reflect the change without flicker. Only the per-conversation half
@@ -567,7 +571,12 @@ final class AppModel: ObservableObject {
                 var cfg = newConfig
                 // Session id from the authoritative read first — the record can
                 // miss a .claudeReady still in flight through the mirror. (H5)
-                cfg.resumeSessionID = final?.claudeSessionID ?? convo.claudeSessionID
+                cfg.resumeSessionID = Self.resumeSessionID(
+                    harnessChanged: harnessChanged, final: final?.claudeSessionID, stored: convo.claudeSessionID)
+                if harnessChanged {
+                    // After `settle`, which may just have written the old id back.
+                    self.updateConversation(id) { $0.claudeSessionID = nil }
+                }
                 let (newEngine, newVM) = InProcessComposition.make(
                     config: self.engineReadyConfig(cfg),
                     restoredTranscript: convo.turns,
@@ -587,6 +596,13 @@ final class AppModel: ObservableObject {
             // synchronous phase above shut down.
             restart: { [weak self] in self?.start() }
         )
+    }
+
+    /// The session a rebuilt engine resumes: the authoritative read, else the
+    /// stored one — and none at all when the chat just changed agent, because
+    /// the id is the other agent's.
+    nonisolated static func resumeSessionID(harnessChanged: Bool, final: String?, stored: String?) -> String? {
+        harnessChanged ? nil : final ?? stored
     }
 
     // MARK: - Tool permissions

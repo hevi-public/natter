@@ -2,6 +2,7 @@ import Foundation
 import NatterAgent
 import NatterProtocol
 import Testing
+@testable import NatterApp
 @testable import NatterComposition
 
 /// Which agent a conversation launches, and what changes with it (ADR 0023):
@@ -69,6 +70,15 @@ struct HarnessSelectionTests {
         #expect(PipelineBackends.launchModel(for: config) == "sonnet")
         config.harness = .copilotCLI
         #expect(PipelineBackends.launchModel(for: config) == nil)
+    }
+
+    /// A session id is the agent's own: Copilot cannot load Claude's, nor the
+    /// other way round. The app's per-chat picker goes through this.
+    @Test("a chat that changes agent resumes nothing; one that keeps its agent resumes the freshest id")
+    func switchingAgentsStartsANewSession() {
+        #expect(AppModel.resumeSessionID(harnessChanged: true, final: "live", stored: "old") == nil)
+        #expect(AppModel.resumeSessionID(harnessChanged: false, final: "live", stored: "old") == "live")
+        #expect(AppModel.resumeSessionID(harnessChanged: false, final: nil, stored: "old") == "old")
     }
 
     @Test("the harness survives the stored record, and a record without one is Claude's")

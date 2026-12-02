@@ -52,6 +52,22 @@ extension ChatView {
             .fixedSize(horizontal: !compact, vertical: true)
             .help("Mic mode: open mic, push to talk or toggle")
 
+            // Which agent answers this chat (ADR 0023). Same menu style as its
+            // neighbours; changing it restarts the engine like they do, and
+            // starts a new agent session (`AppModel.applyToSelectedChat`).
+            Picker(selection: harnessBinding) {
+                ForEach(HarnessKind.allCases) { kind in
+                    Text(kind.displayName).tag(kind)
+                }
+            } label: {
+                pickerLabel("Agent", systemImage: "sparkles", compact: compact)
+            }
+            .pickerStyle(.menu)
+            .fixedSize(horizontal: !compact, vertical: true)
+            .help("Agent: \(agentName) answers this chat. Switching starts a new session with the other agent")
+
+            // The catalog is Claude's. Copilot runs the model its own settings
+            // name (ADR 0023 decision 6), so the menu is shown but inert there.
             Picker(selection: modelBinding) {
                 ForEach(ModelCatalog.all) { choice in
                     Text(ModelCatalog.menuTitle(for: choice, default: model.preferences.defaultModel))
@@ -62,6 +78,7 @@ extension ChatView {
             }
             .pickerStyle(.menu)
             .fixedSize(horizontal: !compact, vertical: true)
+            .disabled(model.effectiveConfig.harness != .claudeCLI)
             .help(runningModelHint)
 
             Picker(selection: capabilityBinding) {
@@ -73,7 +90,7 @@ extension ChatView {
             }
             .pickerStyle(.menu)
             .fixedSize(horizontal: !compact, vertical: true)
-            .help("Capability: how much Claude may do without asking")
+            .help("Capability: how much \(agentName) may do without asking")
         }
     }
 
@@ -142,6 +159,9 @@ extension ChatView {
     /// says which model actually answered. On hover, because the row itself
     /// has to stay short enough for the toolbar.
     private var runningModelHint: String {
+        guard model.effectiveConfig.harness == .claudeCLI else {
+            return "Model — GitHub Copilot uses the model set in Copilot's own settings."
+        }
         guard let active = viewModel.activeModel else {
             return "Model — confirmed once this chat starts a session."
         }
@@ -156,6 +176,20 @@ extension ChatView {
                 let newModel = newID == model.preferences.defaultModel ? nil : newID
                 guard cfg.model != newModel else { return }
                 cfg.model = newModel
+                model.applyToSelectedChat(cfg)
+            }
+        )
+    }
+
+    private var agentName: String { model.effectiveConfig.harness.displayName }
+
+    private var harnessBinding: Binding<HarnessKind> {
+        Binding(
+            get: { model.effectiveConfig.harness },
+            set: { newKind in
+                var cfg = model.effectiveConfig
+                guard cfg.harness != newKind else { return }
+                cfg.harness = newKind
                 model.applyToSelectedChat(cfg)
             }
         )
