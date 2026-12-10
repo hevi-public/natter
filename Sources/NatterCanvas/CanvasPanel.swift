@@ -36,12 +36,12 @@ public final class CanvasPanel {
 
     init(
         kit: DisplayKit, rules: WKContentRuleList, heartbeat: CanvasHeartbeatPolicy,
-        layers: CanvasNetworkLayers = .all
+        layers: CanvasNetworkLayers = .all, webRTC: CanvasWebRTCVariant = .shipped
     ) {
         scheme = CanvasSchemeHandler(kit: kit)
         heartbeatPolicy = heartbeat
         let (configuration, switches) = CanvasConfiguration.make(
-            scheme: scheme, rules: rules, receiver: receiver, layers: layers)
+            scheme: scheme, rules: rules, receiver: receiver, layers: layers, webRTC: webRTC)
         privateSwitches = switches
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
         webView.navigationDelegate = navigation

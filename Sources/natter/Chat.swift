@@ -9,7 +9,8 @@ import NatterSupport
 /// Interruptible voice conversation with a persistent, streaming Claude
 /// session. The whole pipeline lives in `NatterComposition.VoiceSession`; this
 /// command is a thin terminal renderer over its published state, plus
-/// raw-mode key handling (Space = send now, Return/q = quit).
+/// raw-mode key handling (Space = send now, Return/q = quit, and since
+/// natter#251 `t` = type a message; `ChatKeys`).
 func runChat(_ args: [String]) async throws {
     let opts = Options(args)
     var config = ChatConfig()
@@ -56,12 +57,33 @@ func runChat(_ args: [String]) async throws {
     }
     config.workspaceDirectory = opts.named["workspace"]
     config.model = opts.named["model"]  // opus | sonnet | haiku, nil = CLI default
+    // Which agent runs the conversation (ADR 0023): claude (the default) or
+    // copilot, GitHub Copilot CLI over ACP.
+    if let harness = opts.named["harness"] {
+        guard let kind = HarnessKind(argumentName: harness) else {
+            throw CLIError("unknown --harness '\(harness)' (claude | copilot)")
+        }
+        config.harness = kind
+        // Said here rather than dropped silently at launch: natter's model
+        // names are Claude's (`PipelineBackends.launchModel`).
+        if kind == .copilotCLI, config.model != nil {
+            throw CLIError(
+                "--model is not passed to Copilot: it runs the model Copilot itself is set to "
+                + "(its /model command, or COPILOT_MODEL)")
+        }
+    }
     config.auditoryCues = opts.named["cues"] != "off"
     if let capability = opts.named["capability"] {
         guard let level = CapabilityLevel(rawValue: capability) else {
             throw CLIError("unknown --capability '\(capability)' (read-only | edit | full)")
         }
         config.capability = level
+        // Said here rather than narrowed silently at launch.
+        if !config.harness.capabilityLevels.contains(level) {
+            throw CLIError(
+                "--capability \(capability) is not offered with --harness \(config.harness.argumentName): "
+                + "\(config.harness.displayName) has no sandbox to run an unasked shell in (read-only | edit)")
+        }
     }
     // Comma-separated override for the never-readable folders; "none" disables.
     if let privates = opts.named["private-folders"] {
@@ -84,7 +106,8 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
     // Same standing rules the app honors — a tool the user chose "always
     // allow" for does not re-prompt here either.
     let permissions = PermissionRuleStore()
-    config.alwaysAllowedTools = permissions.alwaysAllowed
+    let harness = config.harness
+    config.alwaysAllowedTools = permissions.alwaysAllowed(for: harness)
     // Every settled ask is recorded here, whichever channel answered it — a
     // spoken "always allow", a typed one, or the y/a/n keys below. Before PR
     // 5.2b only the keys recorded, so `verify-permission.sh voice` could not have
@@ -94,7 +117,7 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
         backends: headless ? .headless : .live,
         onApprovalResolved: { resolved in
             Task { @MainActor in
-                permissions.record(resolved.ask, decision: resolved.decision)
+                permissions.record(resolved.ask, decision: resolved.decision, harness: harness)
             }
         }
     )
@@ -154,16 +177,41 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
         print("mic mode ptt: Space opens the mic, Space again closes it and sends; Return to quit\n")
     }
 
-    // Raw terminal mode so single keypresses arrive immediately.
-    var savedTermios = termios()
+    // Raw terminal mode so single keypresses arrive immediately. RawTerminal
+    // puts the settings back on every way out, Ctrl-C included (natter#251).
     let interactiveTTY = isatty(STDIN_FILENO) == 1
     if interactiveTTY {
-        tcgetattr(STDIN_FILENO, &savedTermios)
-        var raw = savedTermios
-        raw.c_lflag &= ~tcflag_t(ECHO | ICANON)
-        raw.c_cc.16 = 1  // VMIN: deliver every byte
-        raw.c_cc.17 = 0  // VTIME: no read timeout
-        tcsetattr(STDIN_FILENO, TCSANOW, &raw)
+        RawTerminal.enter()
+        print("t types a message: Return sends it, Esc goes back to these keys\n")
+    }
+    defer { RawTerminal.restore() }
+    /// Does what one input at the terminal says (`ChatKeys`, natter#251).
+    /// False once the session is to end.
+    @MainActor func perform(_ action: ChatKeyAction) -> Bool {
+        switch action {
+        case .micGesture:
+            if config.micMode.isGated {
+                engine.micToggle()
+            } else {
+                engine.sendNow()
+            }
+        case .cycleBargeIn:
+            cycleBargeIn()
+        case .approval(let decision):
+            // A parked ask claims y/a/n; with none parked the key does nothing,
+            // as before.
+            _ = answerApproval(decision)
+        case .quit:
+            quitBuilder.yield(())
+            return false
+        case .send(let line):
+            engine.sendText(line)
+        case .write(let text):
+            renderer.writeTyped(text, onFreshLine: false)
+        case .writeOnFreshLine(let text):
+            renderer.writeTyped(text, onFreshLine: true)
+        }
+        return true
     }
     let keyTask = Task.detached {
         guard interactiveTTY else {
@@ -205,37 +253,11 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
                 }
             }
         }
-        var byte: UInt8 = 0
-        while true {
-            let count = read(STDIN_FILENO, &byte, 1)
-            guard count > 0 else {
-                quitBuilder.yield(())
-                return
-            }
-            // A pending approval claims y/a/n before anything else — the
-            // conversation is parked on it.
-            if let decision = approvalDecision(forKey: String(UnicodeScalar(byte))),
-               await MainActor.run(body: { answerApproval(decision) }) {
-                continue
-            }
-            switch byte {
-            case 0x20:
-                await MainActor.run {
-                    if config.micMode.isGated {
-                        engine.micToggle()
-                    } else {
-                        engine.sendNow()
-                    }
-                }
-            case UInt8(ascii: "b"):
-                await MainActor.run { cycleBargeIn() }
-            case 0x0A, 0x0D, UInt8(ascii: "q"):
-                quitBuilder.yield(())
-                return
-            default:
-                break
-            }
-        }
+        await readKeys(
+            approvalPending: { !viewModel.pendingApprovals.isEmpty },
+            perform: perform,
+            endOfInput: { quitBuilder.yield(()) }
+        )
     }
 
     // Runs until a quit key arrives or the engine fails.
@@ -251,21 +273,43 @@ private func runChatLoop(config configIn: ChatConfig, headless: Bool) async thro
         failure = nil
     }
     _ = await engine.stop()
-    if interactiveTTY {
-        tcsetattr(STDIN_FILENO, TCSANOW, &savedTermios)
-    }
+    RawTerminal.restore()
     if let failure { printFinalSegment(failure) }
     print("\nbye")
 }
 
-/// y = allow once, a = always allow, n = deny. nil for anything else.
-private func approvalDecision(forKey key: String) -> PermissionDecision? {
-    switch key.lowercased() {
-    case "y": return .allowOnce
-    case "a": return .allowAlways
-    case "n": return .deny
-    default: return nil
+/// The interactive terminal's loop (natter#251). Every byte goes through
+/// `ChatKeys`, and this only does what it says. After an Esc it waits
+/// `ChatKeys.escapeQuiet` to learn whether the Esc key was pressed or an arrow
+/// or an Alt chord is arriving.
+private func readKeys(
+    approvalPending: @escaping @MainActor () -> Bool,
+    perform: @escaping @MainActor (ChatKeyAction) -> Bool,
+    endOfInput: @escaping () -> Void
+) async {
+    var keys = ChatKeys()
+    var byte: UInt8 = 0
+    while true {
+        let input: ChatTerminalInput
+        if keys.wantsQuiet, !inputArrives(within: ChatKeys.escapeQuiet) {
+            input = .quiet
+        } else {
+            guard read(STDIN_FILENO, &byte, 1) > 0 else {
+                endOfInput()
+                return
+            }
+            input = .byte(byte)
+        }
+        let pending = await MainActor.run { approvalPending() }
+        let actions = keys.feed(input, approvalPending: pending)
+        guard await MainActor.run(body: { actions.allSatisfy(perform) }) else { return }
     }
+}
+
+/// Whether stdin has a byte to read within `milliseconds`.
+private func inputArrives(within milliseconds: Int32) -> Bool {
+    var descriptor = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+    return poll(&descriptor, 1, milliseconds) > 0
 }
 
 // MARK: - terminal renderer
@@ -275,11 +319,13 @@ private func approvalDecision(forKey key: String) -> PermissionDecision? {
 /// call is several bubbles: a `you:` line and a streaming `claude:` line per
 /// assistant bubble, `[tool…]` markers on their own line between the bubbles
 /// they split, `[interrupted]`/`[continuing]` notices on their own lines, and
-/// a \r-rewritten partial line while listening.
+/// a \r-rewritten partial line while listening. Since natter#251 a reply is
+/// printed as the app's bubble shows it, without its `<say>…</say>`
+/// (`ShownReplyStream`).
 @MainActor
 private final class TerminalChatRenderer {
     private var knownTurns: Set<UUID> = []
-    private var printedChars: [UUID: Int] = [:]
+    private var replies: [UUID: ShownReplyStream] = [:]
     private var completedTurns: Set<UUID> = []
     private var printedUserTurns: Set<UUID> = []
     /// True while the cursor sits at the end of an unterminated line
@@ -339,10 +385,12 @@ private final class TerminalChatRenderer {
             break
         case .assistant:
             flushPendingUser(before: index, in: turns)
-            print("claude: \(turn.text)", terminator: "")
+            // The prefix is printed even when nothing is shown yet (a reply that
+            // opens with a `<say>`): verify-typed.sh looks for `^claude: `.
+            print("claude: ", terminator: "")
             fflush(stdout)
-            printedChars[turn.id] = turn.text.count
             midLine = true
+            renderGrowth(turn)
         case .notice:
             flushPendingUser(before: index, in: turns)
             endLine()
@@ -366,12 +414,28 @@ private final class TerminalChatRenderer {
     }
 
     private func renderGrowth(_ turn: ChatTurn) {
-        let printed = printedChars[turn.id] ?? 0
-        guard turn.text.count > printed else { return }
-        print(String(turn.text.dropFirst(printed)), terminator: "")
+        var reply = replies[turn.id] ?? ShownReplyStream()
+        let output = reply.update(turn.text)
+        replies[turn.id] = reply
+        switch output {
+        case .append(let added):
+            guard !added.isEmpty else { return }
+            print(added, terminator: "")
+        case .restart(let shown):
+            endLine()
+            print("claude: \(shown)", terminator: "")
+        }
         fflush(stdout)
-        printedChars[turn.id] = turn.text.count
         midLine = true
+    }
+
+    /// What line mode writes (`ChatKeys`): its prompt, the echo and redraws.
+    /// `onFreshLine` ends a line in progress first, such as a streaming reply.
+    func writeTyped(_ text: String, onFreshLine: Bool) {
+        if onFreshLine { endLine() }
+        print(text, terminator: "")
+        fflush(stdout)
+        midLine = !(text.isEmpty || text.hasSuffix("\n") || text.hasSuffix("\u{1B}[2K"))
     }
 
     private func endLine() {

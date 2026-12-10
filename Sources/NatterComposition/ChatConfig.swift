@@ -149,6 +149,11 @@ public struct ChatConfig: Sendable, Equatable {
         get { conversation.model }
         set { conversation.model = newValue }
     }
+    /// Which agent runs the conversation; Claude Code unless set (ADR 0023).
+    public var harness: HarnessKind {
+        get { conversation.resolvedHarness }
+        set { conversation.harness = newValue == .claudeCLI ? nil : newValue }
+    }
     /// Pins the agent subprocess cwd.
     public var workspaceDirectory: String? {
         get { conversation.workspaceDirectory }

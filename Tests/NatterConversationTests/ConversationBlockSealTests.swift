@@ -183,7 +183,7 @@ struct ConversationBlockSealTests {
         check("send")
         T.reduce(&state, .harness(.delta("Let me look."), speech: T.live)); check("delta")
         // What `SessionServer.postNotice` does for an auto-allow line.
-        state.appendNotice("[Bash — allowed automatically]"); check("host notice")
+        state.appendNotice("[Bash — allowed automatically]", now: T.t0); check("host notice")
         T.reduce(&state, .harness(.delta("Running it."), speech: T.live)); check("delta")
         T.reduce(&state, .harness(.blockDone, speech: T.live)); check("blockDone")
         T.reduce(&state, .harness(.toolUse(name: "Bash", rawArgument: "ls Sources", rawArgumentIsStructured: false), speech: T.live)); check("toolUse")
@@ -198,7 +198,8 @@ struct ConversationBlockSealTests {
     func sendSealsTheOpenRow() {
         var state = T.state(after: T.sent)
         T.reduce(&state, .harness(.delta("half"), speech: T.live))
-        T.reduce(&state, .send(utterance: "again", exchangeID: ExchangeID(), speech: T.live))
+        T.reduce(&state, .send(
+            utterance: "again", exchangeID: ExchangeID(), speech: T.live, origin: nil))
         #expect(state.transcript.turns[1].isComplete)
         #expect(state.transcript.turns.last?.role == .user)
         #expect(state.replyTurnIDs.isEmpty)

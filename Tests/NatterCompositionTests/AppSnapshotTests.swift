@@ -119,6 +119,8 @@ struct ConfigSplitTests {
         #expect(labels(ChatConfig()) == Set(["conversation", "audio"]).union(seed))
         #expect(conversation == [
             "model", "capability", "workspaceDirectory", "privateFolders", "promptOverrides",
+            // ADR 0023 (2026-12-02): which agent runs the conversation.
+            "harness",
         ])
         #expect(audio == [
             "ttsEngine", "ttsVoice", "localeID", "micMode", "pauseSeconds",
@@ -334,5 +336,42 @@ struct AppPreferencesAudioTests {
         #expect(prefs.defaultModel == "opus")
         #expect(prefs.audioConfig.ttsEngine == .kokoro)
         #expect(prefs.audioConfig.micMode == .toggle)
+    }
+}
+
+/// `AppPreferences.recallIncludesSpoken` (owner, 2026-10-11: "Make it
+/// configurable."). On by default, which is how recall behaved before the setting
+/// existed, so a file that predates it must decode as on.
+struct AppPreferencesRecallTests {
+    @Test("a preferences file written before the recall setting decodes with spoken messages included")
+    func missingKeyMeansIncluded() throws {
+        let prefs = try JSONDecoder().decode(
+            AppPreferences.self, from: Data(#"{"defaultModel":"opus"}"#.utf8))
+        #expect(prefs.recallIncludesSpoken)
+        #expect(AppPreferences().recallIncludesSpoken)
+    }
+
+    @Test("turning spoken messages off survives a save and a load")
+    @MainActor
+    func offRoundTripsThroughTheStore() {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("natter-recall-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("preferences.json")
+        var prefs = AppPreferences(defaultModel: "haiku")
+        prefs.recallIncludesSpoken = false
+        PreferencesStore(fileURL: url).save(prefs)
+        let back = PreferencesStore(fileURL: url).load()
+        #expect(!back.recallIncludesSpoken)
+        #expect(back.defaultModel == "haiku")
+    }
+
+    @Test("an unreadable recall setting costs that field, not the file")
+    func corruptValueCostsOnlyThatField() throws {
+        let prefs = try JSONDecoder().decode(
+            AppPreferences.self,
+            from: Data(#"{"defaultModel":"opus","recallIncludesSpoken":"no"}"#.utf8))
+        #expect(prefs.defaultModel == "opus")
+        #expect(prefs.recallIncludesSpoken)
     }
 }

@@ -3,6 +3,10 @@
 /// single-waiter slot is PR 4.3) + `AppleSynthesizer` + `NullSynthesizer`;
 /// `SpeechType`/voice selection (`SpeechType.voice(engine:conversationVoice:)`,
 /// `SpeechRequest`); `SentenceChunker` (`extractSentences`, `cleanForSpeech`);
+/// `SpokenReplyFilter` (what of a streaming reply is spoken at all, ADR 0021 part A,
+/// with `ReplyBuffer` and `ReplyMarkup` as its scanning); `SpokenSentenceBuffer`
+/// (the reply path's sentence buffer, keeping each sentence's raw range for the
+/// read-along highlight, natter#135);
 /// `LocalTTS`, `VenvSetup`; `SpeechPipeline` (the synth + playback stages
 /// with the double epoch check, parameterised so it needs no `NatterAudio`
 /// import — PR 4.2); `TTSEngine` (the enum replacing

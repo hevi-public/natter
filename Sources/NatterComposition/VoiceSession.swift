@@ -1367,6 +1367,7 @@ public actor VoiceSession {
             fileEditRevision: client.fileEditRevision,
             displayRequest: client.displayRequest,
             displayRequestRevision: client.displayRequestRevision,
+            speakingChunk: client.speakingChunk,
             seq: seq,
             emittedAt: clock.now
         )
@@ -1494,7 +1495,7 @@ public actor VoiceSession {
             // `speaking`, cutting a working cue that is still sounding under the
             // reply's opening words, and the barge-in-off mute are all the client's
             // (`VoiceClient.spokenStart`, PR 6.2).
-            apply(client.spokenStart())
+            apply(client.spokenStart(id: id))
             // A presentation step's display action fires here, at its own start
             // (ADR 0018 decision 6), and the next step is enqueued.
             feedPresentation(.stepStarted(id))
@@ -1523,7 +1524,7 @@ public actor VoiceSession {
             // Whether an ask is parked was the server's fact handed in here until
             // PR 6.3; the client reads its own view of the queue now, so the whole
             // decision is one step on the client.
-            apply(client.spokenEnd(cancelled: cancelled, type: type, facts: turnFacts))
+            apply(client.spokenEnd(id: id, cancelled: cancelled, type: type, facts: turnFacts))
             // A cancelled sentence was not heard — crediting it disabled
             // legitimate continuations (audited).
             if !cancelled {
@@ -1534,6 +1535,9 @@ public actor VoiceSession {
             feedPresentation(.stepEnded(id, cancelled: cancelled))
 
         case .speechDropped(let id):
+            // A reply sentence that never plays leaves the read-along highlight's
+            // queue (natter#135).
+            client.speechDropped(id: id, facts: turnFacts)
             // A step the pipeline let go stops the presentation rather than
             // leaving its `present` call waiting for a start that never comes.
             feedPresentation(.stepDropped(id))
