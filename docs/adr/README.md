@@ -68,3 +68,4 @@ A superseded ADR is never edited or deleted; its `status` changes to `superseded
 | [0020](0020-child-stdin-sigpipe-off-per-descriptor.md) | A child's stdin has SIGPIPE turned off on its own descriptor and is written with a throwing call; no process-wide SIGPIPE ignore | proposed | 2026-09-28 |
 | [0021](0021-reply-shown-and-spoken.md) | A reply is shown and spoken as the same text, except code and tables, which are only shown, and `<say>`, which is only spoken | proposed | 2026-10-09 |
 | [0022](0022-style-roles.md) | A look is a role plus intent and emphasis modifiers, resolved by one pure function in `NatterStyle`; a symbol belongs to a concept | proposed | 2026-10-10 |
+| [0023](0023-copilot-cli-as-a-second-harness-over-acp.md) | GitHub Copilot CLI is a second agent harness, driven over the Agent Client Protocol and chosen per conversation; no level allows it the shell unasked | proposed | 2026-12-02 |

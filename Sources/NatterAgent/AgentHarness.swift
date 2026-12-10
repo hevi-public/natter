@@ -89,13 +89,6 @@ extension AgentHarness {
     }
 }
 
-/// Which agent a harness drives. `copilotCLI` (design doc §D.1) arrives with
-/// the second harness (plan §1.7), not before: an unused case is a claim about
-/// code that does not exist.
-public enum HarnessKind: String, Codable, Sendable {
-    case claudeCLI
-}
-
 /// What a harness can do, so a conversation degrades explicitly instead of
 /// silently (design doc §D.1). Only `ClaudeCLIHarness` fills it in today, and
 /// nothing reads it yet — the conversation-side handling of a missing

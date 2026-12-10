@@ -8,9 +8,19 @@ import NatterSupport
 
 // MARK: - the host's replaceable edges (plan §3 PR 0.6)
 
-/// The one agent backend there is. A `let` rather than a fresh value per
-/// launch because it is stateless; a second `HarnessKind` picks from a table here.
+/// The agent backends, one per `HarnessKind` (ADR 0023). `let`s rather than a
+/// fresh value per launch because they are stateless.
 private let claudeHarnessFactory = ClaudeCLIHarnessFactory()
+private let copilotHarnessFactory = CopilotCLIHarnessFactory()
+
+/// The factory for a conversation's harness. A switch, so a third kind does
+/// not compile until it has one.
+func harnessFactory(for kind: HarnessKind) -> any AgentHarnessFactory {
+    switch kind {
+    case .claudeCLI: return claudeHarnessFactory
+    case .copilotCLI: return copilotHarnessFactory
+    }
+}
 
 /// Factories for the four things `VoiceSession.startPipeline` builds that need
 /// a device, a model or a process: the audio graph, the recognizer, the
@@ -97,11 +107,11 @@ public struct PipelineBackends: Sendable {
             // The system prompt is composed HERE, by the caller, exactly as
             // `ClaudeStream.init` composed it before PR 2.2; a `PromptLibrary`
             // takes the job over with #52/#53 (NatterAgent module comment).
-            try claudeHarnessFactory.launch(HarnessLaunchSpec(
-                model: config.model,
+            try harnessFactory(for: config.harness).launch(HarnessLaunchSpec(
+                model: launchModel(for: config),
                 resumeSessionID: config.resumeSessionID,
                 workspaceDirectory: config.workspaceDirectory,
-                capability: config.capability,
+                capability: config.harness.clamped(config.capability),
                 privateFolders: config.privateFolders,
                 systemPrompt: systemPrompt(for: config),
                 // ADR 0018, natter#202 phase B: nil unless `VoiceSession.startPipeline`
@@ -121,12 +131,32 @@ public struct PipelineBackends: Sendable {
     /// The channel is `displayMCPConfigPath`, not `config.displayOptions`: it is
     /// set only once the channel exists, so a launch whose setup failed is not
     /// told about tools it does not have (ADR 0021 decision 8 says "configured").
+    ///
+    /// The display sentences name the tools as the conversation's harness shows
+    /// them to its model (`DisplayMCP.qualifiedName(_:for:)`, ADR 0023): for
+    /// Claude Code they are the two constants below, byte for byte.
     static func systemPrompt(for config: ChatConfig) -> String {
         var prompt = config.capability == .fullAgent
             ? voiceSystemPrompt + voiceCodingAddendum
             : voiceSystemPrompt
-        if config.displayMCPConfigPath != nil { prompt += displayToolsAddendum + displayRoutingAddendum }
+        if config.displayMCPConfigPath != nil {
+            let harness = config.harness
+            let naming: (String) -> String = { DisplayMCP.qualifiedName($0, for: harness) }
+            prompt += displayToolsText(naming: naming) + displayRoutingText(naming: naming)
+        }
         return prompt
+    }
+
+    /// The model a launch asks its harness for. `ConversationConfig.model` is a
+    /// Claude tier alias or id, and the app fills in its own Claude default, so
+    /// it means nothing to Copilot: a Copilot conversation runs the model
+    /// Copilot itself is set to (its `/model`, or `COPILOT_MODEL`) until natter
+    /// has a model list per harness (ADR 0023 decision 6).
+    static func launchModel(for config: ChatConfig) -> String? {
+        switch config.harness {
+        case .claudeCLI: return config.model
+        case .copilotCLI: return nil
+        }
     }
 
     /// Sentences telling the agent the display tools exist and when to use
@@ -144,22 +174,29 @@ public struct PipelineBackends: Sendable {
     /// woven into the voice rules: it adds tools, it does not change how
     /// replies are written. Only when `displayMCPConfigPath` is set — without a
     /// channel the tools do not exist.
-    static let displayToolsAddendum = """
+    static let displayToolsAddendum = displayToolsText(naming: { DisplayMCP.qualifiedName($0) })
+
+    /// `displayToolsAddendum`, with each tool named by `name` (ADR 0023): the
+    /// sentences are one text, and only the spelling of a tool's name is the
+    /// harness's.
+    static func displayToolsText(naming name: (String) -> String) -> String {
+        """
          You can show the user the workspace diff with \
-        \(DisplayMCP.qualifiedName(DisplayMCP.showDiffToolName)), and walk them through \
+        \(name(DisplayMCP.showDiffToolName)), and walk them through \
         changes, or a panel you showed, with \
-        \(DisplayMCP.qualifiedName(DisplayMCP.presentToolName)), which speaks each short \
+        \(name(DisplayMCP.presentToolName)), which speaks each short \
         step aloud while highlighting lines of the diff or what the panel shows (a file's \
         lines, a graph's node, a chart's series, a timeline's range); a panel step names \
         its panel and a focus. Prefer present when \
         explaining changes you made. When the user asks about something you already \
         showed, show it again with present instead of only answering in words. Use \
-        \(DisplayMCP.qualifiedName(DisplayMCP.showToolName)) with the markdown template \
+        \(name(DisplayMCP.showToolName)) with the markdown template \
         for a document, notes or a summary the user should read, with the graph, chart \
         or timeline template for a diagram, numbers or a trace they should see, and \
-        \(DisplayMCP.qualifiedName(DisplayMCP.showFileToolName)) for a workspace file, whose \
+        \(name(DisplayMCP.showFileToolName)) for a workspace file, whose \
         panel present's steps can then highlight.
         """
+    }
 
     /// Where a reply's code and tables stop and the display tools start (ADR 0021
     /// decision 8, 2026-10-09; Hevi: "chat should only show smaller snippets …
@@ -175,16 +212,21 @@ public struct PipelineBackends: Sendable {
     /// says to prefer `present` when explaining changes, and the two now point the
     /// same way), and the last sentence asks for one spoken sentence on what was
     /// shown. Both are channel-only: they name the tools.
-    static let displayRoutingAddendum = """
+    static let displayRoutingAddendum = displayRoutingText(naming: { DisplayMCP.qualifiedName($0) })
+
+    /// `displayRoutingAddendum`, with each tool named by `name`.
+    static func displayRoutingText(naming name: (String) -> String) -> String {
+        """
          Code or a table in a reply stays a short snippet, about ten lines; \
         anything longer is shown in the Display window instead, never pasted into the \
-        reply: a file with \(DisplayMCP.qualifiedName(DisplayMCP.showFileToolName)), a \
-        change you made with \(DisplayMCP.qualifiedName(DisplayMCP.showDiffToolName)) (or \
-        \(DisplayMCP.qualifiedName(DisplayMCP.presentToolName)) when you walk them through \
-        it), long text or data with \(DisplayMCP.qualifiedName(DisplayMCP.showToolName)), a \
-        walkthrough with \(DisplayMCP.qualifiedName(DisplayMCP.presentToolName)). After \
+        reply: a file with \(name(DisplayMCP.showFileToolName)), a \
+        change you made with \(name(DisplayMCP.showDiffToolName)) (or \
+        \(name(DisplayMCP.presentToolName)) when you walk them through \
+        it), long text or data with \(name(DisplayMCP.showToolName)), a \
+        walkthrough with \(name(DisplayMCP.presentToolName)). After \
         showing something, say in one sentence what is there.
         """
+    }
 
     /// No microphone, no speakers, no local voices — and the real `claude`.
     /// What `scripts/verify-typed.sh --headless` runs.

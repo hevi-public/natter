@@ -43,19 +43,34 @@ public struct ToolDecisionRecord: Codable, Equatable, Identifiable, Sendable {
 
 /// The file's shape. `public` since PR 7.4 only because it is the `Value` of a
 /// generic `JSONFileStore`; nothing outside this file constructs one.
+///
+/// `alwaysAllowed` is Claude Code's rules and keeps its key, so a file written
+/// before rules were kept per agent (ADR 0023 decision 8, 2026-12-02) reads as
+/// it always did. Every other agent's rules are under `alwaysAllowedByAgent`,
+/// keyed by `HarnessKind.rawValue`; the key is absent while there are none, so
+/// a Claude-only file is byte-identical to before. A key naming an agent this
+/// build does not know is dropped on load.
 public struct PermissionRuleFile: Codable, Sendable {
     public var alwaysAllowed: [String] = []
+    public var alwaysAllowedByAgent: [String: [String]]?
     public var decisions: [ToolDecisionRecord] = []
 
-    public init(alwaysAllowed: [String] = [], decisions: [ToolDecisionRecord] = []) {
+    public init(
+        alwaysAllowed: [String] = [], alwaysAllowedByAgent: [String: [String]]? = nil,
+        decisions: [ToolDecisionRecord] = []
+    ) {
         self.alwaysAllowed = alwaysAllowed
+        self.alwaysAllowedByAgent = alwaysAllowedByAgent
         self.decisions = decisions
     }
 }
 
 /// Persisted tool-permission rules and decision history.
 ///
-/// SCOPE: "always allow" is **global, per tool name** — an
+/// SCOPE: "always allow" is **global, per agent and per tool name** (per
+/// agent since 2026-12-02, ADR 0023 decision 8: a rule granted to Claude Code,
+/// whose shell can be sandboxed, must not also let GitHub Copilot's through,
+/// which cannot). Within one agent — an
 /// `mcp__github__get_me` is the same capability in every conversation, and a
 /// per-chat rule would re-prompt in every new one, which is the annoyance the
 /// approval flow exists to remove. Rules live in this app's own file, never in
@@ -69,8 +84,15 @@ public struct PermissionRuleFile: Codable, Sendable {
 /// never a crash).
 @MainActor
 public final class PermissionRuleStore: ObservableObject {
-    /// Tool names the user chose "always allow" for.
-    @Published public private(set) var alwaysAllowed: Set<String> = []
+    /// Tool names the user chose "always allow" for, by the agent they were
+    /// granted to. An agent with no rules has no entry.
+    @Published public private(set) var alwaysAllowedByAgent: [HarnessKind: Set<String>] = [:]
+
+    /// The rules that apply to a conversation `harness` runs: its own, and no
+    /// other agent's.
+    public func alwaysAllowed(for harness: HarnessKind) -> Set<String> {
+        alwaysAllowedByAgent[harness] ?? []
+    }
     /// Newest first, capped — the inspectable record of what was decided.
     @Published public private(set) var decisions: [ToolDecisionRecord] = []
 
@@ -107,14 +129,24 @@ public final class PermissionRuleStore: ObservableObject {
             }
             return
         }
-        alwaysAllowed = Set(stored.alwaysAllowed)
+        var rules: [HarnessKind: Set<String>] = [:]
+        if !stored.alwaysAllowed.isEmpty { rules[.claudeCLI] = Set(stored.alwaysAllowed) }
+        for (name, tools) in stored.alwaysAllowedByAgent ?? [:] {
+            // Claude's rules have their own key; a second copy here is ignored
+            // rather than merged, so one key is the whole truth about them.
+            guard let harness = HarnessKind(rawValue: name), harness != .claudeCLI, !tools.isEmpty else { continue }
+            rules[harness] = Set(tools)
+        }
+        alwaysAllowedByAgent = rules
         decisions = stored.decisions
     }
 
-    /// Records an answer, and promotes it to a standing rule when the user
-    /// chose "always allow".
-    public func record(_ ask: PermissionAsk, decision: PermissionDecision) {
-        if decision == .allowAlways { alwaysAllowed.insert(ask.toolName) }
+    /// Records an answer, and promotes it to a standing rule for `harness`,
+    /// the agent that asked, when the user chose "always allow". `harness`
+    /// has no default on purpose: a caller that forgot it would file Copilot's
+    /// rule under Claude.
+    public func record(_ ask: PermissionAsk, decision: PermissionDecision, harness: HarnessKind) {
+        if decision == .allowAlways { alwaysAllowedByAgent[harness, default: []].insert(ask.toolName) }
         decisions.insert(ToolDecisionRecord(ask: ask, decision: decision), at: 0)
         if decisions.count > Self.historyLimit {
             decisions.removeLast(decisions.count - Self.historyLimit)
@@ -125,8 +157,9 @@ public final class PermissionRuleStore: ObservableObject {
     /// Drops a standing rule. Takes effect for engines built after this —
     /// a conversation already running keeps its in-session copy until it is
     /// rebuilt (the settings UI says so).
-    public func revoke(_ toolName: String) {
-        guard alwaysAllowed.remove(toolName) != nil else { return }
+    public func revoke(_ toolName: String, harness: HarnessKind) {
+        guard alwaysAllowedByAgent[harness]?.remove(toolName) != nil else { return }
+        if alwaysAllowedByAgent[harness]?.isEmpty == true { alwaysAllowedByAgent[harness] = nil }
         save()
     }
 
@@ -139,8 +172,14 @@ public final class PermissionRuleStore: ObservableObject {
     /// Immediate, not debounced: a standing rule the user just granted has to
     /// survive a crash in the next second, and the write is one small file.
     private func save() {
+        var others: [String: [String]] = [:]
+        for (harness, tools) in alwaysAllowedByAgent where harness != .claudeCLI && !tools.isEmpty {
+            others[harness.rawValue] = tools.sorted()
+        }
         file.saveNow(PermissionRuleFile(
-            alwaysAllowed: alwaysAllowed.sorted(), decisions: decisions))
+            alwaysAllowed: alwaysAllowed(for: .claudeCLI).sorted(),
+            alwaysAllowedByAgent: others.isEmpty ? nil : others,
+            decisions: decisions))
     }
 }
 

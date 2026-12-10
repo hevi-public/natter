@@ -131,7 +131,7 @@ struct ChatView: View {
                 recallIncludesSpoken: model.preferences.recallIncludesSpoken,
                 activeModel: viewModel.activeModel,
                 permissions: model.permissions,
-                onRevoke: { model.revokeAlwaysAllow($0) }
+                onRevoke: { model.revokeAlwaysAllow($0, harness: $1) }
             ) { newConfig, newDefaultModel, newRecallIncludesSpoken in
                 model.setRecallIncludesSpoken(newRecallIncludesSpoken)
                 model.apply(config: newConfig, defaultModel: newDefaultModel)

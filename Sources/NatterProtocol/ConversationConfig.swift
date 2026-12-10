@@ -34,15 +34,16 @@ public struct PromptOverrides: Codable, Sendable, Equatable {
 /// persisted record is built from this type now, so there is nothing left to
 /// drift.
 ///
-/// Two fields ADR 0011 names are deliberately absent:
+/// One field ADR 0011 names is deliberately absent:
 ///
 ///  - `alwaysAllowedTools` — server policy, in `PermissionRuleStore`. It was
 ///    never persisted with the conversation, and `AppModel.engineReadyConfig`
 ///    already refuses to let a stale per-chat snapshot resurrect a rule the user
 ///    has since revoked.
-///  - `harnessKind` — `HarnessKind` is NatterAgent's, and NatterProtocol may not
-///    import NatterAgent. It joins when there is a second harness to choose
-///    between (plan §1.5), as a wire-safe spelling of its own.
+///
+/// The other, `harnessKind`, joined as `harness` on 2026-12-02 with the second
+/// harness (ADR 0023): `HarnessKind` moved here from NatterAgent, which this
+/// module may not import.
 public struct ConversationConfig: Codable, Sendable, Equatable {
     /// A tier alias (`opus`, `sonnet`) or an exact id, exactly as handed to
     /// `claude --model`. `nil` = follow the caller's default, which is resolved
@@ -59,19 +60,28 @@ public struct ConversationConfig: Codable, Sendable, Equatable {
     public var privateFolders: [String]
     /// #52/#53. Always nil today — see `PromptOverrides`.
     public var promptOverrides: PromptOverrides?
+    /// Which agent runs the conversation. `nil` = Claude Code, the one there
+    /// was before the field existed (ADR 0023), so a record written before it
+    /// reads as what it was and encodes to the bytes it had.
+    public var harness: HarnessKind?
+
+    /// `harness`, with its default applied.
+    public var resolvedHarness: HarnessKind { harness ?? .claudeCLI }
 
     public init(
         model: String? = nil,
         capability: CapabilityLevel = .readOnly,
         workspaceDirectory: String? = nil,
         privateFolders: [String] = ConversationConfig.defaultPrivateFolders,
-        promptOverrides: PromptOverrides? = nil
+        promptOverrides: PromptOverrides? = nil,
+        harness: HarnessKind? = nil
     ) {
         self.model = model
         self.capability = capability
         self.workspaceDirectory = workspaceDirectory
         self.privateFolders = privateFolders
         self.promptOverrides = promptOverrides
+        self.harness = harness
     }
 
     /// The folders a fresh conversation keeps out of reach. Moved here from
@@ -112,5 +122,10 @@ public struct ConversationConfig: Codable, Sendable, Equatable {
             ?? Self.defaultPrivateFolders
         promptOverrides = try container.decodeIfPresent(
             PromptOverrides.self, forKey: .promptOverrides)
+        // Raw string, as for `capability`: a harness this build does not know
+        // must cost the field, not the conversation. It falls back to the
+        // default harness, under the conversation's own capability level.
+        harness = (try container.decodeIfPresent(String.self, forKey: .harness))
+            .flatMap(HarnessKind.init(rawValue:))
     }
 }

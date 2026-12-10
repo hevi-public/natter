@@ -34,7 +34,7 @@ struct SettingsSheet: View {
     private let activeModel: String?
 
     private let onApply: (ChatConfig, String, Bool) -> Void
-    private let onRevoke: (String) -> Void
+    private let onRevoke: (String, HarnessKind) -> Void
 
     init(
         config: ChatConfig,
@@ -42,7 +42,7 @@ struct SettingsSheet: View {
         recallIncludesSpoken: Bool,
         activeModel: String?,
         permissions: PermissionRuleStore,
-        onRevoke: @escaping (String) -> Void,
+        onRevoke: @escaping (String, HarnessKind) -> Void,
         onApply: @escaping (ChatConfig, String, Bool) -> Void
     ) {
         _draft = State(initialValue: config)
@@ -256,25 +256,28 @@ struct SettingsSheet: View {
     @ViewBuilder
     private var toolPermissionsSection: some View {
         Section {
-            if permissions.alwaysAllowed.isEmpty {
+            if standingRules.isEmpty {
                 Text("No tools are always allowed yet.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(permissions.alwaysAllowed.sorted(), id: \.self) { tool in
+                ForEach(standingRules) { rule in
+                    let tool = rule.toolName
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(PermissionAsk(
                                 requestID: "", toolName: tool, displayName: tool, inputSummary: ""
                             ).friendlyName)
-                            Text(tool)
+                            // The agent the rule was granted to: it lets that
+                            // agent through and no other (ADR 0023 decision 8).
+                            Text("\(rule.harness.displayName) · \(tool)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
                         Spacer()
-                        Button("Remove") { onRevoke(tool) }
+                        Button("Remove") { onRevoke(tool, rule.harness) }
                             .natterStyle(.action, .destructive, .glass)
                             .controlSize(.small)
                     }
@@ -311,13 +314,29 @@ struct SettingsSheet: View {
             Text(
                 "Anything Claude isn't already allowed to use asks first, in the chat — "
                 + "answer with the buttons or by saying yes or no. \"Always allow\" applies to "
-                + "every conversation and persists across launches; removing a rule here "
+                + "every conversation with the same agent and persists across launches; removing a rule here "
                 + "takes effect for conversations started afterwards."
             )
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
     }
+
+    /// One "always allow" rule as the list shows it.
+    nonisolated struct StandingRule: Identifiable, Equatable, Sendable {
+        var harness: HarnessKind
+        var toolName: String
+        var id: String { "\(harness.rawValue)/\(toolName)" }
+    }
+
+    /// Every agent's rules, Claude Code's first, each agent's by tool name.
+    nonisolated static func standingRules(_ byAgent: [HarnessKind: Set<String>]) -> [StandingRule] {
+        HarnessKind.allCases.flatMap { harness in
+            (byAgent[harness] ?? []).sorted().map { StandingRule(harness: harness, toolName: $0) }
+        }
+    }
+
+    private var standingRules: [StandingRule] { Self.standingRules(permissions.alwaysAllowedByAgent) }
 
     private var voiceBinding: Binding<String> {
         Binding(

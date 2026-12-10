@@ -44,7 +44,7 @@ sentence, not the full text.
 /// WHY in the failure report instead of a bare exit status (a bundled app
 /// launch died with "exit status 1" and no clue — the reason was on the
 /// discarded stderr).
-private final class TailBuffer: @unchecked Sendable {
+final class TailBuffer: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()
 

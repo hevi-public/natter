@@ -46,6 +46,8 @@ struct ControlsRowLayout: Layout {
     /// Gap between the two rows. Wider than the glass container's merge
     /// distance (8, `ControlsBar.swift`), so chips on different rows never merge.
     var rowSpacing: CGFloat = 10
+    /// Far under a pixel, far over a floating-point sum's error.
+    static let roundingSlack: CGFloat = 0.01
 
     private struct Plan {
         var size: CGSize
@@ -99,7 +101,11 @@ struct ControlsRowLayout: Layout {
             // What the rows really need, so a minimum-size query is told the
             // truth rather than 0.
             let needed = max(actions.width + spacing + folder.width, pickers.width)
-            let rowWidth = max(offered, needed)
+            // A row of flexible menus that fills `offered` can report it back a
+            // rounding error wider: five equal shares of a 560 pt row sum to
+            // 560.0000000000001 (measured 2026-12-02, when the Agent menu
+            // made five; four shares divided exactly). That is not an overflow.
+            let rowWidth = needed > offered + Self.roundingSlack ? needed : offered
             return Plan(
                 size: CGSize(width: rowWidth, height: firstRowHeight + rowSpacing + pickers.height),
                 frames: [

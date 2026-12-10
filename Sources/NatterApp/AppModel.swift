@@ -313,7 +313,7 @@ final class AppModel: ObservableObject {
         let initialConfig = engineConfig(for: initial, base: config)
         let (newEngine, newVM) = InProcessComposition.make(
             config: initialConfig, restoredTranscript: initial.turns,
-            onApprovalResolved: approvalRecorder()
+            onApprovalResolved: approvalRecorder(for: initialConfig.harness)
         )
         engine = newEngine
         viewModel = newVM
@@ -544,6 +544,10 @@ final class AppModel: ObservableObject {
         waker.stop()
         stemControl.deactivate()
         let oldEngine = engine
+        // Read before the store below: a session id belongs to the agent that
+        // minted it, so a chat that changes agent starts a new session rather
+        // than handing Copilot a Claude id to load (ADR 0023 decision 7).
+        let harnessChanged = effectiveConfig.harness != newConfig.harness
         currentMicMode = newConfig.micMode
         // Store the config NOW so effectiveConfig (and the quick pickers bound to
         // it) reflect the change without flicker. Only the per-conversation half
@@ -567,12 +571,17 @@ final class AppModel: ObservableObject {
                 var cfg = newConfig
                 // Session id from the authoritative read first — the record can
                 // miss a .claudeReady still in flight through the mirror. (H5)
-                cfg.resumeSessionID = final?.claudeSessionID ?? convo.claudeSessionID
+                cfg.resumeSessionID = Self.resumeSessionID(
+                    harnessChanged: harnessChanged, final: final?.claudeSessionID, stored: convo.claudeSessionID)
+                if harnessChanged {
+                    // After `settle`, which may just have written the old id back.
+                    self.updateConversation(id) { $0.claudeSessionID = nil }
+                }
                 let (newEngine, newVM) = InProcessComposition.make(
                     config: self.engineReadyConfig(cfg),
                     restoredTranscript: convo.turns,
                     restoredPendingSpeech: carriedSpeech,
-                    onApprovalResolved: self.approvalRecorder()
+                    onApprovalResolved: self.approvalRecorder(for: cfg.harness)
                 )
                 self.engine = newEngine
                 self.viewModel = newVM
@@ -587,6 +596,13 @@ final class AppModel: ObservableObject {
             // synchronous phase above shut down.
             restart: { [weak self] in self?.start() }
         )
+    }
+
+    /// The session a rebuilt engine resumes: the authoritative read, else the
+    /// stored one — and none at all when the chat just changed agent, because
+    /// the id is the other agent's.
+    nonisolated static func resumeSessionID(harnessChanged: Bool, final: String?, stored: String?) -> String? {
+        harnessChanged ? nil : final ?? stored
     }
 
     // MARK: - Tool permissions
@@ -617,19 +633,24 @@ final class AppModel: ObservableObject {
     /// `AlwaysAllowPersistsTests` drives `onApprovalResolved` — exercising the
     /// wiring without standing up a live pipeline. Still unreachable from
     /// outside this module.
-    func approvalRecorder() -> @Sendable (NatterApprovals.ApprovalResolved) -> Void {
+    ///
+    /// `harness` is the agent of the engine the closure is handed to: an
+    /// "always allow" becomes that agent's rule and no other's (ADR 0023
+    /// decision 8). A chat that changes agent gets a new engine, and with it
+    /// a new recorder.
+    func approvalRecorder(for harness: HarnessKind) -> @Sendable (NatterApprovals.ApprovalResolved) -> Void {
         let store = permissions
         return { resolved in
             Task { @MainActor in
-                store.record(resolved.ask, decision: resolved.decision)
+                store.record(resolved.ask, decision: resolved.decision, harness: harness)
             }
         }
     }
 
     /// Drops a standing rule. Engines already running keep their in-session
     /// copy — the settings UI says so rather than forcing an engine swap.
-    func revokeAlwaysAllow(_ toolName: String) {
-        permissions.revoke(toolName)
+    func revokeAlwaysAllow(_ toolName: String, harness: HarnessKind) {
+        permissions.revoke(toolName, harness: harness)
     }
 
     // MARK: - Conversation management
@@ -784,7 +805,7 @@ final class AppModel: ObservableObject {
                     config: engineConfig,
                     restoredTranscript: convo.turns,
                     restoredPendingSpeech: nil,
-                    onApprovalResolved: self.approvalRecorder()
+                    onApprovalResolved: self.approvalRecorder(for: engineConfig.harness)
                 )
                 self.engine = newEngine
                 self.viewModel = newVM
@@ -1040,9 +1061,13 @@ final class AppModel: ObservableObject {
     /// site goes through here, so none can forget them. Deliberately not part
     /// of `ConversationConfigRecord` — a stale per-chat record must never
     /// resurrect rules the user has since revoked.
-    private func engineReadyConfig(_ config: ChatConfig) -> ChatConfig {
+    ///
+    /// Not `private` since 2026-12-02: `AppModelApprovalRecordingTests` reads
+    /// which agent's rules a config is seeded with.
+    func engineReadyConfig(_ config: ChatConfig) -> ChatConfig {
         var cfg = Self.withDefaultWorkspace(config)
-        cfg.alwaysAllowedTools = permissions.alwaysAllowed
+        // The rules of the agent this config launches, and no other's.
+        cfg.alwaysAllowedTools = permissions.alwaysAllowed(for: cfg.harness)
         // A nil model means "follow the app default", resolved here rather
         // than stored: the snapshot keeps saying "not pinned", so the chat
         // follows a later change of the default instead of freezing today's.

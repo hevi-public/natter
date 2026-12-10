@@ -77,6 +77,16 @@ through `NatterProtocol`'s `ReadScope`, a leaf both sides already reach, and
 no module edge changed. What it may read is carded separately, as
 `INV-DISPLAY-read-never-wider-than-agent`.
 
+*Added 2026-12-02 (ADR 0023):* the "pre-allowed, not asked" half now has a
+second writer. Under GitHub Copilot the rule is `--allow-tool=natter-display`
+(`CopilotCLIHarness.restrictionArguments`), `.security`-tested in
+`CopilotRestrictionArgumentsTests` (`displayConfig`,
+`nilDisplayConfigIsInvisible`). Checked against Copilot CLI 1.0.119 that
+day: with the rule a call to a tool of that server raised no
+`session/request_permission` (`mcp-allowed-by-rule.jsonl`, and a probe with
+the real helper); without it, it did (`mcp-ask.jsonl`). The module-graph
+property this card enforces is unchanged.
+
 ## What is enforced, and how
 
 `architecture/modules.json`'s `"forbidden"` map declares the pair both ways:

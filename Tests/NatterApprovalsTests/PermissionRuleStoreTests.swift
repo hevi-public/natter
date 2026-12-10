@@ -45,13 +45,13 @@ struct PermissionRuleStoreTests {
     func allowAlwaysSurvivesRelaunch() throws {
         try withTemporaryRulesFile { url, make in
             let first = make()
-            #expect(first.alwaysAllowed.isEmpty)
-            first.record(ask(tool: "Bash", argument: "git status"), decision: .allowAlways)
+            #expect(first.alwaysAllowed(for: .claudeCLI).isEmpty)
+            first.record(ask(tool: "Bash", argument: "git status"), decision: .allowAlways, harness: .claudeCLI)
             #expect(FileManager.default.fileExists(atPath: url.path))
 
             // A second store is the next launch.
             let second = make()
-            #expect(second.alwaysAllowed == ["Bash"])
+            #expect(second.alwaysAllowed(for: .claudeCLI) == ["Bash"])
             #expect(second.decisions.map(\.toolName) == ["Bash"])
             #expect(second.decisions.map(\.decision) == [.allowAlways])
         }
@@ -62,11 +62,11 @@ struct PermissionRuleStoreTests {
     func ruleKeysOnToolNameOnly() throws {
         try withTemporaryRulesFile { _, make in
             let store = make()
-            store.record(ask(tool: "Bash", argument: "git status"), decision: .allowAlways)
+            store.record(ask(tool: "Bash", argument: "git status"), decision: .allowAlways, harness: .claudeCLI)
             // The argument the agent chose is recorded as history and is NOT part
             // of the key — a rule keyed on anything the agent controls would let
             // it widen its own permissions by choosing a matching argument.
-            #expect(store.alwaysAllowed == ["Bash"])
+            #expect(store.alwaysAllowed(for: .claudeCLI) == ["Bash"])
             #expect(store.decisions.first?.summary == "git status")
         }
     }
@@ -76,9 +76,9 @@ struct PermissionRuleStoreTests {
     func onceAndDenyCreateNoRule() throws {
         try withTemporaryRulesFile { _, make in
             let store = make()
-            store.record(ask(tool: "Bash", argument: "ls"), decision: .allowOnce)
-            store.record(ask(tool: "Write", argument: "/tmp/x"), decision: .deny)
-            #expect(store.alwaysAllowed.isEmpty)
+            store.record(ask(tool: "Bash", argument: "ls"), decision: .allowOnce, harness: .claudeCLI)
+            store.record(ask(tool: "Write", argument: "/tmp/x"), decision: .deny, harness: .claudeCLI)
+            #expect(store.alwaysAllowed(for: .claudeCLI).isEmpty)
             #expect(store.decisions.count == 2)
             // Newest first — the settings list reads top-down.
             #expect(store.decisions.map(\.toolName) == ["Write", "Bash"])
@@ -90,13 +90,78 @@ struct PermissionRuleStoreTests {
     func revokePersists() throws {
         try withTemporaryRulesFile { _, make in
             let store = make()
-            store.record(ask(tool: "Bash", argument: "ls"), decision: .allowAlways)
-            store.revoke("Bash")
-            #expect(store.alwaysAllowed.isEmpty)
-            #expect(make().alwaysAllowed.isEmpty)
+            store.record(ask(tool: "Bash", argument: "ls"), decision: .allowAlways, harness: .claudeCLI)
+            store.revoke("Bash", harness: .claudeCLI)
+            #expect(store.alwaysAllowed(for: .claudeCLI).isEmpty)
+            #expect(make().alwaysAllowed(for: .claudeCLI).isEmpty)
             // Revoking something that was never a rule is a no-op, not a write.
-            store.revoke("Nope")
-            #expect(store.alwaysAllowed.isEmpty)
+            store.revoke("Nope", harness: .claudeCLI)
+            #expect(store.alwaysAllowed(for: .claudeCLI).isEmpty)
+        }
+    }
+
+    // ADR 0023 decision 8 (2026-12-02): rules are kept per agent.
+
+    @MainActor
+    @Test("a rule granted to one agent does not let another through, and survives a relaunch as that agent's", .tags(.security))
+    func rulesArePerAgent() throws {
+        try withTemporaryRulesFile { _, make in
+            let store = make()
+            store.record(ask(tool: "Bash", argument: "ls"), decision: .allowAlways, harness: .claudeCLI)
+            #expect(store.alwaysAllowed(for: .copilotCLI).isEmpty)
+            store.record(ask(tool: "Edit", argument: "a.txt"), decision: .allowAlways, harness: .copilotCLI)
+            #expect(store.alwaysAllowed(for: .claudeCLI) == ["Bash"])
+            #expect(store.alwaysAllowed(for: .copilotCLI) == ["Edit"])
+            let next = make()
+            #expect(next.alwaysAllowed(for: .claudeCLI) == ["Bash"])
+            #expect(next.alwaysAllowed(for: .copilotCLI) == ["Edit"])
+        }
+    }
+
+    @MainActor
+    @Test("revoking one agent's rule leaves the other agent's rule of the same name", .tags(.security))
+    func revokeIsPerAgent() throws {
+        try withTemporaryRulesFile { _, make in
+            let store = make()
+            store.record(ask(tool: "Bash", argument: "ls"), decision: .allowAlways, harness: .claudeCLI)
+            store.record(ask(tool: "Bash", argument: "ls"), decision: .allowAlways, harness: .copilotCLI)
+            store.revoke("Bash", harness: .copilotCLI)
+            #expect(store.alwaysAllowed(for: .copilotCLI).isEmpty)
+            #expect(make().alwaysAllowed(for: .claudeCLI) == ["Bash"])
+            #expect(make().alwaysAllowed(for: .copilotCLI).isEmpty)
+        }
+    }
+
+    @MainActor
+    @Test("a file from before rules were per agent is Claude's rules, and stays in that shape while only Claude has any", .tags(.security))
+    func oldFileIsClaudes() throws {
+        try withTemporaryRulesFile { url, make in
+            try Data(#"{"alwaysAllowed":["Bash","Read"],"decisions":[]}"#.utf8).write(to: url)
+            let store = make()
+            #expect(store.alwaysAllowed(for: .claudeCLI) == ["Bash", "Read"])
+            #expect(store.alwaysAllowed(for: .copilotCLI).isEmpty)
+            store.record(ask(tool: "Write", argument: "x"), decision: .allowAlways, harness: .claudeCLI)
+            let written = try String(contentsOf: url, encoding: .utf8)
+            #expect(!written.contains("alwaysAllowedByAgent"))
+            store.record(ask(tool: "Edit", argument: "x"), decision: .allowAlways, harness: .copilotCLI)
+            let after = try String(contentsOf: url, encoding: .utf8)
+            #expect(after.contains(#""copilotCLI""#))
+        }
+    }
+
+    @MainActor
+    @Test("the per-agent key cannot add to Claude's rules, and an agent this build does not know is dropped", .tags(.security))
+    func perAgentKeyIsNotASecondDoorForClaude() throws {
+        try withTemporaryRulesFile { url, make in
+            try Data(#"""
+                {"alwaysAllowed":["Read"],
+                 "alwaysAllowedByAgent":{"claudeCLI":["Bash"],"someFutureCLI":["Bash"],"copilotCLI":["Edit"]},
+                 "decisions":[]}
+                """#.utf8).write(to: url)
+            let store = make()
+            #expect(store.alwaysAllowed(for: .claudeCLI) == ["Read"])
+            #expect(store.alwaysAllowed(for: .copilotCLI) == ["Edit"])
+            #expect(store.alwaysAllowedByAgent.count == 2)
         }
     }
 
@@ -104,14 +169,14 @@ struct PermissionRuleStoreTests {
     @Test("a missing or corrupt file means no rules, never a crash")
     func corruptFileIsTolerated() throws {
         try withTemporaryRulesFile { url, make in
-            #expect(make().alwaysAllowed.isEmpty)   // missing
+            #expect(make().alwaysAllowed(for: .claudeCLI).isEmpty)   // missing
             try Data("{ not json at all".utf8).write(to: url)
             let store = make()
-            #expect(store.alwaysAllowed.isEmpty)
+            #expect(store.alwaysAllowed(for: .claudeCLI).isEmpty)
             #expect(store.decisions.isEmpty)
             // And it recovers: the next record rewrites the file cleanly.
-            store.record(ask(tool: "Read", argument: "x"), decision: .allowAlways)
-            #expect(make().alwaysAllowed == ["Read"])
+            store.record(ask(tool: "Read", argument: "x"), decision: .allowAlways, harness: .claudeCLI)
+            #expect(make().alwaysAllowed(for: .claudeCLI) == ["Read"])
         }
     }
 }

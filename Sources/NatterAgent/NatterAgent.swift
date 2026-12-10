@@ -2,7 +2,9 @@
 ///
 /// Here since PR 2.2 (plan §3): `HarnessEvent` (today's Claude vocabulary,
 /// verbatim), `AgentHarness` (one live session) and `AgentHarnessFactory` with
-/// `HarnessKind`/`HarnessCapabilities`/`HarnessLaunchSpec`; `ClaudeCLIHarness`
+/// `HarnessCapabilities`/`HarnessLaunchSpec` (`HarnessKind` moved to
+/// NatterProtocol on 2026-12-02, ADR 0023, which also added
+/// `CopilotCLIHarness`, GitHub Copilot CLI over ACP); `ClaudeCLIHarness`
 /// = all of the former `SpeechChatCore/ClaudeStream.swift` (executable
 /// resolution, `restrictionArguments`, `launchArguments`, the pure
 /// `parse(line:)`, the control writes, the stderr tail) with the captured

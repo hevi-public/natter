@@ -1,13 +1,13 @@
 # NatterAgent
 
-> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); natter#211 notes added and restamped 2026-10-03 over 2975b6a by Claude (`send(_:notes:)`, the note block's newline); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`voiceSystemPrompt` and `voiceCodingAddendum`: a reply is shown and spoken; `VoicePromptTests`; no agent has been run with the new text); never-inside-a-sentence rule added and restamped 2026-10-10 over 1587d79 by Claude (from the independent review of part B; `VoicePromptTests.sayNeverInsideASentence`); `ReplySay`'s module corrected and restamped 2026-10-11 over 5b7e827 by Claude (natter#251, in a note and in `voiceSystemPrompt`'s doc comment; this module's code is unchanged)
+> Verified against source: 2026-09-26, commit 6cf787a, by Claude (natter#140); ADR 0017 file-edit notes re-verified 2026-09-27 against f2c469f by Claude; display-channel notes added 2026-09-28 over 343abb9 by Claude (natter#202 phase A); natter#204 notes added 2026-09-28 over cf07dcc by Claude (`present`, ADR 0018 decisions 6–7); natter#205 notes added and restamped 2026-10-03 over 81ae0e1 by Claude (`restrictionArguments` calls `ReadScope.denyPaths`); child-stdin notes added 2026-09-28 over 77750f8 by Claude (ADR 0020, child-stdin writes); natter#211 notes added and restamped 2026-10-03 over 2975b6a by Claude (`send(_:notes:)`, the note block's newline); ADR 0021 part B notes added 2026-10-09 and restamped 2026-10-10 over bd718b4 by Claude (`voiceSystemPrompt` and `voiceCodingAddendum`: a reply is shown and spoken; `VoicePromptTests`; no agent has been run with the new text); never-inside-a-sentence rule added and restamped 2026-10-10 over 1587d79 by Claude (from the independent review of part B; `VoicePromptTests.sayNeverInsideASentence`); `ReplySay`'s module corrected and restamped 2026-10-11 over 5b7e827 by Claude (natter#251, in a note and in `voiceSystemPrompt`'s doc comment; this module's code is unchanged); ADR 0023 notes added and restamped 2026-12-02 over 1a10302 by Claude (GitHub Copilot CLI as a second harness); per-agent rules, the `rm` refusal and no Full agent for Copilot added and restamped 2026-12-02 over 524d0fc by Claude (ADR 0023 decisions 5 and 8, owner decisions of that day)
 
 ## Purpose
 
 Everything about running `claude -p` as a subprocess and turning its
 `stream-json` output into typed events: `ClaudeCLIHarness` (the launch spec →
 argv construction, the process lifecycle, `parse(line:)` as a pure static
-function over one stream-json line), `HarnessEvent`/`HarnessKind`/
+function over one stream-json line), `HarnessEvent`/
 `HarnessCapabilities`/`HarnessLaunchSpec`, `LineSplitter` (buffering partial
 lines off a pipe), `ClaudePermissionRequest` (the `can_use_tool` payload the
 harness reports — since natter#136 `rawArgument(input:toolName:)` skips its
@@ -128,10 +128,47 @@ above is still where the prompt's tag and the strip meet.
 `launchArguments` and `restrictionArguments` are untouched, and `promptVerbatim`
 (the prompt is the last argument, byte for byte) passes unchanged.
 
+*As implemented 2026-12-02 (ADR 0023):* the module runs a second agent, GitHub
+Copilot CLI, over the Agent Client Protocol. `CopilotACPSession` is the
+protocol as a pure value type (a line or a harness call in, `HarnessEvent`s
+and lines to write out). `CopilotCLIHarness` is the process around it: one
+long-lived `copilot --acp`, `ChildStdin` for its stdin, a lock around the
+state machine. `CopilotToolCall` maps an ACP tool call's `kind` to the tool
+names the rest of natter already uses (`execute` → `Bash`, `edit` → `Edit` or
+`Write`, an MCP tool `<server>-<tool>` → `mcp__<server>__<tool>`) and turns a
+completed edit's diff blocks into `FileEdit`s. `CopilotCLIHarnessFactory`
+reports `acceptsSystemPrompt: false`: the system prompt travels as the first
+text block of a new session's first prompt, behind `copilotPromptPreface`.
+`CopilotCLIHarness.restrictionArguments` is this harness's launch-flag
+security surface: no level allows the shell, edit and full pass
+`--allow-tool=write`, private folders become `--deny-tool=read(…)` rules, and
+the display server is allowed by name. The session also refuses, itself, any
+ask naming a path in a private folder
+(`INV-COPILOT-private-folder-never-asked`; the card says where that stops
+holding). `HarnessKind` moved to `NatterProtocol`. `TailBuffer` became
+internal so both harnesses share it. Shapes were captured from CLI 1.0.119
+on 2026-12-02; the captures are `Tests/NatterAgentTests/Fixtures/copilot-acp`
+and its README says what was changed in them. Tests:
+`CopilotACPSessionTests` (replays of the captures), `CopilotRestrictionArgumentsTests`
+(`.security`), `CopilotLaunchArgumentsTests`, `CopilotHarnessLifecycleTests`
+(`/bin/sh` as the stand-in process).
+
+*As implemented 2026-12-02, later the same day (owner decisions):*
+`CopilotCLIHarness.restrictionArguments` also passes `--deny-tool=shell(rm)`
+at every level. Copilot's shell rules match the program and not its
+arguments (probed against CLI 1.0.119: `shell(rm -rf)` matched nothing,
+`shell(rm)` refused `rm single.txt` and `ls junk && rm -rf junk` with no
+ask), so this is wider than Claude's `Bash(rm -rf *)`.
+`CopilotRestrictionArgumentsTests.rmIsRefusedAtEveryLevel`. `.fullAgent` is
+no longer reached for Copilot from the app or the CLI
+(`HarnessKind.capabilityLevels`); `restrictionArguments` still maps it to the
+Edit flags, for a caller that passes it anyway.
+
 ## Public surface
 
 `AgentHarness`/`AgentHarnessFactory`, `ClaudeCLIHarness`/
-`ClaudeCLIHarnessFactory`, `HarnessEvent`, `HarnessKind`, `HarnessCapabilities`,
+`ClaudeCLIHarnessFactory`, `CopilotCLIHarness`/`CopilotCLIHarnessFactory`,
+`HarnessEvent`, `HarnessCapabilities` (`HarnessKind` is `NatterProtocol`'s since 2026-12-02),
 `HarnessLaunchSpec`, `ClaudePermissionRequest`, `LineSplitter`, `ChatTitler`,
 `ClaudeOneShot`, `OneShotModel`, `NatterAgentModule`, and the prompt constants
 `voiceSystemPrompt` and `voiceCodingAddendum`.
