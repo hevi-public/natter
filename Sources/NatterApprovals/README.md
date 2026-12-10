@@ -1,6 +1,7 @@
 # NatterApprovals
 
-> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167); per-agent rules, the `rm` refusal and no Full agent for Copilot added and restamped 2026-12-02 over 524d0fc by Claude (ADR 0023 decisions 5 and 8, owner decisions of that day)
+> Verified against source: 2026-09-24, commit a3944ba, by Claude (natter#167); per-agent rules, the `rm` refusal and no Full agent for Copilot added and restamped 2026-12-02 over 524d0fc by Claude (ADR 0023 decisions 5 and 8, owner decisions of that day);
+> "Which host an approval names" and `HostSpellingTests` added 2026-10-10
 
 ## Purpose
 
@@ -90,6 +91,8 @@ unspeakable or answer-shaped escapes — five of them `.security`),
 `ToolLineDescriptionTests` (natter#167: the transcript's tool line is the
 spoken template's own words for every narration row, and a call with no ask is
 described exactly as its ask would be — three of them `.security`),
+`HostSpellingTests` (2026-10-10: a host is named as the URL wrote it, in
+visible ASCII, whole and never dropped — four of its six `.security`),
 `PermissionRuleStoreTests`.
 
 ## What an MCP announcement may say
@@ -126,6 +129,33 @@ announcement said, risk clauses and partial marker included, and the two
 cannot drift. `ToolLineDescriptionTests` pins that for every narration fixture
 row (`.security`). The move was checked byte-identical over all 26 rows with
 `natter narrate`.
+
+## Which host an approval names
+
+`PermissionAsk.host` (a fetch's object and anchor, an MCP field holding a URL)
+and `remoteHost(in:)` (the "from <host>" clause) name a host only when it is a
+name or an address: ASCII letters, digits, `.`, `-`, `_`, or an IPv6 address.
+Anything else is named as the URL wrote it, every character outside printable
+ASCII as `%XX`. `URL.host` undoes a host's percent-escapes and does not put
+the result into `xn--` form (macOS 27.0.1 / Swift 6.4, verified 2026-10-09 in
+natter#188 and 2026-10-10 here), so before this `fetch https://%D0%B0pple.com/`
+was announced as "fetch аpple.com" with a Cyrillic а — read and spoken exactly
+like apple.com — and `%0A`, `%2F` and `%E2%80%AE` put a line break, a slash or
+a right-to-left override into the line. A literal override or look-alike
+letter in the text is escaped the same way. A fetch's host is read from the
+whole authority, so a URL that `URL` cannot parse (`https://apple.com\nevil.com/`)
+is not cut at the line break and named `apple.com`. The host is never dropped instead:
+an empty host would take a fetch's anchor and a command's reach clause with
+it. The rule is `ReplyLink.isHostname`'s (natter#188), repeated here because
+this module may not depend on NatterApp. What it allows: an escape that
+decodes to a plain name names that name (`%61pple.com` is apple.com, which is
+what is fetched). What it does not reach: a command's own words
+(`speakableCommand`) still carry a literal look-alike letter as written —
+though the reach clause now names that host escaped beside it. Nor does it
+reach the reach clause's own reading of a host, which ends it at a space or a
+shell separator because it scans a command line: an MCP `url` field holding
+`https://apple.com;evil.com/` still ends in "from apple.com" (as before this
+change), and an IPv6 host there still ends in "from [".
 
 ## Open hazards
 

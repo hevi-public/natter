@@ -578,14 +578,62 @@ extension PermissionAsk {
 
     /// Host of a URL, so "https://api.github.com/repos/x/y" speaks as
     /// "api.github.com" rather than character by character.
+    ///
+    /// `URL.host` is not trusted as a name on its own. It hands a host back
+    /// with its percent-escapes undone and not put into `xn--` form (macOS
+    /// 27.0.1 / Swift 6.4, verified 2026-10-09 in natter#188's probe and
+    /// again here on 2026-10-10): `https://%D0%B0pple.com/` gives the Cyrillic
+    /// "аpple.com", which reads and sounds exactly like apple.com, and `%0A`,
+    /// `%2F` or `%E2%80%AE` give a line break, a slash or a right-to-left
+    /// override. A host that is not a name or an address is therefore named
+    /// as the URL wrote it, in visible ASCII — never dropped, because an
+    /// empty host would drop the anchor of a fetch with it
+    /// (`INV-S46-anchor-unconditional`).
     static func host(_ raw: String) -> String {
-        URL(string: raw.trimmingCharacters(in: .whitespaces))?.host
-            ?? truncate(raw, limit: 60)
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        if let host = URL(string: trimmed)?.host, isHostname(host) { return host }
+        // Escaped before it is cut, or the "…" the cut appends is escaped too.
+        return authorityHost(of: trimmed)
+            ?? truncate(visibleASCII(raw.replacingOccurrences(of: "\n", with: " "), keepingSpaces: true), limit: 60)
+    }
+
+    /// The host part of `url`'s authority as written, escaped: everything
+    /// from `://` up to the first `/`, `?` or `#`, less a userinfo and a
+    /// port, with a bracketed address kept whole. Unlike `writtenHost`, which
+    /// scans a command line, it does not stop at a space, a quote or a shell
+    /// separator: the whole argument is the URL, and stopping there would
+    /// name `https://apple.com\nevil.com/` (which `URL` does not parse) as a
+    /// plain `apple.com`. Nil when there is no `://` or no host.
+    private static func authorityHost(of url: String) -> String? {
+        guard let range = url.range(of: "://") else { return nil }
+        let authority = url[range.upperBound...].prefix { !"/?#".contains($0) }
+        let afterUser = authority.lastIndex(of: "@").map { authority[authority.index(after: $0)...] } ?? authority
+        let bare: Substring
+        if afterUser.hasPrefix("["), let close = afterUser.firstIndex(of: "]") {
+            bare = afterUser[...close]
+        } else {
+            bare = afterUser.prefix { $0 != ":" }
+        }
+        guard !bare.isEmpty else { return nil }
+        return truncate(visibleASCII(String(bare)), limit: 60)
     }
 
     /// The host of the first http(s) URL anywhere in `text`, or nil. Local
     /// addresses are not a reach off the machine and are not worth a clause.
     static func remoteHost(in text: String) -> String? {
+        guard let bare = writtenHost(in: text),
+              bare != "localhost", !bare.hasPrefix("127."), bare != "0.0.0.0" else {
+            return nil
+        }
+        return bare
+    }
+
+    /// The host of the first http(s) URL in `text` as it is written there,
+    /// not decoded, with every character outside visible ASCII escaped: a
+    /// literal look-alike letter or bidirectional override in the text is
+    /// not spoken or shown as itself either. Nil when there is no URL or it
+    /// names no host.
+    private static func writtenHost(in text: String) -> String? {
         guard let range = text.range(of: "https://") ?? text.range(of: "http://") else {
             return nil
         }
@@ -593,10 +641,41 @@ extension PermissionAsk {
         let authority = rest.prefix { !" \t\n\"'`/?#|;&".contains($0) }
         let name = authority.split(separator: "@").last.map(String.init) ?? String(authority)
         let bare = name.split(separator: ":").first.map(String.init) ?? name
-        guard !bare.isEmpty, bare != "localhost", !bare.hasPrefix("127."), bare != "0.0.0.0" else {
-            return nil
+        guard !bare.isEmpty else { return nil }
+        return isHostname(bare) ? bare : truncate(visibleASCII(bare), limit: 60)
+    }
+
+    /// A name (ASCII letters, digits, '.', '-', '_') or an IPv6 address (hex
+    /// digits, ':' and '.'), and nothing else. The same rule as
+    /// `ReplyLink.isHostname` in NatterApp (natter#188), which lowercases
+    /// first; repeated here because this module may not depend on that one.
+    /// The price is the same too: an IPv6 zone (`%en0`) and the
+    /// sub-delimiters RFC 3986 allows in a name are named in escaped form.
+    static func isHostname(_ host: String) -> Bool {
+        guard !host.isEmpty else { return false }
+        let isAddress = host.contains(":")
+        return host.unicodeScalars.allSatisfy { scalar in
+            if isAddress { return scalar == ":" || scalar == "." || scalar.properties.isASCIIHexDigit }
+            return ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar) || ("0"..."9").contains(scalar)
+                || scalar == "." || scalar == "-" || scalar == "_"
         }
-        return bare
+    }
+
+    /// `text` with every scalar outside visible ASCII written as the URL
+    /// would write it (`%XX` per UTF-8 byte), so nothing invisible, nothing
+    /// that reorders the line and no look-alike letter survives into it. A
+    /// space is escaped too unless `keepingSpaces`: in a host it would read
+    /// as two names, in free text it is what `truncate` makes of a line break.
+    static func visibleASCII(_ text: String, keepingSpaces: Bool = false) -> String {
+        var out = ""
+        for scalar in text.unicodeScalars {
+            if (0x21...0x7E).contains(scalar.value) || (keepingSpaces && scalar == " ") {
+                out.unicodeScalars.append(scalar)
+            } else {
+                for byte in String(scalar).utf8 { out += String(format: "%%%02X", byte) }
+            }
+        }
+        return out
     }
 
     // `rawArgument(input:)` and `summarize(description:input:)` moved to
