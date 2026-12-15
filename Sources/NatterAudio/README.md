@@ -1,6 +1,6 @@
 # NatterAudio
 
-> Verified against source: 2026-09-13, commit cf544c7, by Claude (PR 8.4)
+> Verified against source: 2026-12-15, commit 7331ec8 (plus this branch's ducking change), by Claude
 
 ## Purpose
 
@@ -28,6 +28,27 @@ it does not need to import this module (see `NatterSpeech/README.md`).
 None directly; `AudioBackend.play`'s epoch-gated wait is what
 `NatterSpeech.SpeechPipeline`'s epoch double-check
 (`INV-EPOCH-double-check`) depends on.
+
+## Voice processing and ducking
+
+When echo cancellation is on, `AVAudioBackend.configure` turns on Apple's
+voice processing on the input node. By default that also ducks every other
+app's audio output for as long as the engine runs. Reported 2026-12-15: with
+voice chat running, all other sound went roughly half as loud. So, right
+after voice processing is enabled, `configure` sets
+`voiceProcessingOtherAudioDuckingConfiguration` to `duckingLevel: .min`,
+`enableAdvancedDucking: false`. Echo cancellation is unchanged.
+
+What was rejected: turning voice processing off. Without it the engine has
+to ignore the mic while it speaks, which loses barge-in.
+
+Not verified (2026-12-15): `.min` is Apple's lowest ducking level. It is
+documented as minimal ducking, not as none, so some ducking may remain. The
+same report said the microphone also got quieter. That is probably voice
+processing's own gain control and noise suppression, which this change does
+not touch. If it still matters, `isVoiceProcessingAGCEnabled` is the next
+setting to try, after checking barge-in still works with it.
+No test covers this: it needs real audio hardware.
 
 ## Tests that cover it
 
