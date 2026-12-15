@@ -61,14 +61,16 @@ public final class AVAudioBackend: AudioBackend, @unchecked Sendable {
         if aec {
             do {
                 try input.setVoiceProcessingEnabled(true)
-                // Voice processing ducks every other app's audio by default;
-                // keep the echo cancellation, drop the ducking. See
-                // NatterAudio/README.md, "Voice processing and ducking".
+                // Voice processing ducks every other app's audio and applies
+                // its own mic gain control by default; keep the echo
+                // cancellation, drop both. See NatterAudio/README.md,
+                // "Voice processing and ducking".
                 input.voiceProcessingOtherAudioDuckingConfiguration =
                     AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
                         enableAdvancedDucking: false,
                         duckingLevel: .min
                     )
+                input.isVoiceProcessingAGCEnabled = false
             } catch {
                 // Falling back silently made traces unreadable: with AEC off
                 // the engine IGNORES the mic while speaking, so both "it

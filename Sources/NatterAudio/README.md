@@ -33,21 +33,28 @@ None directly; `AudioBackend.play`'s epoch-gated wait is what
 
 When echo cancellation is on, `AVAudioBackend.configure` turns on Apple's
 voice processing on the input node. By default that also ducks every other
-app's audio output for as long as the engine runs. Reported 2026-12-15: with
-voice chat running, all other sound went roughly half as loud. So, right
-after voice processing is enabled, `configure` sets
+app's audio output for as long as the engine runs, and it applies its own
+automatic gain control (AGC) to the mic. Reported 2026-12-15: with voice
+chat running, all other sound and the microphone went roughly half as loud.
+So, right after voice processing is enabled, `configure` sets
 `voiceProcessingOtherAudioDuckingConfiguration` to `duckingLevel: .min`,
-`enableAdvancedDucking: false`. Echo cancellation is unchanged.
+`enableAdvancedDucking: false`, and sets `isVoiceProcessingAGCEnabled` to
+false. Echo cancellation and noise suppression are unchanged.
 
 What was rejected: turning voice processing off. Without it the engine has
 to ignore the mic while it speaks, which loses barge-in.
 
-Not verified (2026-12-15): `.min` is Apple's lowest ducking level. It is
-documented as minimal ducking, not as none, so some ducking may remain. The
-same report said the microphone also got quieter. That is probably voice
-processing's own gain control and noise suppression, which this change does
-not touch. If it still matters, `isVoiceProcessingAGCEnabled` is the next
-setting to try, after checking barge-in still works with it.
+Not verified (2026-12-15):
+- `.min` is Apple's lowest ducking level. It is documented as minimal
+  ducking, not as none, so some ducking may remain.
+- That AGC is what made the mic quieter is a hypothesis. Noise suppression
+  could also play a part, and this change leaves it on.
+- With AGC off, mic levels reaching `NatterVoiceGate` change. Its thresholds
+  mostly follow the measured noise floor and the speech calibration
+  (`VoiceGate.swift`), but they also have fixed minimums (0.004 for voice,
+  0.006 for barge-in, as of 2026-12-15). Barge-in and endpointing need a live
+  check after this change.
+
 No test covers this: it needs real audio hardware.
 
 ## Tests that cover it
