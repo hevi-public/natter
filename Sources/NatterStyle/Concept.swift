@@ -108,6 +108,11 @@ public enum Concept: String, CaseIterable, Sendable {
     /// New Chat on the empty state: the same `AppModel.newConversation()` as the sidebar's button.
     case newChat
 
+    // Added 2026-12-15, appended like the two above.
+    /// The Session notes section: the folder Claude Code sessions are logged to as notes. A page
+    /// with lines, an outline because it is a setting; no other concept draws a note.
+    case sessionNotes
+
     /// What the concept is, which decides whether it is filled (ADR 0022, Decided 1).
     public enum Kind: Sendable {
         /// Pressing it acts now. Filled where a filled form exists.
@@ -140,6 +145,8 @@ public enum Concept: String, CaseIterable, Sendable {
             .command
         case .newChat:
             .command
+        case .sessionNotes:
+            .setting
         }
     }
 
@@ -181,6 +188,7 @@ public enum Concept: String, CaseIterable, Sendable {
         case .display: "rectangle.on.rectangle.angled.fill"
         // A command with no filled form (`square.and.pencil.fill` does not exist), so an outline.
         case .newChat: "square.and.pencil"
+        case .sessionNotes: "note.text"
         }
     }
 

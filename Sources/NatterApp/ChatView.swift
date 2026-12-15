@@ -129,12 +129,14 @@ struct ChatView: View {
                 config: model.effectiveConfig,
                 defaultModel: model.preferences.defaultModel,
                 recallIncludesSpoken: model.preferences.recallIncludesSpoken,
+                sessionNotes: model.sessionNotes,
                 activeModel: viewModel.activeModel,
                 permissions: model.permissions,
                 onRevoke: { model.revokeAlwaysAllow($0, harness: $1) }
-            ) { newConfig, newDefaultModel, newRecallIncludesSpoken in
-                model.setRecallIncludesSpoken(newRecallIncludesSpoken)
-                model.apply(config: newConfig, defaultModel: newDefaultModel)
+            ) { applied in
+                model.setRecallIncludesSpoken(applied.recallIncludesSpoken)
+                model.setSessionNotes(applied.sessionNotes)
+                model.apply(config: applied.config, defaultModel: applied.defaultModel)
             }
         }
         // The Changes window's "open automatically" (ADR 0017, amended

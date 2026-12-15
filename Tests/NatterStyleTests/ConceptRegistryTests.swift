@@ -24,6 +24,8 @@ import Testing
 /// `display` (ChatView's toolbar, the audit's F4) and `newChat` (the empty state, F11) were added on
 /// 2026-10-11: `display` is a filled command because `rectangle.on.rectangle.angled.fill` exists, and
 /// `newChat` an outline because `square.and.pencil` has none.
+/// `sessionNotes` (the settings sheet's Session notes header) was added on 2026-12-15: a header is a
+/// setting, so an outline.
 let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
     (.start, "play.fill", .command), (.stop, "stop.fill", .command),
     (.interrupt, "hand.raised.fill", .command), (.send, "arrow.up", .command),
@@ -43,6 +45,7 @@ let glyphsDrawnToday: [(Concept, String, Concept.Kind)] = [
     (.delete, "trash.fill", .command),
     (.display, "rectangle.on.rectangle.angled.fill", .command),
     (.newChat, "square.and.pencil", .command),
+    (.sessionNotes, "note.text", .setting),
 ]
 
 /// The concepts drawn with an overlay laid over their glyph: concept, glyph, overlay, kind.

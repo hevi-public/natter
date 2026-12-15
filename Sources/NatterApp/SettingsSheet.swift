@@ -25,6 +25,14 @@ struct SettingsSheet: View {
     /// offers spoken messages is `AppPreferences.recallIncludesSpoken`. It
     /// travels with Apply, so Cancel discards it like everything else.
     @State private var draftRecallIncludesSpoken: Bool
+    /// Not part of `draft` either: where Claude Code sessions are logged as
+    /// notes is `session-notes.json` (`SessionNotesStore`), read by a Claude Code
+    /// hook. The folder and the daily-notes folder are drafted apart, and the text
+    /// is normalised only at Apply, so typing `Work/` is not cut back to `Work`.
+    @State private var draftNotesVault: String?
+    @State private var draftNotesDailyFolder: String
+    /// What the sheet opened with: nil when natter has never been asked.
+    private let initialSessionNotes: SessionNotesSettings?
     /// Tool-permission rules are NOT part of the ChatConfig draft: they are
     /// global and take effect immediately, with no Apply and no engine swap.
     @ObservedObject var permissions: PermissionRuleStore
@@ -33,21 +41,36 @@ struct SettingsSheet: View {
     /// read-only, and nil until that chat has started one.
     private let activeModel: String?
 
-    private let onApply: (ChatConfig, String, Bool) -> Void
+    /// Everything Apply hands back. A struct rather than a growing list of
+    /// closure parameters: it had three, all positional, before the notes folder.
+    struct Applied {
+        var config: ChatConfig
+        var defaultModel: String
+        var recallIncludesSpoken: Bool
+        /// nil: leave `session-notes.json` as it is (see `appliedSessionNotes`).
+        var sessionNotes: SessionNotesSettings?
+    }
+
+    private let onApply: (Applied) -> Void
     private let onRevoke: (String, HarnessKind) -> Void
 
     init(
         config: ChatConfig,
         defaultModel: String,
         recallIncludesSpoken: Bool,
+        sessionNotes: SessionNotesSettings?,
         activeModel: String?,
         permissions: PermissionRuleStore,
         onRevoke: @escaping (String, HarnessKind) -> Void,
-        onApply: @escaping (ChatConfig, String, Bool) -> Void
+        onApply: @escaping (Applied) -> Void
     ) {
         _draft = State(initialValue: config)
         _draftDefaultModel = State(initialValue: defaultModel)
         _draftRecallIncludesSpoken = State(initialValue: recallIncludesSpoken)
+        _draftNotesVault = State(initialValue: sessionNotes?.vault)
+        _draftNotesDailyFolder = State(
+            initialValue: sessionNotes?.dailyFolder ?? SessionNotesSettings.defaultDailyFolder)
+        initialSessionNotes = sessionNotes
         self.activeModel = activeModel
         self.permissions = permissions
         self.onRevoke = onRevoke
@@ -221,6 +244,8 @@ struct SettingsSheet: View {
                         .foregroundStyle(.secondary)
                 }
 
+                sessionNotesSection
+
                 toolPermissionsSection
             }
             .formStyle(.grouped)
@@ -236,7 +261,14 @@ struct SettingsSheet: View {
                         .natterStyle(.action, .glass)
                         .keyboardShortcut(.cancelAction)
                     Button("Apply") {
-                        onApply(draft, draftDefaultModel, draftRecallIncludesSpoken)
+                        onApply(Applied(
+                            config: draft,
+                            defaultModel: draftDefaultModel,
+                            recallIncludesSpoken: draftRecallIncludesSpoken,
+                            sessionNotes: Self.appliedSessionNotes(
+                                initial: initialSessionNotes,
+                                vault: draftNotesVault,
+                                dailyFolder: draftNotesDailyFolder)))
                         dismiss()
                     }
                     .natterStyle(.action, .primary, .prominent)
@@ -248,6 +280,85 @@ struct SettingsSheet: View {
         .frame(width: 440)
         // A minimum and an ideal in place of a fixed 600 (UI audit F10): the ideal is the old height.
         .frame(minHeight: 480, idealHeight: 600)
+    }
+
+    /// Where Claude Code sessions are logged as notes (owner, 2026-12-15). After
+    /// "Claude's reach" and apart from it: that section is what the agent may
+    /// read and write, and this folder is written by a hook, not by the agent.
+    @ViewBuilder
+    private var sessionNotesSection: some View {
+        Section {
+            HStack {
+                Text(notesVaultLabel)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(draftNotesVault == nil ? .secondary : .primary)
+                Spacer()
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if draftNotesVault != nil {
+                            Button("Clear") { draftNotesVault = nil }
+                                .natterStyle(.action, .glass)
+                                .controlSize(.small)
+                        }
+                        Button("Choose…") { chooseNotesVault() }
+                            .natterStyle(.action, .glass)
+                            .controlSize(.small)
+                    }
+                }
+            }
+            TextField(
+                "Daily notes folder", text: $draftNotesDailyFolder,
+                prompt: Text(SessionNotesSettings.defaultDailyFolder))
+                .disabled(draftNotesVault == nil)
+        } header: {
+            Label("Session notes", concept: .sessionNotes).natterStyle(.sectionHeader)
+        } footer: {
+            Text(sessionNotesFootnote)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// What Apply saves for the notes section. nil means "write nothing": the
+    /// sheet opened with no `session-notes.json` and still has no folder, so the
+    /// hook keeps its own setting. Once a file exists, every Apply hands back a
+    /// value (a cleared folder is "off", not "not asked"); `AppModel` skips the
+    /// write when it equals what is saved.
+    nonisolated static func appliedSessionNotes(
+        initial: SessionNotesSettings?, vault: String?, dailyFolder: String
+    ) -> SessionNotesSettings? {
+        guard initial != nil || vault != nil else { return nil }
+        return SessionNotesSettings(vault: vault, dailyFolder: dailyFolder)
+    }
+
+    private var notesVaultLabel: String {
+        if let vault = draftNotesVault { return (vault as NSString).abbreviatingWithTildeInPath }
+        return initialSessionNotes == nil ? "Not set here" : "Off"
+    }
+
+    private var sessionNotesFootnote: String {
+        guard let vault = draftNotesVault else {
+            return initialSessionNotes == nil
+                ? "Choose a folder, such as an Obsidian vault, to keep a note of every Claude Code session on this Mac in it, one note a day. Until one is chosen here, Claude Code's own setting applies, if it has one."
+                : "Off: Claude Code sessions are not written down as notes."
+        }
+        let folder = SessionNotesSettings.normalizedDailyFolder(draftNotesDailyFolder)
+        let path = ((vault as NSString).appendingPathComponent(folder) as NSString)
+            .abbreviatingWithTildeInPath
+        return "Every Claude Code session on this Mac, not only natter's, adds itself to the day's note in \(path), updated after each turn. A Claude Code hook writes the notes; natter only keeps the folder. A folder in Documents, Desktop or iCloud Drive may be out of reach for a session natter starts until natter is allowed into it."
+    }
+
+    private func chooseNotesVault() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Use for Notes"
+        if panel.runModal() == .OK, let url = panel.url {
+            draftNotesVault = url.path
+        }
     }
 
     /// The inspectable record the issue asks for: standing rules the user
