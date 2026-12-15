@@ -118,6 +118,7 @@ struct ProcessEnvironmentTests {
             AppSupportLocator.conversationsFileKey,
             AppSupportLocator.preferencesFileKey,
             AppSupportLocator.permissionRulesFileKey,
+            AppSupportLocator.sessionNotesFileKey,
         ]
         for key in keys {
             #expect(key.hasPrefix(ProcessEnvironment.keyPrefix), "\(key) is not a NATTER_ key")

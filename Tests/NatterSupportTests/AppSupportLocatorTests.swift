@@ -28,17 +28,21 @@ struct AppSupportLocatorTests {
         #expect(locator.legacyTraceLogFile.path == "/tmp/app-support-locator/Natter/engine-debug.log")
         #expect(locator.speechTimingFile.path == "/tmp/app-support-locator/Natter/speech-timing.jsonl")
         #expect(locator.venvDirectory.path == "/tmp/app-support-locator/Natter/venv")
+        #expect(locator.sessionNotesFile.path == "/tmp/app-support-locator/Natter/session-notes.json")
     }
 
-    @Test("each of the three keys redirects its own file and nothing else", arguments: [
+    @Test("each of the file keys redirects its own file and nothing else", arguments: [
         (AppSupportLocator.conversationsFileKey, "conversations.json"),
         (AppSupportLocator.preferencesFileKey, "preferences.json"),
         (AppSupportLocator.permissionRulesFileKey, "tool-permissions.json"),
+        (AppSupportLocator.sessionNotesFileKey, "session-notes.json"),
     ])
     func overrideIsPerFile(key: String, defaultName: String) {
         let locator = Self.locator([key: "/elsewhere/redirected.json"])
-        let paths = [locator.conversationsFile, locator.preferencesFile, locator.permissionRulesFile]
-            .map(\.path)
+        let paths = [
+            locator.conversationsFile, locator.preferencesFile, locator.permissionRulesFile,
+            locator.sessionNotesFile,
+        ].map(\.path)
         #expect(paths.filter { $0 == "/elsewhere/redirected.json" }.count == 1)
         #expect(!paths.contains("/tmp/app-support-locator/Natter/" + defaultName))
     }
@@ -51,10 +55,12 @@ struct AppSupportLocatorTests {
             AppSupportLocator.conversationsFileKey: "",
             AppSupportLocator.preferencesFileKey: "",
             AppSupportLocator.permissionRulesFileKey: "",
+            AppSupportLocator.sessionNotesFileKey: "",
         ])
         #expect(locator.conversationsFile.path == "/tmp/app-support-locator/Natter/conversations.json")
         #expect(locator.preferencesFile.path == "/tmp/app-support-locator/Natter/preferences.json")
         #expect(locator.permissionRulesFile.path == "/tmp/app-support-locator/Natter/tool-permissions.json")
+        #expect(locator.sessionNotesFile.path == "/tmp/app-support-locator/Natter/session-notes.json")
     }
 
     /// The venv and the trace log are paths, not overridable files, here: the
