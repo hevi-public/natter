@@ -44,6 +44,9 @@ public struct AppSupportLocator: Sendable, Equatable {
     /// `scripts/verify-permission.sh` sets so a probe answers real approval
     /// prompts without rewriting the user's standing rules.
     public static let permissionRulesFileKey = ProcessEnvironment.keyPrefix + "PERMISSIONS_FILE"
+    /// Where `session-notes.json` may be redirected to (2026-12-15). New, so it
+    /// has no pre-rename spelling; read through `resolve` like the others.
+    public static let sessionNotesFileKey = ProcessEnvironment.keyPrefix + "SESSION_NOTES_FILE"
     /// Set to anything but `0` and `migrateFromLegacyFolderIfNeeded` does
     /// nothing at all (PR 8.3). The escape hatch exists because the migration
     /// MOVES a ~1 GB venv, and a person who wants to inspect or stage that by
@@ -120,6 +123,16 @@ public struct AppSupportLocator: Sendable, Equatable {
     /// Standing "always allow" rules and the decision history (`PermissionRuleStore`).
     public var permissionRulesFile: URL {
         resolve(Self.permissionRulesFileKey, defaultName: "tool-permissions.json")
+    }
+
+    /// Where Claude Code sessions are logged as notes (`SessionNotesStore`, 2026-12-15).
+    /// Read by a program outside natter: the owner's Claude Code Stop hook, which
+    /// appends each session to a daily note in the folder named here. That reader
+    /// is why this file has a fixed name and a small, documented shape (the
+    /// NatterApp README, "Session notes"), and why it is not part of
+    /// `preferences.json`. Not in the PR 8.3 migration: it is newer than the move.
+    public var sessionNotesFile: URL {
+        resolve(Self.sessionNotesFileKey, defaultName: "session-notes.json")
     }
 
     /// The prose flight-recorder log's DEFAULT location. Its own override

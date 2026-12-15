@@ -28,7 +28,7 @@ struct TempAppSupport {
         locator = AppSupportLocator(base: base)
     }
 
-    /// An `AppModel` whose three stores all live under `base`, plus the
+    /// An `AppModel` whose four stores all live under `base`, plus the
     /// permission store it holds so a test can read what was recorded. Its
     /// canvas panels are `StubCanvasHost`s unless a test passes a store
     /// (natter#206 phase B): no `AppModel` test starts a WebContent process.
@@ -43,6 +43,7 @@ struct TempAppSupport {
             permissions: permissions,
             store: ChatStore(fileURL: locator.conversationsFile),
             preferencesStore: PreferencesStore(fileURL: locator.preferencesFile),
+            sessionNotesStore: SessionNotesStore(fileURL: locator.sessionNotesFile),
             canvasPanels: canvasPanels ?? StubCanvasHost.store(),
             workspaceDiffPanel: workspaceDiffPanel ?? StubCanvasHost.diffPanel("workspace"),
             agentEditsPanel: agentEditsPanel ?? StubCanvasHost.diffPanel("agent-edits"))

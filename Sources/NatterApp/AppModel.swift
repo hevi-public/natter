@@ -99,6 +99,11 @@ final class AppModel: ObservableObject {
     /// the on-disk copy.
     @Published private(set) var preferences: AppPreferences
     private let preferencesStore: PreferencesStore
+    /// Where Claude Code sessions are logged as notes, or nil when natter has
+    /// never been asked (no `session-notes.json`). Published for the Settings
+    /// sheet; `sessionNotesStore` owns the file, which is the only copy.
+    @Published private(set) var sessionNotes: SessionNotesSettings?
+    private let sessionNotesStore: SessionNotesStore
     private var transcriptSink: AnyCancellable?
     private var sessionIDSink: AnyCancellable?
     private var workspaceRefreshSink: AnyCancellable?
@@ -253,8 +258,8 @@ final class AppModel: ObservableObject {
         return conversations.first { $0.id == id }
     }
 
-    /// Every store is injectable, and every real caller leaves all three unset
-    /// to get today's Application Support files. A test must set all three:
+    /// Every store is injectable, and every real caller leaves all four unset
+    /// to get today's Application Support files. A test must set all four:
     /// one left unset resolves the developer's real file, and for the chat list
     /// that means loading their conversations and, one debounce after this init,
     /// writing them back (`AppModelStoreLocationTests`).
@@ -263,6 +268,7 @@ final class AppModel: ObservableObject {
         permissions: PermissionRuleStore? = nil,
         store: ChatStore? = nil,
         preferencesStore: PreferencesStore? = nil,
+        sessionNotesStore: SessionNotesStore? = nil,
         canvasPanels: CanvasPanels? = nil,
         workspaceDiffPanel: DiffCanvasPanel? = nil,
         agentEditsPanel: DiffCanvasPanel? = nil
@@ -277,12 +283,15 @@ final class AppModel: ObservableObject {
         // `permissions: PermissionRuleStore = PermissionRuleStore()` as the
         // parameter's own default cannot be written here: default-argument
         // expressions are evaluated outside this init's @MainActor isolation,
-        // and all three stores' initializers are MainActor-isolated.
+        // and every store's initializer is MainActor-isolated.
         self.permissions = permissions ?? PermissionRuleStore()
         let store = store ?? ChatStore.atDefaultLocation()
         self.store = store
         let preferencesStore = preferencesStore ?? PreferencesStore()
         self.preferencesStore = preferencesStore
+        let sessionNotesStore = sessionNotesStore ?? SessionNotesStore()
+        self.sessionNotesStore = sessionNotesStore
+        self.sessionNotes = sessionNotesStore.load()
 
         var loaded = store.load()
         if loaded.isEmpty {
@@ -483,6 +492,16 @@ final class AppModel: ObservableObject {
         guard preferences.recallIncludesSpoken != on else { return }
         preferences.recallIncludesSpoken = on
         preferencesStore.save(preferences)
+    }
+
+    /// Where Claude Code sessions are logged as notes (owner, 2026-12-15). Writes
+    /// `session-notes.json` only when the choice differs from what is there, so
+    /// applying the sheet untouched never creates the file and the hook keeps
+    /// its own setting until a folder is actually chosen or cleared here.
+    func setSessionNotes(_ settings: SessionNotesSettings?) {
+        guard let settings, settings != sessionNotes else { return }
+        sessionNotes = settings
+        sessionNotesStore.save(settings)
     }
 
     /// ⌘B / menu: straight to off and back, skipping `.speechOnly` — the
